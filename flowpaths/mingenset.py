@@ -142,9 +142,11 @@ class MinGenSet():
 
         utils.logger.debug(f"{__name__}: Numbers after removing values: {self.numbers}")
 
-    def _create_solver(self, k):
+    def _create_solver(self, k, time_limit=float('inf')):
 
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        solver_options = dict(self.solver_options)
+        solver_options["time_limit"] = time_limit
+        self.solver = sw.SolverWrapper(**solver_options)
 
         self.genset_indexes = [(i)   for i in range(k)]
         self.x_indexes = [(i,j) for i in range(k) for j in range(len(self.numbers))]
@@ -240,7 +242,7 @@ class MinGenSet():
             self._encode_partition_constraints(k)
 
     def _encode_symmetry_breaking(self, k):
-        for i in range(k - 2):
+        for i in range(k - 1):
             self.solver.add_constraint(
                 self.genset_vars[i] <= self.genset_vars[i+1],
                 name=f"b_{i}_leq_b_{i+1}",
@@ -315,8 +317,13 @@ class MinGenSet():
     def solve(self):
         """
         Solves the minimum generating set problem. Returns `True` if the model was solved, `False` otherwise.
+
+        The `time_limit` in `solver_options` applies to the whole solve (over all the numbers of elements tried).
+        If it is reached, the minimum generating set is unknown, and this returns `False`.
         """
         start_time = time.perf_counter()
+        # The time limit is for the whole solve, over all numbers of elements tried
+        time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
 
         # If the numbers are at most total, the differences between consecutive values in sorted(numbers + [total])
         # form a generating set (using each element once) with at most len(self.numbers) + 1 elements.
@@ -328,7 +335,16 @@ class MinGenSet():
 
         # Solve for increasing numbers of elements in the generating set
         for k in range(self.lowerbound, max(self.lowerbound, max_k) + 1):
-            self._create_solver(k=k)
+            remaining_time = time_limit - (time.perf_counter() - start_time)
+            if remaining_time <= 0:
+                utils.logger.info(f"{__name__}: time limit reached before trying {k} elements")
+                self.solve_statistics = {
+                    "solve_time": time.perf_counter() - start_time,
+                    "status": "kTimeLimit",
+                }
+                return False
+
+            self._create_solver(k=k, time_limit=remaining_time)
             self.solver.optimize()
 
             if self.solver.get_model_status() == "kOptimal":
@@ -346,6 +362,11 @@ class MinGenSet():
                     "solve_time": time.perf_counter() - start_time,
                     "status": self.solver.get_model_status(),
                 }
+                # Only if there is no generating set with k elements we can try k+1 elements. 
+                # Otherwise (e.g., the time limit was reached), the minimum generating set is unknown, and we stop without a solution.
+                if self.solver.get_model_status() != sw.SolverWrapper.infeasible_status:
+                    utils.logger.info(f"{__name__}: stopping, because the model with {k} elements has status {self.solver.get_model_status()}")
+                    return False
         return False
 
     def is_solved(self):
