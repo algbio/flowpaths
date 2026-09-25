@@ -179,11 +179,13 @@ class MinGenSet():
                 var_type="integer"
             )
 
+        # pi_vars[(i, j)] = x_vars[(i, j)] * genset_vars[i], where the element genset_vars[i] is at most self.total, 
+        # and it can be used up to self.max_multiplicity times
         self.pi_vars = self.solver.add_variables(
             self.x_indexes, 
             name_prefix="pi", 
             lb=0, 
-            ub=self.total, 
+            ub=self.total * self.max_multiplicity, 
             var_type="integer" if self.weight_type == int else "continuous"
         )
 
