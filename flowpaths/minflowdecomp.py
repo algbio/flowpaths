@@ -37,6 +37,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
@@ -88,6 +89,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `length_attr: str`, optional
             
@@ -189,6 +195,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.weight_type = weight_type
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
+        self.subpath_constraints_min_weight = subpath_constraints_min_weight
         self.length_attr = length_attr
         self.optimization_options = optimization_options
         self.solver_options = solver_options
@@ -249,6 +256,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     subpath_constraints=self.subpath_constraints,
                     subpath_constraints_coverage=self.subpath_constraints_coverage,
                     subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+                    subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                     length_attr=self.length_attr,
                     elements_to_ignore=self.edges_to_ignore,
                     optimization_options=self.optimization_options,
@@ -312,6 +320,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subpath_constraints=self.subpath_constraints,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=self.subpath_constraints_min_weight,
             length_attr=self.length_attr,
             elements_to_ignore=self.edges_to_ignore,
             solution_weights_superset=all_weights_list,
@@ -489,6 +498,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     subpath_constraints=subgraph_subpath_constraints,
                     subpath_constraints_coverage=self.subpath_constraints_coverage,
                     subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+                    subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                     length_attr=self.length_attr,
                     elements_to_ignore=subgraph_edges_to_ignore,
                     optimization_options=subgraph_optimization_options,
