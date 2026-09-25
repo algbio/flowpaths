@@ -253,13 +253,19 @@ class AbstractPathModelDAG(ABC):
 
         self.solver = sw.SolverWrapper(**self.solver_options)
 
+        # The safe lists are computed before encoding the paths and the subpath constraints, because
+        # with `optimize_with_safety_as_subpath_constraints` they are added to the subpath constraints.
+        start_time = time.perf_counter()
+        self._compute_safe_lists()
+        safe_lists_time = time.perf_counter() - start_time
+
         self._encode_paths()
         self._encode_subpath_constraints()
         self._encode_edge_position_variables()
 
         start_time = time.perf_counter()
         self._apply_safety_optimizations()
-        self.solve_statistics["safety_optimizations_time"] = time.perf_counter() - start_time
+        self.solve_statistics["safety_optimizations_time"] = safe_lists_time + time.perf_counter() - start_time
         utils.logger.debug(f"{__name__}: Applied safety optimizations in {self.solve_statistics['safety_optimizations_time']} seconds.")
 
         self._apply_symmetry_breaking_lexicographic_paths()
@@ -465,7 +471,7 @@ class AbstractPathModelDAG(ABC):
                     )
 
         # path_length_vars[(i)] = length of path i
-        if self.encode_edge_position:
+        if self.encode_path_length:
             max_length = self.G.number_of_nodes()
             if self.length_attr is not None:
                 max_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.G.edges())
@@ -537,18 +543,33 @@ class AbstractPathModelDAG(ABC):
 
         return safe_lists
 
-    def _apply_safety_optimizations(self):
+    def _compute_safe_lists(self):
+        """
+        Computes the safe lists (see `_get_safe_lists`) into `self.safe_lists`.
+
+        If `optimize_with_safety_as_subpath_constraints` is set, the safe lists are also added to the subpath constraints.
+        Thus, this method must be called before encoding the paths and the subpath constraints.
+        """
 
         if self.is_solved():
             return
 
         self.safe_lists = self._get_safe_lists()
-        self.paths_to_fix = []
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
-        else:
+
+    def _apply_safety_optimizations(self):
+
+        if self.is_solved():
+            return
+
+        self.paths_to_fix = []
+
+        # If optimize_with_safety_as_subpath_constraints is set, the safe lists
+        # have already been added to the subpath constraints by _compute_safe_lists()
+        if not self.optimize_with_safety_as_subpath_constraints:
             self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
             self.solve_statistics["edge_variables=1"] = 0
 
