@@ -124,6 +124,14 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self.additional_starts = additional_starts_internal
         self.additional_ends = additional_ends_internal
 
+        # kPathCoverCycles receives the inputs as given by the user: it does its own node expansion,
+        # and then returns walks in the original graph.
+        self._G_input = G
+        self._subset_constraints_input = subset_constraints
+        self._elements_to_ignore_input = elements_to_ignore
+        self._additional_starts_input = additional_starts
+        self._additional_ends_input = additional_ends
+
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = None
@@ -155,13 +163,14 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
                     return False
 
             model = kpathcovercycles.kPathCoverCycles(
-                        G=self.G,
+                        G=self._G_input,
                         k=i,
-                        subset_constraints=self.subset_constraints,
+                        cover_type=self.cover_type,
+                        subset_constraints=self._subset_constraints_input,
                         subset_constraints_coverage=self.subset_constraints_coverage,
-                        elements_to_ignore=self.edges_to_ignore,
-                        additional_starts=self.additional_starts,
-                        additional_ends=self.additional_ends,
+                        elements_to_ignore=self._elements_to_ignore_input,
+                        additional_starts=self._additional_starts_input,
+                        additional_ends=self._additional_ends_input,
                         optimization_options=self.optimization_options,
                         solver_options=i_solver_options,
                     )
