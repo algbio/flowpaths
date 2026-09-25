@@ -3,10 +3,14 @@ import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import contraction
 import copy
 
 
 class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -390,22 +394,21 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
+        # The error variables, one for every edge of the model graph and every distinct flow value of the edges attached to it
+        self._compute_edge_error_groups()
         
         self.edge_errors_vars = self.solver.add_variables(
-            self.edge_indexes_basic,
+            [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        for u, v in self.G_model.edges():
+            error_groups = self._edge_error_groups_of_model_edge.get((u, v), [])
+            if len(error_groups) == 0:
                 continue
-            if (u, v) in self.additional_edges:
-                continue
-
-            f_u_v = data[self.flow_attr]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
@@ -433,15 +436,35 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
             # If we minimize the sum of edge_errors_vars, then we are minimizing the sum of the absolute errors.
-            self.solver.add_constraint(
-                f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[(u, v)],
-                name=f"9aa_u={u}_v={v}_i={i}",
-            )
+            # With contraction, the edges of self.G attached to (u, v) with the same flow value share their error variable.
+            for index, (_, f_u_v, _, representative) in enumerate(error_groups):
+                suffix = "" if index == 0 else f"_{index}"
+                self.solver.add_constraint(
+                    f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                    name=f"9aa_u={u}_v={v}_i={i}{suffix}",
+                )
 
-            self.solver.add_constraint(
-                self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self.edge_errors_vars[(u, v)],
-                name=f"9ab_u={u}_v={v}_i={i}",
-            )
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self.edge_errors_vars[representative],
+                    name=f"9ab_u={u}_v={v}_i={i}{suffix}",
+                )
+
+    def _compute_edge_error_groups(self):
+        """
+        Groups the edges of `self.edge_indexes_basic` (those with an error term) by the edge of the model graph to which
+        they are attached (see `_contract_graph()`) and by flow value; the edges of a group share one error variable,
+        keyed by the first edge of the group (see `contraction.get_edge_error_groups()`). Without contraction, every 
+        edge is its own group.
+
+        It sets `self._edge_error_groups` (a list of tuples `(model edge, flow value, sum of the error scaling factors,
+        representative)`), `self._edge_error_groups_of_model_edge` (the same, by model edge), and 
+        `self._edge_error_representative` (the representative of every edge of `self.edge_indexes_basic`).
+        """
+        self._edge_error_groups, self._edge_error_representative = contraction.get_edge_error_groups(
+            self.contraction, self.flow_attr, self.edges_to_ignore, self.additional_edges, self.edge_error_scaling)
+        self._edge_error_groups_of_model_edge = {}
+        for group in self._edge_error_groups:
+            self._edge_error_groups_of_model_edge.setdefault(group[0], []).append(group)
 
     def _encode_leastabserrors_decomposition_with_given_weights(self):
 
@@ -457,53 +480,64 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
+        # The error variables, one for every edge of the model graph and every distinct flow value of the edges attached to it
+        self._compute_edge_error_groups()
         
         self.edge_errors_vars = self.solver.add_variables(
-            self.edge_indexes_basic,
+            [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
-                continue
-            if (u, v) in self.additional_edges:
-                continue
-
-            f_u_v = data[self.flow_attr]
-
+        for (u, v), f_u_v, _, representative in self._edge_error_groups:
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
             # If we minimize the sum of edge_errors_vars, then we are minimizing the sum of the absolute errors.
+            suffix = "" if representative == (u, v) else f"_{representative[0]}_{representative[1]}"
             self.solver.add_constraint(
-                f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[(u, v)],
-                name=f"9aa_u={u}_v={v}",
+                f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                name=f"9aa_u={u}_v={v}{suffix}",
             )
 
             self.solver.add_constraint(
-                -f_u_v + self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[(u, v)],
-                name=f"9ab_u={u}_v={v}",
+                -f_u_v + self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                name=f"9ab_u={u}_v={v}{suffix}",
             )
 
         # We state that at most self.original_k paths can be used
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
             name="max_paths_original_k_paths",
         )
 
+    def _compute_additional_edge_groups(self):
+        """
+        Groups the additional edges by the edge of the model graph to which they are attached (see `_contract_graph()`);
+        the edges of a group share one binary variable "used", keyed by the first edge of the group, whose coefficient 
+        in the objective is the number of edges of the group, times `additional_edges_lambda` (see 
+        `contraction.get_additional_edge_groups()`). Without contraction, every additional edge is its own group.
+
+        It sets `self._additional_edge_groups` (a list of tuples `(model edge, representative, number of edges)`) and 
+        `self._additional_edge_representative` (the representative of every additional edge).
+        """
+        self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
+            self.contraction, self.additional_edges)
+
     def _encode_objective(self):
         # Create binary variables to track if each additional edge is used by at least one path
+        # (one variable for all the additional edges attached to the same edge of the model graph)
+        self._compute_additional_edge_groups()
         self.additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
             self.additional_edges_used_vars = self.solver.add_variables(
-                self.additional_edges,
+                [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
                 ub=1,
@@ -512,21 +546,21 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             
             # Add constraints: edge_used[(u, v)] >= edge_vars[(u, v, i)] for all i
             # This ensures that if any path uses the edge, the binary variable is set to 1
-            for u, v in self.additional_edges:
+            for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[(u, v)] >= self.edge_vars[(u, v, i)],
+                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_errors_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1) if self.edge_error_scaling.get((u, v), 1) != 1 else self.edge_errors_vars[(u, v)]
-                for (u,v) in self.edge_indexes_basic)
+                self.edge_errors_vars[representative] * factor if factor != 1 else self.edge_errors_vars[representative]
+                for (_, _, factor, representative) in self._edge_error_groups)
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                    self.additional_edges_used_vars[(u, v)]
-                    for (u, v) in self.additional_edges
+                    self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                    for (_, representative, count) in self._additional_edge_groups
             ), 
             sense="minimize"
         )
@@ -535,10 +569,9 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         """
         Adds constraints to ensure that every edge (not in edges_to_ignore, and not in additional_edges) is covered by at least one path.
         """
-        for u, v in self.G.edges():
-            if (u, v) in self.edges_to_ignore:
-                continue
-            if (u, v) in self.additional_edges:
+        for u, v in self.G_model.edges():
+            # The edge of the model graph must be covered if some edge of self.G attached to it must be covered
+            if all(edge in self.edges_to_ignore or edge in self.additional_edges for edge in self.contraction.get_terms((u, v))):
                 continue
             
             # At least one path must cover this edge
@@ -616,9 +649,12 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             )
             for i in range(self.k)
         ]
-        self.edge_errors_sol = self.solver.get_values(self.edge_errors_vars)
+        # The error of every edge is the value of the error variable of its group (see _compute_edge_error_groups())
+        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
+        self.edge_errors_sol = {}
         for (u,v) in self.edge_indexes_basic:
-            self.edge_errors_sol[(u,v)] = round(self.edge_errors_sol[(u,v)]) if self.weight_type == int else float(self.edge_errors_sol[(u,v)])
+            error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
+            self.edge_errors_sol[(u,v)] = round(error) if self.weight_type == int else float(error)
 
         if self.flow_attr_origin == "edge":
             self._solution = {
@@ -719,7 +755,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
             additional_edges_obj = self.additional_edges_lambda * sum(
-                additional_edges_used_sol[(u, v)]
+                additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges
             )
 

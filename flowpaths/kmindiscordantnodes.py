@@ -8,6 +8,9 @@ import copy
 
 
 class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -203,13 +206,13 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             var_type="binary",
         )
 
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        # The model is built on the edges of the model graph self.G_model (see _contract_graph()); every edge of self.G
+        # attached to it gets its discordance indicators, tied to the explained flow of the model edge.
+        for u, v in self.G_model.edges():
+            edges_with_terms = [edge for edge in self.contraction.get_terms((u, v)) if edge not in self.edges_to_ignore]
+            if len(edges_with_terms) == 0:
                 continue
 
-            f_u_v = data[self.flow_attr]
-            interval_lb = (1 - self.discordance_tolerance) * f_u_v
-            interval_ub = (1 + self.discordance_tolerance) * f_u_v
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
 
             big_m = 2 * self.w_max
@@ -238,60 +241,67 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 
-            self.solver.add_constraint(
-                self.discordant_low_vars[(u, v)] + self.discordant_high_vars[(u, v)] <= 1,
-                name=f"disc_side_exclusive_u={u}_v={v}",
-            )
+            # The discordance indicators of every edge (a, b) of self.G attached to (u, v); without contraction, (a, b) = (u, v)
+            for (a, b) in edges_with_terms:
+                f_a_b = self.G.edges[(a, b)][self.flow_attr]
+                interval_lb = (1 - self.discordance_tolerance) * f_a_b
+                interval_ub = (1 + self.discordance_tolerance) * f_a_b
 
-            if self.solver.external_solver == "gurobi":
-                self.solver.add_indicator_constraint(
-                    self.discordant_low_vars[(u, v)],
-                    0,
-                    total_pi_u_v >= interval_lb,
-                    name=f"disc_ind_lb0_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_low_vars[(u, v)],
-                    1,
-                    total_pi_u_v <= interval_lb - strict_eps,
-                    name=f"disc_ind_lb1_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_high_vars[(u, v)],
-                    0,
-                    total_pi_u_v <= interval_ub,
-                    name=f"disc_ind_ub0_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_high_vars[(u, v)],
-                    1,
-                    total_pi_u_v >= interval_ub + strict_eps,
-                    name=f"disc_ind_ub1_u={u}_v={v}",
-                )
-            else:
                 self.solver.add_constraint(
-                    total_pi_u_v >= interval_lb - big_m * self.discordant_low_vars[(u, v)],
-                    name=f"disc_lb_u={u}_v={v}",
+                    self.discordant_low_vars[(a, b)] + self.discordant_high_vars[(a, b)] <= 1,
+                    name=f"disc_side_exclusive_u={a}_v={b}",
                 )
-                self.solver.add_constraint(
-                    total_pi_u_v <= interval_ub + big_m * self.discordant_high_vars[(u, v)],
-                    name=f"disc_ub_u={u}_v={v}",
-                )
-                self.solver.add_constraint(
-                    total_pi_u_v <= interval_lb - strict_eps + big_m * (1 - self.discordant_low_vars[(u, v)]),
-                    name=f"disc_force_low_u={u}_v={v}",
-                )
-                self.solver.add_constraint(
-                    total_pi_u_v >= interval_ub + strict_eps - big_m * (1 - self.discordant_high_vars[(u, v)]),
-                    name=f"disc_force_high_u={u}_v={v}",
-                )
+
+                if self.solver.external_solver == "gurobi":
+                    self.solver.add_indicator_constraint(
+                        self.discordant_low_vars[(a, b)],
+                        0,
+                        total_pi_u_v >= interval_lb,
+                        name=f"disc_ind_lb0_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_low_vars[(a, b)],
+                        1,
+                        total_pi_u_v <= interval_lb - strict_eps,
+                        name=f"disc_ind_lb1_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_high_vars[(a, b)],
+                        0,
+                        total_pi_u_v <= interval_ub,
+                        name=f"disc_ind_ub0_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_high_vars[(a, b)],
+                        1,
+                        total_pi_u_v >= interval_ub + strict_eps,
+                        name=f"disc_ind_ub1_u={a}_v={b}",
+                    )
+                else:
+                    self.solver.add_constraint(
+                        total_pi_u_v >= interval_lb - big_m * self.discordant_low_vars[(a, b)],
+                        name=f"disc_lb_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v <= interval_ub + big_m * self.discordant_high_vars[(a, b)],
+                        name=f"disc_ub_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v <= interval_lb - strict_eps + big_m * (1 - self.discordant_low_vars[(a, b)]),
+                        name=f"disc_force_low_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v >= interval_ub + strict_eps - big_m * (1 - self.discordant_high_vars[(a, b)]),
+                        name=f"disc_force_high_u={a}_v={b}",
+                    )
 
     def _encode_cover_every_node_edge_constraints(self):
         """
         Adds constraints to ensure that every node and edge of the input graph is covered by at least one path.
         """
-        for u, v in self.G.edges():
-            if (u, v) in self.G.source_sink_edges:
+        for u, v in self.G_model.edges():
+            # The edge of the model graph must be covered if some edge of self.G attached to it (see _contract_graph()) must be covered
+            if all(edge in self.G.source_sink_edges for edge in self.contraction.get_terms((u, v))):
                 continue
             
             # At least one path must cover this
@@ -384,10 +394,16 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             set(zip(path[:-1], path[1:]))
             for path in seeded_paths
         ]
+        # The same paths in the model graph (see _contract_graph()), on which the variables are defined
+        model_paths = [self.contraction.contract_path(path) for path in seeded_paths]
+        model_path_edge_sets = [
+            set(zip(path[:-1], path[1:]))
+            for path in model_paths
+        ]
 
         start_values = {}
 
-        for i, path_edges in enumerate(path_edge_sets):
+        for i, path_edges in enumerate(model_path_edge_sets):
             for (u, v, path_index) in self.edge_indexes:
                 if path_index != i:
                     continue
@@ -395,11 +411,11 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         # The seeded paths have weight 0, except for those covering subsequence constraints, 
         # which must have weight at least the minimum weight (see _encode_subpath_constraints_min_weight)
-        covers = {
-            (i, j): self._path_satisfies_subpath_constraint(path_edges, constraint)
-            for i, path_edges in enumerate(path_edge_sets)
-            for j, constraint in enumerate(self.subpath_constraints)
-        }
+        covers = dict()
+        for j in range(len(self.subpath_constraints)):
+            terms, required = self._get_subpath_constraint_terms(j)
+            for i, path_edges in enumerate(model_path_edge_sets):
+                covers[(i, j)] = sum(coefficient for (edge, coefficient) in terms if edge in path_edges) + 1e-9 >= required
         min_weight = float(self._get_subpath_constraints_min_weight(self.weight_type))
         seeded_weights = [
             min_weight if any(covers[(i, j)] for j in range(self.num_input_subpath_constraints)) else 0.0
@@ -410,7 +426,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             start_values[self.path_weights_vars[i]] = seeded_weights[i]
 
         for (u, v, i) in self.edge_indexes:
-            start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
+            start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in model_path_edge_sets[i] else 0.0
 
         strict_eps = 1 if self.weight_type == int else 1e-6
         for (u, v) in self.edge_indexes_basic:
