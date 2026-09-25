@@ -217,6 +217,7 @@ class MinGenSet():
                 for i in range(k):
                     self.solver.add_integer_continuous_product_constraint(
                             integer_var=self.x_vars[(i, j)],
+                            integer_ub=self.max_multiplicity,
                             continuous_var=self.genset_vars[(i)],
                             product_var=self.pi_vars[(i, j)],
                             lb=0,

@@ -455,23 +455,31 @@ class SolverWrapper:
 
         Assumptions
         -----------
-        lb <= product_var <= ub
+        - lb <= continuous_var <= ub
+        - 0 <= integer_var <= integer_ub, and integer_var is an integer variable
+
+        The integer variable is written in binary with ceil(log2(integer_ub + 1)) bits, and the product of every bit
+        with `continuous_var` is encoded as in `add_binary_continuous_product_constraint()`. If `integer_ub` <= 1,
+        then `integer_var` is binary, and this is a single binary * continuous product (no bits).
 
         !!!tip "Note"
             This works correctly also if `continuous_var` is an integer variable.
 
         Parameters
         ----------
-        binary_var : Variable
-            The binary variable.
+        integer_var : Variable
+            The integer variable.
         continuous_var : Variable
             The continuous variable (can also be integer).
         product_var : Variable
-            The variable that should be equal to the product of the binary and continuous variables.
+            The variable that should be equal to the product of the integer and continuous variables.
         lb, ub : float
             The lower and upper bounds of the continuous variable.
         name : str
             The name of the constraint
+        integer_ub : float, optional
+            An upper bound on `integer_var`, which determines the number of bits. If `None`, the bound `ub` of the
+            continuous variable is used instead, which is correct only if `integer_var` is at most `ub`.
         """
 
         if integer_ub is not None and integer_ub <= 1:
