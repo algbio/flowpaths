@@ -92,6 +92,9 @@ if mfd_solver.is_solved():
     
 - [**_k_-Least Absolute Errors**](https://algbio.github.io/flowpaths/k-least-absolute-errors.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of each edge is minimized. 
     - The *error of an edge* is defined as the weight of the edge minus the sum of the weights of the paths / walks going through it.
+
+- [**_k_-Least Squares**](https://algbio.github.io/flowpaths/k-least-squares.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the squared errors of the edges is minimized (the error of an edge is defined as in $k$-Least Absolute Errors above). 
+    - This is solved exactly with Gurobi (as a mixed-integer quadratic program), and with HiGHS via a piecewise-linear outer approximation, which reports both the exact objective value of the returned solution and a lower bound on the optimum.
       
 - [**_k_-Minimum Path Error**](https://algbio.github.io/flowpaths/k-min-path-error.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks, with associated *slack* values, such that:
     - The error of each edge (defined as in $k$-Least Absolute Errors above) is at most the sum of the slacks of the paths / walks going through the edge, and
