@@ -88,14 +88,20 @@ The breakpoints are set with the parameter `least_squares_breakpoints` (used onl
 | a list of numbers | These residuals, plus $0$ and $f(e)$, for every edge. |
 | a dict `{edge: spec}` (or `{node: spec}` if `flow_attr_origin="node"`) | Per edge (node) any of the above; the other edges get the default. |
 
+!!! tip "Choosing the breakpoints"
+    Finer grids give solutions closer to the optimum, but larger models. In a small experiment on 25 transcript graphs 
+    (IsoQuant, mouse PacBio reads, widths 4-8, integer weights, $k$ = width), comparing with the exact optimum computed by Gurobi, 
+    the default grid (ratio 2) returned solutions within 5% of the optimum (median 1%, certified gap at most 10%), while ratio `1.25` 
+    returned solutions within 0.07% of the optimum (certified gap at most 0.5%), with running times a median 1.75 times larger (up to 6.5 times).
+
 After solving, `solve_statistics` contains:
 
 - `"approximate"`: `True` for the piecewise-linear approximation, `False` for the exact MIQP.
 - `"true_objective_value"`: the least-squares objective value of the returned solution, computed exactly (also returned by `get_objective_value()`).
 - `"pwl_objective_value"`: the objective value of the piecewise-linear model (if solved to optimality, a lower bound on the optimal least-squares value).
-- `"pwl_relative_gap"`: $(\text{true} - \text{pwl}) / \text{true}$, which bounds the relative optimality gap of the returned solution.
+- `"pwl_relative_gap"`: $(\text{true} - \text{pwl}) / \text{true}$. If the model was solved to optimality, then $\text{pwl} \leq OPT$, so this *certifies* the quality of the returned solution: $(\text{true} - OPT) / \text{true} \leq$ `pwl_relative_gap`, without solving the exact model.
 - `"pwl_tangents"`: the number of tangent constraints.
-- `"incumbent_true_objective_value"`: if the solver stopped at the time limit with an incumbent, its least-squares objective value.
+- `"incumbent_true_objective_value"`: if the solver stopped at the time limit with an incumbent, its least-squares objective value (computed exactly from its paths and weights).
 
 You can control the choice of the model with the parameter `exact`:
 

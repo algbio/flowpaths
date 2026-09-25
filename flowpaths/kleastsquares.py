@@ -681,10 +681,11 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         - `"true_objective_value"`: the least-squares objective value of the returned solution, computed exactly.
         - `"pwl_objective_value"` (approximation only): the objective value of the piecewise-linear model.
           If the model was solved to optimality, this is a lower bound on the optimal least-squares objective value.
-        - `"pwl_relative_gap"` (approximation only): `(true_objective_value - pwl_objective_value) / true_objective_value`,
-          which bounds the relative optimality gap of the returned solution, when the model was solved to optimality.
+        - `"pwl_relative_gap"` (approximation only): `(true_objective_value - pwl_objective_value) / true_objective_value`.
+          When the model was solved to optimality, this is at least the relative optimality gap
+          `(true_objective_value - OPT) / true_objective_value` of the returned solution, where `OPT` is the optimal least-squares objective value.
         - `"incumbent_true_objective_value"`: if the solver stopped at the time limit with a feasible incumbent,
-          the least-squares objective value of this incumbent, computed exactly from its residuals.
+          the least-squares objective value of this incumbent, computed exactly from its paths and weights.
         """
         solved = super().solve()
         if solved:
@@ -700,25 +701,49 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
                 utils.logger.info(f"{__name__}: piecewise-linear objective value {pwl_objective_value}, true objective value {true_objective_value}")
         elif self.has_incumbent_solution():
             try:
-                self.solve_statistics["incumbent_true_objective_value"] = self._get_objective_value_from_solver_values()
+                self.solve_statistics["incumbent_true_objective_value"] = self._get_least_squares_objective(
+                    self.get_incumbent_solution_paths(), self._get_rounded_path_weights()
+                )
             except Exception as e:
                 utils.logger.warning(f"{__name__}: could not compute the objective value of the incumbent: {e}")
         return solved
 
-    def _get_objective_value_from_solver_values(self):
+    def _get_rounded_path_weights(self) -> list:
+        """Returns the path weights of the current solver values (rounded, for integer weights)."""
+        if self.solution_weights_superset is None:
+            weights_sol_dict = self.solver.get_values(self.path_weights_vars)
+        else:
+            weights_sol_dict = {i: self.solution_weights_superset[i] for i in range(self.k)}
+
+        return [
+            (
+                round(weights_sol_dict[i])
+                if self.weight_type == int
+                else float(weights_sol_dict[i])
+            )
+            for i in range(self.k)
+        ]
+
+    def _get_least_squares_objective(self, paths, weights):
         """
-        Returns the least-squares objective value of the current solver values (e.g. of an incumbent at the time limit),
-        computed exactly from the values of the residual variables.
+        Returns the least-squares objective value of the given (internal) paths and weights, computed exactly:
+        the sum over the non-ignored edges of the error scaling factor times the squared error, plus `additional_edges_lambda`
+        times the number of additional edges used by some path.
         """
-        residuals_sol = self.solver.get_values(self.residual_vars)
-        objective_value = sum(
-            self.edge_error_scaling.get((u, v), 1) * residuals_sol[(u, v)] ** 2
+        explained_flows = self._get_explained_flows(paths, weights)
+
+        # sum of scaled squared edge errors
+        edge_errors_obj = sum(
+            self.edge_error_scaling.get((u, v), 1) * (self.G[u][v][self.flow_attr] - explained_flows[(u, v)]) ** 2
             for (u, v) in self.edge_indexes_basic
         )
+
+        additional_edges_obj = 0
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
-            objective_value += self.additional_edges_lambda * sum(round(value) for value in additional_edges_used_sol.values())
-        return objective_value
+            used_edges = {edge for path in paths for edge in zip(path[:-1], path[1:])}
+            additional_edges_obj = self.additional_edges_lambda * len(used_edges & set(self.additional_edges))
+
+        return edge_errors_obj + additional_edges_obj
 
     def _remove_empty_paths(self, solution):
         """
@@ -786,19 +811,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
 
         self.check_is_solved()
 
-        if self.solution_weights_superset is None:
-            weights_sol_dict = self.solver.get_values(self.path_weights_vars)
-        else:
-            weights_sol_dict = {i: self.solution_weights_superset[i] for i in range(self.k)}
-
-        self.path_weights_sol = [
-            (
-                round(weights_sol_dict[i])
-                if self.weight_type == int
-                else float(weights_sol_dict[i])
-            )
-            for i in range(self.k)
-        ]
+        self.path_weights_sol = self._get_rounded_path_weights()
 
         # The errors are computed exactly from the solution paths and weights
         paths_internal = self.get_solution_paths()
@@ -899,21 +912,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         self.check_is_solved()
 
         solution = self.get_solution(remove_empty_paths=False)
-        solution_paths = solution.get("_paths_internal", solution["paths"])
-        explained_flows = self._get_explained_flows(solution_paths, solution["weights"])
-
-        # sum of scaled squared edge errors
-        edge_errors_obj = sum(
-            self.edge_error_scaling.get((u, v), 1) * (self.G[u][v][self.flow_attr] - explained_flows[(u, v)]) ** 2
-            for (u, v) in self.edge_indexes_basic
-        )
-
-        additional_edges_obj = 0
-        if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            used_edges = {edge for path in solution_paths for edge in zip(path[:-1], path[1:])}
-            additional_edges_obj = self.additional_edges_lambda * len(used_edges & set(self.additional_edges))
-
-        return edge_errors_obj + additional_edges_obj
+        return self._get_least_squares_objective(solution.get("_paths_internal", solution["paths"]), solution["weights"])
 
     def get_lowerbound_k(self):
 

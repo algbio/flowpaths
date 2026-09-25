@@ -686,3 +686,20 @@ def test_cycles_highs_small_graphs(filename):
                                    trusted_edges_for_safety=graph.edges)
     model.solve()
     assert_valid_and_consistent(model, approximate=True)
+
+
+def test_incumbent_objective_is_exact():
+    # The objective of an incumbent (used at the time limit) is computed from its decoded paths/walks and rounded weights;
+    # we emulate an incumbent by storing the optimal solver values as incumbent
+    model = fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS)
+    model.solve()
+    model._store_incumbent_solution()
+    incumbent_obj = model._get_least_squares_objective(model.get_incumbent_solution_paths(), model._get_rounded_path_weights())
+    assert incumbent_obj == model.get_objective_value()
+    assert isinstance(incumbent_obj, int)  # integer flows and weights: no floating point noise
+
+    cyclic = fp.kLeastSquaresCycles(tiny_cyclic_graph(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS)
+    cyclic.solve()
+    cyclic._store_incumbent_solution()
+    incumbent_obj = cyclic._get_least_squares_objective(cyclic.get_incumbent_solution_walks(), cyclic._get_rounded_walk_weights())
+    assert incumbent_obj == cyclic.get_objective_value()
