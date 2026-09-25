@@ -25,6 +25,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_as_subpath_constraints",
     "optimize_with_safety_from_largest_antichain",
     "optimize_with_symmetry_breaking_lexicographic_paths",
+    "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",

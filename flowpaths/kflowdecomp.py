@@ -11,6 +11,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
     optimize_with_greedy = True
     optimize_with_flow_safe_paths = True
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
 
     def __init__(
         self,
@@ -256,6 +258,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class to encode the flow decomposition
         if self.solution_weights_superset is None:
             self._encode_flow_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_flow_decomposition_with_given_weights()
 

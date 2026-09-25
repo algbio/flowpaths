@@ -7,6 +7,9 @@ import copy
 
 
 class kMinPathError(pathmodel.AbstractPathModelDAG):
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -370,6 +373,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class 
         if self.solution_weights_superset is None:
             self._encode_minpatherror_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_minpatherror_decomposition_with_given_weights()
 

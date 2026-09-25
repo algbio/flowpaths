@@ -7,6 +7,9 @@ import copy
 
 
 class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -358,6 +361,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             self._encode_leastabserrors_decomposition_with_given_weights()
         else:
             self._encode_leastabserrors_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
 
         # This method is called from the current class to add the objective function
         self._encode_objective()
