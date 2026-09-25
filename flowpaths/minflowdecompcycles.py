@@ -254,7 +254,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 return False
 
             if fd_model.is_solved():
-                self._solution = fd_model.get_solution(remove_empty_walks=True)
+                self._solution = self._remove_zero_weight_walks(fd_model.get_solution(remove_empty_walks=True))
                 if self.flow_attr_origin == "node":
                     # If the flow_attr_origin is "node", we need to convert the solution walks from the expanded graph to walks in the original graph.
                     self._solution["_walks_internal"] = self._solution["walks"]
@@ -275,12 +275,13 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _get_source_flow(self):
         if self._source_flow is None:
+            # Every walk starts in a source (i.e., a node with in-degree 0) and traverses exactly one of its out-going edges, once.
+            # (The excess out_flow - in_flow of all nodes is not correct if some edges are ignored, e.g. for node-weighted graphs.)
             self._source_flow = 0
             for v in self.G.nodes():
-                out_flow = sum(data.get(self.flow_attr, 0) for _, _, data in self.G.out_edges(v, data=True))
-                in_flow  = sum(data.get(self.flow_attr, 0) for _, _, data in self.G.in_edges(v, data=True))
-                if out_flow > in_flow:
-                    self._source_flow = self._source_flow + (out_flow - in_flow)
+                if self.G.in_degree(v) == 0:
+                    for _, _, data in self.G.out_edges(v, data=True):
+                        self._source_flow += data.get(self.flow_attr, 0)
             utils.logger.debug(f"{__name__}: source_flow = {self._source_flow}")
             return self._source_flow
         else:
@@ -289,8 +290,23 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     def _get_lowerbound_with_min_gen_set(self) -> int:
 
         min_gen_set_start_time = time.perf_counter()
-        all_weights = list(set({self.G.edges[e][self.flow_attr] for e in self.G.edges() if self.flow_attr in self.G.edges[e]}))
-        # Get the source_flow as the sum of the out_flow - in_flow, for all nodes
+        edges_to_ignore = set(self.edges_to_ignore)
+
+        # The walk weights sum up to the flow out of the sources only if all walks start in a source, and no edge
+        # exiting a source is ignored. Otherwise, the total flow is not known, and we do not use this lower bound.
+        if len(self.additional_starts) > 0:
+            utils.logger.info(f"{__name__}: not using the min gen set lower bound, because walks can start in additional_starts")
+            return None
+        for u in self.G.nodes():
+            if self.G.in_degree(u) == 0:
+                for e in self.G.out_edges(u):
+                    if e in edges_to_ignore or self.flow_attr not in self.G.edges[e]:
+                        utils.logger.info(f"{__name__}: not using the min gen set lower bound, because the edge {e} exiting a source is ignored")
+                        return None
+
+        # The walk weights must generate only the flow values of the edges that are not ignored
+        all_weights = list(set({self.G.edges[e][self.flow_attr] for e in self.G.edges() if e not in edges_to_ignore and self.flow_attr in self.G.edges[e]}))
+        # Get the source_flow as the sum of the flow values on all the edges exiting the source nodes
         source_flow = self._get_source_flow()
         current_lowerbound_k = self._lowerbound_k if self._lowerbound_k is not None else 1
         min_gen_set_lowerbound = None
@@ -426,7 +442,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # Checking if we have been given some lowerbound to start with
         self._lowerbound_k = self.optimization_options.get("lowerbound_k", 1)
 
-        self._lowerbound_k = max(self._lowerbound_k, stDiGraph.get_width(edges_to_ignore=self.edges_to_ignore))
+        # Only the edges that are not ignored and have non-zero flow must be covered by the walks of positive weight
+        # (in particular, not the global source/sink edges, so zero-flow sources/sinks need not be covered).
+        edges_to_ignore = set(self.edges_to_ignore) | stDiGraph.get_zero_flow_edges(self.flow_attr)
+        self._lowerbound_k = max(self._lowerbound_k, stDiGraph.get_width(edges_to_ignore=edges_to_ignore))
 
         if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecompCycles.use_min_gen_set_lowerbound):  
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()
@@ -434,3 +453,14 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 self._lowerbound_k = max(self._lowerbound_k, mingenset_lowerbound)
 
         return self._lowerbound_k
+
+    def _remove_zero_weight_walks(self, solution: dict) -> dict:
+        # A minimum flow decomposition never needs walks of weight 0. They can appear only if the search
+        # started from an invalid lower bound on the number of walks; in this case, we remove them.
+        non_zero_indices = [i for i, weight in enumerate(solution["weights"]) if weight > 0]
+        if len(non_zero_indices) < len(solution["weights"]):
+            utils.logger.warning(f"{__name__}: removed {len(solution['weights']) - len(non_zero_indices)} zero-weight walks from the solution of graph id = {utils.fpid(self.G)}")
+        return {
+            "walks": [solution["walks"][i] for i in non_zero_indices],
+            "weights": [solution["weights"][i] for i in non_zero_indices],
+        }
