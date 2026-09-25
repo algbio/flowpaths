@@ -452,7 +452,8 @@ def test_prechecks_and_pool_do_not_change_the_result():
 # --------------------------------------------------------------------------------------------------
 
 def test_positive_weight_coverage_workaround():
-    """On main, a zero-weight path may cover a subpath constraint; the workaround forbids it."""
+    """On main, a zero-weight path could cover a subpath constraint (bug E6); the workaround forbids it. With E6 fixed,
+    the plain model already forbids it, and the workaround is redundant."""
     G = nx.DiGraph()
     G.add_edge("a", "b", flow=10)
     G.add_edge("b", "d", flow=10)
@@ -463,7 +464,7 @@ def test_positive_weight_coverage_workaround():
     plain = fp.kLeastAbsErrors(G, "flow", k=2, weight_type=int, subpath_constraints=constraints,
                                optimization_options=dict(opts))
     plain.solve()
-    assert plain.get_objective_value() == 0  # the constraint is "covered" by a weight-0 path (main's semantics)
+    assert plain.get_objective_value() == 2  # E6 fixed: the path covering the constraint has weight >= 1
     fixed = fp.kLeastAbsErrors(G, "flow", k=2, weight_type=int, subpath_constraints=constraints,
                                optimization_options=dict(opts))
     assert enforce_positive_weight_subpath_coverage(fixed) > 0
