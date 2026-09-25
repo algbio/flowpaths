@@ -6,6 +6,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import preprocessingcache
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
@@ -155,7 +156,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
-        self.G = stdag.stDAG(self.G_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDAG and the
+        # preprocessing that does not depend on k are computed only once
+        self.G = preprocessingcache.cached_st_graph(preprocessingcache.get_cache(optimization_options), "stdag", lambda: stdag.stDAG(self.G_internal))
+        self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
 
@@ -166,7 +170,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         # Check requirements on input graph:
         # Check flow conservation only if there are no edges to ignore
-        satisfies_flow_conservation = gu.check_flow_conservation(G, flow_attr)
+        satisfies_flow_conservation = preprocessingcache.cached(self._preprocessing_cache, "flow_conservation", lambda: gu.check_flow_conservation(G, flow_attr), anchor=self.G)
         if len(edges_to_ignore_internal) == 0 and not satisfies_flow_conservation:
             utils.logger.error(f"{__name__}: The graph G does not satisfy flow conservation or some edges have missing `flow_attr`. This is an error, unless you passed `edges_to_ignore` to include at least those edges with missing `flow_attr`.")
             raise ValueError("The graph G does not satisfy flow conservation or some edges have missing `flow_attr`. This is an error, unless you passed `edges_to_ignore` to include at least those edges with missing `flow_attr`.")
@@ -216,7 +220,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             start_time = time.perf_counter()
             # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
             external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
-            self.optimization_options["external_safe_paths"] = external_safe_paths + sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
+            self.optimization_options["external_safe_paths"] = external_safe_paths + preprocessingcache.cached(
+                self._preprocessing_cache, "flow_safe_paths", lambda: sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr), anchor=self.G)
             self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
@@ -396,7 +401,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
 
         start_time = time.perf_counter()
-        (paths, weights) = self.G.decompose_using_max_bottleneck(self.flow_attr)
+        (paths, weights) = preprocessingcache.cached(self._preprocessing_cache, "greedy_decomposition", lambda: self.G.decompose_using_max_bottleneck(self.flow_attr), anchor=self.G)
+        # (copies, since we add paths below)
+        paths, weights = [list(path) for path in paths], list(weights)
 
         # Check if the greedy decomposition satisfies the subpath constraints
         if self.subpath_constraints:

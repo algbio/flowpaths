@@ -10,6 +10,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 import math
 
@@ -216,6 +217,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._given_weights_model = None
         self._source_flow = None
         self._component_models = None
+        self._preprocessing_cache = None
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -235,6 +237,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         """
         self.solve_time_start = time.perf_counter()
         self._component_models = None
+        # The kFlowDecomp models for the different k share the preprocessing not depending on k
+        self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
@@ -276,7 +280,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                     length_attr=self.length_attr,
                     elements_to_ignore=self.edges_to_ignore,
-                    optimization_options=self.optimization_options,
+                    optimization_options=self._get_optimization_options_with_cache(),
                     solver_options=fd_solver_options,
                 )
                 fd_model.solve()
@@ -300,6 +304,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _get_optimization_options_with_cache(self) -> dict:
+        # The optimization options of the kFlowDecomp models of the loop over k, with the cache they share
+        if self._preprocessing_cache is None:
+            return self.optimization_options
+        return {**self.optimization_options, "preprocessing_cache": self._preprocessing_cache}
 
     def _get_component_split_plan(self):
         """
@@ -693,7 +703,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self._lowerbound_k != None:
             return self._lowerbound_k
         
-        stG = stdag.stDAG(self.G)
+        # (The kFlowDecomp models of the loop over k reuse this stDAG, see utils/preprocessingcache.py)
+        stG = preprocessingcache.cached_st_graph(self._preprocessing_cache, "stdag", lambda: stdag.stDAG(self.G))
 
         self._lowerbound_k = self.optimization_options.get("lowerbound_k", 1)
 

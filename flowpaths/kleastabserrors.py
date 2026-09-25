@@ -4,6 +4,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 
 
@@ -250,7 +251,10 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         # Add additional edges to the internal graph
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
 
-        self.G = stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDAG is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdag",
+            lambda: stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.trusted_edges_for_safety = trusted_edges_for_safety_internal

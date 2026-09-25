@@ -10,6 +10,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 
 class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
@@ -188,6 +189,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._mingenset_model = None
         self._source_flow = None
         self._component_models = None
+        self._preprocessing_cache = None
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -207,6 +209,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         """
         self.solve_time_start = time.perf_counter()
         self._component_models = None
+        # The kFlowDecompCycles models for the different k share the preprocessing not depending on k
+        self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
         utils.logger.info(f"{__name__}: starting to solve the MinFlowDecompCycles model for graph id = {utils.fpid(self.G)}")
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
@@ -247,7 +251,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     elements_to_ignore=self.edges_to_ignore,
                     additional_starts=self.additional_starts,
                     additional_ends=self.additional_ends,
-                    optimization_options=self.optimization_options,
+                    optimization_options=self._get_optimization_options_with_cache(),
                     solver_options=fd_solver_options,
                 )
                 fd_model.solve()
@@ -282,6 +286,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 return False
 
         return False
+
+    def _get_optimization_options_with_cache(self) -> dict:
+        # The optimization options of the kFlowDecompCycles models of the loop over k, with the cache they share
+        if self._preprocessing_cache is None:
+            return self.optimization_options
+        return {**self.optimization_options, "preprocessing_cache": self._preprocessing_cache}
 
     def _get_component_split_plan(self):
         """
@@ -539,7 +549,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             return self._lowerbound_k
         
         # Walks may also start (end) at the additional starts (ends), so the width is computed with them.
-        stDiGraph = stdigraph.stDiGraph(self.G, additional_starts=self.additional_starts, additional_ends=self.additional_ends)
+        # (The kFlowDecompCycles models of the loop over k reuse this stDiGraph, see utils/preprocessingcache.py)
+        stDiGraph = preprocessingcache.cached_st_graph(
+            self._preprocessing_cache, "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G, additional_starts=self.additional_starts, additional_ends=self.additional_ends))
 
         # Checking if we have been given some lowerbound to start with
         self._lowerbound_k = self.optimization_options.get("lowerbound_k", 1)

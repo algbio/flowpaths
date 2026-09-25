@@ -191,6 +191,7 @@ KEYS_NOT_PASSED_TO_COMPONENTS = (
     "external_safe_paths",
     "external_solution_paths",
     "lowerbound_k",
+    "preprocessing_cache",
 )
 
 
@@ -584,6 +585,15 @@ class ComponentSplitModel:
             # of their graph: the models of the components use the value of the whole graph, as without the split
             self.submodel_optimization_options["walk_multiplicity_min_weight"] = model.get_walk_multiplicity_min_weight(
                 model.G, model.flow_attr, model.edges_to_ignore, model.optimization_options, model.solver_options)
+        if not self.forced:
+            # In a loop over k (e.g. NumPathsOptimization), the models of the components with j paths, and their optimal
+            # objective values, do not depend on k, and are shared through the cache of the loop
+            from flowpaths.utils import preprocessingcache
+            cache = preprocessingcache.cache_for_st_graph(model.optimization_options, model.G)
+            if cache is not None:
+                shared = cache.get("component_dp_models", lambda: {"submodels": dict(), "objectives": dict()}, anchor=model.G)
+                self.submodels = shared["submodels"]
+                self.objectives = shared["objectives"]
         if self.forced:
             # We build the models now, as the model on the whole graph would be built in its constructor
             for position, component in enumerate(components):
@@ -610,6 +620,9 @@ class ComponentSplitModel:
         """Solves (building it if needed) the model of a component with k paths. Returns "optimal", "infeasible", or
         another status (e.g. the time limit was reached)."""
         key = (position, k)
+        if key in self.objectives:
+            # Solved before (in a loop over k, see __init__)
+            return "optimal" if self.objectives[key] is not None else "infeasible"
         remaining = self._remaining_time(start_time)
         # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
         if remaining <= 0:

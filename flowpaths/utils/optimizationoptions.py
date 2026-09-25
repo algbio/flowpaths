@@ -36,6 +36,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_component_split",
     # kMinPathError, kLeastAbsErrors (and their versions with cycles)
     "optimize_with_component_dp",
+    # MinFlowDecomp, MinFlowDecompCycles, NumPathsOptimization (the loops over the number k of paths)
+    "optimize_with_cache_across_k",
     # MinFlowDecomp
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
@@ -68,6 +70,7 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "given_weights",
     "lowerbound_k",
     "path_cover_mip_start_paths",
+    "preprocessing_cache",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

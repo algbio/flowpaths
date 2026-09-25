@@ -4,6 +4,7 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 import numpy as np
 import time
@@ -227,7 +228,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         # Add additional edges with default flow_attr 0
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
 
-        self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDiGraph is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subset_constraints = subset_constraints_internal
         self.additional_edges = additional_edges_internal
 
@@ -335,7 +339,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             k=self.k,
             # max_edge_repetition=self.w_max,
             max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
-                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                # (with the cache shared by the models of a loop over k, see utils/preprocessingcache.py, computed once)
+                preprocessingcache.cached(
+                    preprocessingcache.cache_for_st_graph(optimization_options, self.G), "edge_max_reachable_value",
+                    lambda: self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr), anchor=self.G),
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
