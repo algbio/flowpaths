@@ -19,6 +19,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         error_scaling: dict = {},
@@ -97,6 +98,11 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             and the coverage constraint is expressed in terms of the subpath constraint length.
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `length_attr: str`, optional
 
@@ -326,15 +332,19 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
 
         self.k = k
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges)),
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            edges_to_ignore_for_width = set(self.edges_to_ignore).union(self.additional_edges)
+            # Zero-flow edges need not be covered by any path, unless every edge must be covered
+            if not cover_every_edge:
+                edges_to_ignore_for_width |= self.G.get_zero_flow_edges(self.flow_attr)
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=list(edges_to_ignore_for_width),
                 subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
                 subpath_constraints_coverage=subpath_constraints_coverage,
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
                 length_attr=length_attr,
                 solver_options=solver_options,
-            )
+            ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (graph width)")
 
         self.original_k = self.k
@@ -417,7 +427,9 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self.subpath_constraints,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr,
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -494,6 +506,9 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+
         for (u, v) in self.edge_indexes_basic:
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
@@ -533,6 +548,9 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         if not self.allow_empty_paths:
             utils.logger.error(f"{__name__}: solution_weights_superset is not allowed when allow_empty_paths is False")
             raise ValueError(f"solution_weights_superset is not allowed when allow_empty_paths is False")
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
         # With fixed weights, the explained flow of (u,v) is linear in the edge variables
         self._encode_residuals(
@@ -878,6 +896,10 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
                     f"!= residual {residuals_sol[(u, v)]} (tolerance: {tolerance * max(1, num_paths_on_edges[(u, v)])})"
                 )
                 return False
+
+        # Every subpath constraint must be covered by a path of weight at least subpath_constraints_min_weight
+        if not self._verify_subpath_constraints_min_weight(solution_paths, solution_weights, self.weight_type, tolerance):
+            return False
 
         objective_value = self.get_objective_value()
         solver_objective_value = self.solver.get_objective_value()
