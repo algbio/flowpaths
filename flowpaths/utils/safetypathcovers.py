@@ -1,5 +1,5 @@
 import flowpaths.stdag as stdag
-from queue import Queue
+from collections import deque
 from copy import deepcopy
 
 
@@ -23,10 +23,10 @@ def find_all_bridges(adj_dict, s, t) -> list:
     component = dict()  # [0] * n
     for v in adj_dict.keys():
         component[v] = 0
-    q = Queue(maxsize=n + 1)
+    q = deque()  # queue.Queue's locking dominated the running time
     component[s] = 1
     first_node = 0
-    q.put(s)
+    q.append(s)
 
     while component[t] == 0:  # do while :(
 
@@ -39,14 +39,14 @@ def find_all_bridges(adj_dict, s, t) -> list:
             z = p[first_node]
 
             bridges.append((y, z))
-            q.put(z)
+            q.append(z)
             component[z] = i
 
-        while not q.empty():
-            u = q.get()
+        while q:
+            u = q.popleft()
             for v in adj_dict[u]:
                 if component[v] == 0:
-                    q.put(v)
+                    q.append(v)
                     component[v] = i
         i = i + 1
 

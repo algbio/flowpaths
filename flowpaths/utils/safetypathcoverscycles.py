@@ -2,7 +2,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.stdag as stdag
 import flowpaths.abstractsourcesinkgraph as abssg
 import flowpaths.utils.dominators as dominators
-from queue import Queue
+from collections import deque
 
 def find_path(adj_dict, s, t):
     """
@@ -51,11 +51,11 @@ def find_idom(adj_dict, s, t) -> list:
     component = dict()  # [0] * n
     for v in adj_dict.keys():
         component[v] = 0
-    q            = Queue(maxsize = n+1)
+    q            = deque()  # queue.Queue's locking dominated the running time
     component[s] = 1
     first_node   = 0
     first_bridge = None
-    q.put(s)
+    q.append(s)
 
     while component[t]==0: #do while :(
 
@@ -67,11 +67,11 @@ def find_idom(adj_dict, s, t) -> list:
             first_bridge = ( p[first_node-1] ,p[first_node] )
             break
 
-        while not q.empty():
-            u = q.get()
+        while q:
+            u = q.popleft()
             for v in adj_dict[u]:
                 if component[v]==0:
-                    q.put(v)
+                    q.append(v)
                     component[v]=i
         i = i+1
 
