@@ -207,7 +207,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
         if self.optimize_with_flow_safe_paths and satisfies_flow_conservation:
             start_time = time.perf_counter()
-            self.optimization_options["external_safe_paths"] = sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
+            # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
+            external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
+            self.optimization_options["external_safe_paths"] = external_safe_paths + sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
             self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
