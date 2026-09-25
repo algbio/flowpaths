@@ -810,6 +810,7 @@ class GivenWeightsSafety:
 
         self.U_given = U
         self.U = None
+        self._heuristic_best = None
         self.U_rhs = None
         self.heuristic_solution = None
         self.safe_paths = None
@@ -1066,6 +1067,41 @@ class GivenWeightsSafety:
         self.stats["heuristic_errors"] = tried
         return best
 
+    # ------------------------------------------------------------------ upper bound only
+    def compute_upper_bound(self) -> float:
+        """
+        LAE: compute $U$ (from the heuristics, or take the given one) and $T(U)$, without building the
+        relaxation; FD: $U = 0$ and the positive-flow edges. Returns $U$. Idempotent.
+        """
+        if self.U is not None:
+            return self.U
+        st = self.stats
+        self._heuristic_best = None
+        if self.model == "lae":
+            t0 = time.perf_counter()
+            if self.U_given is None:
+                heur = self._compute_heuristic_solution()
+                if heur is None:
+                    utils.logger.error(f"{__name__}: no heuristic solution satisfies the subpath constraints; pass U explicitly")
+                    raise ValueError("No heuristic solution satisfies the subpath constraints (with positive weights); pass U explicitly.")
+                self.U = heur[0]
+                st["U_source"] = heur[1]
+                self.heuristic_solution = (heur[2], heur[3])
+                self._heuristic_best = heur
+            else:
+                self.U = float(self.U_given)
+                st["U_source"] = "given"
+            st["heuristic_time"] = time.perf_counter() - t0
+            self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
+            st["U"] = self.U
+            self.trusted_X = sorted(e for e in self.counted_edges if self.c[e] * self.f[e] > self.U)
+        else:
+            self.U = 0.0
+            self.U_rhs = 0.0
+            self.trusted_X = sorted(e for e in self.counted_edges if self.f[e] > 0)
+        st["num_trusted_edges"] = len(self.trusted_X)
+        return self.U
+
     # ------------------------------------------------------------------ main entry point
     def compute(self) -> list:
         """
@@ -1085,39 +1121,18 @@ class GivenWeightsSafety:
                        timed_out=False, R_infeasible=False))
 
         # 1) U and the heuristic X-solution (LAE)
-        heur = None
-        if self.model == "lae":
-            t0 = time.perf_counter()
-            if self.U_given is None:
-                heur = self._compute_heuristic_solution()
-                if heur is None:
-                    utils.logger.error(f"{__name__}: no heuristic solution satisfies the subpath constraints; pass U explicitly")
-                    raise ValueError("No heuristic solution satisfies the subpath constraints (with positive weights); pass U explicitly.")
-                self.U = heur[0]
-                st["U_source"] = heur[1]
-                self.heuristic_solution = (heur[2], heur[3])
-            else:
-                self.U = float(self.U_given)
-                st["U_source"] = "given"
-            st["heuristic_time"] = time.perf_counter() - t0
-            self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
-            st["U"] = self.U
-        else:
-            self.U = 0.0
-            self.U_rhs = 0.0
+        self.compute_upper_bound()
+        heur = self._heuristic_best
         self.y_ub = self._y_upper_bounds()
 
         # 2) trusted edges and pre-check blocks
         t0 = time.perf_counter()
         if self.model == "lae":
-            self.trusted_X = sorted(e for e in self.counted_edges if self.c[e] * self.f[e] > self.U)
             trusted_R = {e for e in self.counted_edges if self.c[e] * self.f[e] > self.U_rhs}
         else:
-            self.trusted_X = sorted(e for e in self.counted_edges if self.f[e] > 0)
             trusted_R = set(self.trusted_X)
         constraint_edges = {e for R in self.subpath_constraints for e in R}
         trusted_R |= constraint_edges
-        st["num_trusted_edges"] = len(self.trusted_X)
         blocks = []
         if self.use_prechecks and trusted_R:
             seqs = safetypathcoverscycles.maximal_safe_sequences_via_dominators(G=self.D, X=trusted_R)
@@ -1236,9 +1251,8 @@ class GivenWeightsSafety:
         return [list(P) for P in self.safe_paths]
 
     def get_trusted_edges(self) -> list:
-        """LAE: $T(U) = \\{e : c_e f_e > U\\}$; FD: the positive-flow counted edges (calls `compute()` if needed)."""
-        if self.safe_paths is None:
-            self.compute()
+        """LAE: $T(U) = \\{e : c_e f_e > U\\}$; FD: the positive-flow counted edges (computes $U$ if needed)."""
+        self.compute_upper_bound()
         return list(self.trusted_X)
 
     def get_optimization_options(self, base_optimization_options: dict = None, use_safe_paths: bool = True) -> dict:
