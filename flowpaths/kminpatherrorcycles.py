@@ -3,6 +3,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import componentsplit
 import copy
 import numpy as np
 import time
@@ -348,6 +349,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             solve_statistics=self.solve_statistics
         )
 
+        # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
+        if componentsplit.setup_component_split(self, trusted_edges_for_safety_percentile=trusted_edges_for_safety_percentile):
+            return
+
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
 
@@ -625,6 +630,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             (up to `tolerance * num_edge_walks_on_edges[(u, v)]`) to the flow value of the graph edges.
         """
 
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.is_valid_solution()
+
         if self._solution is None:
             self.get_solution()
 
@@ -689,6 +697,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         return True
 
     def get_objective_value(self):
+
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.get_objective_value()
 
         self.check_is_solved()
 

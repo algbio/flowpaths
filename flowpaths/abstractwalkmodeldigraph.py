@@ -759,6 +759,10 @@ class AbstractWalkModelDiGraph(ABC):
         """
         utils.logger.info(f"{__name__}: solving...")
 
+        # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.solve()
+
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()
         self.solver.optimize()

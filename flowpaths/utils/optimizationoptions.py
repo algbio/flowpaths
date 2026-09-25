@@ -32,6 +32,10 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
+    # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_split",
+    # kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_dp",
     # MinFlowDecomp
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",

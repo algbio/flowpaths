@@ -1006,6 +1006,10 @@ class AbstractPathModelDAG(ABC):
         """
         utils.logger.info(f"{__name__}: solving...")
 
+        # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.solve()
+
         # If we already received an external solution, we don't need to solve the model
         if self.external_solution_paths is not None:
             utils.logger.info(f"{__name__}: no need to solve, we have an external solution.")
