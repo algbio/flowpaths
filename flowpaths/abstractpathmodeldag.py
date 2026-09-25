@@ -59,8 +59,12 @@ class AbstractPathModelDAG(ABC):
     optimize_with_subpath_constraints_as_safe_sequences = True
     optimize_with_safety_as_subpath_constraints = False
     optimize_with_safety_from_largest_antichain = False
-    optimize_with_symmetry_breaking_lexicographic_paths = True
-    optimize_with_lp_tightening_constraints = True
+    # Off by default: in our experiments, the lexicographic ordering of the paths did not speed up the solvers,
+    # and often slowed them down (e.g., with Gurobi on kLeastAbsErrors and MinFlowDecomp).
+    optimize_with_symmetry_breaking_lexicographic_paths = False
+    # Off by default: in a DAG, these constraints are implied by the linear relaxation,
+    # so they cannot improve its bound (see _apply_lp_tightening_constraints).
+    optimize_with_lp_tightening_constraints = False
 
     def __init__(
         self,
@@ -345,6 +349,11 @@ class AbstractPathModelDAG(ABC):
            - sum_out(v, i) <= 1
         2) For each path i, explicit source/sink flow balance:
            - sum_out(source, i) == sum_in(sink, i)
+
+        In a DAG, these constraints are implied by the linear relaxation of the path constraints:
+        a fractional source-to-sink flow of value (at most) 1 in a DAG decomposes into paths of total weight (at most) 1,
+        so the flow through every node is at most 1; and sum_out(source, i) == sum_in(sink, i) is the sum of the
+        flow conservation constraints. Thus they are disabled by default.
         """
 
         if not self.optimize_with_lp_tightening_constraints:

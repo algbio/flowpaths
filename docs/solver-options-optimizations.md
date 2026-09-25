@@ -41,7 +41,8 @@ Flowpaths implements several optimizations that reduce the search space for the 
 - `"optimize_with_flow_safe_paths"` (bool): Whether to optimize with flow-safe paths. This applied only to the Minimum Flow Decomposition problem and defaults to `True`. This overrides `"optimize_with_safe_paths"`.
 - `"optimize_with_safe_sequences"` (bool): Whether to optimize with safe sequences. Defaults to `False`. At the moment, you cannot set both `"optimize_with_safe_paths"` and `"optimize_with_safe_sequences"`.
 - `"optimize_with_safe_zero_edges"` (bool): Whether to optimize with safe zero edges. Defaults to `False`. You cannot set this without setting one of the above.
-- `"optimize_with_symmetry_breaking"` (bool): Whether to break symmetries by adding relevant constraints to the model. Defaults to `True`.
+- `"optimize_with_symmetry_breaking_lexicographic_paths"` (bool): Whether to break the symmetry between the solution paths that are not fixed by the safety optimizations, by requiring them to be in lexicographic order. This is valid only when the paths are interchangeable (for example, not with given path weights). Defaults to `False`, because in our experiments it did not speed up the solvers, and often slowed them down.
+- `"optimize_with_lp_tightening_constraints"` (bool): Whether to add, for every solution path, the constraints that it enters and exits every node at most once, and that it leaves the source as many times as it enters the sink. Defaults to `False`, because in a DAG these constraints are implied by the linear relaxation of the model, so they cannot improve its bound.
 
 Example:
 
