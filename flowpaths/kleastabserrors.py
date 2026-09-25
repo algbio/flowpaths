@@ -344,6 +344,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             self._encode_leastabserrors_decomposition_with_given_weights()
         else:
             self._encode_leastabserrors_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
 
         # This method is called from the current class to add the objective function
         self._encode_objective()

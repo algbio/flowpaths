@@ -358,6 +358,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class 
         if self.solution_weights_superset is None:
             self._encode_minpatherror_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_minpatherror_decomposition_with_given_weights()
 

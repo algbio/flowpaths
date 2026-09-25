@@ -222,6 +222,7 @@ class AbstractPathModelDAG(ABC):
         self.allow_empty_paths = optimization_options.get("allow_empty_paths", False)
         self.optimize_with_safety_as_subpath_constraints = optimization_options.get("optimize_with_safety_as_subpath_constraints", AbstractPathModelDAG.optimize_with_safety_as_subpath_constraints)
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
+        self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", False)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -793,6 +794,20 @@ class AbstractPathModelDAG(ABC):
 
         utils.logger.info(f"{__name__}: Solver size after: {len(self.solver.get_all_variable_names())}")
     
+    def _apply_symmetry_breaking_weight_order(self, weight_vars):
+        """
+        (Experimental) Break symmetry among free layers (those not fixed by safety) by ordering
+        their weights: w[i-1] <= w[i]. Adds only O(k) constraints. Valid when free layers are
+        interchangeable (same constraints on every free layer), e.g. kFlowDecomp, kLeastAbsErrors,
+        kMinPathError without given weights.
+        """
+        if self.is_solved() or not self.optimize_with_symmetry_breaking_weight_order:
+            return
+        n_fixed = min(len(getattr(self, "paths_to_fix", []) or []), self.k)
+        for i in range(n_fixed + 1, self.k):
+            self.solver.add_constraint(weight_vars[i - 1] <= weight_vars[i], name=f"sym_weight_order_i={i}")
+        self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_weight_order")
+
     def _check_valid_subpath_constraints(self):
         """
         Checks if the subpath constraints are valid.
