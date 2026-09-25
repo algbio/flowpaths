@@ -1,6 +1,7 @@
 import flowpaths.stdigraph as stdigraph
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import optimizationoptions
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -154,8 +155,7 @@ class AbstractWalkModelDiGraph(ABC):
         self.edges_set_to_one = {}
 
         # optimizations
-        if optimization_options is None:
-            optimization_options = {}
+        optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.optimize_with_safe_sequences = optimization_options.get("optimize_with_safe_sequences", AbstractWalkModelDiGraph.optimize_with_safe_sequences)
         self.trusted_edges_for_safety = optimization_options.get("trusted_edges_for_safety", None)
         self.allow_empty_walks = optimization_options.get("allow_empty_walks", AbstractWalkModelDiGraph.allow_empty_walks)

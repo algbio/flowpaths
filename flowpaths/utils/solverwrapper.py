@@ -60,7 +60,7 @@ class SolverWrapper:
         - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
             ``"false"``) - normalized to solver specific flags.
         - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
-            applied uniformly (default ``1e-9``; must be >= 1e-9).
+            applied uniformly (default ``1e-6``; must be >= 1e-9).
         - ``optimization_sense`` (str): ``"minimize"`` or ``"maximize``
             (default ``"minimize"``).
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
