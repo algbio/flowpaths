@@ -1,6 +1,6 @@
 # Solver options and optimizations
 
-The [AbstractPathModelDAG](abstract-path-model.md) class can receive several options for the Mixed Integer Linear Programming solvers that is uses to solve the problems. 
+All models can receive options for the Mixed Integer Linear Programming solvers that they use to solve the problems (dictionary `solver_options`), and options that switch on or off their optimizations (dictionary `optimization_options`).
 
 ## 1. MILP solver options
 
@@ -11,11 +11,14 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"presolve"` (str): Presolve option. Defaults to `"choose"`.
 - `"log_to_console"` (str): Log to console option. Defaults to `"false"`.
 - `"external_solver"` (str): External solver to use. Defaults to `"highs"`.
-- `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-9`.
+- `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`.
 - `"gurobi_params"` (dict): Extra Gurobi parameters passed to `gurobipy.Env.setParam(...)` when `"external_solver"` is `"gurobi"`.
 
 !!! warning "Time limit"
-    Large or complex graphs may take more than the default 300 seconds to run. In this case, `your_model.is_solved()` will be `False`. You can also check the model status with `your_model.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
+    Large or complex graphs may take a long time to solve. If you set a `"time_limit"` and it is reached, then `your_model.is_solved()` will be `False`. For the models with a fixed number of paths, you can also check the model status with `your_model.solver.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
+
+!!! warning "Tolerance"
+    We do not recommend a `"tolerance"` smaller than the default `1e-6`. With smaller tolerances, we observed HiGHS reporting as optimal some solutions that were not optimal.
 
 Example:
 
@@ -35,20 +38,14 @@ your_model = fp.kMinPathError(
 
 ## 2. Optimizations
 
-Flowpaths implements several optimizations that reduce the search space for the solution paths, based on the structure of the graph, while guaranteeing exact solutions. A typical user does not need to worry about these. However, they can be changed by passing a dictionary `optimization_options`, with the following possible keys, and values:
-
-- `"optimize_with_safe_paths"` (bool): Whether to optimize with safe paths. Defaults to `True`.
-- `"optimize_with_flow_safe_paths"` (bool): Whether to optimize with flow-safe paths. This applied only to the Minimum Flow Decomposition problem and defaults to `True`. This overrides `"optimize_with_safe_paths"`.
-- `"optimize_with_safe_sequences"` (bool): Whether to optimize with safe sequences. Defaults to `False`. At the moment, you cannot set both `"optimize_with_safe_paths"` and `"optimize_with_safe_sequences"`.
-- `"optimize_with_safe_zero_edges"` (bool): Whether to optimize with safe zero edges. Defaults to `False`. You cannot set this without setting one of the above.
-- `"optimize_with_symmetry_breaking"` (bool): Whether to break symmetries by adding relevant constraints to the model. Defaults to `True`.
+Flowpaths implements several optimizations that reduce the search space of the (M)ILPs, based on the structure of the graph. Unless stated otherwise below, they are **exact**, that is, they preserve global optimality: the optimal objective value is the same with and without them. See the [References](references.md) for the papers introducing them. A typical user does not need to change them. You can change them by passing a dictionary `optimization_options` to any model, with the keys listed below.
 
 Example:
 
 ``` python
 optimization_options = {
-    "optimize_with_safe_paths": False,
-    "optimize_with_safe_sequences": True
+    "optimize_with_safe_sequences": False,
+    "optimize_with_symmetry_breaking_lexicographic_paths": False,
 }
 
 your_model = fp.kMinPathError(
@@ -59,4 +56,91 @@ your_model = fp.kMinPathError(
 )
 ```
 
+!!! warning "Unknown keys"
+    Keys that are not listed on this page are ignored, and a warning is logged (use [`fp.utils.configure_logging`](utils.md#logging) to see the log). The following alternative names are also accepted:
 
+    - `"optimize_with_symmetry_breaking"` for `"optimize_with_symmetry_breaking_lexicographic_paths"`;
+    - `"optimize_with_guessed_weights"` (deprecated) for `"optimize_with_given_weights"`.
+
+    If you implement your own model and read additional keys from `optimization_options`, register them with `fp.utils.register_optimization_options("your_key")`, so that they do not trigger the warning.
+
+!!! info "Safety optimizations and trusted edges"
+    The *safety* optimizations find paths or sequences of edges that appear in some solution path of **every** solution, and fix the corresponding variables of the (M)ILP. This is exact only when every solution consists of source-to-sink paths (or walks) covering a known set of *trusted* edges. Every model chooses its trusted edges:
+
+    - all edges with non-zero flow (except the ignored ones) in `kFlowDecomp`, `MinFlowDecomp` and `kMinPathError` (and their versions with cycles; `kMinPathErrorCycles` can restrict them with its parameter `trusted_edges_for_safety_percentile`);
+    - all edges (except the ignored ones) in `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, `kPathCover` and `MinPathCover` (and their versions with cycles);
+    - in `kLeastAbsErrors` and `kLeastAbsErrorsCycles`, only the edges passed with their parameter `trusted_edges_for_safety` (none by default; `kLeastAbsErrorsCycles` can also use `trusted_edges_for_safety_percentile`).
+
+    In `kLeastAbsErrors`, `kLeastAbsErrorsCycles` and `kMinPathErrorCycles`, the edges of the subpath (or subset) constraints that must be covered entirely are also trusted.
+
+    If a model has no trusted edges, the safety optimizations have no effect.
+
+### 2.1 Models on directed acyclic graphs
+
+These options are read by [AbstractPathModelDAG](abstract-path-model.md), so they apply to all models on DAGs: `kFlowDecomp`, `MinFlowDecomp`, `kLeastAbsErrors`, `kMinPathError`, `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, `kPathCover` and `MinPathCover`.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_safe_sequences"` | `True` | Computes the maximal safe sequences of the trusted edges via dominators (Sena et al., ESA 2025). A set of them that must appear in different solution paths (a maximum-weight antichain; Grigorjew et al., SEA 2024) is fixed to distinct paths of the (M)ILP. | yes |
+| `"optimize_with_safe_paths"` | `False` | Like the above, but with safe *paths* (contiguous): every trusted edge is extended backwards while the current node has in-degree 1, and forwards while it has out-degree 1. Can be combined with safe sequences. | yes |
+| `"optimize_with_subpath_constraints_as_safe_sequences"` | `True` | Extends every subpath constraint to a safe sequence, and uses these like the safe sequences above. Applied only when the constraints must be covered entirely (coverage 1). | yes |
+| `"optimize_with_safe_zero_edges"` | `True` | For every path to which a safe path or sequence was fixed, fixes to 0 the edges that no source-to-sink path through that safe path or sequence can use (reachability). Has effect only if some safety optimization above fixed some paths. | yes |
+| `"optimize_with_safety_from_largest_antichain"` | `False` | When choosing which safe paths or sequences to fix, first maximizes their number, and only then their total length. | yes |
+| `"optimize_with_safety_as_subpath_constraints"` | `False` | Instead of fixing the safe paths or sequences to specific paths of the (M)ILP, adds them as subpath constraints. Note: in the models on DAGs, they are currently added after the subpath constraints have been encoded, so this option only disables the fixing. | yes |
+| `"optimize_with_symmetry_breaking_lexicographic_paths"` | `False` | Breaks the symmetry between the paths that were not fixed by the safety optimizations, by requiring their edge vectors to be in lexicographic order (2&middot;m binary variables and 6&middot;m constraints per pair of consecutive paths, where m is the number of edges). Valid only when the paths are interchangeable: set it to `False` when using given path weights (`solution_weights_superset`). Off by default, because in our experiments it did not speed up the solvers, and often slowed them down. | yes, if the paths are interchangeable |
+| `"optimize_with_lp_tightening_constraints"` | `False` | Adds, for every path of the (M)ILP, the constraints that it enters and exits every node at most once, and that it leaves the source as many times as it enters the sink. They hold for every integer solution. Off by default, because in a DAG they are implied by the linear relaxation of the model, so they cannot improve its bound. | yes |
+
+The following options are read by `kFlowDecomp` (and thus also apply to `MinFlowDecomp`, which solves `kFlowDecomp` models).
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_greedy"` | `True` | Decomposes the flow greedily into heaviest paths (maximum bottleneck); if this uses at most k paths, it is returned without solving the (M)ILP. Applied only when there are no ignored edges and the flow is conserved. | yes (in `MinFlowDecomp`, the greedy solution is accepted only for the smallest feasible number of paths) |
+| `"optimize_with_flow_safe_paths"` | `True` | Computes the paths that appear in some path of every flow decomposition, with the excess-flow criterion (Khan et al., RECOMB 2022), and uses them like the safe paths above. Applied only when the flow is conserved. Set it to `False` when using given path weights (`solution_weights_superset`). | yes |
+
+### 2.2 Minimum Flow Decomposition on DAGs
+
+`MinFlowDecomp` solves `kFlowDecomp` models for k = L, L+1, ..., where L is a lower bound on the number of paths, and stops at the first k with a solution; so all options of Section 2.1 apply. By default, L is the maximum of the edge width of the graph (the minimum number of paths covering all edges that are not ignored) and &lceil;log<sub>2</sub>D&rceil;, where D is the number of distinct flow values (k paths can generate at most 2<sup>k</sup> distinct sums; Vatinlen et al., EJOR 2008, Proposition 16). The following options add lower bounds, or an upper bound heuristic. They are all exact: the lower bounds are valid bounds on the optimum, and the heuristic solution is used only when its number of paths equals the smallest k for which a solution exists.
+
+| Key | Default | What it does |
+|---|---|---|
+| `"use_min_gen_set_lowerbound"` | `False` | Increases L to the size of a minimum *generating set* of the flow values: a smallest set of numbers summing to the flow out of the sources, such that every flow value is the sum of a subset of them (the path weights of any decomposition are such a set). Solved with the [MinGenSet](minimum-generating-set.md) (M)ILP. |
+| `"use_min_gen_set_lowerbound_partition_constraints"` | `False` | Strengthens the generating set (M)ILP with *partition constraints*: for every topological level of the graph whose edges carry the whole flow, the flow values of these edges must be obtained by using every element of the generating set exactly once. |
+| `"use_min_gen_set_lowerbound_partition_constraints_min_constraint_len"` | `2` | Minimum number of edges of a level to use it as a partition constraint. |
+| `"use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints"` | `3` | Maximum number of partition constraints. |
+| `"min_gen_set_remove_sums_of_two"` | `True` | Passed to `MinGenSet` as `remove_sums_of_two`; this reduction is currently disabled in `MinGenSet`, so the option has no effect. |
+| `"use_subgraph_scanning_lowerbound"` | `False` | Increases L to the maximum, over windows of 20 consecutive nodes in topological order (shifted by 18 nodes, and including the edges entering and exiting the window), of the minimum flow decomposition of the window. This is a lower bound because every path of the graph meets a window in at most one subpath. |
+| `"optimize_with_given_weights"` | `False` | Before the search over k, solves one `kFlowDecomp` model with given path weights (`solution_weights_superset`): the distinct flow values, plus the weights of the generating set and of the window decompositions (if computed by the options above), each weight used by at most one path, minimizing the number of used paths. This model is linear (no products of variables). |
+| `"use_subgraph_scanning_weights_in_given_weights_optimization"` | `True` | Adds the path weights of the window decompositions (computed with `"use_subgraph_scanning_lowerbound"`) to the given weights. |
+
+### 2.3 Models on graphs with cycles
+
+These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so they apply to all models on graphs with cycles: `kFlowDecompCycles`, `MinFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kMinPathErrorCycles`, `kMinDiscordantNodesCycles`, `MinPathsMinDiscordantNodesCycles`, `kPathCoverCycles` and `MinPathCoverCycles`. Independently of these options, an edge not inside a strongly connected component can be used at most once by a walk.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_safe_sequences"` | `True` | Computes the maximal safe sequences of the trusted edges via dominators, on the graph where the strongly connected components are condensed (Sena and Tomescu, arXiv 2025). A set of them that must appear in different walks (an antichain) is fixed to distinct walks of the (M)ILP: an edge of a safe sequence that is not in a strongly connected component is fixed to be used once, and an edge in a strongly connected component to be used at least as many times as it appears in the safe sequence. | yes |
+| `"optimize_with_safe_sequences_allow_geq_constraints"` | `True` | Adds the "used at least as many times" constraints for the edges inside strongly connected components. If `False`, these edges are not fixed. | yes |
+| `"optimize_with_safe_sequences_fix_via_bounds"` | `False` | Fixes the variables via their bounds, instead of adding constraints. | yes |
+| `"optimize_with_safe_sequences_fix_zero_edges"` | `True` | For every walk to which a safe sequence was fixed, fixes to 0 the edges that no walk through that safe sequence can use (reachability). | yes |
+| `"optimize_with_safety_from_largest_antichain"` | `False` | When choosing which safe sequences to fix, first maximizes their number, and only then their total length. | yes |
+| `"optimize_with_safety_as_subset_constraints"` | `False` | Instead of fixing the safe sequences to specific walks, adds all of them as subset constraints. | yes |
+| `"optimize_with_max_safe_antichain_as_subset_constraints"` | `False` | Adds as subset constraints only the safe sequences of the antichain (instead of fixing them to specific walks). This is valid also when the walks are not interchangeable, for example with given walk weights. | yes |
+
+### 2.4 Minimum Flow Decomposition on graphs with cycles
+
+`MinFlowDecompCycles` solves `kFlowDecompCycles` models for k = L, L+1, ..., where L is by default the edge width of the graph; so all options of Section 2.3 apply. The following options are exact, in the same sense as in Section 2.2.
+
+| Key | Default | What it does |
+|---|---|---|
+| `"use_min_gen_set_lowerbound"` | `False` | Increases L to the size of a minimum generating set of the flow values, in which every element can be used several times (a walk can use an edge several times). |
+| `"optimize_with_given_weights"` | `False` | Before the search over k, solves one `kFlowDecompCycles` model in which the weights of the first walks are fixed to the distinct flow values (walks may be empty), and the safe sequences of the antichain are added as subset constraints (instead of being fixed to walks). Its solution is used when its number of walks equals the smallest k for which a solution exists. |
+| `"optimize_with_given_weights_num_free_walks"` | `0` | Number of additional walks, with free weights, in the model with given weights. |
+| `"add_min_gen_set_to_given_weights"` | `False` | Adds the elements of the generating set (computed with `"use_min_gen_set_lowerbound"`) to the given weights. |
+
+### 2.5 Internal keys
+
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+
+## 3. Walks with float weights (graphs with cycles)
+
+The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge. With integer weights, a walk traverses an edge at most as many times as the flow value of the edge (for the error models, as the largest flow value reachable from and to the edge). With float weights (the default), a walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives the same bounds as integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.

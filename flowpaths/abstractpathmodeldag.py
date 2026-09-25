@@ -2,6 +2,7 @@ import flowpaths.stdag as stdag
 from flowpaths.utils import safetypathcovers
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import optimizationoptions
 import flowpaths.utils as utils
 import time
 import copy
@@ -59,8 +60,15 @@ class AbstractPathModelDAG(ABC):
     optimize_with_subpath_constraints_as_safe_sequences = True
     optimize_with_safety_as_subpath_constraints = False
     optimize_with_safety_from_largest_antichain = False
-    optimize_with_symmetry_breaking_lexicographic_paths = True
-    optimize_with_lp_tightening_constraints = True
+    # Off by default: in our experiments, the lexicographic ordering of the paths did not speed up the solvers,
+    # and often slowed them down (e.g., with Gurobi on kLeastAbsErrors and MinFlowDecomp).
+    optimize_with_symmetry_breaking_lexicographic_paths = False
+    # Off by default: in a DAG, these constraints are implied by the linear relaxation,
+    # so they cannot improve its bound (see _apply_lp_tightening_constraints).
+    optimize_with_lp_tightening_constraints = False
+    # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
+    # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
+    subpath_constraints_min_weight_tolerance_factor = 100
 
     def __init__(
         self,
@@ -69,9 +77,11 @@ class AbstractPathModelDAG(ABC):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         encode_edge_position: bool = False,
         encode_path_length: bool = False,
         length_attr: str = None,
+        given_weights: list = None,
         optimization_options: dict = None,
         solver_options: dict = {},
         solve_statistics: dict = {},
@@ -106,6 +116,13 @@ class AbstractPathModelDAG(ABC):
             - If you set this constraint, you cannot set `subpath_constraints_coverage` (and its default value of 1 will be ignored).
             - If you set this constraint, you also need to set `length_attr`. If an edge has missing edge length, it gets length 1.
 
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint, so that zero-weight paths cannot cover subpath constraints. 
+            Defaults to `None`, meaning 1 for integer path weights, and `subpath_constraints_min_weight_tolerance_factor` (100) times the 
+            solver tolerance (that is, 1e-4 with the default tolerance) for float path weights. A smaller value would not be enforced by the solvers.
+            The child classes with path weights enforce it via `_encode_subpath_constraints_min_weight()`.
+
         - `encode_edge_position: bool`, optional
         
             Whether to encode the position of the edges in the paths. Defaults to `False`.
@@ -120,6 +137,15 @@ class AbstractPathModelDAG(ABC):
             
             - If set, then the edge positions, or path lengths (above) are in terms of the edge lengths specified in the `length_attr` field of each edge
             - If set, and an edge has a missing edge length, then it gets length 1.
+        
+        - `given_weights: list`, optional
+
+            The weights of the `k` paths, if these are fixed in advance (for example, via `solution_weights_superset` in the child classes).
+            Defaults to `None`, meaning that the paths are interchangeable.
+
+            Paths with different given weights are not interchangeable. Therefore, if this is set, then the safe lists are not fixed to specific paths
+            (they can be used only as subpath constraints, see `optimize_with_safety_as_subpath_constraints`), and the symmetry breaking
+            orders only paths with equal given weights.
         
         - `optimization_options: dict`, optional 
             
@@ -168,9 +194,17 @@ class AbstractPathModelDAG(ABC):
         self.k = k
         self.length_attr = length_attr
         
+        self.given_weights = given_weights
+        if self.given_weights is not None and len(self.given_weights) != self.k:
+            utils.logger.error(f"{__name__}: given_weights must have length k = {self.k}, not {len(self.given_weights)}")
+            raise ValueError(f"given_weights must have length k = {self.k}, not {len(self.given_weights)}")
+
         self.subpath_constraints = copy.deepcopy(subpath_constraints)
         if self.subpath_constraints is not None:
             self._check_valid_subpath_constraints()
+        # The number of subpath constraints given as input (safe lists can be appended to self.subpath_constraints,
+        # see optimize_with_safety_as_subpath_constraints)
+        self.num_input_subpath_constraints = len(self.subpath_constraints)
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -190,6 +224,11 @@ class AbstractPathModelDAG(ABC):
                     utils.logger.error(f"{__name__}: If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
                     raise ValueError("If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
 
+        self.subpath_constraints_min_weight = subpath_constraints_min_weight
+        if self.subpath_constraints_min_weight is not None and self.subpath_constraints_min_weight < 0:
+            utils.logger.error(f"{__name__}: subpath_constraints_min_weight must be non-negative, not {self.subpath_constraints_min_weight}")
+            raise ValueError(f"subpath_constraints_min_weight must be non-negative, not {self.subpath_constraints_min_weight}")
+
         self.solve_statistics = solve_statistics
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
@@ -208,8 +247,7 @@ class AbstractPathModelDAG(ABC):
         self.threads = self.solver_options.get("threads", sw.SolverWrapper.threads)
 
         # optimizations
-        if optimization_options is None:
-            optimization_options = {}
+        optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.optimize_with_safe_paths = optimization_options.get("optimize_with_safe_paths", AbstractPathModelDAG.optimize_with_safe_paths)
         self.external_safe_paths = optimization_options.get("external_safe_paths", None)
         self.optimize_with_safe_sequences = optimization_options.get("optimize_with_safe_sequences", AbstractPathModelDAG.optimize_with_safe_sequences)
@@ -249,13 +287,19 @@ class AbstractPathModelDAG(ABC):
 
         self.solver = sw.SolverWrapper(**self.solver_options)
 
+        # The safe lists are computed before encoding the paths and the subpath constraints, because
+        # with `optimize_with_safety_as_subpath_constraints` they are added to the subpath constraints.
+        start_time = time.perf_counter()
+        self._compute_safe_lists()
+        safe_lists_time = time.perf_counter() - start_time
+
         self._encode_paths()
         self._encode_subpath_constraints()
         self._encode_edge_position_variables()
 
         start_time = time.perf_counter()
         self._apply_safety_optimizations()
-        self.solve_statistics["safety_optimizations_time"] = time.perf_counter() - start_time
+        self.solve_statistics["safety_optimizations_time"] = safe_lists_time + time.perf_counter() - start_time
         utils.logger.debug(f"{__name__}: Applied safety optimizations in {self.solve_statistics['safety_optimizations_time']} seconds.")
 
         self._apply_symmetry_breaking_lexicographic_paths()
@@ -345,6 +389,11 @@ class AbstractPathModelDAG(ABC):
            - sum_out(v, i) <= 1
         2) For each path i, explicit source/sink flow balance:
            - sum_out(source, i) == sum_in(sink, i)
+
+        In a DAG, these constraints are implied by the linear relaxation of the path constraints:
+        a fractional source-to-sink flow of value (at most) 1 in a DAG decomposes into paths of total weight (at most) 1,
+        so the flow through every node is at most 1; and sum_out(source, i) == sum_in(sink, i) is the sum of the
+        flow conservation constraints. Thus they are disabled by default.
         """
 
         if not self.optimize_with_lp_tightening_constraints:
@@ -426,6 +475,79 @@ class AbstractPathModelDAG(ABC):
                     name=f"7b_j={j}",
                 )
 
+    def _get_subpath_constraints_min_weight(self, weight_type: type) -> float:
+        """
+        Returns the minimum weight of a solution path covering a subpath constraint: `subpath_constraints_min_weight`, if set, 
+        otherwise 1 if `weight_type` is `int`, and `subpath_constraints_min_weight_tolerance_factor` times the solver tolerance 
+        if `weight_type` is `float`.
+        """
+        if self.subpath_constraints_min_weight is not None:
+            return self.subpath_constraints_min_weight
+        if weight_type == int:
+            return 1
+        return AbstractPathModelDAG.subpath_constraints_min_weight_tolerance_factor * self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+
+    def _encode_subpath_constraints_min_weight(self, weight_type: type, path_weights_vars: dict = None, given_weights: list = None):
+        """
+        Encodes that a solution path covering a subpath constraint has weight at least 
+        `_get_subpath_constraints_min_weight(weight_type)`, so that zero-weight paths cannot cover subpath constraints. 
+        For every path `i` and every subpath constraint `j` given as input, it adds
+
+            path_weights_vars[i] >= min_weight * subpaths_vars[(i, j)]
+
+        If instead the path weights are given (`given_weights`, a list of `k` numbers), then it forbids the paths 
+        with weight smaller than the minimum weight to cover the subpath constraints.
+
+        Child classes with path weights must call this method after creating their path weight variables.
+        """
+        if self.is_solved() or len(self.subpaths_vars) == 0:
+            return
+
+        min_weight = self._get_subpath_constraints_min_weight(weight_type)
+        for i in range(self.k):
+            for j in range(self.num_input_subpath_constraints):
+                if given_weights is not None:
+                    if given_weights[i] < min_weight:
+                        self.solver.add_constraint(
+                            self.subpaths_vars[(i, j)] == 0,
+                            name=f"7c_min_weight_i={i}_j={j}",
+                        )
+                else:
+                    self.solver.add_constraint(
+                        path_weights_vars[i] >= min_weight * self.subpaths_vars[(i, j)],
+                        name=f"7c_min_weight_i={i}_j={j}",
+                    )
+
+    def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
+        """
+        Checks that every subpath constraint given as input is covered (with the required coverage) by some solution path
+        of weight at least `_get_subpath_constraints_min_weight(weight_type)`, up to a relative `tolerance` and the solver tolerance.
+
+        `paths` are lists of nodes of `self.G` (without the global source and sink), and `weights` are their weights.
+        """
+        min_weight = self._get_subpath_constraints_min_weight(weight_type)
+        solver_tolerance = self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+        paths_edges = [set(zip(path[:-1], path[1:])) for path in paths]
+
+        for constraint in self.subpath_constraints[:self.num_input_subpath_constraints]:
+            if self.subpath_constraints_coverage_length is None:
+                edge_length = {e: 1 for e in constraint}
+                coverage_fraction = self.subpath_constraints_coverage
+            else:
+                edge_length = {(u, v): self.G[u][v].get(self.length_attr, 1) for (u, v) in constraint}
+                coverage_fraction = self.subpath_constraints_coverage_length
+            required_length = sum(edge_length[e] for e in constraint) * coverage_fraction
+
+            if not any(
+                weight >= min_weight * (1 - tolerance) - solver_tolerance
+                and sum(edge_length[e] for e in constraint if e in path_edges) >= required_length - tolerance
+                for path_edges, weight in zip(paths_edges, weights)
+            ):
+                utils.logger.error(f"{__name__}: The subpath constraint {constraint} is not covered by a solution path of weight at least {min_weight}.")
+                return False
+
+        return True
+
     def _encode_edge_position_variables(self):
 
         ###############################
@@ -456,7 +578,7 @@ class AbstractPathModelDAG(ABC):
                     )
 
         # path_length_vars[(i)] = length of path i
-        if self.encode_edge_position:
+        if self.encode_path_length:
             max_length = self.G.number_of_nodes()
             if self.length_attr is not None:
                 max_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.G.edges())
@@ -528,18 +650,40 @@ class AbstractPathModelDAG(ABC):
 
         return safe_lists
 
+    def _compute_safe_lists(self):
+        """
+        Computes the safe lists (see `_get_safe_lists`) into `self.safe_lists`.
+
+        If `optimize_with_safety_as_subpath_constraints` is set, the safe lists are also added to the subpath constraints.
+        Thus, this method must be called before encoding the paths and the subpath constraints.
+        """
+
+        if self.is_solved():
+            return
+
+        # Paths with different given weights are not interchangeable, so we cannot fix the safe lists to specific paths.
+        # We can use them only as subpath constraints, which hold whatever the path weights.
+        if self.given_weights is not None and not self.optimize_with_safety_as_subpath_constraints:
+            self.safe_lists = []
+            utils.logger.debug(f"{__name__}: The paths have given weights, so the safe lists are not fixed to paths.")
+            return
+
+        self.safe_lists = self._get_safe_lists()
+
+        if self.optimize_with_safety_as_subpath_constraints:
+            self.subpath_constraints += self.safe_lists
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
+
     def _apply_safety_optimizations(self):
 
         if self.is_solved():
             return
 
-        self.safe_lists = self._get_safe_lists()
         self.paths_to_fix = []
 
-        if self.optimize_with_safety_as_subpath_constraints:
-            self.subpath_constraints += self.safe_lists
-            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
-        else:
+        # If optimize_with_safety_as_subpath_constraints is set, the safe lists
+        # have already been added to the subpath constraints by _compute_safe_lists()
+        if not self.optimize_with_safety_as_subpath_constraints:
             self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
             self.solve_statistics["edge_variables=1"] = 0
 
@@ -700,6 +844,10 @@ class AbstractPathModelDAG(ABC):
         Imposes a lexicographic ordering x^i >=_lex x^{i-1} on the binary edge vectors of
         consecutive free paths with O(|E| * k) constraints.
 
+        If the paths have given weights (`given_weights`), then only paths with equal given weights are interchangeable.
+        In this case, the lexicographic ordering is imposed only between consecutive paths with the same given weight.
+        In the following, (i-1, i) then denotes such a pair of paths, which are not necessarily consecutive.
+
         For each consecutive free pair of paths (i-1, i) and each edge position p:
           - tied[(p, i)] = 1 iff paths i-1 and i agree on all edges before position p
           - diff[(p, i)] >= |x[edge_p, i] - x[edge_p, i-1]|  (unsigned difference)
@@ -729,7 +877,18 @@ class AbstractPathModelDAG(ABC):
         if hasattr(self, "paths_to_fix") and self.paths_to_fix is not None:
             n_fixed = len(self.paths_to_fix)
 
-        free_pair_indices = list(range(n_fixed + 1, self.k))
+        # previous_path[i] is the path that path i is ordered after
+        if self.given_weights is None:
+            previous_path = {i: i - 1 for i in range(n_fixed + 1, self.k)}
+        else:
+            # Only paths with equal given weights are interchangeable, so we order only these
+            previous_path = {}
+            last_path_with_weight = {}
+            for i in range(n_fixed, self.k):
+                if self.given_weights[i] in last_path_with_weight:
+                    previous_path[i] = last_path_with_weight[self.given_weights[i]]
+                last_path_with_weight[self.given_weights[i]] = i
+        free_pair_indices = list(previous_path.keys())
 
         self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_lexicographic_paths")
         if len(free_pair_indices) >= 1:
@@ -754,7 +913,7 @@ class AbstractPathModelDAG(ABC):
         for i in free_pair_indices:
             for p, (u, v) in enumerate(edge_list):
                 x_i   = self.edge_vars[(u, v, i)]
-                x_im1 = self.edge_vars[(u, v, i - 1)]
+                x_im1 = self.edge_vars[(u, v, previous_path[i])]
                 diff   = self.symmetry_diff_vars[(p, i)]
                 # tied[0] = 1 is a constant; for p >= 1 use the variable
                 tied_p  = 1 if p == 0 else self.symmetry_tied_vars[(p, i)]

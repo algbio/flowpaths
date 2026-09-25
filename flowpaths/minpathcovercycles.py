@@ -124,13 +124,21 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self.additional_starts = additional_starts_internal
         self.additional_ends = additional_ends_internal
 
+        # kPathCoverCycles receives the inputs as given by the user: it does its own node expansion,
+        # and then returns walks in the original graph.
+        self._G_input = G
+        self._subset_constraints_input = subset_constraints
+        self._elements_to_ignore_input = elements_to_ignore
+        self._additional_starts_input = additional_starts
+        self._additional_ends_input = additional_ends
+
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = None
         self.model = None
         
         self.solve_statistics = {}
-        self.optimization_options = optimization_options
+        self.optimization_options = dict(optimization_options or {})
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -141,21 +149,28 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.solve_time_start = time.perf_counter()
         
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
+        # A minimum path cover has at most as many walks as edges (e.g. exactly one per edge in a star),
+        # so we try also k = number of edges.
+        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             utils.logger.info(f"{__name__}: iteration with k = {i}")
 
             i_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in i_solver_options:
                 i_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+                if i_solver_options["time_limit"] <= 0:
+                    utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
+                    return False
 
             model = kpathcovercycles.kPathCoverCycles(
-                        G=self.G,
+                        G=self._G_input,
                         k=i,
-                        subset_constraints=self.subset_constraints,
+                        cover_type=self.cover_type,
+                        subset_constraints=self._subset_constraints_input,
                         subset_constraints_coverage=self.subset_constraints_coverage,
-                        elements_to_ignore=self.edges_to_ignore,
-                        additional_starts=self.additional_starts,
-                        additional_ends=self.additional_ends,
+                        elements_to_ignore=self._elements_to_ignore_input,
+                        additional_starts=self._additional_starts_input,
+                        additional_ends=self._additional_ends_input,
                         optimization_options=self.optimization_options,
                         solver_options=i_solver_options,
                     )

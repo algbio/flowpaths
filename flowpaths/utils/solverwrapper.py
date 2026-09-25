@@ -66,7 +66,7 @@ class SolverWrapper:
         - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
             ``"false"``) - normalized to solver specific flags.
         - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
-            applied uniformly (default ``1e-9``; must be >= 1e-9).
+            applied uniformly (default ``1e-6``; must be >= 1e-9).
         - ``optimization_sense`` (str): ``"minimize"`` or ``"maximize``
             (default ``"minimize"``).
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
@@ -106,6 +106,11 @@ class SolverWrapper:
     infeasible_status = "kInfeasible"
     use_also_custom_timeout = False
 
+    # HiGHS runs MIPs on a process-wide scheduler that is created with the thread count of the first
+    # run; a later run requesting a different thread count fails silently (model status kNotset).
+    # We remember the thread count of the scheduler and reset it when a different one is requested.
+    _highs_scheduler_threads = None
+
     # We try to map gurobi status codes to HiGHS status codes when there is a clear correspondence
     gurobi_status_to_highs = {
         2: "kOptimal",
@@ -142,8 +147,9 @@ class SolverWrapper:
 
         if self.external_solver == "highs":
             self.solver = HighsCustom()
+            self.threads = kwargs.get("threads", SolverWrapper.threads)
             self.solver.setOptionValue("solver", "choose")
-            self.solver.setOptionValue("threads", kwargs.get("threads", SolverWrapper.threads))
+            self.solver.setOptionValue("threads", self.threads)
             self.solver.setOptionValue("time_limit", kwargs.get("time_limit", SolverWrapper.time_limit))
             self.solver.setOptionValue("presolve", kwargs.get("presolve", SolverWrapper.presolve))
             self.solver.setOptionValue("log_to_console", kwargs.get("log_to_console", SolverWrapper.log_to_console))
@@ -450,7 +456,7 @@ class SolverWrapper:
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
         self.add_constraint(product_var >= continuous_var - ub * (1 - binary_var), name=name + "_d")
 
-    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str):
+    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str, integer_ub=None):
         """
         This function adds constraints to model the equality:
             integer_var * continuous_var = product_var
@@ -476,7 +482,13 @@ class SolverWrapper:
             The name of the constraint
         """
 
-        num_bits = ceil(log2(ub + 1))
+        if integer_ub is not None and integer_ub <= 1:
+            # integer_var is binary: a single McCormick product suffices
+            self.add_binary_continuous_product_constraint(binary_var=integer_var, continuous_var=continuous_var,
+                                                          product_var=product_var, lb=lb, ub=ub, name=name)
+            return
+        # the bits encode integer_var, so their number depends on its upper bound (if known)
+        num_bits = ceil(log2((integer_ub if integer_ub is not None else ub) + 1))
         bits = list(range(num_bits))
 
         binary_vars = self.add_variables(
@@ -638,12 +650,27 @@ class SolverWrapper:
         # Apply any queued bound updates right before solving
         self._apply_pending_bound_updates()
 
+        if self.external_solver == "highs":
+            self._prepare_highs_scheduler()
+
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
             self.solver.optimize()
         else:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
     
+    def _prepare_highs_scheduler(self):
+        """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
+
+        Without this, a HiGHS run requesting a different number of threads than the first run in the
+        process returns without solving (model status ``kNotset``).
+        """
+        previous = SolverWrapper._highs_scheduler_threads
+        if previous is not None and previous != self.threads:
+            utils.logger.debug(f"{__name__}: resetting the HiGHS scheduler ({previous} -> {self.threads} threads)")
+            highspy.Highs.resetGlobalScheduler(True)
+        SolverWrapper._highs_scheduler_threads = self.threads
+
     def write_model(self, filename):
         """Persist model to a file supported by the backend.
 
