@@ -365,6 +365,45 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         return expanded_path
 
+    def _order_seed_paths_by_fixed_edges(self, seed_paths):
+        """
+        Returns `self.k` seed paths, where the i-th contains the edges fixed to 1 in path i of the model and avoids 
+        the edges fixed to 0 in it (by the safety optimizations), so that the MIP start is consistent with these fixings: 
+        every seed path is assigned to a different model path (a bipartite matching), and the remaining model paths get 
+        copies of compatible seed paths. Returns `None` if this is not possible.
+        """
+        ones = {i: set() for i in range(self.k)}
+        zeros = {i: set() for i in range(self.k)}
+        for (u, v, i) in self.edges_set_to_one:
+            ones[i].add((u, v))
+        for (u, v, i) in self.edges_set_to_zero:
+            zeros[i].add((u, v))
+        seed_edges = [set(zip(path[:-1], path[1:])) for path in seed_paths]
+        compatible = {
+            j: [i for i in range(self.k) if ones[i] <= seed_edges[j] and not (zeros[i] & seed_edges[j])]
+            for j in range(len(seed_paths))
+        }
+
+        bipartite = nx.Graph()
+        seed_nodes = [("seed", j) for j in range(len(seed_paths))]
+        bipartite.add_nodes_from(seed_nodes)
+        bipartite.add_nodes_from(("path", i) for i in range(self.k))
+        bipartite.add_edges_from((("seed", j), ("path", i)) for j, paths in compatible.items() for i in paths)
+        matching = nx.bipartite.hopcroft_karp_matching(bipartite, top_nodes=seed_nodes)
+        if any(node not in matching for node in seed_nodes):
+            return None
+
+        ordered = [None] * self.k
+        for j in range(len(seed_paths)):
+            ordered[matching[("seed", j)][1]] = list(seed_paths[j])
+        for i in range(self.k):
+            if ordered[i] is None:
+                j = next((j for j in range(len(seed_paths)) if i in compatible[j]), None)
+                if j is None:
+                    return None
+                ordered[i] = list(seed_paths[j])
+        return ordered
+
     def _apply_path_cover_mip_start(self):
         """Seed the MILP with a structural path-cover witness when available."""
         if not self.path_cover_mip_start_paths:
@@ -395,8 +434,13 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         if not seeded_paths:
             return
 
-        while len(seeded_paths) < self.k:
-            seeded_paths.append(list(seeded_paths[0]))
+        seeded_paths = self._order_seed_paths_by_fixed_edges(seeded_paths)
+        if seeded_paths is None:
+            utils.logger.info(
+                f"{__name__}: Skipping path-cover MIP start because its paths cannot be assigned to the paths of the model "
+                f"consistently with the edges fixed by the safety optimizations.",
+            )
+            return
 
         path_edge_sets = [
             set(zip(path[:-1], path[1:]))
