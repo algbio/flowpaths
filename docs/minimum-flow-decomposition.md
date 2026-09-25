@@ -103,6 +103,9 @@ if mfd_model.is_solved():
     # 'weights': [7, 4, 2]} 
 ```
 
+!!! info "Lower bounds on the number of paths"
+    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for $k = L, L+1, \dots$, and returns the first solution found. The lower bound $L$ is the maximum of the edge width of the graph (the minimum number of paths covering all edges; Vatinlen et al. 2008, Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values, since $k$ paths can generate at most $2^k$ distinct sums of weights (Vatinlen et al. 2008, Proposition 16). Further lower bounds can be enabled with the [optimization options](solver-options-optimizations.md).
+
 ## 3. References
 
 There are several works on this problem, for example.
