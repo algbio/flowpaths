@@ -413,6 +413,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                     continuous_var=self.path_weights_vars[(i)],
                     product_var=self.pi_vars[(u, v, i)],
                     lb=0,
@@ -436,6 +437,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_slacks_vars[i],
                         product_var=self.gamma_vars[(u, v, i)],
                         lb=0,
