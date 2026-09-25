@@ -199,15 +199,18 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
         # We can apply the greedy algorithm only if 
         # - there are no edges to ignore (in the original input graph), and 
-        # - the graph satisfies flow conservation
-        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation:
+        # - the graph satisfies flow conservation, and
+        # - the path weights are not given (the greedy weights are not necessarily in solution_weights_superset)
+        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation and solution_weights_superset is None:
             if self._get_solution_with_greedy():
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
         
         if self.optimize_with_flow_safe_paths and satisfies_flow_conservation:
             start_time = time.perf_counter()
-            self.optimization_options["external_safe_paths"] = sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
+            # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
+            external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
+            self.optimization_options["external_safe_paths"] = external_safe_paths + sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
             self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
@@ -230,6 +233,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             length_attr=self.length_attr, 
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,

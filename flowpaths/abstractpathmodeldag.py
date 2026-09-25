@@ -72,6 +72,7 @@ class AbstractPathModelDAG(ABC):
         encode_edge_position: bool = False,
         encode_path_length: bool = False,
         length_attr: str = None,
+        given_weights: list = None,
         optimization_options: dict = None,
         solver_options: dict = {},
         solve_statistics: dict = {},
@@ -121,6 +122,15 @@ class AbstractPathModelDAG(ABC):
             - If set, then the edge positions, or path lengths (above) are in terms of the edge lengths specified in the `length_attr` field of each edge
             - If set, and an edge has a missing edge length, then it gets length 1.
         
+        - `given_weights: list`, optional
+
+            The weights of the `k` paths, if these are fixed in advance (for example, via `solution_weights_superset` in the child classes).
+            Defaults to `None`, meaning that the paths are interchangeable.
+
+            Paths with different given weights are not interchangeable. Therefore, if this is set, then the safe lists are not fixed to specific paths
+            (they can be used only as subpath constraints, see `optimize_with_safety_as_subpath_constraints`), and the symmetry breaking
+            orders only paths with equal given weights.
+        
         - `optimization_options: dict`, optional 
             
             Dictionary of optimization options. Defaults to `None`, in which case the default values are used. See the [available optimizations](solver-options-optimizations.md). 
@@ -168,6 +178,11 @@ class AbstractPathModelDAG(ABC):
         self.k = k
         self.length_attr = length_attr
         
+        self.given_weights = given_weights
+        if self.given_weights is not None and len(self.given_weights) != self.k:
+            utils.logger.error(f"{__name__}: given_weights must have length k = {self.k}, not {len(self.given_weights)}")
+            raise ValueError(f"given_weights must have length k = {self.k}, not {len(self.given_weights)}")
+
         self.subpath_constraints = copy.deepcopy(subpath_constraints)
         if self.subpath_constraints is not None:
             self._check_valid_subpath_constraints()
@@ -533,8 +548,16 @@ class AbstractPathModelDAG(ABC):
         if self.is_solved():
             return
 
-        self.safe_lists = self._get_safe_lists()
         self.paths_to_fix = []
+
+        # Paths with different given weights are not interchangeable, so we cannot fix the safe lists to specific paths.
+        # We can use them only as subpath constraints, which hold whatever the path weights.
+        if self.given_weights is not None and not self.optimize_with_safety_as_subpath_constraints:
+            self.safe_lists = []
+            utils.logger.debug(f"{__name__}: The paths have given weights, so the safe lists are not fixed to paths.")
+            return
+
+        self.safe_lists = self._get_safe_lists()
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
@@ -700,6 +723,10 @@ class AbstractPathModelDAG(ABC):
         Imposes a lexicographic ordering x^i >=_lex x^{i-1} on the binary edge vectors of
         consecutive free paths with O(|E| * k) constraints.
 
+        If the paths have given weights (`given_weights`), then only paths with equal given weights are interchangeable.
+        In this case, the lexicographic ordering is imposed only between consecutive paths with the same given weight.
+        In the following, (i-1, i) then denotes such a pair of paths, which are not necessarily consecutive.
+
         For each consecutive free pair of paths (i-1, i) and each edge position p:
           - tied[(p, i)] = 1 iff paths i-1 and i agree on all edges before position p
           - diff[(p, i)] >= |x[edge_p, i] - x[edge_p, i-1]|  (unsigned difference)
@@ -729,7 +756,18 @@ class AbstractPathModelDAG(ABC):
         if hasattr(self, "paths_to_fix") and self.paths_to_fix is not None:
             n_fixed = len(self.paths_to_fix)
 
-        free_pair_indices = list(range(n_fixed + 1, self.k))
+        # previous_path[i] is the path that path i is ordered after
+        if self.given_weights is None:
+            previous_path = {i: i - 1 for i in range(n_fixed + 1, self.k)}
+        else:
+            # Only paths with equal given weights are interchangeable, so we order only these
+            previous_path = {}
+            last_path_with_weight = {}
+            for i in range(n_fixed, self.k):
+                if self.given_weights[i] in last_path_with_weight:
+                    previous_path[i] = last_path_with_weight[self.given_weights[i]]
+                last_path_with_weight[self.given_weights[i]] = i
+        free_pair_indices = list(previous_path.keys())
 
         self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_lexicographic_paths")
         if len(free_pair_indices) >= 1:
@@ -754,7 +792,7 @@ class AbstractPathModelDAG(ABC):
         for i in free_pair_indices:
             for p, (u, v) in enumerate(edge_list):
                 x_i   = self.edge_vars[(u, v, i)]
-                x_im1 = self.edge_vars[(u, v, i - 1)]
+                x_im1 = self.edge_vars[(u, v, previous_path[i])]
                 diff   = self.symmetry_diff_vars[(p, i)]
                 # tied[0] = 1 is a constant; for p >= 1 use the variable
                 tied_p  = 1 if p == 0 else self.symmetry_tied_vars[(p, i)]

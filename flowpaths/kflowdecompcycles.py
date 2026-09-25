@@ -142,7 +142,14 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
 
         self.k = k
-        self.optimization_options = optimization_options or {}        
+        # We copy the optimization options, since we change some of them below (e.g. for given weights)
+        self.optimization_options = dict(optimization_options) if optimization_options else {}
+
+        # Walks with given weights (see _encode_given_weights) are not interchangeable, so the safe walks cannot be
+        # assigned to specific walks, and we cannot fix to zero the edges incompatible with such an assignment.
+        # (The safe walks can be used only as subset constraints, e.g. via optimize_with_max_safe_antichain_as_subset_constraints.)
+        if self.optimization_options.get("given_weights", None) is not None:
+            self.optimization_options["optimize_with_safe_sequences_fix_zero_edges"] = False
 
         self.subset_constraints_coverage = subset_constraints_coverage
         

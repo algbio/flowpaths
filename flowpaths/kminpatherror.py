@@ -293,7 +293,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             )
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
-        self.optimization_options = optimization_options or {}        
+        # We copy the optimization options, since we change some of them below (e.g. for given weights)
+        self.optimization_options = dict(optimization_options) if optimization_options else {}
 
         if self.solution_weights_superset is not None:
             self.k = len(self.solution_weights_superset)
@@ -347,6 +348,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             length_attr=self.length_attr,
             encode_edge_position=True,
             encode_path_length=True,
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
