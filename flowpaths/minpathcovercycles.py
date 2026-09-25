@@ -147,6 +147,10 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
             i_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in i_solver_options:
                 i_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+                if i_solver_options["time_limit"] <= 0:
+                    utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
+                    return False
 
             model = kpathcovercycles.kPathCoverCycles(
                         G=self.G,
