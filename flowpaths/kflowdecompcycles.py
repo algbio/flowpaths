@@ -160,11 +160,11 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints_coverage = subset_constraints_coverage
         
         self.flow_attr = flow_attr
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -224,19 +224,35 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_flow_decomposition(self):
 
+        # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge, since 
+        # a walk using an edge that is not ignored has weight at most its flow value (see AbstractWalkModelDiGraph._get_walk_weights_ub),
+        # or the largest given weight; otherwise self.w_max.
+        self.path_weights_ub = self._get_walk_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+        if self.optimize_with_tight_weight_bounds:
+            self.path_weights_ub = max(self.path_weights_ub, max(self.optimization_options.get("given_weights", None) or [0]))
+
+        # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
+        # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
+        self.pi_ubs = {
+            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
+            for (u, v, i) in self.edge_indexes
+        }
+
         # pi vars 
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.pi_ubs,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -250,7 +266,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -269,9 +285,15 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"i={i}_u={u}_v={v}_10",
                     )
+                    if self.optimize_with_tight_weight_bounds:
+                        # pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)]: stronger in the linear relaxation than the product encoding
+                        self.solver.add_constraint(
+                            self.pi_vars[(u, v, i)] <= f_u_v * self.edge_vars[(u, v, i)],
+                            name=f"i={i}_u={u}_v={v}_10_pi_ub",
+                        )
 
             self.solver.add_constraint(
                 self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,

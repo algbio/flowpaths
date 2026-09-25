@@ -6,6 +6,7 @@ from flowpaths.utils import optimizationoptions
 import flowpaths.utils as utils
 import time
 import copy
+import math
 from abc import ABC, abstractmethod
 
 class AbstractPathModelDAG(ABC):
@@ -66,6 +67,8 @@ class AbstractPathModelDAG(ABC):
     # Off by default: in a DAG, these constraints are implied by the linear relaxation,
     # so they cannot improve its bound (see _apply_lp_tightening_constraints).
     optimize_with_lp_tightening_constraints = False
+    # The child classes with path weights bound them by the maximum edge flow, instead of a looser bound (see _get_path_weights_ub)
+    optimize_with_tight_weight_bounds = True
     # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
     subpath_constraints_min_weight_tolerance_factor = 100
@@ -260,6 +263,7 @@ class AbstractPathModelDAG(ABC):
         self.allow_empty_paths = optimization_options.get("allow_empty_paths", False)
         self.optimize_with_safety_as_subpath_constraints = optimization_options.get("optimize_with_safety_as_subpath_constraints", AbstractPathModelDAG.optimize_with_safety_as_subpath_constraints)
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
+        self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -517,6 +521,37 @@ class AbstractPathModelDAG(ABC):
                         path_weights_vars[i] >= min_weight * self.subpaths_vars[(i, j)],
                         name=f"7c_min_weight_i={i}_j={j}",
                     )
+
+    def _get_path_weights_ub(self, max_flow_value: float, weight_type: type, default_ub: float, margin: float = 0) -> float:
+        """
+        Returns the upper bound on the path weights (and on the products of an edge variable and a path weight) used by the
+        child classes with path weights.
+
+        If `optimize_with_tight_weight_bounds` is `False`, this is `default_ub` (the child class' own bound, e.g. k times the 
+        maximum edge flow). Otherwise, it is `max(max_flow_value, m) + margin`, rounded up for int weights, where `max_flow_value` 
+        is the maximum flow value of an edge that is not ignored, and `m` is the minimum weight of a path covering a subpath 
+        constraint (see `_get_subpath_constraints_min_weight`), if there are subpath constraints.
+
+        This is exact for the models where lowering the weight of a path whose weight exceeds `max_flow_value` does not
+        make the solution worse: every edge of such a path is over-explained (its explained flow is at least the path weight), 
+        and it stays so if the path weight is lowered to `max(max_flow_value, m)`. This holds for kLeastAbsErrors 
+        (lowering it strictly decreases the errors, so every optimal solution satisfies the bound), and for kMinPathError 
+        and kMinDiscordantNodes (the errors do not increase, so some optimal solution satisfies the bound). 
+        The paths do not change, so this is compatible with the safety optimizations and the symmetry breaking.
+        `margin` is for models that need to lower the weights to a value in a slightly larger interval.
+        """
+        if not self.optimize_with_tight_weight_bounds:
+            return default_ub
+
+        # max_flow_value is -inf if all edges are ignored
+        weights_ub = max(0, max_flow_value)
+        if self.num_input_subpath_constraints > 0:
+            weights_ub = max(weights_ub, self._get_subpath_constraints_min_weight(weight_type))
+        weights_ub += margin
+        if weight_type == int:
+            weights_ub = math.ceil(weights_ub - 1e-9)
+        self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+        return weights_ub
 
     def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
         """

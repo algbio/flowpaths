@@ -422,7 +422,7 @@ class SolverWrapper:
                 f"{__name__}: Ignoring MIP-start request because HiGHS warm starts are not exposed by SolverWrapper.",
             )
 
-    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str):
+    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str, product_ub=None):
         """
         Description
         -----------
@@ -442,8 +442,12 @@ class SolverWrapper:
             lb (float): The lower bound of the continuous variable.
             ub (float): The upper bound of the continuous variable.
             name (str): The name of the constraint.
+            product_ub (float, optional): An upper bound on `product_var` smaller than `ub`, which holds in the model anyway
+                (for example, because of other constraints). If set, the constraint `product_var <= ub * binary_var` becomes
+                `product_var <= product_ub * binary_var`, which is stronger in the linear relaxation. Note that this 
+                also implies `continuous_var <= product_ub` when `binary_var` is 1.
         """
-        self.add_constraint(product_var <= ub * binary_var, name=name + "_a")
+        self.add_constraint(product_var <= (ub if product_ub is None else product_ub) * binary_var, name=name + "_a")
         self.add_constraint(product_var >= lb * binary_var, name=name + "_b")
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
         self.add_constraint(product_var >= continuous_var - ub * (1 - binary_var), name=name + "_d")
