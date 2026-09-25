@@ -22,6 +22,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         solution_weights_superset: list = None,
@@ -77,6 +78,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
+        - `subpath_constraints_min_weight : float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
+
         - `length_attr : str`, optional
             
             The attribute name from where to get the edge lengths (or node length, if `flow_attr_origin` is `"node"`). Defaults to `None`.
@@ -100,8 +106,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             This class also supports the optimization `"optimize_with_greedy": True` (this is the default value). This
             will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,
             then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,
-            meaning the minimum number of paths needed to cover all edges. This is a correct lowerbound because any flow decomposition must cover all edges, 
-            as they have non-zero flow.
+            meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in `elements_to_ignore`). This is a correct lowerbound 
+            because the paths of positive weight of any flow decomposition must cover all these edges.
 
         - `solver_options : dict`, optional
             
@@ -191,7 +197,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._lowerbound_k = None
         
         self.solve_statistics = {}
-        self.optimization_options = optimization_options.copy() or {}
+        self.optimization_options = dict(optimization_options or {})
 
         greedy_solution_paths = None
         self.optimize_with_greedy = self.optimization_options.get("optimize_with_greedy", kFlowDecomp.optimize_with_greedy)
@@ -199,15 +205,18 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
         # We can apply the greedy algorithm only if 
         # - there are no edges to ignore (in the original input graph), and 
-        # - the graph satisfies flow conservation
-        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation:
+        # - the graph satisfies flow conservation, and
+        # - the path weights are not given (the greedy weights are not necessarily in solution_weights_superset)
+        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation and solution_weights_superset is None:
             if self._get_solution_with_greedy():
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
         
         if self.optimize_with_flow_safe_paths and satisfies_flow_conservation:
             start_time = time.perf_counter()
-            self.optimization_options["external_safe_paths"] = sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
+            # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
+            external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
+            self.optimization_options["external_safe_paths"] = external_safe_paths + sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
             self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
@@ -229,7 +238,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self.subpath_constraints, 
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr, 
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
@@ -275,6 +286,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
         for u, v, data in self.G.edges(data=True):
@@ -333,6 +347,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if len(self.solution_weights_superset) != self.k:
             utils.logger.error(f"Length of given weights ({len(self.solution_weights_superset)}) is different from k ({self.k})")
             raise ValueError(f"Length of given weights ({len(self.solution_weights_superset)}) is different from k ({self.k})")
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
         for u, v, data in self.G.edges(data=True):
@@ -396,6 +413,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 if gu.max_occurrence(subpath, paths, edge_lengths={(u,v): self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath}) < constraint_length * coverage_fraction:
                     return False
         
+        # If all flow values are zero, the greedy finds no path to repeat below, so we leave this case to the ILP.
+        if len(paths) == 0:
+            return False
+
         if len(paths) <= self.k:
             # If paths contains strictly less than self.k paths, 
             # then we add arbitrary paths (i.e. we repeat the first path) with 0 weights to reach self.k paths.
@@ -414,7 +435,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 self._solution = {
                     "_paths_internal": paths,
                     "paths": self.G_internal.get_condensed_paths(paths),
-                    "weights": self.path_weights_sol,
+                    "weights": weights,
                 }
             self.set_solved()
             self.solve_statistics = {}
@@ -507,6 +528,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 "weights": self.path_weights_sol,
             }
 
+        return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
+
     def is_valid_solution(self, tolerance=0.001):
         """
         Checks if the solution is valid by comparing the flow from paths with the flow attribute in the graph edges.
@@ -523,7 +546,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         -------
         - get_solution() must be called before this method.
         - The solution is considered valid if the flow from paths is equal
-            (up to `TOLERANCE * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges.
+            (up to `TOLERANCE * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges, 
+            and if every subpath constraint is covered by a solution path of weight at least `subpath_constraints_min_weight`.
         """
 
         if self._solution is None:
@@ -553,6 +577,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                     utils.logger.error(f"Flow validation failed for edge ({u}, v): expected {data[self.flow_attr]}, got {flow_from_paths[(u, v)]}")
                     return False
 
+        # Every subpath constraint must be covered by a path of weight at least subpath_constraints_min_weight
+        if not self._verify_subpath_constraints_min_weight(solution_paths, solution_weights, self.weight_type, tolerance):
+            return False
+
         return True
     
     def get_objective_value(self):
@@ -569,7 +597,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+        # Only the edges that are not ignored and have non-zero flow must be covered by the paths of positive weight
+        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr))
 
         return self._lowerbound_k
 

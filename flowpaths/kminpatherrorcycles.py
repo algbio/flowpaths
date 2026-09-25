@@ -17,6 +17,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = float,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
+        subset_constraints_min_weight: float = None,
         elements_to_ignore: list = [],
         elements_to_ignore_percentile: float = None,
         error_scaling: dict = {},
@@ -48,7 +49,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             The number of walks to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph, except those in `edges_to_ignore`).
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `edges_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -75,6 +76,11 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             the constraint need to be covered by some solution walk). 
             See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
         
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
+
         - `elements_to_ignore: list`, optional
 
             List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
@@ -257,16 +263,17 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.k = k
         # If k is not specified, we set k to the edge width of the graph
+        # (zero-flow edges, such as the additional edges, need not be covered by any walk)
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=set(self.edges_to_ignore).union(self.additional_edges),
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=set(self.edges_to_ignore).union(self.additional_edges).union(self.G.get_zero_flow_edges(self.flow_attr)),
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
-            )
+            ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (edge width of the graph)")
-        self.optimization_options = optimization_options or {}
+        self.optimization_options = dict(optimization_options or {})
         self.subset_constraints_coverage = subset_constraints_coverage
         
         self.w_max = self.k * self.weight_type(
@@ -326,9 +333,16 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
+                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                weight_type=self.weight_type,
+                min_weight=self.get_walk_multiplicity_min_weight(
+                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+                ),
+            ),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
+            subset_constraints_min_weight=subset_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -355,6 +369,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
+        self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
         # assuming self.w_max is a bound for self.path_weights_vars[(i)]
@@ -413,6 +430,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                     continuous_var=self.path_weights_vars[(i)],
                     product_var=self.pi_vars[(u, v, i)],
                     lb=0,
@@ -436,6 +454,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_slacks_vars[i],
                         product_var=self.gamma_vars[(u, v, i)],
                         lb=0,
@@ -655,6 +674,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
                     return False
 
+        # Every subset constraint must be covered by a walk of weight at least subset_constraints_min_weight
+        if not self._verify_subset_constraints_min_weight(solution_walks, solution_weights, self.weight_type, tolerance):
+            return False
+
         obj_tolerance = tolerance * self.k
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             obj_tolerance += self.additional_edges_lambda * len(self.additional_edges) * tolerance
@@ -689,8 +712,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
+        # Only the edges that are not ignored and have non-zero flow must be covered by some walk
         self._lowerbound_k = self.G.get_width(
-            edges_to_ignore=self.edges_to_ignore,
+            edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr),
             subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
             subset_constraints_coverage=self.subset_constraints_coverage,
             solver_options=getattr(self, "solver_options", None),

@@ -13,7 +13,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 ## How do I install it and what Python versions are supported?
 
 - Install with: `pip install flowpaths`.
-- Requires Python >= 3.8. Dependencies include networkx, highspy (HiGHS), graphviz, and numpy (see pyproject/requirements).
+- Requires Python >= 3.10. Dependencies include networkx, highspy (HiGHS), graphviz, and numpy (see pyproject/requirements).
 
 ## Do I need to install a commercial MILP solver?
 

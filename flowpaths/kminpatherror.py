@@ -17,6 +17,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         error_scaling: dict = {},
@@ -56,7 +57,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             The number of paths to decompose in. 
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the edge width of the graph.
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the edge width of the graph
+                (i.e. the minimum number of paths needed to cover all edges with non-zero flow, except those in `elements_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -89,6 +91,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`, see below) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `length_attr: str`, optional
             
@@ -281,19 +288,21 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         self.k = k
         # If k is not specified, we set k to the edge width of the graph
+        # (zero-flow edges, such as the additional edges, need not be covered by any path)
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges)),
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges).union(self.G.get_zero_flow_edges(self.flow_attr))),
                 subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
                 subpath_constraints_coverage=self.subpath_constraints_coverage,
                 subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
                 length_attr=self.length_attr,
                 solver_options=solver_options,
-            )
+            ))
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
-        self.optimization_options = optimization_options or {}        
+        # We copy the optimization options, since we change some of them below (e.g. for given weights)
+        self.optimization_options = dict(optimization_options) if optimization_options else {}
 
         if self.solution_weights_superset is not None:
             self.k = len(self.solution_weights_superset)
@@ -344,9 +353,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self.subpath_constraints, 
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr,
-            encode_edge_position=True,
+            # The path lengths are needed for path_length_factors; the edge positions are not used
+            encode_edge_position=False,
             encode_path_length=True,
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
@@ -377,6 +389,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
@@ -533,6 +548,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if not self.allow_empty_paths:
             utils.logger.error(f"{__name__}: solution_weights_superset is not allowed when allow_empty_paths is False")
             raise ValueError(f"solution_weights_superset is not allowed when allow_empty_paths is False")
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
 
         # path slacks
@@ -861,6 +879,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
                     return False
 
+        # Every subpath constraint must be covered by a path of weight at least subpath_constraints_min_weight
+        if not self._verify_subpath_constraints_min_weight(solution_paths, solution_weights, self.weight_type, tolerance):
+            return False
+
         obj_tolerance = tolerance * self.k
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             obj_tolerance += self.additional_edges_lambda * len(self.additional_edges) * tolerance
@@ -921,8 +943,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
+        # Only the edges that are not ignored and have non-zero flow must be covered by some path
         self._lowerbound_k = self.G.get_width(
-            edges_to_ignore=self.edges_to_ignore,
+            edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr),
             subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,

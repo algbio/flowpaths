@@ -1,0 +1,143 @@
+"""
+Registry of the keys recognized in the `optimization_options` dictionary of the models.
+
+Unknown keys are ignored by the models, so a misspelled key silently leaves the corresponding optimization at its
+default value. To catch this, the model constructors pass `optimization_options` through
+`process_optimization_options()`, which replaces alternative key names by their canonical name, and logs a warning
+for every key that is not in this registry.
+
+To add a new optimization option, add its key to `OPTIMIZATION_OPTIONS` (and document it in
+`docs/solver-options-optimizations.md`). Keys that the models only set internally, to pass information to their parent
+classes or to the models they create, go in `INTERNAL_OPTIMIZATION_OPTIONS`. If you implement your own model and read
+your own keys from `optimization_options`, register them with `register_optimization_options()`.
+"""
+
+import difflib
+from flowpaths.utils.logging import logger
+
+# Options that users can set. Their default values are class attributes of the models reading them.
+OPTIMIZATION_OPTIONS = {
+    # AbstractPathModelDAG (all models on DAGs)
+    "optimize_with_safe_paths",
+    "optimize_with_safe_sequences",
+    "optimize_with_safe_zero_edges",
+    "optimize_with_subpath_constraints_as_safe_sequences",
+    "optimize_with_safety_as_subpath_constraints",
+    "optimize_with_safety_from_largest_antichain",
+    "optimize_with_symmetry_breaking_lexicographic_paths",
+    "optimize_with_lp_tightening_constraints",
+    # kFlowDecomp (and thus MinFlowDecomp)
+    "optimize_with_greedy",
+    "optimize_with_flow_safe_paths",
+    # MinFlowDecomp, MinFlowDecompCycles
+    "optimize_with_given_weights",
+    "use_min_gen_set_lowerbound",
+    # MinFlowDecomp
+    "use_min_gen_set_lowerbound_partition_constraints",
+    "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
+    "use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints",
+    "min_gen_set_remove_sums_of_two",
+    "use_subgraph_scanning_lowerbound",
+    "use_subgraph_scanning_weights_in_given_weights_optimization",
+    # MinFlowDecompCycles
+    "optimize_with_given_weights_num_free_walks",
+    "add_min_gen_set_to_given_weights",
+    # AbstractWalkModelDiGraph (all models on graphs with cycles); it also reads
+    # "optimize_with_safe_sequences" and "optimize_with_safety_from_largest_antichain"
+    "optimize_with_safe_sequences_allow_geq_constraints",
+    "optimize_with_safe_sequences_fix_via_bounds",
+    "optimize_with_safe_sequences_fix_zero_edges",
+    "optimize_with_safety_as_subset_constraints",
+    "optimize_with_max_safe_antichain_as_subset_constraints",
+    # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
+    "walk_multiplicity_min_weight",
+}
+
+# Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
+# They are legitimate, but users of the concrete models normally do not set them.
+INTERNAL_OPTIMIZATION_OPTIONS = {
+    "trusted_edges_for_safety",
+    "external_safe_paths",
+    "external_solution_paths",
+    "allow_empty_paths",
+    "allow_empty_walks",
+    "given_weights",
+    "lowerbound_k",
+    "path_cover_mip_start_paths",
+}
+
+# Alternative key names, mapped to the canonical key that the models read.
+OPTIMIZATION_OPTION_ALIASES = {
+    "optimize_with_symmetry_breaking": "optimize_with_symmetry_breaking_lexicographic_paths",
+    "optimize_with_guessed_weights": "optimize_with_given_weights",
+}
+
+# Aliases that are deprecated: using them logs a warning.
+DEPRECATED_OPTIMIZATION_OPTION_ALIASES = {
+    "optimize_with_guessed_weights",
+}
+
+
+def register_optimization_options(*keys: str):
+    """
+    Registers additional keys of `optimization_options` (for example, keys read by your own model), so that
+    they do not trigger the warning for unknown keys.
+    """
+    OPTIMIZATION_OPTIONS.update(keys)
+
+
+def get_known_optimization_options() -> set:
+    """
+    Returns the set of all recognized keys of `optimization_options`, including internal keys and aliases.
+    """
+    return OPTIMIZATION_OPTIONS | INTERNAL_OPTIMIZATION_OPTIONS | set(OPTIMIZATION_OPTION_ALIASES)
+
+
+def process_optimization_options(optimization_options: dict, caller: str = "flowpaths") -> dict:
+    """
+    Returns a (shallow) copy of `optimization_options`, in which every alternative key name is replaced by its
+    canonical name. It does not raise errors; instead, it logs a warning for:
+
+    - every deprecated key name;
+    - every alternative key name given together with its canonical name (the canonical one is used);
+    - every unknown key (it is kept in the returned dictionary, but no model reads it).
+
+    Parameters
+    ----------
+    - `optimization_options: dict`
+
+        The dictionary of optimization options passed to a model. `None` is treated as an empty dictionary.
+
+    - `caller: str`, optional
+
+        Name of the model, used in the log messages.
+    """
+    if optimization_options is None:
+        return {}
+
+    processed_options = dict(optimization_options)
+    known_options = get_known_optimization_options()
+
+    for key in optimization_options:
+        if key in OPTIMIZATION_OPTION_ALIASES:
+            canonical_key = OPTIMIZATION_OPTION_ALIASES[key]
+            value = processed_options.pop(key)
+            if canonical_key in optimization_options:
+                logger.warning(
+                    f"{caller}: both optimization options '{key}' and '{canonical_key}' are set; using '{canonical_key}'."
+                )
+                continue
+            if key in DEPRECATED_OPTIMIZATION_OPTION_ALIASES:
+                logger.warning(
+                    f"{caller}: optimization option '{key}' is deprecated; use '{canonical_key}' instead."
+                )
+            processed_options[canonical_key] = value
+        elif key not in known_options:
+            suggestion = difflib.get_close_matches(str(key), sorted(known_options), n=1)
+            hint = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
+            logger.warning(
+                f"{caller}: unknown optimization option '{key}' is ignored.{hint} "
+                f"See the documentation page 'Solver options and optimizations' for the recognized options."
+            )
+
+    return processed_options

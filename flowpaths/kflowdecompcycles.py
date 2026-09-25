@@ -16,6 +16,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = float,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
+        subset_constraints_min_weight: float = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
         additional_ends: list = [],
@@ -65,6 +66,11 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             the constraint need to be covered by some solution walk). 
             See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
         
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
+
         - `elements_to_ignore: list`, optional
 
             List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
@@ -142,7 +148,14 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
 
         self.k = k
-        self.optimization_options = optimization_options or {}        
+        # We copy the optimization options, since we change some of them below (e.g. for given weights)
+        self.optimization_options = dict(optimization_options) if optimization_options else {}
+
+        # Walks with given weights (see _encode_given_weights) are not interchangeable, so the safe walks cannot be
+        # assigned to specific walks, and we cannot fix to zero the edges incompatible with such an assignment.
+        # (The safe walks can be used only as subset constraints, e.g. via optimize_with_max_safe_antichain_as_subset_constraints.)
+        if self.optimization_options.get("given_weights", None) is not None:
+            self.optimization_options["optimize_with_safe_sequences_fix_zero_edges"] = False
 
         self.subset_constraints_coverage = subset_constraints_coverage
         
@@ -166,12 +179,19 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
 
         # Call the constructor of the parent class AbstractPathModelDAG
-        # Build per-edge repetition upper bounds: use the edge flow when available,
-        # otherwise fall back to self.w_max (e.g., for source/sink helper edges).
-        self.edge_upper_bounds_dict = {
-            (u, v): (data[self.flow_attr] if self.flow_attr in data else self.w_max)
-            for u, v, data in self.G.edges(data=True)
-        }
+        # Build per-edge repetition upper bounds: use the edge flow when the decomposition must explain it,
+        # otherwise fall back to self.w_max (e.g., for source/sink helper edges, and for ignored edges,
+        # whose flow values do not constrain the walks). With float weights, these are scaled by the smallest walk weight considered.
+        self.edge_upper_bounds_dict = self.get_walk_multiplicity_bounds(
+            {
+                (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
+                for u, v, data in self.G.edges(data=True)
+            },
+            weight_type=self.weight_type,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+            ),
+        )
         super().__init__(
             G=self.G,
             k=self.k,
@@ -179,6 +199,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             max_edge_repetition_dict=self.edge_upper_bounds_dict,
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
+            subset_constraints_min_weight=subset_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -219,6 +240,9 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
+        # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
+        self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
         for u, v, data in self.G.edges(data=True):
             if (u, v) in self.edges_to_ignore:
@@ -241,6 +265,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
@@ -411,6 +436,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     )
                     return False
 
+        # Every subset constraint must be covered by a walk of weight at least subset_constraints_min_weight
+        if not self._verify_subset_constraints_min_weight(solution_walks, solution_weights, self.weight_type, tolerance):
+            return False
+
         return True
 
     def get_objective_value(self):
@@ -427,7 +456,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+        # Only the edges that are not ignored and have non-zero flow must be covered by the walks of positive weight
+        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr))
 
         return self._lowerbound_k
     
