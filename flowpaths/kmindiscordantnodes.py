@@ -16,6 +16,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         weight_type: type = float,
         discordance_tolerance: float = 0.1,
         subsequence_constraints: list = [],
+        subsequence_constraints_min_weight: float = None,
         additional_starts: list = [],
         additional_ends: list = [],
         optimization_options: dict = None,
@@ -50,6 +51,11 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             List of subsequence constraints. Default is an empty list.
             Each constraint is a list of node names that must all be visited (in order) by some solution path.
             Internally, each node is mapped to its expanded edge ``(node.0, node.1)`` via ``NodeExpandedDiGraph``.
+
+        - `subsequence_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subsequence constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
         
         - `additional_starts: list`, optional
             
@@ -137,6 +143,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             self.G, 
             self.k,
             subpath_constraints=self.subpath_constraints, 
+            subpath_constraints_min_weight=subsequence_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -175,6 +182,9 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A path covering a subsequence constraint must have weight at least subsequence_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore]
 
@@ -383,20 +393,39 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                     continue
                 start_values[self.edge_vars[(u, v, path_index)]] = 1.0 if (u, v) in path_edges else 0.0
 
+        # The seeded paths have weight 0, except for those covering subsequence constraints, 
+        # which must have weight at least the minimum weight (see _encode_subpath_constraints_min_weight)
+        covers = {
+            (i, j): self._path_satisfies_subpath_constraint(path_edges, constraint)
+            for i, path_edges in enumerate(path_edge_sets)
+            for j, constraint in enumerate(self.subpath_constraints)
+        }
+        min_weight = float(self._get_subpath_constraints_min_weight(self.weight_type))
+        seeded_weights = [
+            min_weight if any(covers[(i, j)] for j in range(self.num_input_subpath_constraints)) else 0.0
+            for i in range(self.k)
+        ]
+
         for i in self.path_indexes:
-            start_values[self.path_weights_vars[i]] = 0.0
+            start_values[self.path_weights_vars[i]] = seeded_weights[i]
 
-        for edge_index in self.edge_indexes:
-            start_values[self.pi_vars[edge_index]] = 0.0
+        for (u, v, i) in self.edge_indexes:
+            start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
 
-        for edge in self.edge_indexes_basic:
-            start_values[self.discordant_low_vars[edge]] = 1.0
-            start_values[self.discordant_high_vars[edge]] = 0.0
+        strict_eps = 1 if self.weight_type == int else 1e-6
+        for (u, v) in self.edge_indexes_basic:
+            total_pi_u_v = sum(seeded_weights[i] for i in range(self.k) if (u, v) in path_edge_sets[i])
+            if total_pi_u_v == 0:
+                start_values[self.discordant_low_vars[(u, v)]] = 1.0
+                start_values[self.discordant_high_vars[(u, v)]] = 0.0
+            else:
+                f_u_v = self.G[u][v][self.flow_attr]
+                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= (1 - self.discordance_tolerance) * f_u_v - strict_eps else 0.0
+                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= (1 + self.discordance_tolerance) * f_u_v + strict_eps else 0.0
 
         if len(self.subpath_constraints) > 0:
-            for i, path_edges in enumerate(path_edge_sets):
-                for j, constraint in enumerate(self.subpath_constraints):
-                    start_values[self.subpaths_vars[(i, j)]] = 1.0 if self._path_satisfies_subpath_constraint(path_edges, constraint) else 0.0
+            for (i, j), covered in covers.items():
+                start_values[self.subpaths_vars[(i, j)]] = 1.0 if covered else 0.0
 
         self.solver.set_start_values(start_values)
         self.solve_statistics["optimizations_applied"].add("optimize_with_path_cover_mip_start")
@@ -560,6 +589,10 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                         f"[{interval_lb}, {interval_ub}]"
                     )
                     return False
+
+        # Every subsequence constraint must be covered by a path of weight at least subsequence_constraints_min_weight
+        if not self._verify_subpath_constraints_min_weight(solution_paths, solution_weights, self.weight_type, tolerance):
+            return False
 
         if abs(self.get_objective_value() - self.solver.get_objective_value()) > tolerance * self.original_k:
             utils.logger.debug(

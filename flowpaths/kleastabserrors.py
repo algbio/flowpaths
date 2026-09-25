@@ -17,6 +17,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         error_scaling: dict = {},
@@ -85,6 +86,11 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `length_attr: str`, optional
             
@@ -331,6 +337,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self.subpath_constraints, 
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
@@ -373,6 +380,9 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
         
@@ -437,6 +447,9 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         if not self.allow_empty_paths:
             utils.logger.error(f"{__name__}: solution_weights_superset is not allowed when allow_empty_paths is False")
             raise ValueError(f"solution_weights_superset is not allowed when allow_empty_paths is False")
+
+        # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
+        self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
         
@@ -667,6 +680,10 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                         f"+ error {solution_errors[(u, v)]} (tolerance: {tolerance * max(1,num_paths_on_edges[(u, v)])})"
                     )
                     return False
+
+        # Every subpath constraint must be covered by a path of weight at least subpath_constraints_min_weight
+        if not self._verify_subpath_constraints_min_weight(solution_paths, solution_weights, self.weight_type, tolerance):
+            return False
 
         # Compute expected tolerance accounting for additional edges term
         obj_tolerance = tolerance * self.original_k

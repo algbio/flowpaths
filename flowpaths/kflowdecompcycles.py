@@ -16,6 +16,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = float,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
+        subset_constraints_min_weight: float = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
         additional_ends: list = [],
@@ -65,6 +66,11 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             the constraint need to be covered by some solution walk). 
             See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
         
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
+
         - `elements_to_ignore: list`, optional
 
             List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
@@ -186,6 +192,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             max_edge_repetition_dict=self.edge_upper_bounds_dict,
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
+            subset_constraints_min_weight=subset_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -225,6 +232,9 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
+        self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
         for u, v, data in self.G.edges(data=True):
@@ -417,6 +427,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                         f"flow value {data[self.flow_attr]} != weight from walks {weight_from_walks[(u, v)]} "
                     )
                     return False
+
+        # Every subset constraint must be covered by a walk of weight at least subset_constraints_min_weight
+        if not self._verify_subset_constraints_min_weight(solution_walks, solution_weights, self.weight_type, tolerance):
+            return False
 
         return True
 

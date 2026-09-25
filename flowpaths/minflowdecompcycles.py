@@ -30,6 +30,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = int,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
+        subset_constraints_min_weight: float = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
         additional_ends: list = [],
@@ -71,6 +72,11 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
             the constraint need to be covered by some solution walk).
             See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `elements_to_ignore : list`, optional
 
@@ -162,6 +168,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.flow_attr = flow_attr
         self.weight_type = weight_type
         self.subset_constraints_coverage = subset_constraints_coverage
+        self.subset_constraints_min_weight = subset_constraints_min_weight
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
@@ -226,6 +233,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_type=self.weight_type,
                     subset_constraints=self.subset_constraints,
                     subset_constraints_coverage=self.subset_constraints_coverage,
+                    subset_constraints_min_weight=self.subset_constraints_min_weight,
                     elements_to_ignore=self.edges_to_ignore,
                     additional_starts=self.additional_starts,
                     additional_ends=self.additional_ends,
@@ -349,6 +357,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             weight_type=self.weight_type,
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
+            subset_constraints_min_weight=self.subset_constraints_min_weight,
             elements_to_ignore=self.edges_to_ignore,
             optimization_options=given_weights_optimization_options,
             solver_options=given_weights_kfd_solver_options,
