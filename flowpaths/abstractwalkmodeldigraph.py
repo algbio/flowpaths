@@ -723,11 +723,18 @@ class AbstractWalkModelDiGraph(ABC):
 
         large_constant = 0
         if self.optimize_with_safety_from_largest_antichain:
-            large_constant = self.G_model.number_of_edges() * self.G_model.number_of_edges()
+            large_constant = self.G.number_of_edges() * self.G.number_of_edges()
+
+        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
+        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
+        sequence_lengths = None
+        if not self.contraction.is_identity:
+            sequence_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
 
         walks_to_fix = self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
             self.safe_lists,
             large_constant=large_constant,
+            sequence_lengths=sequence_lengths,
         )
         # Cache the result
         self.walks_to_fix = walks_to_fix

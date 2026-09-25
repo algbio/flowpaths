@@ -901,20 +901,27 @@ class AbstractPathModelDAG(ABC):
         if self.safe_lists is None or len(self.safe_lists) == 0:
             return []
 
+        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
+        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
+        if self.contraction.is_identity:
+            safe_list_lengths = [len(safe_list) for safe_list in self.safe_lists]
+        else:
+            safe_list_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
+
         large_constant = 0
         if self.optimize_with_safety_from_largest_antichain:
-            large_constant = self.G_model.number_of_edges() * self.G_model.number_of_edges()
+            large_constant = self.G.number_of_edges() * self.G.number_of_edges()
 
         longest_safe_list = dict()
         for i, safe_list in enumerate(self.safe_lists):
             for edge in safe_list:
                 if edge not in longest_safe_list:
                     longest_safe_list[edge] = i
-                elif len(self.safe_lists[longest_safe_list[edge]]) < len(safe_list):
+                elif safe_list_lengths[longest_safe_list[edge]] < safe_list_lengths[i]:
                     longest_safe_list[edge] = i
 
         len_of_longest_safe_list = {
-            edge: large_constant + len(self.safe_lists[longest_safe_list[edge]])
+            edge: large_constant + safe_list_lengths[longest_safe_list[edge]]
             for edge in longest_safe_list
         }
         # for edge, length in len_of_longest_safe_list.items():
