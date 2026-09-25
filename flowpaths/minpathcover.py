@@ -143,6 +143,12 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.additional_starts = additional_starts
         self.additional_ends = additional_ends
 
+        # kPathCover receives the inputs as given by the user: it does its own node expansion and
+        # source/sink augmentation, and then returns paths in the original graph.
+        self._G_input = G
+        self._subpath_constraints_input = subpath_constraints
+        self._elements_to_ignore_input = elements_to_ignore
+
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = None
@@ -168,13 +174,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 i_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
 
             model = kpathcover.kPathCover(
-                        G=self.G,
+                        G=self._G_input,
                         k=i,
-                        subpath_constraints=self.subpath_constraints,
+                        cover_type=self.cover_type,
+                        subpath_constraints=self._subpath_constraints_input,
                         subpath_constraints_coverage=self.subpath_constraints_coverage,
                         subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
                         length_attr=self.length_attr,
-                        elements_to_ignore=self.edges_to_ignore,
+                        elements_to_ignore=self._elements_to_ignore_input,
                         additional_starts=self.additional_starts,
                         additional_ends=self.additional_ends,
                         optimization_options=self.optimization_options,
