@@ -602,6 +602,21 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
     
+    def set_time_limit(self, time_limit: float):
+        """Change the time limit (in seconds) of the next calls to ``optimize``.
+
+        Parameters
+        ----------
+        time_limit : float
+            The new time limit (``float('inf')`` for no limit). Negative values are treated as 0.
+        """
+        time_limit = max(0.0, float(time_limit))
+        self.time_limit = time_limit
+        if self.external_solver == "highs":
+            self.solver.setOptionValue("time_limit", time_limit)
+        elif self.external_solver == "gurobi":
+            self.solver.setParam("TimeLimit", time_limit)
+
     def _prepare_highs_scheduler(self):
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 
