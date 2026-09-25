@@ -64,7 +64,7 @@ In this problem, no edge needs to be covered by a solution path, so the safety o
 
     Subpath constraints, `cover_every_edge` and additional edges only restrict the set of solutions or add non-negative terms, so the claim holds with them, as long as $U$ is an upper bound on the optimum of the model *with* them.
 
-Thus, the edges $T(U) = \{e : \lambda_e f(e) > U\}$ can be added to the trusted edges: every optimal solution is made up of $k$ source-to-sink paths covering them, so the safe sequences of $T(U)$, their assignment to distinct paths, and the fixing of the edges that these paths cannot use are exact. This is done by default (optimization option `optimize_with_objective_bound_trusted_edges`), with $U$ the smallest of:
+Thus, the edges $T(U) = \\{e : \lambda_e f(e) > U\\}$ can be added to the trusted edges: every optimal solution is made up of $k$ source-to-sink paths covering them, so the safe sequences of $T(U)$, their assignment to distinct paths, and the fixing of the edges that these paths cannot use are exact. This is done by default (optimization option `optimize_with_objective_bound_trusted_edges`), with $U$ the smallest of:
 
 1. the parameter `objective_upper_bound`, if you know a bound (for example, the objective value of a solution that you found before);
 2. the objective values of the following heuristic solutions (optimization option `objective_bound_heuristics`):
