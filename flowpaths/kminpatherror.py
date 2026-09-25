@@ -355,9 +355,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr,
-            # The path lengths are needed for path_length_factors; the edge positions are not used
+            # The path lengths are needed only for path_length_factors; the edge positions are not used
             encode_edge_position=False,
-            encode_path_length=True,
+            encode_path_length=len(self.path_length_factors) > 0,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
