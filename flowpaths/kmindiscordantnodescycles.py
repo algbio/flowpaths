@@ -242,8 +242,9 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
             concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
-
-            big_m = 2 * self.w_max
+            # Upper bound on total_pi_u_v (every walk can use the edge up to self.edge_upper_bounds[(u, v)] times),
+            # from which we get the big-M constants below
+            max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.w_max
 
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
@@ -298,20 +299,21 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                     name=f"disc_ind_ub1_u={u}_v={v}",
                 )
             else:
+                # Each big-M constant is the smallest one that deactivates its constraint for all 0 <= total_pi_u_v <= max_total_pi_u_v
                 self.solver.add_constraint(
-                    total_pi_u_v >= concordant_lb - big_m * self.discordant_low_vars[(u, v)],
+                    total_pi_u_v >= concordant_lb - max(0, concordant_lb) * self.discordant_low_vars[(u, v)],
                     name=f"disc_lb_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= concordant_ub + big_m * self.discordant_high_vars[(u, v)],
+                    total_pi_u_v <= concordant_ub + max(0, max_total_pi_u_v - concordant_ub) * self.discordant_high_vars[(u, v)],
                     name=f"disc_ub_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= discordant_low_ub + big_m * (1 - self.discordant_low_vars[(u, v)]),
+                    total_pi_u_v <= discordant_low_ub + max(0, max_total_pi_u_v - discordant_low_ub) * (1 - self.discordant_low_vars[(u, v)]),
                     name=f"disc_force_low_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v >= discordant_high_lb - big_m * (1 - self.discordant_high_vars[(u, v)]),
+                    total_pi_u_v >= discordant_high_lb - max(0, discordant_high_lb) * (1 - self.discordant_high_vars[(u, v)]),
                     name=f"disc_force_high_u={u}_v={v}",
                 )
 
