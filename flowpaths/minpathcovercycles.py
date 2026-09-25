@@ -141,7 +141,9 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.solve_time_start = time.perf_counter()
         
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
+        # A minimum path cover has at most as many walks as edges (e.g. exactly one per edge in a star),
+        # so we try also k = number of edges.
+        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             utils.logger.info(f"{__name__}: iteration with k = {i}")
 
             i_solver_options = copy.deepcopy(self.solver_options)

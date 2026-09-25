@@ -318,8 +318,16 @@ class MinGenSet():
         """
         start_time = time.perf_counter()
 
+        # If the numbers are at most total, the differences between consecutive values in sorted(numbers + [total])
+        # form a generating set (using each element once) with at most len(self.numbers) + 1 elements.
+        # Each partition constraint (of total into len(constraint) parts) adds at most len(constraint) - 1 elements to it.
+        # Since the elements of the generating set can be 0, if some k is feasible, then also all larger k are feasible.
+        max_k = len(self.numbers) + 1
+        if self.partition_constraints is not None:
+            max_k += sum(len(constraint) - 1 for constraint in self.partition_constraints)
+
         # Solve for increasing numbers of elements in the generating set
-        for k in range(self.lowerbound, max(self.lowerbound+1, len(self.initial_numbers))):
+        for k in range(self.lowerbound, max(self.lowerbound, max_k) + 1):
             self._create_solver(k=k)
             self.solver.optimize()
 
