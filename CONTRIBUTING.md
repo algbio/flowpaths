@@ -13,7 +13,7 @@ Thanks for your interest in improving flowpaths! This guide explains how to cont
 ## Development setup
 
 Requirements:
-- Python 3.8+ (the package targets 3.8 and newer)
+- Python 3.10+ (the package targets 3.10 and newer)
 - Git
 
 Recommended local setup (macOS / Linux / WSL):
