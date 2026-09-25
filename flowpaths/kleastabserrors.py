@@ -51,7 +51,8 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             The number of paths to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the graph width.
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the graph width
+                (i.e. the minimum number of paths needed to cover all edges with non-zero flow, or all edges if `cover_every_edge` is `True`, except those in `elements_to_ignore`).
                 If `subpath_constraints` are provided, this width is computed under those constraints.
 
         - `flow_attr_origin: str`, optional
@@ -265,15 +266,19 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
 
         self.k = k
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges)),
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            edges_to_ignore_for_width = set(self.edges_to_ignore).union(self.additional_edges)
+            # Zero-flow edges need not be covered by any path, unless every edge must be covered
+            if not cover_every_edge:
+                edges_to_ignore_for_width |= self.G.get_zero_flow_edges(self.flow_attr)
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=list(edges_to_ignore_for_width),
                 subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
                 subpath_constraints_coverage=subpath_constraints_coverage,
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
                 length_attr=length_attr,
                 solver_options=solver_options,
-            )
+            ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (graph width)")
 
         self.original_k = self.k

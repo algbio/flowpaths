@@ -100,8 +100,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             This class also supports the optimization `"optimize_with_greedy": True` (this is the default value). This
             will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,
             then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,
-            meaning the minimum number of paths needed to cover all edges. This is a correct lowerbound because any flow decomposition must cover all edges, 
-            as they have non-zero flow.
+            meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in `elements_to_ignore`). This is a correct lowerbound 
+            because the paths of positive weight of any flow decomposition must cover all these edges.
 
         - `solver_options : dict`, optional
             
@@ -569,7 +569,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+        # Only the edges that are not ignored and have non-zero flow must be covered by the paths of positive weight
+        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr))
 
         return self._lowerbound_k
 

@@ -105,6 +105,14 @@ class AbstractSourceSinkGraph(nx.DiGraph):
                 non_zero_flow_edges.add((u, v))
         return non_zero_flow_edges
 
+    def get_zero_flow_edges(self, flow_attr: str) -> set:
+        """Return set of edges whose attribute `flow_attr` is zero or missing (e.g. the global source/sink edges).
+
+        No path/walk with positive weight needs to cover these edges, so lower bounds on the number of
+        paths/walks (e.g. the width) must ignore them.
+        """
+        return {(u, v) for u, v, data in self.edges(data=True) if data.get(flow_attr, 0) == 0}
+
     def get_max_flow_value_and_check_non_negative_flow(
         self, flow_attr: str, edges_to_ignore: set
     ) -> float:

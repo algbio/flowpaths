@@ -427,7 +427,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+        # Only the edges that are not ignored and have non-zero flow must be covered by the walks of positive weight
+        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr))
 
         return self._lowerbound_k
     

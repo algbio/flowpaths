@@ -49,7 +49,7 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
             The number of walks to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph, except those in `edges_to_ignore`).
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `edges_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -251,14 +251,15 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.k = k
         # If k is not specified, we set k to the edge width of the graph
+        # (zero-flow edges, such as the additional edges, need not be covered by any walk)
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges)),
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges).union(self.G.get_zero_flow_edges(self.flow_attr))),
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
-            )
+            ))
         self.optimization_options = optimization_options or {}        
 
         self.subset_constraints_coverage = subset_constraints_coverage
