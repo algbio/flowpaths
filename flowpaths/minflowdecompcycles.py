@@ -109,18 +109,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             if G.number_of_nodes() == 0:
                 utils.logger.error(f"{__name__}: The input graph G has no nodes. Please provide a graph with at least one node.")
                 raise ValueError(f"The input graph G has no nodes. Please provide a graph with at least one node.")
-            if len(additional_starts) + len(additional_ends) == 0:
-                self.G_internal = nedg.NodeExpandedDiGraph(
-                    G=G, 
-                    node_flow_attr=flow_attr
-                )
-            else:
-                self.G_internal = nedg.NodeExpandedDiGraph(
-                    G=G, 
-                    node_flow_attr=flow_attr,
-                    additional_starts=additional_starts,
-                    additional_ends=additional_ends,
-                )
+            # As in kFlowDecompCycles, the additional starts and ends are passed to the walk models (and to the
+            # width computation) as expanded nodes, so the expanded graph itself does not need them.
+            self.G_internal = nedg.NodeExpandedDiGraph(
+                G=G,
+                node_flow_attr=flow_attr
+            )
             subset_constraints_internal = self.G_internal.get_expanded_subpath_constraints(subset_constraints)
             additional_starts_internal = self.G_internal.get_expanded_additional_starts(additional_starts)
             additional_ends_internal = self.G_internal.get_expanded_additional_ends(additional_ends)
@@ -349,6 +343,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
             elements_to_ignore=self.edges_to_ignore,
+            additional_starts=self.additional_starts,
+            additional_ends=self.additional_ends,
             optimization_options=given_weights_optimization_options,
             solver_options=given_weights_kfd_solver_options,
             )
@@ -411,14 +407,18 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self._lowerbound_k != None:
             return self._lowerbound_k
         
-        stDiGraph = stdigraph.stDiGraph(self.G)
+        # Walks may also start (end) at the additional starts (ends), so the width is computed with them.
+        stDiGraph = stdigraph.stDiGraph(self.G, additional_starts=self.additional_starts, additional_ends=self.additional_ends)
 
         # Checking if we have been given some lowerbound to start with
         self._lowerbound_k = self.optimization_options.get("lowerbound_k", 1)
 
         self._lowerbound_k = max(self._lowerbound_k, stDiGraph.get_width(edges_to_ignore=self.edges_to_ignore))
 
-        if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecompCycles.use_min_gen_set_lowerbound):  
+        # The min gen set bound assumes that every walk starts at a source, so the flow out of the sources
+        # is the sum of the walk weights; this does not hold with additional starts or ends.
+        has_additional_starts_or_ends = len(self.additional_starts) + len(self.additional_ends) > 0
+        if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecompCycles.use_min_gen_set_lowerbound) and not has_additional_starts_or_ends:
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()
             if mingenset_lowerbound is not None:
                 self._lowerbound_k = max(self._lowerbound_k, mingenset_lowerbound)
