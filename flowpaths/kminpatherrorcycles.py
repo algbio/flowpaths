@@ -266,7 +266,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 solver_options=solver_options,
             )
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (edge width of the graph)")
-        self.optimization_options = optimization_options or {}
+        self.optimization_options = dict(optimization_options or {})
         self.subset_constraints_coverage = subset_constraints_coverage
         
         self.w_max = self.k * self.weight_type(
