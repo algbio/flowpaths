@@ -8,6 +8,7 @@ import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
 
@@ -21,6 +22,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     optimize_with_given_weights = False
     optimize_with_given_weights_num_free_walks = 0
     add_min_gen_set_to_given_weights = False
+    use_flow_width_lowerbound = True
+    use_weighted_cut_lowerbound = True
 
     def __init__(
         self,
@@ -185,6 +188,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._given_weights_model = None
         self._mingenset_model = None
         self._source_flow = None
+        # Statistics of the lower bounds, added to solve_statistics
+        self._bounds_statistics = {}
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -243,6 +248,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 fd_model.solve()
 
             self.solve_statistics = fd_model.solve_statistics
+            self.solve_statistics.update(self._bounds_statistics)
             self.solve_time_ilp_total += self.solve_statistics.get("solve_time_ilp", 0)
             self.solve_statistics["solve_time"] = self.solve_time_elapsed
             self.solve_statistics["solve_time_ilp"] = self.solve_time_ilp_total
@@ -455,6 +461,25 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # (in particular, not the global source/sink edges, so zero-flow sources/sinks need not be covered).
         edges_to_ignore = set(self.edges_to_ignore) | stDiGraph.get_zero_flow_edges(self.flow_attr)
         self._lowerbound_k = max(self._lowerbound_k, stDiGraph.get_width(edges_to_ignore=edges_to_ignore))
+
+        # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow on the graph
+        # and one on its condensation (see flowpaths.utils.mfdbounds for why they are lower bounds on the number of
+        # walks, also with ignored edges, additional starts/ends and subset constraints)
+        use_flow_width = self.optimization_options.get("use_flow_width_lowerbound", MinFlowDecompCycles.use_flow_width_lowerbound)
+        use_weighted_cut = self.optimization_options.get("use_weighted_cut_lowerbound", MinFlowDecompCycles.use_weighted_cut_lowerbound)
+        if use_flow_width or use_weighted_cut:
+            min_flow_lowerbound = mfdbounds.compute_min_flow_lowerbound(
+                stDiGraph,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                weight_type=self.weight_type,
+                use_flow_width=use_flow_width,
+                use_weighted_cut=use_weighted_cut,
+                tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance),
+                statistics=self._bounds_statistics,
+            )
+            if min_flow_lowerbound is not None:
+                self._lowerbound_k = max(self._lowerbound_k, min_flow_lowerbound)
 
         # The min gen set bound assumes that every walk starts at a source, so the flow out of the sources
         # is the sum of the walk weights; this does not hold with additional starts or ends.

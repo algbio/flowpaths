@@ -32,6 +32,8 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
+    "use_flow_width_lowerbound",
+    "use_weighted_cut_lowerbound",
     # MinFlowDecomp
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",

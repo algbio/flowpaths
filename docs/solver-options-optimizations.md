@@ -99,7 +99,9 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 
 ### 2.2 Minimum Flow Decomposition on DAGs
 
-`MinFlowDecomp` solves `kFlowDecomp` models for k = L, L+1, ..., where L is a lower bound on the number of paths, and stops at the first k with a solution; so all options of Section 2.1 apply. By default, L is the maximum of the edge width of the graph (the minimum number of paths covering all edges that are not ignored) and &lceil;log<sub>2</sub>D&rceil;, where D is the number of distinct flow values (k paths can generate at most 2<sup>k</sup> distinct sums; Vatinlen et al., EJOR 2008, Proposition 16). The following options add lower bounds, or an upper bound heuristic. They are all exact: the lower bounds are valid bounds on the optimum, and the heuristic solution is used only when its number of paths equals the smallest k for which a solution exists.
+`MinFlowDecomp` solves `kFlowDecomp` models for k = L, L+1, ..., where L is a lower bound on the number of paths, and stops at the first k with a solution; so all options of Section 2.1 apply. L is always at least the maximum of the edge width of the graph (the minimum number of paths covering all edges that are not ignored and have non-zero flow) and &lceil;log<sub>2</sub>(D+1)&rceil;, where D is the number of distinct non-zero flow values of these edges (k paths can generate at most 2<sup>k</sup> - 1 distinct non-empty sums; Vatinlen et al., EJOR 2008, Proposition 16). The following options add lower bounds, or upper bound heuristics. They are all exact: the lower bounds are valid bounds on the optimum, and a heuristic solution is used only when its number of paths equals the smallest k for which a solution exists.
+
+The *flow-width* and *weighted-cut* bounds below are computed together, as one minimum flow (one min-cost flow computation, about as fast as the width). Take a minimum flow decomposition and let g(e) be the number of its paths through the edge e: g is a flow whose value is the number of paths, and on every edge e that is not ignored (1) g(e) = 0 if f(e) = 0, (2) g(e) &le; f(e) if the weights are integers, and (3) g(e) &ge; &lceil;f(e) / &alpha;(e)&rceil;, where &alpha;(e) is the largest bottleneck of a path through e (a path of weight w through e uses only edges with flow at least w). So the smallest value of such a flow is a lower bound. The argument needs only that the solution paths have positive weights, so the bounds are valid also with ignored edges, zero-flow edges, node-weighted graphs, additional start and end nodes, and subpath constraints. See `flowpaths/utils/mfdbounds.py` for details.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -111,6 +113,8 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"use_subgraph_scanning_lowerbound"` | `False` | Increases L to the maximum, over windows of 20 consecutive nodes in topological order (shifted by 18 nodes, and including the edges entering and exiting the window), of the minimum flow decomposition of the window. This is a lower bound because every path of the graph meets a window in at most one subpath. With subpath constraints, the decomposition of a window must satisfy the constraints whose edges are all in the window and, if the constraints must be covered entirely, the part in the window of every other constraint. |
 | `"optimize_with_given_weights"` | `False` | Before the search over k, solves one `kFlowDecomp` model with given path weights (`solution_weights_superset`): the distinct flow values, plus the weights of the generating set and of the window decompositions (if computed by the options above), each weight used by at most one path, minimizing the number of used paths. This model is linear (no products of variables). |
 | `"use_subgraph_scanning_weights_in_given_weights_optimization"` | `True` | Adds the path weights of the window decompositions (computed with `"use_subgraph_scanning_lowerbound"`) to the given weights. |
+| `"use_flow_width_lowerbound"` | `True` | Only with `weight_type=int`: increases L to the *flow-width* (Grigorjew et al., [arXiv 2409.20278](https://arxiv.org/abs/2409.20278), Definition 11 and Lemma 14): the minimum number of paths covering every edge with non-zero flow, such that every edge e is used by at most f(e) paths (constraints (1) and (2) above, and g(e) &ge; 1 if f(e) > 0). It is at least the width. It is not valid with float weights (a path of weight smaller than 1 can use an edge of flow 1 together with other paths). |
+| `"use_weighted_cut_lowerbound"` | `True` | Increases L to the *weighted-cut* bound (Vatinlen et al., EJOR 2008, Proposition 14): the largest sum of &lceil;f(e) / &alpha;(e)&rceil; over a set of edges no two of which are on a common path (such as a directed cut, or an edge antichain), computed exactly as the minimum flow with the constraints (1) and (3) above. It is at least the width, and valid for integer and float weights (with float weights, a ratio is rounded up only if it exceeds an integer by more than the relative solver tolerance). If both this option and the previous one are on and the weights are integers, the minimum flow with all three constraints is used, which is at least both bounds. |
 
 ### 2.3 Models on graphs with cycles
 
@@ -128,7 +132,7 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 
 ### 2.4 Minimum Flow Decomposition on graphs with cycles
 
-`MinFlowDecompCycles` solves `kFlowDecompCycles` models for k = L, L+1, ..., where L is by default the edge width of the graph; so all options of Section 2.3 apply. The following options are exact, in the same sense as in Section 2.2.
+`MinFlowDecompCycles` solves `kFlowDecompCycles` models for k = L, L+1, ..., where L is at least the edge width of the graph; so all options of Section 2.3 apply. The following options are exact, in the same sense as in Section 2.2.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -136,6 +140,8 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 | `"optimize_with_given_weights"` | `False` | Before the search over k, solves one `kFlowDecompCycles` model in which the weights of the first walks are fixed to the distinct flow values (walks may be empty), and the safe sequences of the antichain are added as subset constraints (instead of being fixed to walks). Its solution is used when its number of walks equals the smallest k for which a solution exists. |
 | `"optimize_with_given_weights_num_free_walks"` | `0` | Number of additional walks, with free weights, in the model with given weights. |
 | `"add_min_gen_set_to_given_weights"` | `False` | Adds the elements of the generating set (computed with `"use_min_gen_set_lowerbound"`) to the given weights. |
+| `"use_flow_width_lowerbound"` | `True` | As in Section 2.2, only with `weight_type=int`: the walks form an s-t flow g (counting every traversal of an edge) with g(e) &le; f(e). Computed on the graph and on its condensation, as below. |
+| `"use_weighted_cut_lowerbound"` | `True` | As in Section 2.2 (&alpha;(e) is the largest bottleneck of a walk through e). On graphs with cycles, the minimum flow is computed both on the graph and on the graph whose strongly connected components are condensed (where every walk crosses each edge between two components at most once, and the circulations inside a component do not help), and the maximum is used. |
 
 ### 2.5 Internal keys
 
