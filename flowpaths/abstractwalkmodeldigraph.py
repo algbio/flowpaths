@@ -49,14 +49,16 @@ class AbstractWalkModelDiGraph(ABC):
         Returns the upper bounds on the number of times a walk traverses each edge, from `bounds`, which hold
         for walks of weight at least 1 (for example, the flow values of the edges in an exact decomposition).
 
-        With integer weights these are returned unchanged. With float weights, a walk of weight w traverses an edge
+        With integer weights these are returned unchanged (but at least 1). With float weights, a walk of weight w traverses an edge
         at most bound / w times, so the bounds are divided by `min_weight`, the smallest walk weight considered
         (see `get_walk_multiplicity_min_weight`).
         """
+        # Every bound is at least 1, since zero-weight walks can traverse any edge (for example, all walks when all flows 
+        # are zero); in exact decompositions, walks of positive weight still cannot use edges of zero flow.
         if weight_type == int or min_weight >= 1:
-            return dict(bounds)
+            return {edge: max(1, bound) for edge, bound in bounds.items()}
         # rounding up by 1e-6 so that, e.g., 0.3 / 0.1 gives 3
-        return {edge: float(int(bound / min_weight + 1e-6)) for edge, bound in bounds.items()}
+        return {edge: max(1.0, float(int(bound / min_weight + 1e-6))) for edge, bound in bounds.items()}
 
     def __init__(
         self,

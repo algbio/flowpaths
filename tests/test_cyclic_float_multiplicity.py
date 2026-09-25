@@ -100,8 +100,9 @@ def test_multiplicity_bounds_by_weight_type():
     # smallest positive flow 0.5: float weights may traverse (a, b) twice
     min_weight = fp.kFlowDecompCycles.get_walk_multiplicity_min_weight(G, "flow", set(), {}, {})
     assert min_weight == 0.5
-    assert fp.kFlowDecompCycles.get_walk_multiplicity_bounds(bounds, int, min_weight) == bounds
+    assert fp.kFlowDecompCycles.get_walk_multiplicity_bounds(bounds, int, min_weight) == {e: max(1, b) for e, b in bounds.items()}
     assert fp.kFlowDecompCycles.get_walk_multiplicity_bounds(bounds, float, min_weight)[("a", "b")] == 2
+    assert fp.kFlowDecompCycles.get_walk_multiplicity_bounds({("a", "b"): 0}, int, 1) == {("a", "b"): 1}
     # integer-valued flows keep their bounds also with float weights
     for u, v in G.edges():
         G[u][v]["flow"] *= 2
@@ -131,3 +132,28 @@ def test_walk_multiplicity_min_weight_option():
     assert model.is_valid_solution()
     with pytest.raises(ValueError):
         fp.kFlowDecompCycles(G, flow_attr="flow", k=1, optimization_options={"walk_multiplicity_min_weight": 0})
+
+
+def all_zero_cycle():
+    G = nx.DiGraph()
+    for u, v in [("s", "a"), ("a", "b"), ("b", "a"), ("b", "t")]:
+        G.add_edge(u, v, flow=0)
+    return G
+
+
+@pytest.mark.parametrize("weight_type", [int, float])
+@pytest.mark.parametrize("model_class", [fp.kFlowDecompCycles, fp.kLeastAbsErrorsCycles, fp.kMinPathErrorCycles])
+def test_cyclic_models_all_zero_flows(model_class, weight_type):
+    # With multiplicity bounds 0 on the cycle, no walk (not even of weight 0) could go from s to t.
+    model = model_class(all_zero_cycle(), flow_attr="flow", k=1, weight_type=weight_type)
+    model.solve()
+    assert model.is_solved()
+    assert model.is_valid_solution()
+    assert model.get_solution()["weights"] == [0]
+
+
+def test_min_flow_decomp_cycles_all_zero_flows():
+    model = fp.MinFlowDecompCycles(all_zero_cycle(), flow_attr="flow")
+    model.solve()
+    assert model.is_solved()
+    assert all(w == 0 for w in model.get_solution()["weights"])
