@@ -270,11 +270,11 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -331,20 +331,26 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_leastabserrors_decomposition(self):
 
+        # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (every optimal solution satisfies it, see AbstractWalkModelDiGraph._get_walk_weights_ub), otherwise self.w_max
+        self.path_weights_ub = self._get_walk_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+
         # pi vars: pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
         # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -354,13 +360,13 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
 
         # The error on the edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), where the explained flow
-        # sum(pi_vars[(u,v,i)] for i) is at most self.k * self.edge_upper_bounds[(u,v)] * self.w_max
+        # sum(pi_vars[(u,v,i)] for i) is at most self.k * self.edge_upper_bounds[(u,v)] * self.path_weights_ub
         self.edge_errors_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="ee",
             lb=0,
             ub={
-                (u, v): max(self.G[u][v][self.flow_attr], self.k * self.edge_upper_bounds[(u, v)] * self.w_max - self.G[u][v][self.flow_attr])
+                (u, v): max(self.G[u][v][self.flow_attr], self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub - self.G[u][v][self.flow_attr])
                 for (u, v) in self.edge_indexes_basic
             },
             var_type="integer" if self.weight_type == int else "continuous",
@@ -375,7 +381,7 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -394,7 +400,7 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"u={u}_v={v}_i={i}_10",
                     )
 

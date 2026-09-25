@@ -83,12 +83,14 @@ def objective(model):
 
 def reference_objective(cls, G, weights):
     """The optimum of the model without given weights, but with the path weights fixed to `weights` (empty paths allowed)."""
+    # The weights are fixed, so we cannot use the upper bound on the path weights of optimize_with_tight_weight_bounds
+    # (which holds for some optimal solution, when the weights are free)
     model = cls(
         G,
         flow_attr="flow",
         k=len(weights),
         weight_type=int,
-        optimization_options={**NO_OPTIMIZATIONS, "allow_empty_paths": True},
+        optimization_options={**NO_OPTIMIZATIONS, "allow_empty_paths": True, "optimize_with_tight_weight_bounds": False},
         solver_options=SOLVER_OPTIONS,
     )
     for i, weight in enumerate(weights):

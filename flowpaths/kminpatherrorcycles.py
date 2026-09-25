@@ -276,11 +276,11 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.optimization_options = dict(optimization_options or {})
         self.subset_constraints_coverage = subset_constraints_coverage
         
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -361,12 +361,19 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_minpatherror_decomposition(self):
 
+        # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (some optimal solution satisfies it, see AbstractWalkModelDiGraph._get_walk_weights_ub), otherwise self.w_max.
+        # The slacks keep the upper bound self.w_max.
+        self.path_weights_ub = self._get_walk_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+
         # walk weights 
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -374,13 +381,13 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-        # assuming self.w_max is a bound for self.path_weights_vars[(i)]; edge_vars[(u,v,i)] (the number of
+        # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]; edge_vars[(u,v,i)] (the number of
         # times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         
@@ -413,7 +420,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             edge_error_scaling_u_v = self.edge_error_scaling.get((u, v), 1)
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -435,7 +442,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     continuous_var=self.path_weights_vars[(i)],
                     product_var=self.pi_vars[(u, v, i)],
                     lb=0,
-                    ub=self.w_max,
+                    ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
                 )
 
