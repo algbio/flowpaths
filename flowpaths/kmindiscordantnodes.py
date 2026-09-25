@@ -430,16 +430,16 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         for (u, v, i) in self.edge_indexes:
             start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
 
-        strict_eps = 1 if self.weight_type == int else 1e-6
         for (u, v) in self.edge_indexes_basic:
             total_pi_u_v = sum(seeded_weights[i] for i in range(self.k) if (u, v) in path_edge_sets[i])
-            if total_pi_u_v == 0:
+            if total_pi_u_v == 0 and self.flow_attr not in self.G[u][v]:
                 start_values[self.discordant_low_vars[(u, v)]] = 1.0
                 start_values[self.discordant_high_vars[(u, v)]] = 0.0
             else:
-                f_u_v = self.G[u][v][self.flow_attr]
-                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= (1 - self.discordance_tolerance) * f_u_v - strict_eps else 0.0
-                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= (1 + self.discordance_tolerance) * f_u_v + strict_eps else 0.0
+                # the same thresholds as in the model (integers, with integer weights)
+                _, _, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(self.G[u][v][self.flow_attr])
+                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= discordant_low_ub else 0.0
+                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= discordant_high_lb else 0.0
 
         if len(self.subpath_constraints) > 0:
             for (i, j), covered in covers.items():
