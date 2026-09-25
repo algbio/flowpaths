@@ -374,12 +374,13 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-        # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+        # assuming self.w_max is a bound for self.path_weights_vars[(i)]; edge_vars[(u,v,i)] (the number of
+        # times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         
@@ -398,7 +399,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
             var_type="continuous",
         )
                 
