@@ -32,7 +32,8 @@ class AbstractWalkModelDiGraph(ABC):
         min(1, the smallest positive flow value of an edge not in `edges_to_ignore`). This keeps the bounds of integer
         weights on integer-valued flows, and it does not depend on the scale of fractional flows.
         """
-        min_weight = (optimization_options or {}).get("walk_multiplicity_min_weight", None)
+        optimization_options = optimization_options or {}
+        min_weight = optimization_options.get("walk_multiplicity_min_weight", None)
         if min_weight is not None:
             if min_weight <= 0:
                 utils.logger.error(f"{__name__}: walk_multiplicity_min_weight must be positive, not {min_weight}")
