@@ -142,7 +142,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
 
         self.k = k
-        self.optimization_options = optimization_options or {}        
+        self.optimization_options = dict(optimization_options or {})
 
         self.subset_constraints_coverage = subset_constraints_coverage
         

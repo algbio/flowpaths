@@ -105,7 +105,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         self.k = k
         self.original_k = k
-        self.optimization_options = optimization_options or {}
+        self.optimization_options = dict(optimization_options or {})
         self.discordance_tolerance = discordance_tolerance
         
         self.flow_attr = flow_attr

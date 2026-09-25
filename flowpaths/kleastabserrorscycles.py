@@ -259,7 +259,7 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
             )
-        self.optimization_options = optimization_options or {}        
+        self.optimization_options = dict(optimization_options or {})
 
         self.subset_constraints_coverage = subset_constraints_coverage
 

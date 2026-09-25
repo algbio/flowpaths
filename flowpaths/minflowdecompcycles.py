@@ -161,7 +161,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.flow_attr = flow_attr
         self.weight_type = weight_type
         self.subset_constraints_coverage = subset_constraints_coverage
-        self.optimization_options = optimization_options
+        self.optimization_options = dict(optimization_options or {})
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None

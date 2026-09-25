@@ -278,7 +278,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
 
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
-        self.optimization_options = optimization_options or {}
+        self.optimization_options = dict(optimization_options or {})
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
