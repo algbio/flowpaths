@@ -2,6 +2,7 @@ import flowpaths.stdag as stdag
 from flowpaths.utils import safetypathcovers
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import optimizationoptions
 import flowpaths.utils as utils
 import time
 import copy
@@ -208,8 +209,7 @@ class AbstractPathModelDAG(ABC):
         self.threads = self.solver_options.get("threads", sw.SolverWrapper.threads)
 
         # optimizations
-        if optimization_options is None:
-            optimization_options = {}
+        optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.optimize_with_safe_paths = optimization_options.get("optimize_with_safe_paths", AbstractPathModelDAG.optimize_with_safe_paths)
         self.external_safe_paths = optimization_options.get("external_safe_paths", None)
         self.optimize_with_safe_sequences = optimization_options.get("optimize_with_safe_sequences", AbstractPathModelDAG.optimize_with_safe_sequences)

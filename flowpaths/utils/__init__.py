@@ -8,6 +8,7 @@ from .graphutils import read_intron_graphs
 from .penalties import auto_additional_edges_lambda
 from .logging import configure_logging
 from .logging import logger
+from .optimizationoptions import register_optimization_options
 
 __all__ = [
     "min_cost_flow",
@@ -20,4 +21,5 @@ __all__ = [
     "read_intron_graph",
     "read_intron_graphs",
     "auto_additional_edges_lambda",
+    "register_optimization_options",
 ]
