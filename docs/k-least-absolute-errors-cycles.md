@@ -53,6 +53,11 @@ This class implements a more general version, as follows:
     - Both endpoints of each additional edge must be present in the graph.
     - Additional edges are not included in the edge-error term; they only contribute through the penalty term above.
 
+## 3. Objective-bound trusted edges
+
+As in [k-Least Absolute Errors on DAGs](k-least-absolute-errors.md#3-objective-bound-trusted-edges), if $U$ is an upper bound on the optimum, then every edge $e$ whose error counts in the objective, with $\lambda_e \cdot f(e) > U$, belongs to a walk of positive weight in every optimal solution (otherwise its error alone would be $\lambda_e f(e) > U \geq OPT$). These edges are added to the trusted edges for the safe sequences (by default; optimization option `optimize_with_objective_bound_trusted_edges`). The upper bound $U$ is the smallest of the parameter `objective_upper_bound`, the objective values of heuristic solutions, the incumbent after `objective_bound_incumbent_time` seconds (if set), and, with [NumPathsOptimization](numpathsoptimization.md), the optimum for $k - 1$ walks. See the [DAG version](k-least-absolute-errors.md#3-objective-bound-trusted-edges) for the proof, the details, and the statistics recorded in `solve_statistics`.
+
+In graphs with cycles, the greedy heuristic finds walks of maximum bottleneck, and extends every walk with cycles through its nodes as long as this decreases the absolute errors (at most as many times as the model allows every edge to be traversed). If a subset constraint is not covered by the walks, then a walk is extended with a closed detour through the edges of the constraint that it does not use, if possible, and otherwise a walk through the constraint replaces the lightest walks. Every heuristic or incumbent solution is used only if it is feasible for the full model (exactly $k$ walks, the subset constraints covered by walks of weight at least `subset_constraints_min_weight`, the bounds of the variables of the model, and the penalty of the used additional edges).
 
 ::: flowpaths.kleastabserrorscycles
     options:

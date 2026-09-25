@@ -27,6 +27,8 @@ mfd_model = fp.NumPathsOptimization(
         )
 ```
 
+For [k-Least Absolute Errors](k-least-absolute-errors.md) and [its version with cycles](k-least-absolute-errors-cycles.md), the optimum for $k$ paths is passed as `objective_upper_bound` to the model for $k + 1$ paths: adding a copy of weight 0 of a path gives a solution with $k + 1$ paths of the same objective value, so this is an upper bound, which makes the model trust more edges for safety (see [objective-bound trusted edges](k-least-absolute-errors.md#3-objective-bound-trusted-edges)). This happens for every model with a parameter `objective_upper_bound` and a method `get_objective_upper_bound_for_more_paths()`.
+
 This routine is also used by specialized wrappers that optimize $k$ automatically for the Minimum Discordant Nodes objective:
 
 - [Minimum-Paths Minimum Discordant Nodes](min-paths-min-discordant-nodes.md)

@@ -69,7 +69,7 @@ your_model = fp.kMinPathError(
 
     - all edges with non-zero flow (except the ignored ones) in `kFlowDecomp`, `MinFlowDecomp` and `kMinPathError` (and their versions with cycles; `kMinPathErrorCycles` can restrict them with its parameter `trusted_edges_for_safety_percentile`);
     - all edges (except the ignored ones) in `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, `kPathCover` and `MinPathCover` (and their versions with cycles);
-    - in `kLeastAbsErrors` and `kLeastAbsErrorsCycles`, only the edges passed with their parameter `trusted_edges_for_safety` (none by default; `kLeastAbsErrorsCycles` can also use `trusted_edges_for_safety_percentile`).
+    - in `kLeastAbsErrors` and `kLeastAbsErrorsCycles`, the edges whose (scaled) flow value is larger than an upper bound on the optimum (see Section 2.5), and the edges passed with their parameter `trusted_edges_for_safety` (`kLeastAbsErrorsCycles` can also use `trusted_edges_for_safety_percentile`); with `cover_every_edge=True`, all edges (except the ignored ones, and the additional ones) in `kLeastAbsErrors`.
 
     In `kLeastAbsErrors`, `kLeastAbsErrorsCycles` and `kMinPathErrorCycles`, the edges of the subpath (or subset) constraints that must be covered entirely are also trusted.
 
@@ -137,6 +137,16 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 | `"optimize_with_given_weights_num_free_walks"` | `0` | Number of additional walks, with free weights, in the model with given weights. |
 | `"add_min_gen_set_to_given_weights"` | `False` | Adds the elements of the generating set (computed with `"use_min_gen_set_lowerbound"`) to the given weights. |
 
-### 2.5 Internal keys
+### 2.5 k-Least Absolute Errors: objective-bound trusted edges
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+These options are read by `kLeastAbsErrors` and `kLeastAbsErrorsCycles`. If $U$ is an upper bound on the optimum, then every edge $e$ that is not ignored, with error scaling factor $\lambda_e$ and flow value $f(e)$ such that $\lambda_e f(e) > U$, belongs to a path (walk) of positive weight in every optimal solution: otherwise its error alone would be $\lambda_e f(e) > U \geq OPT$. These edges are therefore trusted for the safety optimizations above. See [k-Least Absolute Errors](k-least-absolute-errors.md#3-objective-bound-trusted-edges) for the proof and the details. The upper bound can also be passed with the parameter `objective_upper_bound` of the models; [NumPathsOptimization](numpathsoptimization.md) passes the optimum for $k-1$ paths automatically.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_objective_bound_trusted_edges"` | `True` | Trusts the edges $e$ with $\lambda_e f(e) > U$, where $U$ is the smallest of `objective_upper_bound` and of the objective values of the heuristic solutions (below) that are feasible for the model, including its constraints. It has no effect if no such $U$ is available, with `cover_every_edge=True` (then all edges are already trusted), or with given path weights. | yes |
+| `"objective_bound_heuristics"` | `["greedy", "min_error_flow_greedy"]` | The heuristic solutions giving $U$: the greedy decomposition into the $k$ heaviest paths (walks, extended with cycles) of the flow values, or of a minimum-error flow, repaired to cover the subpath (subset) constraints, with their bottlenecks as weights, or with re-fitted weights (a small (M)ILP). Every heuristic solution is used only if it is feasible for the model. Pass `[]` to use only `objective_upper_bound`. | yes |
+| `"objective_bound_incumbent_time"` | `0` | If positive, the solver first runs for at most this number of seconds. If it does not find an optimal solution, and the objective value of its best solution trusts new edges, then the model is rebuilt with them, and solved within the remaining time limit. | yes |
+
+### 2.6 Internal keys
+
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"` and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
