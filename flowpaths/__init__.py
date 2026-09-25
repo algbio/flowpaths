@@ -12,6 +12,8 @@ from .minpathsmindiscordantnodescycles import MinPathsMinDiscordantNodesCycles
 from .kminpatherrorcycles import kMinPathErrorCycles
 from .kleastabserrors import kLeastAbsErrors
 from .kleastabserrorscycles import kLeastAbsErrorsCycles
+from .kleastsquares import kLeastSquares
+from .kleastsquarescycles import kLeastSquaresCycles
 from .numpathsoptimization import NumPathsOptimization
 from .stdag import stDAG
 from .stdigraph import stDiGraph
@@ -40,6 +42,8 @@ __all__ = [
     "kMinPathErrorCycles",
     "kLeastAbsErrors",
     "kLeastAbsErrorsCycles",
+    "kLeastSquares",
+    "kLeastSquaresCycles",
     "NumPathsOptimization",
     "stDAG",
     "stDiGraph",
