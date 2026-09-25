@@ -607,6 +607,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             name: value for name, value in init_kwargs.items() if name not in ("self", "__class__")
         }
         self.objective_bound_trusted_edges = set()
+        # The best heuristic solution (objective value, walks), used as incumbent if the solver finds no better one
+        self._objective_bound_heuristic_solution = None
 
     def _objective_bound_counted_edges(self) -> list:
         """The edges whose error counts in the objective."""
@@ -928,6 +930,7 @@ class ObjectiveBoundTrustedEdgesMixin:
 
             weights = [min(self.w_max, b) for b in bottlenecks] + [0] * (self.k - num_greedy_walks)
             results[heuristic] = self._objective_bound_evaluate(padded_walks, weights)
+            self._objective_bound_record_heuristic_solution(results[heuristic], padded_walks)
 
             walks_edge_counts = [walk_edge_counts(self.G, walk) for walk in walks]
             covering = self._objective_bound_covering_walks(walks_edge_counts)
@@ -942,11 +945,26 @@ class ObjectiveBoundTrustedEdgesMixin:
             if refitted is not None:
                 results[heuristic + "+refit"] = self._objective_bound_evaluate(
                     padded_walks, refitted + [0] * (self.k - num_greedy_walks))
+                self._objective_bound_record_heuristic_solution(results[heuristic + "+refit"], padded_walks)
             else:
                 results[heuristic + "+refit"] = None
 
         logger.debug(f"{__name__}: heuristic objective upper bounds: {results}")
         return results
+
+    def _objective_bound_record_heuristic_solution(self, value, walks):
+        if value is None:
+            return
+        if self._objective_bound_heuristic_solution is None or value < self._objective_bound_heuristic_solution[0]:
+            self._objective_bound_heuristic_solution = (value, list(walks))
+
+    def _objective_bound_keep_heuristic_incumbent(self):
+        """At the time limit, if the best heuristic solution is better than the incumbent of the solver, it becomes the incumbent."""
+        if self._objective_bound_heuristic_solution is None or self.is_solved():
+            return
+        if self.solver.get_model_status() != "kTimeLimit":
+            return
+        self._objective_bound_keep_better_incumbent(self._objective_bound_heuristic_solution)
 
     # ------------------------------------------------------------------ incumbent phase
     def _objective_bound_incumbent_phase_applies(self) -> bool:
@@ -967,10 +985,16 @@ class ObjectiveBoundTrustedEdgesMixin:
         trusted edges and solved within the remaining time; otherwise, the solver continues within the remaining time.
         The time limit (solver option `"time_limit"`) applies to the whole process.
 
+        If the solver reaches the time limit, and a heuristic solution computed for the upper bound is better than the
+        incumbent of the solver (or the solver has none), then the heuristic solution becomes the incumbent
+        (see `get_incumbent_objective_value()`).
+
         Returns `True` if the model was solved to optimality, `False` otherwise.
         """
         if not self._objective_bound_incumbent_phase_applies():
-            return super().solve()
+            solved = super().solve()
+            self._objective_bound_keep_heuristic_incumbent()
+            return solved
 
         start_time = time.perf_counter()
         time_limit = float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit))
@@ -986,6 +1010,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         phase["status"] = self.solver.get_model_status()
         if solved or phase["status"] != "kTimeLimit":
             return solved
+        heuristic_solution = self._objective_bound_heuristic_solution
 
         incumbent = None
         if self.has_incumbent_solution():
@@ -996,6 +1021,9 @@ class ObjectiveBoundTrustedEdgesMixin:
                 incumbent = (value, walks)
 
         if time_limit - (time.perf_counter() - start_time) <= 0:
+            self._objective_bound_keep_heuristic_incumbent()
+            if incumbent is not None:
+                self._objective_bound_keep_better_incumbent(incumbent)
             return False
 
         current_upper_bound = self.solve_statistics.get("objective_upper_bound")
@@ -1003,6 +1031,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             if not self._objective_bound_trusted_edges_for(incumbent[0]) <= self.trusted_edges_for_safety:
                 solved = self._objective_bound_rebuild_and_solve(incumbent, start_time, time_limit, phase)
                 phase["total_time"] = time.perf_counter() - start_time
+                if not solved and heuristic_solution is not None:
+                    self._objective_bound_keep_better_incumbent(heuristic_solution)
                 return solved
 
         # Continue solving the same model within the remaining time
@@ -1011,6 +1041,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         self.solver.set_time_limit(time_limit)
         if not solved and incumbent is not None:
             self._objective_bound_keep_better_incumbent(incumbent)
+        self._objective_bound_keep_heuristic_incumbent()
         phase["total_time"] = time.perf_counter() - start_time
         return solved
 

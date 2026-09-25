@@ -443,3 +443,19 @@ def test_check_objective_upper_bound():
     assert objectivebound.check_objective_upper_bound(3, "test") == 3.0
     assert objectivebound.objective_upper_bound_with_slack(0) > 0
     assert math.isclose(objectivebound.objective_upper_bound_with_slack(100), 100, rel_tol=1e-8)
+
+
+@pytest.mark.parametrize("cls, G", [
+    (fp.kLeastAbsErrors, ERROR_GRAPHS[0]),
+    (fp.kLeastAbsErrorsCycles, fp.graphutils.read_graphs("./tests/cyclic_graphs/gt5.kmer27.(655000.660000).V18.E27.mincyc4.graph")[0]),
+], ids=["dag", "cyclic"])
+def test_heuristic_solution_is_the_incumbent_at_the_time_limit(cls, G):
+    k = fp.stDAG(G).get_width() if cls is fp.kLeastAbsErrors else fp.stDiGraph(G).get_width()
+    model = cls(G, flow_attr="flow", k=k, weight_type=int, solver_options={**SOLVER_OPTIONS, "time_limit": 0})
+    model.solve()
+    assert not model.is_solved()
+    assert model.has_incumbent_solution()
+    upper_bound = model.solve_statistics["objective_upper_bound"]
+    assert model.get_incumbent_objective_value() <= upper_bound
+    walks = model.get_incumbent_solution_paths() if cls is fp.kLeastAbsErrors else model.get_incumbent_solution_walks()
+    assert len(walks) == k
