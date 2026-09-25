@@ -505,8 +505,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 left=right_node_index - MinFlowDecomp.subgraph_lowerbound_size, 
                 right=right_node_index)
 
-            subgraph_subpath_constraints = [c for c in self.subpath_constraints if all(n in subgraph.nodes() for n in c)]
-            subgraph_edges_to_ignore = [e for e in self.edges_to_ignore if all(n in subgraph.nodes() for n in e)]
+            subgraph_subpath_constraints = self._get_subgraph_subpath_constraints(subgraph)
+            subgraph_edges_to_ignore = [e for e in self.edges_to_ignore if subgraph.has_edge(*e)]
             
             subgraph_optimization_options = copy.deepcopy(self.optimization_options)
             subgraph_optimization_options["use_subgraph_scanning_lowerbound"] = False
@@ -550,6 +550,26 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.solve_statistics["subgraph_scanning_time"] = time.perf_counter() - start_time
         
         return subgraph_scanning_lowerbound if subgraph_scanning_lowerbound > 0 else None
+
+    def _get_subgraph_subpath_constraints(self, subgraph: nx.DiGraph) -> list:
+        # The subpath constraints for the MFD of a window `subgraph` of the subgraph scanning lower bound.
+        # A window consists of consecutive nodes in topological order and of the edges incident to them. The nodes of
+        # a path of G in the window are consecutive on the path, so the edges of the path in the window form one path
+        # from a source to a sink of the window; these restrictions of the paths of a decomposition of G (with the
+        # same weights) form a decomposition of the window.
+        # - A constraint all of whose edges are in the window is covered by the restriction of the path covering it,
+        #   which contains the same edges of the constraint, so this holds for every coverage fraction.
+        # - If the constraints must be covered entirely, the edges of a constraint that are in the window are also
+        #   covered by the restriction of the path covering the constraint, so we keep them as a constraint.
+        # (Previously, the constraints were filtered as lists of nodes, which dropped all of them.)
+        coverage = self.subpath_constraints_coverage if self.subpath_constraints_coverage_length is None else self.subpath_constraints_coverage_length
+        full_coverage = coverage >= 1
+        subgraph_constraints = []
+        for constraint in self.subpath_constraints:
+            edges_in_window = [e for e in constraint if subgraph.has_edge(*e)]
+            if len(edges_in_window) == len(constraint) or (full_coverage and len(edges_in_window) > 0):
+                subgraph_constraints.append(edges_in_window)
+        return subgraph_constraints
 
     @property
     def solve_time_elapsed(self):
