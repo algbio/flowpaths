@@ -60,3 +60,7 @@ your_model = fp.kMinPathError(
 ```
 
 
+
+## 3. Walks with float weights (graphs with cycles)
+
+The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge. With integer weights, a walk traverses an edge at most as many times as the flow value of the edge (for the error models, as the largest flow value reachable from and to the edge). With float weights (the default), a walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives the same bounds as integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.

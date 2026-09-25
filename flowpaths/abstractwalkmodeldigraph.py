@@ -20,6 +20,44 @@ class AbstractWalkModelDiGraph(ABC):
     optimize_with_safety_from_largest_antichain = False
     allow_empty_walks = False
 
+    @staticmethod
+    def get_walk_multiplicity_min_weight(G: nx.DiGraph, flow_attr: str, edges_to_ignore, optimization_options: dict, solver_options: dict) -> float:
+        """
+        Returns the smallest walk weight assumed when bounding, with float weights, the number of times a walk traverses an edge
+        (see `get_walk_multiplicity_bounds`): the optimization option `walk_multiplicity_min_weight` if set, otherwise
+        min(1, the smallest positive flow value of an edge not in `edges_to_ignore`). This keeps the bounds of integer
+        weights on integer-valued flows, and it does not depend on the scale of fractional flows.
+        """
+        min_weight = (optimization_options or {}).get("walk_multiplicity_min_weight", None)
+        if min_weight is not None:
+            if min_weight <= 0:
+                utils.logger.error(f"{__name__}: walk_multiplicity_min_weight must be positive, not {min_weight}")
+                raise ValueError(f"walk_multiplicity_min_weight must be positive, not {min_weight}")
+            return float(min_weight)
+        edges_to_ignore = set(edges_to_ignore or [])
+        tolerance = (solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+        positive_flows = [
+            data[flow_attr]
+            for u, v, data in G.edges(data=True)
+            if flow_attr in data and (u, v) not in edges_to_ignore and data[flow_attr] > tolerance
+        ]
+        return min(1.0, min(positive_flows)) if positive_flows else 1.0
+
+    @staticmethod
+    def get_walk_multiplicity_bounds(bounds: dict, weight_type: type, min_weight: float) -> dict:
+        """
+        Returns the upper bounds on the number of times a walk traverses each edge, from `bounds`, which hold
+        for walks of weight at least 1 (for example, the flow values of the edges in an exact decomposition).
+
+        With integer weights these are returned unchanged. With float weights, a walk of weight w traverses an edge
+        at most bound / w times, so the bounds are divided by `min_weight`, the smallest walk weight considered
+        (see `get_walk_multiplicity_min_weight`).
+        """
+        if weight_type == int or min_weight >= 1:
+            return dict(bounds)
+        # rounding up by 1e-6 so that, e.g., 0.3 / 0.1 gives 3
+        return {edge: float(int(bound / min_weight + 1e-6)) for edge, bound in bounds.items()}
+
     def __init__(
         self,
         G: stdigraph.stDiGraph,
