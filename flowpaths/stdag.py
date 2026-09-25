@@ -41,7 +41,7 @@ class stDAG(AbstractSourceSinkGraph):
 
     def _post_build(self):
         self.width = None
-        self.flow_width = None
+        self._flow_width_cache = dict()
         self.topological_order = list(nx.topological_sort(self))
         self.topological_order_rev = list(reversed(self.topological_order))
         self._reachable_nodes_from = None
@@ -165,42 +165,58 @@ class stDAG(AbstractSourceSinkGraph):
     def get_flow_width(self, flow_attr: str, edges_to_ignore: list = None) -> int:
         """
         Calculate, store, and return the [flow-width](https://arxiv.org/abs/2409.20278) of the graph.
-        The flow width is computed as the minimum number to cover all the edges, with the constraint 
-        that an edge cannot be covered more time than the flow value given as `flow_attr` in the edge data.
-        
-        If the flow-width has already been computed, the stored value is returned.
+        The flow-width is the minimum number of source-to-sink paths such that
+
+        - every edge with a positive flow value (given as `flow_attr` in the edge data) is covered by at least one path, and
+        - every edge is covered by at most as many paths as its flow value (so edges with flow value 0 are not used).
+
+        The edges in `edges_to_ignore`, the edges without `flow_attr`, and the edges from the global source
+        and to the global sink are not constrained: they need not be covered, and any number of paths can use them.
+
+        For integer flow values, the flow-width is a lower bound on the number of paths of any flow decomposition
+        with integer weights, and it is at least the width of the edges with positive flow value
+        (see Lemma 14 in the above paper). This does not hold for decompositions with non-integer weights.
+
+        The value is stored for every pair of `flow_attr` and `edges_to_ignore`, and returned if already computed.
 
         Returns
         ----------
-        - int: The flow-width of the graph.
+        - int: The flow-width of the graph, or `None` if there are no such paths (for example, if the flow is not conserved).
         """
 
-        if self.flow_width != None:
-            return self.flow_width
-        
-        G_nx = nx.DiGraph()
+        edges_to_ignore_set = frozenset(edges_to_ignore or [])
+        cache_key = (flow_attr, edges_to_ignore_set)
+        if cache_key in self._flow_width_cache:
+            return self._flow_width_cache[cache_key]
 
-        edges_to_ignore_set = set(edges_to_ignore or [])
+        G_nx = nx.DiGraph()
 
         G_nx.add_nodes_from(self.nodes())
 
-        for u, v in self.edges():
+        for u, v, data in self.edges(data=True):
             # the cost of each path is 1
             cost = 1 if u == self.source else 0
 
-            edge_demand = int(u != self.source and v != self.sink)
-            if (u, v) in edges_to_ignore_set:
+            if u == self.source or v == self.sink or (u, v) in edges_to_ignore_set or flow_attr not in data:
+                # unconstrained edge
                 edge_demand = 0
-            edge_capacity = self[u][v].get(flow_attr, float('inf'))
+                edge_capacity = float('inf')
+            else:
+                # the edge must be covered if it has positive flow, and it can be used at most flow value times
+                edge_demand = int(data[flow_attr] > 0)
+                edge_capacity = data[flow_attr]
 
             # adding the edge
             G_nx.add_edge(u, v, l=edge_demand, u=edge_capacity, c=cost)
 
         minFlowCost, _ = graphutils.min_cost_flow(G_nx, self.source, self.sink)
+        if minFlowCost is not None:
+            # the cost is a float when the flow values are floats (e.g., as read from files)
+            minFlowCost = int(round(minFlowCost))
 
-        self.flow_width = minFlowCost
+        self._flow_width_cache[cache_key] = minFlowCost
 
-        return self.flow_width
+        return minFlowCost
 
     def compute_max_edge_antichain(self, get_antichain=False, weight_function=None):
         """
