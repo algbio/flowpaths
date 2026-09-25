@@ -483,3 +483,121 @@ def test_options_off_by_default():
                            optimization_options=dict(CONTRACTIONS["y_to_v"], optimize_with_unitig_contraction=True, optimize_with_greedy=False),
                            solver_options=SOLVER_OPTIONS)
     assert model.contraction.method == "unitigs"
+
+
+# ------------------------------------------------------------------------------------------
+# Graphs with cycles
+# ------------------------------------------------------------------------------------------
+
+def random_cyclic_graph(seed: int):
+    """
+    A random graph with cycles: the union of random weighted walks, obtained from random paths (as in random_graph)
+    by inserting, at random nodes, detours around cycles (made of new nodes, or going back to an earlier node), 
+    traversed once or twice.
+    """
+    rnd = random.Random(1000 + seed)
+    _, paths, weights = random_graph(seed, subdivide=0.3)
+    walks = []
+    counter = 0
+    for path in paths:
+        walk = list(path)
+        if rnd.random() < 0.8 and len(walk) > 3:
+            position = rnd.randint(1, len(walk) - 2)
+            node = walk[position]
+            if rnd.random() < 0.5:
+                cycle = [node] + [f"c{counter + j}" for j in range(rnd.randint(1, 3))] + [node]
+                counter += len(cycle)
+            else:
+                # go back to an earlier internal node of the walk
+                back = rnd.randint(1, position)
+                cycle = walk[back:position + 1] + [f"c{counter}"] + [walk[back]]
+                counter += 1
+                node = walk[position]
+            detour = cycle[1:] * rnd.randint(1, 2)
+            if cycle[0] != node:
+                # the detour starts at walk[position] and returns to walk[back], so we continue from there
+                walk = walk[:position + 1] + [f"c{counter - 1}", cycle[0]] + walk[walk.index(cycle[0]) + 1:]
+            else:
+                walk = walk[:position + 1] + detour + walk[position + 1:]
+        walks.append(walk)
+
+    G = nx.DiGraph()
+    G.graph["id"] = f"random_cyclic_graph_{seed}"
+    for walk, weight in zip(walks, weights):
+        for u, v in zip(walk[:-1], walk[1:]):
+            if G.has_edge(u, v):
+                G[u][v]["flow"] += weight
+            else:
+                G.add_edge(u, v, flow=weight)
+    return G, walks, weights
+
+
+@pytest.mark.parametrize("seed", range(12))
+def test_unitig_contraction_structure_cycles(seed):
+    G, walks, _ = random_cyclic_graph(seed)
+    stG = fp.stDiGraph(G)
+    C = contraction.GraphContraction.unitigs(stG)
+    H = C.graph
+    assert type(H) is fp.stDiGraph
+    assert not H.has_edge(H.source, H.sink) and nx.number_of_selfloops(H) == 0
+    for edge in H.edges():
+        expansion = C.get_expansion(edge)
+        assert all(stG.has_edge(*e) for e in expansion)
+        assert all(a[1] == b[0] for a, b in zip(expansion[:-1], expansion[1:]))
+        # all the edges of a unitig are in the same strongly connected component, or none is
+        assert len({stG.is_scc_edge(*e) for e in C.get_unitig_edges(edge)}) == 1
+        assert H.is_scc_edge(*edge) == stG.is_scc_edge(*expansion[0])
+    assert sorted(e for edge in H.edges() for e in C.get_terms(edge)) == sorted(stG.edges())
+    # the walks of the input, contracted and expanded back, are the same
+    for walk in walks:
+        full_walk = [stG.source] + walk + [stG.sink]
+        contracted = C.contract_path(full_walk)
+        assert all(H.has_edge(u, v) for u, v in zip(contracted[:-1], contracted[1:]))
+        assert C.expand_path(contracted) == full_walk
+
+
+def cyclic_model_cases(seed: int):
+    G, walks, weights = random_cyclic_graph(seed)
+    Gn = perturbed(G, seed, amount=2)
+    k = len(walks)
+    rnd = random.Random(seed)
+    walk = rnd.choice(walks)
+    subset = [list(dict.fromkeys(zip(walk[:-1], walk[1:])))[:3]]
+    scaling = {e: rnd.choice([0, 0.5, 1]) for e in rnd.sample(sorted(G.edges()), 3)}
+    ignored = rnd.sample(sorted(G.edges()), 1)
+    nodes = sorted(G.nodes())
+    additional_edges = [(u, v) for u, v in (rnd.sample(nodes, 2) for _ in range(3)) if not G.has_edge(u, v)][:2]
+    # node-weighted versions (walks through a node several times count several times)
+    GN = nx.DiGraph()
+    GN.graph["id"] = G.graph["id"] + "_nodes"
+    GN.add_edges_from(G.edges())
+    for v in GN.nodes():
+        GN.nodes[v]["flow"] = sum(w * walk.count(v) for walk, w in zip(walks, weights))
+    GNn = GN.copy()
+    for v in GNn.nodes():
+        GNn.nodes[v]["flow"] = max(0, GNn.nodes[v]["flow"] + rnd.randint(-2, 2))
+    so = SOLVER_OPTIONS
+    return {
+        "kfdc": lambda o: fp.kFlowDecompCycles(G, "flow", k=k, weight_type=int, optimization_options=o, solver_options=so),
+        "mfdc": lambda o: fp.MinFlowDecompCycles(G, "flow", weight_type=int, optimization_options=o, solver_options=so),
+        "mfdc_subsets": lambda o: fp.MinFlowDecompCycles(G, "flow", weight_type=int, subset_constraints=subset, optimization_options=o, solver_options=so),
+        "mfdc_subsets_fraction": lambda o: fp.MinFlowDecompCycles(G, "flow", weight_type=int, subset_constraints=subset, subset_constraints_coverage=0.5, optimization_options=o, solver_options=so),
+        "mfdc_given_weights": lambda o: fp.MinFlowDecompCycles(G, "flow", weight_type=int, optimization_options=dict(o, optimize_with_given_weights=True), solver_options=so),
+        "klaec": lambda o: fp.kLeastAbsErrorsCycles(Gn, "flow", k=k, weight_type=int, subset_constraints=subset, error_scaling=scaling, optimization_options=o, solver_options=so),
+        "kmpec": lambda o: fp.kMinPathErrorCycles(Gn, "flow", k=k, weight_type=int, subset_constraints=subset, error_scaling=scaling, elements_to_ignore=ignored, optimization_options=o, solver_options=so),
+        "klaec_additional": lambda o: fp.kLeastAbsErrorsCycles(Gn, "flow", k=k, weight_type=int, additional_edges=additional_edges, additional_edges_lambda=1.5, elements_to_ignore=ignored, optimization_options=o, solver_options=so),
+        "kmpec_additional": lambda o: fp.kMinPathErrorCycles(Gn, "flow", k=k, weight_type=int, additional_edges=additional_edges, additional_edges_lambda=1.5, optimization_options=o, solver_options=so),
+        "mpcc": lambda o: fp.MinPathCoverCycles(G, optimization_options=o, solver_options=so),
+        "mpcc_subsets": lambda o: fp.MinPathCoverCycles(G, subset_constraints=subset, optimization_options=o, solver_options=so),
+        "mfdc_nodes": lambda o: fp.MinFlowDecompCycles(GN, "flow", flow_attr_origin="node", weight_type=int, optimization_options=o, solver_options=so),
+        "kmdnc": lambda o: fp.kMinDiscordantNodesCycles(GNn, "flow", k=k, weight_type=int, optimization_options=o, solver_options=so),
+    }
+
+
+CYCLIC_MODEL_CASE_NAMES = list(cyclic_model_cases(0).keys())
+
+
+@pytest.mark.parametrize("seed", [0, 1])
+@pytest.mark.parametrize("case", CYCLIC_MODEL_CASE_NAMES)
+def test_cyclic_models_same_optimum_random_graphs(case, seed):
+    solve_and_check(cyclic_model_cases(seed)[case], contraction_names=("unitigs",))

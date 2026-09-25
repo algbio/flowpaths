@@ -7,6 +7,9 @@ from copy import deepcopy
 import time
 
 class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -163,10 +166,12 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
             for edge in zip(subset_constraint[:-1], subset_constraint[1:]):
                 subset_constraint_edges.add(edge)
 
-        for u, v in self.G.edges():
-            if (u, v) in self.edges_to_ignore:
-                continue
-            if self.subset_constraints_coverage == 1 and (u, v) in subset_constraint_edges:
+        # The edges of the model graph self.G_model (see _contract_graph()) that stand for some edge that must be covered
+        for u, v in self.G_model.edges():
+            if all(
+                (edge in self.edges_to_ignore) or (self.subset_constraints_coverage == 1 and edge in subset_constraint_edges)
+                for edge in self.contraction.get_terms((u, v))
+            ):
                 continue
             
             # We require that self.edge_vars[(u, v, i)] is 1 for at least one i
@@ -184,10 +189,12 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         # also walk going around a cycle multiple times and covering it multiple times are valid solutions,
         # but they are not desirable.
         
+        # (an edge of the model graph, see _contract_graph(), stands for as many edges as its expansion)
+        expansion_lengths = {edge: len(self.contraction.get_expansion(edge)) for edge in self.G_model.edges()}
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_vars[(u, v, i)]
-                for (u, v) in self.G.edges()
+                self.edge_vars[(u, v, i)] * expansion_lengths[(u, v)] if expansion_lengths[(u, v)] != 1 else self.edge_vars[(u, v, i)]
+                for (u, v) in self.G_model.edges()
                 for i in range(self.k)
             ),
             sense="minimize"
