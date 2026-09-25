@@ -515,6 +515,7 @@ class _TopDown:
                 mask = self.oracle.avoided_batch(sol, [reps[P] for P in remaining])
                 if not mask.any():
                     utils.logger.warning(f"{__name__}: group-test solution avoids no candidate (numerical issue?); stopping")
+                    self.stats["stopped_no_progress"] = True
                     self.timed_out = True
                     break
                 nxt = []
