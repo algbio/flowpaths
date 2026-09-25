@@ -73,6 +73,18 @@ def test_no_bits_outside_strongly_connected_components():
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
+def test_min_gen_set_with_multiplicities(solver):
+    # {1, 2} sums to 3, and generates 2 = 2, 4 = 2 * 2, 6 = 3 * 2; no single number does
+    model = fp.MinGenSet(
+        numbers=[2, 4, 6], total=3, weight_type=int, max_multiplicity=6, remove_complement_values=False,
+        solver_options={"external_solver": solver, "threads": 1},
+    )
+    model.solve()
+    assert model.is_solved()
+    assert sorted(model.get_solution()) == [1, 2]
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("factor, expected", [(1.0, 2), (2.0, 1)])
 def test_min_path_error_path_length_factors(solver, factor, expected):
     # One path s, a, t, of weight 12 and slack 2 (|10 - 12| <= 2, |14 - 12| <= 2);
