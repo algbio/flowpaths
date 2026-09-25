@@ -6,6 +6,7 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import warmstart
 
 class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWalkModelDiGraph):
     # We inherit both abstract bases so this optimizer can wrap either DAG path
@@ -13,6 +14,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
     
     # Default values of the optimization options read by this class (from the optimization_options of the models)
     optimize_with_cache_across_k = True
+    optimize_with_mip_start_from_previous_k = False
 
     # Storing some status names
     solved_status_name = "solved"
@@ -208,6 +210,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         if self._model_accepts_optimization_options() and model_optimization_options.get(
                 "optimize_with_cache_across_k", NumPathsOptimization.optimize_with_cache_across_k):
             self._preprocessing_cache = preprocessingcache.PreprocessingCache()
+        # The model for k gets the solution for k-1 (plus a path of weight 0) as MIP start (see utils/warmstart.py)
+        use_mip_start_from_previous_k = model_optimization_options.get(
+            "optimize_with_mip_start_from_previous_k", NumPathsOptimization.optimize_with_mip_start_from_previous_k)
 
         for k in range(max(self.min_num_paths,self.get_lowerbound_k()), self.max_num_paths+1):
             remaining_time = self.time_limit - self.solve_time_elapsed
@@ -232,6 +237,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
             model = self.model_type(**model_kwargs, k=k)
+            if use_mip_start_from_previous_k and previous_feasible_model is not None:
+                warmstart.set_mip_start_from_previous_model(previous_feasible_model, model)
             model.solve()
 
             model_status = None

@@ -1,6 +1,7 @@
 """
 Tests for the cache of the preprocessing that does not depend on k, shared by the models of the loops over k
-(option `optimize_with_cache_across_k`).
+(option `optimize_with_cache_across_k`), and for the MIP starts from the previous k in NumPathsOptimization
+(option `optimize_with_mip_start_from_previous_k`).
 
 With and without the cache, the models, and thus their solutions, must be identical.
 """
@@ -12,6 +13,7 @@ import networkx as nx
 import flowpaths as fp
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import warmstart
 
 CACHE_ON = {"optimize_with_cache_across_k": True}
 CACHE_OFF = {"optimize_with_cache_across_k": False}
@@ -202,3 +204,92 @@ def test_cache_anchor_identity():
     assert not cache.holds_st_graph(fp.stDAG(funnel_dag(0)))
     # A model whose stDAG does not come from the cache does not use the cache
     assert preprocessingcache.cache_for_st_graph({"preprocessing_cache": cache}, fp.stDAG(funnel_dag(0))) is None
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# MIP starts
+# ----------------------------------------------------------------------------------------------------------------------
+
+def test_highs_set_start_values():
+    solver = sw.SolverWrapper(external_solver="highs", threads=1)
+    x = solver.add_variables(list(range(6)), name_prefix="x", lb=0, ub=1, var_type="binary")
+    y = solver.add_variables([0], name_prefix="y", lb=0, ub=10, var_type="continuous")
+    weights = [3, 4, 5, 6, 7, 8]
+    values = [4, 5, 6, 7, 8, 9]
+    solver.add_constraint(solver.quicksum(weights[i] * x[i] for i in range(6)) <= 15, name="capacity")
+    solver.add_constraint(y[0] <= solver.quicksum(x[i] for i in range(6)), name="count")
+    solver.set_objective(solver.quicksum(values[i] * x[i] for i in range(6)) + y[0], sense="maximize")
+    # A (partial) feasible start: only the binary variables
+    solver.set_start_values({x[0]: 1, x[1]: 1, x[2]: 1, x[3]: 0, x[4]: 0, x[5]: 0})
+    assert len(solver._pending_start_values) == 6
+    solver.optimize()
+    assert solver.get_model_status() == "kOptimal"
+    # e.g. the items of weights 3, 4 and 8: 4 + 5 + 9, plus 3 items
+    assert solver.get_objective_value() == pytest.approx(21)
+    assert solver._pending_start_values == {}
+
+
+def test_set_time_limit():
+    solver = sw.SolverWrapper(external_solver="highs", threads=1, time_limit=100)
+    solver.set_time_limit(5)
+    assert solver.time_limit == 5
+    assert solver.solver.getOptionValue("time_limit")[1] == 5
+    with pytest.raises(ValueError):
+        solver.set_time_limit(0)
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("model_type", [fp.kMinPathError, fp.kLeastAbsErrors])
+def test_mip_start_from_previous_k(seed, model_type):
+    # (kLeastAbsErrors is slow with more paths)
+    G = noisy(funnel_dag(seed, num_paths=3 if model_type is fp.kLeastAbsErrors else 4, num_internal_nodes=4 if model_type is fp.kLeastAbsErrors else 5), seed)
+    width = fp.stDAG(G).get_width()
+    previous = model_type(G, flow_attr="flow", k=width, weight_type=int, optimization_options=NO_SPLIT,
+                          solver_options={"threads": 1})
+    previous.solve()
+    assert previous.is_solved()
+    for options in [{}, {"optimize_with_safe_sequences": False}]:
+        model = model_type(G, flow_attr="flow", k=width + 1, weight_type=int, optimization_options={**NO_SPLIT, **options},
+                           solver_options={"threads": 1})
+        assert warmstart.set_mip_start_from_previous_model(previous, model)
+        # The start respects the safety fixings of the new model
+        start = model.solver._pending_start_values
+        for (u, v, i) in model.edges_set_to_one:
+            assert start[model.edge_vars[(u, v, i)].index] == 1
+        for (u, v, i) in model.edges_set_to_zero:
+            assert start[model.edge_vars[(u, v, i)].index] == 0
+        model.solve()
+        assert model.is_solved()
+        # The start is feasible, so the optimum is at most the previous one
+        assert model.get_objective_value() <= previous.get_objective_value() + 1e-6
+        reference = model_type(G, flow_attr="flow", k=width + 1, weight_type=int, optimization_options={**NO_SPLIT, **options},
+                               solver_options={"threads": 1})
+        reference.solve()
+        assert model.get_objective_value() == pytest.approx(reference.get_objective_value(), abs=1e-6)
+
+
+@pytest.mark.parametrize("model_type,split", [(fp.kMinPathError, False), (fp.kMinPathError, True), (fp.kLeastAbsErrors, False)])
+def test_num_paths_optimization_mip_start(model_type, split):
+    if model_type is fp.kMinPathError:
+        # Two components, so that the first k (the width) is solved with the component split, if on
+        G = nx.union(noisy(funnel_dag(3, num_paths=3, num_internal_nodes=4), 3),
+                     nx.relabel_nodes(noisy(funnel_dag(4, num_paths=3, num_internal_nodes=4), 4), lambda v: "b" + v))
+    else:
+        # (kLeastAbsErrors is slow with more paths)
+        G = noisy(funnel_dag(2, num_paths=3, num_internal_nodes=4), 2)
+    st = fp.stDAG(G)
+    width = st.get_width(edges_to_ignore=st.get_zero_flow_edges("flow"))
+    results = {}
+    for start in [False, True]:
+        model = fp.NumPathsOptimization(model_type=model_type, stop_on_delta_abs=0.5, max_num_paths=width + 2,
+                                        G=G, flow_attr="flow", weight_type=int,
+                                        optimization_options={"optimize_with_component_split": split,
+                                                              "optimize_with_mip_start_from_previous_k": start},
+                                        solver_options={"threads": 1})
+        model.solve()
+        assert model.is_solved()
+        assert model.is_valid_solution()
+        results[start] = model.get_objective_value()
+        if start:
+            assert "optimize_with_mip_start_from_previous_k" in model.solve_statistics["optimizations_applied"]
+    assert results[True] == pytest.approx(results[False], abs=1e-6)

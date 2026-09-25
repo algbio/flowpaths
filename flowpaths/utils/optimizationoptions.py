@@ -38,6 +38,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_component_dp",
     # MinFlowDecomp, MinFlowDecompCycles, NumPathsOptimization (the loops over the number k of paths)
     "optimize_with_cache_across_k",
+    # NumPathsOptimization
+    "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
