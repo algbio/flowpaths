@@ -125,3 +125,25 @@ def test_min_path_cover_cycles_walks_are_in_the_input_graph(cover_type):
     else:
         assert covered_nodes(walks) == set(G.nodes())
     assert len(walks) == 1
+
+
+@pytest.mark.parametrize("model_class", [fp.MinPathsMinDiscordantNodes, fp.MinPathsMinDiscordantNodesCycles])
+def test_min_paths_min_discordant_nodes_with_additional_start(model_class):
+    # The path cover giving the lower bound (and the seed) is built on the node-expanded graph, where the
+    # additional start is a.0; it used to receive "a" and raise ValueError.
+    G = nx.DiGraph()
+    for v, f in [("s", 1), ("a", 2), ("t", 2)]:
+        G.add_node(v, flow=f)
+    G.add_edges_from([("s", "a"), ("a", "t")])
+    model = model_class(
+        G=G,
+        flow_attr="flow",
+        weight_type=int,
+        discordance_tolerance=0.0,
+        max_num_paths=4,
+        additional_starts=["a"],
+    )
+    model.solve()
+    assert model.is_solved()
+    key = "paths" if "paths" in model.get_solution() else "walks"
+    assert sorted(map(tuple, model.get_solution()[key])) == [("a", "t"), ("s", "a", "t")]
