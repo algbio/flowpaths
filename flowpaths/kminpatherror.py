@@ -454,14 +454,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 var_type="continuous",
             )
 
-            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i]
+            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
+            # where the slack is an integer at most self.w_max, and the factor is at most max(self.path_length_factors)
             for i in range(self.k):
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.path_slacks_vars[i],
+                    integer_ub=self.w_max,
                     continuous_var=self.slack_factors_vars[i],
                     product_var=self.scaled_slack_vars[i],
                     lb=0,
-                    ub=self.w_max * max(self.path_length_factors),
+                    ub=max(self.path_length_factors),
                     name=f"scaled_slack_i{i}",
                 )
                         
@@ -603,14 +605,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 var_type="continuous",
             )
 
-            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i]
+            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
+            # where the slack is an integer at most self.w_max, and the factor is at most max(self.path_length_factors)
             for i in range(self.k):
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.path_slacks_vars[i],
+                    integer_ub=self.w_max,
                     continuous_var=self.slack_factors_vars[i],
                     product_var=self.scaled_slack_vars[i],
                     lb=0,
-                    ub=self.w_max * max(self.path_length_factors),
+                    ub=max(self.path_length_factors),
                     name=f"scaled_slack_i{i}",
                 )
                         
