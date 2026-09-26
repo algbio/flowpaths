@@ -459,3 +459,66 @@ def test_heuristic_solution_is_the_incumbent_at_the_time_limit(cls, G):
     assert model.get_incumbent_objective_value() <= upper_bound
     walks = model.get_incumbent_solution_paths() if cls is fp.kLeastAbsErrors else model.get_incumbent_solution_walks()
     assert len(walks) == k
+
+
+# ------------------------------------------------------------------------------------------ least squares
+
+def _least_squares_objective(model):
+    # The piecewise-linear model (HiGHS) is solved exactly: compare its objective; the exact model (Gurobi): the true one
+    return model.solve_statistics["pwl_objective_value"] if not model.exact else model.get_objective_value()
+
+
+def _gurobi_available():
+    try:
+        import gurobipy
+        gurobipy.Model(env=gurobipy.Env(params={"OutputFlag": 0})).optimize()
+        return True
+    except Exception:
+        return False
+
+
+LS_SOLVERS = [{"external_solver": "highs"}] + ([{"external_solver": "gurobi"}] if _gurobi_available() else [])
+
+
+@pytest.mark.parametrize("solver", LS_SOLVERS, ids=lambda s: s["external_solver"])
+@pytest.mark.parametrize("cls, G, kwargs", [
+    (fp.kLeastSquares, example_graph(), {"k": 2}),
+    (fp.kLeastSquares, example_graph(), {"k": 2, "subpath_constraints": [[("a", "d"), ("d", "t")], [("b", "c")]]}),
+    (fp.kLeastSquares, greedy_trap_graph(), {"k": 1, "subpath_constraints": [[("a", "c")], [("c", "t")]]}),
+    (fp.kLeastSquaresCycles, cyclic_graph(), {"k": 2}),
+    (fp.kLeastSquaresCycles, greedy_trap_graph(cycle=True), {"k": 1, "subset_constraints": [[("a", "c")], [("c", "t")]]}),
+], ids=["dag", "dag_constraints", "dag_greedy_trap", "cyclic", "cyclic_greedy_trap"])
+def test_least_squares_same_optimum(solver, cls, G, kwargs):
+    objectives = []
+    for options in [dict(OFF), {}]:
+        model = cls(G, flow_attr="flow", weight_type=int, optimization_options=options,
+                    solver_options={**SOLVER_OPTIONS, **solver}, **kwargs)
+        model.solve()
+        assert model.is_solved()
+        assert model.is_valid_solution()
+        objectives.append(_least_squares_objective(model))
+    assert objectives[0] == pytest.approx(objectives[1], abs=1e-6, rel=1e-6)
+    stats = model.solve_statistics
+    U = stats["objective_upper_bound"]
+    if U is not None:
+        # The upper bound is the least-squares objective value of a feasible solution: at least the optimum
+        assert U >= model.get_objective_value() - 1e-6
+        counted = [e for e in model.G.edges() if e not in model.edges_to_ignore and e not in model.additional_edges]
+        expected = {e for e in counted if model.edge_error_scaling.get(e, 1) * model.G.edges[e]["flow"] ** 2 > U}
+        assert model.objective_bound_trusted_edges == expected
+    if G.graph["id"].startswith("greedy_trap"):
+        # The greedy solution (error 3 in absolute value) violates the constraints
+        walk = [["s", "b", "c", "x", "t"]]
+        assert model._objective_bound_evaluate(walk, [8]) is None
+
+
+def test_least_squares_num_paths_optimization():
+    G = example_graph()
+    results = []
+    for options in [dict(OFF), {}]:
+        npo = fp.NumPathsOptimization(model_type=fp.kLeastSquares, stop_on_delta_abs=0, G=G, flow_attr="flow", weight_type=int,
+                                      optimization_options=options, solver_options=SOLVER_OPTIONS)
+        npo.solve()
+        assert npo.is_solved()
+        results.append(npo.model.solve_statistics["pwl_objective_value"])
+    assert results[0] == pytest.approx(results[1], abs=1e-6)

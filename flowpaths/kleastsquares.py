@@ -5,10 +5,11 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastSquares(pathmodel.AbstractPathModelDAG):
+class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, pathmodel.AbstractPathModelDAG):
     def __init__(
         self,
         G: nx.DiGraph,
@@ -215,6 +216,9 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         """
 
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
+
+        # Stores the arguments (to rebuild the model, see the incumbent phase in solve(), and utils/objectivebound.py)
+        self._init_objective_bound(objective_upper_bound, locals())
 
         # Least-squares specific options
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
@@ -434,6 +438,10 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Adds to the trusted edges those forced by an upper bound on the objective value, which also bounds the residuals
+        # (see utils/objectivebound.py). This must be done before the safety optimizations and the residuals are encoded
+        self._apply_least_squares_objective_bound()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -939,3 +947,38 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
     def get_lowerbound_k(self):
 
         return 1
+
+    # Hooks of ObjectiveBoundTrustedEdgesMixin (see utils/objectivebound.py)
+
+    def _objective_bound_is_supported(self) -> bool:
+        # With given weights, the trusted edges are not used (no safe list is fixed to a path with a given weight)
+        return self.solution_weights_superset is None
+
+    def _objective_bound_trusted_edges_are_used(self) -> bool:
+        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths)
+
+    def _objective_bound_cover_every_edge(self) -> bool:
+        return self.cover_every_edge
+
+    def _objective_bound_allow_empty_walks(self) -> bool:
+        return self.allow_empty_paths
+
+    def _objective_bound_min_weight(self) -> float:
+        return self._get_subpath_constraints_min_weight(self.weight_type)
+
+    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
+        return objectivebound.covering_walks_of_subpath_constraints(self, walks_edge_counts)
+
+    def _objective_bound_constraint_sequences(self) -> list:
+        return self.subpath_constraints[:self.num_input_subpath_constraints]
+
+    def _objective_bound_required_sequences(self) -> list:
+        # The external safe paths are fixed to paths, or added as subpath constraints, so they are constraints of the model
+        return list(self.external_safe_paths or [])
+
+    def _objective_bound_solution_walks_and_weights(self):
+        solution = self.get_solution(remove_empty_paths=False)
+        return solution.get("_paths_internal", solution["paths"]), list(solution["weights"])
+
+    def _objective_bound_incumbent_walks_and_weights(self):
+        return self.get_incumbent_solution_paths(), self._get_rounded_path_weights()
