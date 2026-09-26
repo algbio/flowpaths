@@ -6,11 +6,14 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import preprocessingcache
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
     optimize_with_greedy = True
     optimize_with_flow_safe_paths = True
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
 
     def __init__(
         self,
@@ -155,7 +158,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
-        self.G = stdag.stDAG(self.G_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDAG and the
+        # preprocessing that does not depend on k are computed only once
+        self.G = preprocessingcache.cached_st_graph(preprocessingcache.get_cache(optimization_options), "stdag", lambda: stdag.stDAG(self.G_internal))
+        self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
 
@@ -166,7 +172,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         # Check requirements on input graph:
         # Check flow conservation only if there are no edges to ignore
-        satisfies_flow_conservation = gu.check_flow_conservation(G, flow_attr)
+        satisfies_flow_conservation = preprocessingcache.cached(self._preprocessing_cache, "flow_conservation", lambda: gu.check_flow_conservation(G, flow_attr), anchor=self.G)
         if len(edges_to_ignore_internal) == 0 and not satisfies_flow_conservation:
             utils.logger.error(f"{__name__}: The graph G does not satisfy flow conservation or some edges have missing `flow_attr`. This is an error, unless you passed `edges_to_ignore` to include at least those edges with missing `flow_attr`.")
             raise ValueError("The graph G does not satisfy flow conservation or some edges have missing `flow_attr`. This is an error, unless you passed `edges_to_ignore` to include at least those edges with missing `flow_attr`.")
@@ -216,7 +222,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             start_time = time.perf_counter()
             # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
             external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
-            self.optimization_options["external_safe_paths"] = external_safe_paths + sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr)
+            self.optimization_options["external_safe_paths"] = external_safe_paths + preprocessingcache.cached(
+                self._preprocessing_cache, "flow_safe_paths", lambda: sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr), anchor=self.G)
             self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
@@ -256,6 +263,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class to encode the flow decomposition
         if self.solution_weights_superset is None:
             self._encode_flow_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_flow_decomposition_with_given_weights()
 
@@ -271,12 +279,23 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self.is_solved():
             return
 
+        # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
+        # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
+        # The products below then encode pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)], which is stronger in the linear 
+        # relaxation than pi_vars[(u,v,i)] <= self.w_max * edge_vars[(u,v,i)].
+        self.pi_ubs = {
+            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
+            for (u, v, i) in self.edge_indexes
+        }
+        if self.optimize_with_tight_weight_bounds:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.pi_ubs,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -317,6 +336,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                         lb=0,
                         ub=self.w_max,
                         name=f"10_u={u}_v={v}_i={i}",
+                        product_ub=self.pi_ubs[(u, v, i)],
                     )
 
             self.solver.add_constraint(
@@ -396,7 +416,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
 
         start_time = time.perf_counter()
-        (paths, weights) = self.G.decompose_using_max_bottleneck(self.flow_attr)
+        (paths, weights) = preprocessingcache.cached(self._preprocessing_cache, "greedy_decomposition", lambda: self.G.decompose_using_max_bottleneck(self.flow_attr), anchor=self.G)
+        # (copies, since we add paths below)
+        paths, weights = [list(path) for path in paths], list(weights)
 
         # Check if the greedy decomposition satisfies the subpath constraints
         if self.subpath_constraints:
@@ -413,6 +435,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 if gu.max_occurrence(subpath, paths, edge_lengths={(u,v): self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath}) < constraint_length * coverage_fraction:
                     return False
         
+        # If all flow values are zero, the greedy finds no path to repeat below, so we leave this case to the ILP.
+        if len(paths) == 0:
+            return False
+
         if len(paths) <= self.k:
             # If paths contains strictly less than self.k paths, 
             # then we add arbitrary paths (i.e. we repeat the first path) with 0 weights to reach self.k paths.
@@ -431,7 +457,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 self._solution = {
                     "_paths_internal": paths,
                     "paths": self.G_internal.get_condensed_paths(paths),
-                    "weights": self.path_weights_sol,
+                    "weights": weights,
                 }
             self.set_solved()
             self.solve_statistics = {}
@@ -523,6 +549,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 "paths": self.G_internal.get_condensed_paths(self.get_solution_paths()),
                 "weights": self.path_weights_sol,
             }
+
+        return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
     def is_valid_solution(self, tolerance=0.001):
         """

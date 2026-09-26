@@ -27,8 +27,14 @@ class SolverWrapper:
             - binary * continuous (McCormick) product constraints
             - integer * continuous product constraints (bit expansion + binaries)
             - piecewise constant constraints (one-hot selection)
+            - tangent-line (outer) approximations of a square, ``t >= x^2``
     - Build linear objectives without triggering a solve (HiGHS) or with native
         semantics (Gurobi)
+    - Build **quadratic** objectives (e.g. sums of squares) with Gurobi, by
+        passing a ``gurobipy.QuadExpr`` to ``set_objective``. HiGHS cannot solve
+        mixed-integer quadratic programs (MIQPs), so a quadratic objective is
+        rejected with a clear error for HiGHS; use a piecewise-linear
+        approximation instead (see ``add_square_outer_approximation_constraints``).
     - Optimize with optional *custom* wall clock timeout (in addition to the
         solver internal time limit)
     - Retrieve objective, variable names, variable values (optionally enforcing
@@ -136,6 +142,8 @@ class SolverWrapper:
             raise ValueError(f"Optimization sense {self.optimization_sense} is not supported. Only [\"minimize\", \"maximize\"] are supported.")
 
         self.did_timeout = False
+        # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
+        self.objective_is_quadratic = False
 
         if self.external_solver == "highs":
             self.solver = HighsCustom()
@@ -198,6 +206,9 @@ class SolverWrapper:
         self._pending_fix_vals = []      # list[float]
         self._pending_lb_vars = []       # list[var]
         self._pending_lb_vals = []       # list[float]
+
+        # MIP start values (HiGHS), passed to the solver right before solving (see set_start_values)
+        self._pending_start_values = {}  # dict[column index, float]
 
     def queue_fix_variable(self, var, value: Union[int, float]):
         """Queue a variable to be fixed (LB=UB=value) in a later batch update."""
@@ -404,8 +415,12 @@ class SolverWrapper:
         Notes
         -----
         - Gurobi: values are assigned to the ``Start`` attribute.
-        - HiGHS: current wrapper exposes no MIP-start support; the call is a
-          no-op and is kept for a uniform API.
+        - HiGHS: the values are passed with ``Highs.setSolution`` (as a sparse, possibly partial, solution) right
+          before the next ``optimize()``, so that variables and constraints can still be added after this call.
+          HiGHS completes a partial start by solving the model with the given values fixed (an LP if all
+          integer variables have a value, otherwise a MIP), and ignores it if it is infeasible.
+        - The start values do not change the optimal objective value, only (possibly) the solving time.
+          Several calls accumulate, and later values of the same variable overwrite earlier ones.
         """
         if not variable_values:
             return
@@ -418,11 +433,41 @@ class SolverWrapper:
             self.solver.setAttr(gp.GRB.Attr.Start, vars_to_seed, start_values)
             self.solver.update()
         elif self.external_solver == "highs":
-            utils.logger.debug(
-                f"{__name__}: Ignoring MIP-start request because HiGHS warm starts are not exposed by SolverWrapper.",
-            )
+            for var, value in variable_values.items():
+                self._pending_start_values[var.index] = float(value)
+            utils.logger.debug(f"{__name__}: queued {len(variable_values)} MIP start values for HiGHS.")
 
-    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str):
+    def _apply_pending_start_values(self):
+        """Pass the queued MIP start values to HiGHS (see ``set_start_values``)."""
+        if self.external_solver != "highs" or not self._pending_start_values:
+            return
+        indices = np.fromiter(self._pending_start_values.keys(), dtype=np.int32, count=len(self._pending_start_values))
+        values = np.fromiter(self._pending_start_values.values(), dtype=np.float64, count=len(self._pending_start_values))
+        status = self.solver.setSolution(len(indices), indices, values)
+        if status == highspy.HighsStatus.kError:
+            utils.logger.warning(f"{__name__}: HiGHS rejected the MIP start values (status {status}).")
+        else:
+            utils.logger.debug(f"{__name__}: passed {len(indices)} MIP start values to HiGHS (status {status}).")
+        self._pending_start_values = {}
+
+    def set_time_limit(self, time_limit: float):
+        """Change the time limit (in seconds) of the next ``optimize()`` call.
+
+        Parameters
+        ----------
+        time_limit : float
+            Must be positive (use ``float('inf')`` for no limit).
+        """
+        if not time_limit > 0:
+            utils.logger.error(f"{__name__}: The time limit must be positive, not {time_limit}.")
+            raise ValueError(f"The time limit must be positive, not {time_limit}.")
+        self.time_limit = time_limit
+        if self.external_solver == "highs":
+            self.solver.setOptionValue("time_limit", float(time_limit))
+        elif self.external_solver == "gurobi":
+            self.solver.setParam("TimeLimit", float(time_limit))
+
+    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str, product_ub=None):
         """
         Description
         -----------
@@ -442,39 +487,65 @@ class SolverWrapper:
             lb (float): The lower bound of the continuous variable.
             ub (float): The upper bound of the continuous variable.
             name (str): The name of the constraint.
+            product_ub (float, optional): An upper bound on `product_var` smaller than `ub`, which holds in the model anyway
+                (for example, because of other constraints). If set, the constraint `product_var <= ub * binary_var` becomes
+                `product_var <= product_ub * binary_var`, which is stronger in the linear relaxation. Note that this 
+                also implies `continuous_var <= product_ub` when `binary_var` is 1.
         """
-        self.add_constraint(product_var <= ub * binary_var, name=name + "_a")
+        self.add_constraint(product_var <= (ub if product_ub is None else product_ub) * binary_var, name=name + "_a")
         self.add_constraint(product_var >= lb * binary_var, name=name + "_b")
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
         self.add_constraint(product_var >= continuous_var - ub * (1 - binary_var), name=name + "_d")
 
-    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str):
+    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str, integer_ub=None, product_ub=None):
         """
         This function adds constraints to model the equality:
             integer_var * continuous_var = product_var
 
         Assumptions
         -----------
-        lb <= product_var <= ub
+        - lb <= continuous_var <= ub
+        - 0 <= integer_var <= integer_ub, and integer_var is an integer variable
+
+        The integer variable is written in binary with ceil(log2(integer_ub + 1)) bits, and the product of every bit
+        with `continuous_var` is encoded as in `add_binary_continuous_product_constraint()`. If `integer_ub` <= 1,
+        then `integer_var` is binary, and this is a single binary * continuous product (no bits).
 
         !!!tip "Note"
             This works correctly also if `continuous_var` is an integer variable.
 
         Parameters
         ----------
-        binary_var : Variable
-            The binary variable.
+        integer_var : Variable
+            The integer variable.
         continuous_var : Variable
             The continuous variable (can also be integer).
         product_var : Variable
-            The variable that should be equal to the product of the binary and continuous variables.
+            The variable that should be equal to the product of the integer and continuous variables.
         lb, ub : float
             The lower and upper bounds of the continuous variable.
         name : str
             The name of the constraint
+        integer_ub : float, optional
+            An upper bound on `integer_var`, which determines the number of bits. If `None`, the bound `ub` of the
+            continuous variable is used instead, which is correct only if `integer_var` is at most `ub`.
+        product_ub : float, optional
+            An upper bound on `product_var`, which holds in the model anyway (for example, because of other constraints). 
+            If set, the constraint `product_var <= product_ub * integer_var` is added (it holds, since `product_var` is 0 
+            when `integer_var` is 0), which is stronger in the linear relaxation than the encoding when `product_ub` < `ub`. 
+            For a binary `integer_var`, it replaces the constraint `product_var <= ub * integer_var` of the product.
         """
 
-        num_bits = ceil(log2(ub + 1))
+        if integer_ub is not None and integer_ub <= 1:
+            # integer_var is binary: a single McCormick product suffices
+            self.add_binary_continuous_product_constraint(binary_var=integer_var, continuous_var=continuous_var,
+                                                          product_var=product_var, lb=lb, ub=ub, name=name,
+                                                          product_ub=product_ub)
+            return
+        if product_ub is not None:
+            self.add_constraint(product_var <= product_ub * integer_var, name=f"{name}_prod_ub")
+        # the bits encode integer_var, so their number depends on its upper bound (if known)
+        num_bits = ceil(log2((integer_ub if integer_ub is not None else ub) + 1))
         bits = list(range(num_bits))
 
         binary_vars = self.add_variables(
@@ -538,8 +609,29 @@ class SolverWrapper:
 
             return gurobipy.quicksum(expr)
 
+    def supports_quadratic_objective(self) -> bool:
+        """Return whether the backend can optimize a quadratic objective over the (mixed-integer) model.
+
+        - Gurobi: ``True`` (convex MIQPs are solved exactly; pass a ``gurobipy.QuadExpr`` to ``set_objective``).
+        - HiGHS: ``False``. HiGHS solves continuous convex QPs, but not *mixed-integer* QPs: with
+          highspy 1.15.1, a model with integer columns and a Hessian makes ``run()`` return
+          ``HighsStatus.kError`` (log: *"Cannot solve MIQP problems with HiGHS"*), leaving the model
+          status ``kNotset``. Moreover, the highspy modelling layer rejects products of variables
+          (*"Only linear expressions are allowed."*). Use a piecewise-linear approximation instead,
+          e.g. via ``add_square_outer_approximation_constraints``.
+        """
+        return self.external_solver == "gurobi"
+
+    @staticmethod
+    def is_quadratic_expression(expr) -> bool:
+        """Return ``True`` if ``expr`` is a quadratic expression (currently: a ``gurobipy.QuadExpr``).
+
+        The check does not import gurobipy, so it can be used with any backend.
+        """
+        return type(expr).__name__ == "QuadExpr" or hasattr(expr, "getQCoeff")
+
     def set_objective(self, expr, sense="minimize"):
-        """Set (and replace) the linear objective.
+        """Set (and replace) the objective.
 
         For HiGHS this delegates to ``HighsCustom.set_objective_without_solving``
         (i.e. does not trigger a solve). For Gurobi it uses the native
@@ -547,20 +639,39 @@ class SolverWrapper:
 
         Parameters
         ----------
-        expr : linear expression
-            Objective linear expression.
+        expr : linear expression | quadratic expression (Gurobi only)
+            Objective expression. With Gurobi, this can also be a quadratic
+            expression (``gurobipy.QuadExpr``), for example
+            ``solver.quicksum(c[e] * d[e] * d[e] for e in E)``, in which case the
+            model becomes a (mixed-integer) quadratic program. Gurobi solves
+            convex MIQPs (e.g. minimizing a non-negative combination of squares)
+            exactly.
         sense : {"minimize", "min", "maximize", "max"}, default "minimize"
             Optimization direction.
 
         Raises
         ------
         ValueError
-            If ``sense`` is invalid.
+            - If ``sense`` is invalid.
+            - If ``expr`` is quadratic and the backend is HiGHS, which cannot
+              solve mixed-integer quadratic programs (see ``supports_quadratic_objective``).
         """
 
         if sense not in ["minimize", "min", "maximize", "max"]:
             utils.logger.error(f"{__name__}: The objective sense must be either `minimize` or `maximize`.")
             raise ValueError(f"Objective sense {sense} is not supported. Only [\"minimize\", \"min\", \"maximize\", \"max\"] are supported.")
+
+        is_quadratic = SolverWrapper.is_quadratic_expression(expr)
+        if is_quadratic and not self.supports_quadratic_objective():
+            utils.logger.error(
+                f"{__name__}: Quadratic objectives are not supported with external_solver='{self.external_solver}'."
+            )
+            raise ValueError(
+                f"Quadratic objectives are not supported with external_solver='{self.external_solver}': "
+                "HiGHS cannot solve mixed-integer quadratic programs (MIQP). "
+                "Use external_solver='gurobi', or a piecewise-linear approximation of the quadratic terms "
+                "(see SolverWrapper.add_square_outer_approximation_constraints)."
+            )
         self.optimization_sense = sense
 
         if self.external_solver == "highs":
@@ -572,6 +683,9 @@ class SolverWrapper:
                 expr,
                 gurobipy.GRB.MINIMIZE if sense in ["minimize", "min"] else gurobipy.GRB.MAXIMIZE,
             )
+        self.objective_is_quadratic = is_quadratic
+        if is_quadratic:
+            utils.logger.debug(f"{__name__}: Set a quadratic objective (the model is a (MI)QP).")
 
     def optimize(self):
         """Run the solver.
@@ -594,6 +708,7 @@ class SolverWrapper:
         self._apply_pending_bound_updates()
 
         if self.external_solver == "highs":
+            self._apply_pending_start_values()
             self._prepare_highs_scheduler()
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
@@ -602,21 +717,6 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
     
-    def set_time_limit(self, time_limit: float):
-        """Change the time limit (in seconds) of the next calls to ``optimize``.
-
-        Parameters
-        ----------
-        time_limit : float
-            The new time limit (``float('inf')`` for no limit). Negative values are treated as 0.
-        """
-        time_limit = max(0.0, float(time_limit))
-        self.time_limit = time_limit
-        if self.external_solver == "highs":
-            self.solver.setOptionValue("time_limit", time_limit)
-        elif self.external_solver == "gurobi":
-            self.solver.setParam("TimeLimit", time_limit)
-
     def _prepare_highs_scheduler(self):
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 
@@ -1087,6 +1187,46 @@ class SolverWrapper:
             self.add_constraint(x <= U + M * (1 - z[i]), name=f"{name_prefix}_U_{i}")
             self.add_constraint(y <= c + M * (1 - z[i]), name=f"{name_prefix}_yU_{i}")
             self.add_constraint(y >= c - M * (1 - z[i]), name=f"{name_prefix}_yL_{i}")
+
+    def add_square_outer_approximation_constraints(self, x, t, breakpoints, name_prefix: str) -> int:
+        """
+        Adds linear constraints stating that `t` is at least the tangent line of the convex function
+        $x^2$ at every breakpoint $a$ in `breakpoints`:
+
+        $$
+        t \\geq 2 a x - a^2 \\quad \\text{for every } a \\in \\text{breakpoints}.
+        $$
+
+        Since $x^2 \\geq 2ax - a^2$ for all $x$ (with equality iff $x = a$), the set of feasible
+        $(x, t)$ contains the epigraph $\\{t \\geq x^2\\}$ (an *outer* approximation). If `t` appears
+        with a positive coefficient in a minimization objective, then at an optimum
+        $t = \\max_a (2ax - a^2) \\leq x^2$, i.e. `t` is a piecewise-linear under-estimate of $x^2$ that
+        is exact whenever $x$ is one of the breakpoints. Between two consecutive breakpoints $a < b$
+        the under-estimation is at most $(b-a)^2/4$; for breakpoints in geometric progression with
+        ratio $r$ (i.e. $b = ra$), the relative under-estimation is at most $((r-1)/(r+1))^2$.
+
+        Works with every backend (only linear constraints are added).
+
+        Parameters
+        ----------
+        x : variable or linear expression
+            The quantity whose square is approximated.
+        t : variable
+            The variable that upper-bounds the approximation of $x^2$.
+        breakpoints : iterable of float
+            Tangent points. Duplicates are removed.
+        name_prefix : str
+            Prefix for the names of the added constraints.
+
+        Returns
+        -------
+        int
+            The number of constraints added.
+        """
+        unique_breakpoints = sorted({float(a) for a in breakpoints})
+        for j, a in enumerate(unique_breakpoints):
+            self.add_constraint(t >= 2.0 * a * x - a * a, name=f"{name_prefix}_tangent_{j}")
+        return len(unique_breakpoints)
 
     def _timeout_handler(self, signum, frame):
         """Internal: mark *custom* timeout occurrence.

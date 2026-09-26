@@ -501,6 +501,48 @@ def refit_weights_least_absolute_errors(
     return [float(min(max_weight, max(0.0, values[i]))) for i in range(n)]
 
 
+def covering_walks_of_subpath_constraints(model, walks_edge_counts: list) -> list:
+    """
+    For every subpath constraint given as input to the DAG model `model`, the indices of the walks (edge multisets) covering
+    it, with the same coverage condition as in `AbstractPathModelDAG._encode_subpath_constraints()`.
+    """
+    covering_walks = []
+    for constraint in model.subpath_constraints[:model.num_input_subpath_constraints]:
+        if model.subpath_constraints_coverage_length is None:
+            lengths = [1] * len(constraint)
+            coverage_fraction = model.subpath_constraints_coverage
+        else:
+            lengths = [model.G[u][v].get(model.length_attr, 1) for (u, v) in constraint]
+            coverage_fraction = model.subpath_constraints_coverage_length
+        required_length = sum(lengths) * coverage_fraction - COVERAGE_TOLERANCE
+        covering_walks.append([
+            i for i, counts in enumerate(walks_edge_counts)
+            if sum(length for edge, length in zip(constraint, lengths) if counts.get(edge, 0) > 0) >= required_length
+        ])
+    return covering_walks
+
+
+def covering_walks_of_subset_constraints(model, walks_edge_counts: list) -> list:
+    """
+    For every subset constraint given as input to the model `model` (on a graph with cycles), the indices of the walks
+    covering it, with the same coverage condition as in `AbstractWalkModelDiGraph._encode_subset_constraints()`.
+    """
+    covering_walks = []
+    for constraint in model.subset_constraints[:model.num_input_subset_constraints]:
+        constraint_as_set = set(constraint)
+        required_edges = len(constraint_as_set) * model.subset_constraints_coverage - COVERAGE_TOLERANCE
+        covering_walks.append([
+            i for i, counts in enumerate(walks_edge_counts)
+            if sum(1 for edge in constraint_as_set if counts.get(edge, 0) > 0) >= required_edges
+        ])
+    return covering_walks
+
+
+def subset_constraint_sequences(model) -> list:
+    """The subset constraints of `model` given as input, every edge once, in the order of its first occurrence."""
+    return [list(dict.fromkeys(constraint)) for constraint in model.subset_constraints[:model.num_input_subset_constraints]]
+
+
 class ObjectiveBoundTrustedEdgesMixin:
     """
     Implements the *objective-bound trusted edges* optimization (see the module documentation) for the models
@@ -553,6 +595,18 @@ class ObjectiveBoundTrustedEdgesMixin:
     def _objective_bound_cycle_edges(self) -> set:
         """The edges inside strongly connected components (none in a DAG), which the greedy heuristic can use repeatedly."""
         return set()
+
+    def _objective_bound_weight_ub(self) -> float:
+        """The upper bound on the path (walk) weights in the model."""
+        return self.w_max
+
+    def _objective_bound_product_ub(self, edge) -> float:
+        """The upper bound on the flow explained by one path (walk) on `edge` (a product variable of the model)."""
+        return self.w_max
+
+    def _objective_bound_error_ub(self, edge) -> float:
+        """The upper bound on the error variable of `edge` in the model."""
+        return self.w_max
 
     def _objective_bound_reachable(self, node) -> set:
         """The set of nodes reachable from `node`, if walks can contain cycles (`None` otherwise)."""
@@ -721,10 +775,11 @@ class ObjectiveBoundTrustedEdgesMixin:
                 return None
             walks_edge_counts.append(counts)
 
+        weight_ub = self._objective_bound_weight_ub()
         if self.weight_type == int:
-            weights = [int(min(self.w_max, max(0, round(w)))) for w in weights]
+            weights = [int(min(math.floor(weight_ub + 1e-9), max(0, round(w)))) for w in weights]
         else:
-            weights = [float(min(self.w_max, max(0.0, w))) for w in weights]
+            weights = [float(min(weight_ub, max(0.0, w))) for w in weights]
 
         for sequence in self._objective_bound_required_sequences():
             if not any(all(counts.get(e, 0) > 0 for e in sequence) for counts in walks_edge_counts):
@@ -734,7 +789,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         for covering in self._objective_bound_covering_walks(walks_edge_counts):
             if any(weights[i] >= min_weight for i in covering):
                 continue
-            if len(covering) == 0 or min_weight > self.w_max:
+            if len(covering) == 0 or min_weight > weight_ub:
                 return None
             heaviest = max(covering, key=lambda i: weights[i])
             weights[heaviest] = int(math.ceil(min_weight)) if self.weight_type == int else float(min_weight)
@@ -748,15 +803,17 @@ class ObjectiveBoundTrustedEdgesMixin:
                 return None
 
         # The flow explained by a walk on an edge (a product variable of the model), and the error of an edge,
-        # are bounded by w_max in the model
-        bound = self.w_max * (1 + COVERAGE_TOLERANCE) + COVERAGE_TOLERANCE
+        # are bounded in the model
+        def exceeds(value, bound):
+            return value > bound * (1 + COVERAGE_TOLERANCE) + COVERAGE_TOLERANCE
+
         counted = set(counted_edges)
         explained_flow = defaultdict(float)
         for counts, weight in zip(walks_edge_counts, weights):
             if weight == 0:
                 continue
             for e, multiplicity in counts.items():
-                if e in counted and multiplicity * weight > bound:
+                if e in counted and exceeds(multiplicity * weight, self._objective_bound_product_ub(e)):
                     return None
                 explained_flow[e] += multiplicity * weight
         objective = 0
@@ -764,7 +821,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             flow_value = self.G.edges[e][self.flow_attr]
             explained = explained_flow.get(e, 0)
             error = abs(flow_value - explained)
-            if (math.ceil(error) if self.weight_type == int else error) > bound:
+            if exceeds(math.ceil(error) if self.weight_type == int else error, self._objective_bound_error_ub(e)):
                 return None
             objective += self._objective_bound_edge_cost(e, flow_value, explained)
         if len(self.additional_edges) > 0:
@@ -782,8 +839,24 @@ class ObjectiveBoundTrustedEdgesMixin:
         """
         if not self.is_solved() or not self._objective_bound_is_supported():
             return None
-        walks, weights = self._objective_bound_solution_walks_and_weights()
+        if getattr(self, "_component_split", None) is not None:
+            # Solved on the weakly connected components (see utils/componentsplit.py): the merged solution
+            solution = self.get_solution(**{self._objective_bound_remove_empty_keyword(): False})
+            walks = solution.get("_paths_internal", solution.get("_walks_internal", solution.get("paths", solution.get("walks"))))
+            weights = list(solution["weights"])
+        else:
+            walks, weights = self._objective_bound_solution_walks_and_weights()
+        walks, weights = list(walks), list(weights)
+        # Copies of weight 0 of a walk keep the solution feasible, with the same objective value
+        nonempty = [walk for walk in walks if len(walk) > 0]
+        if len(nonempty) > 0 and len(walks) < self.k:
+            walks += [nonempty[0]] * (self.k - len(walks))
+            weights += [0] * (self.k - len(weights))
         return self._objective_bound_evaluate(walks, weights)
+
+    def _objective_bound_remove_empty_keyword(self) -> str:
+        """The keyword argument of `get_solution()` removing the empty paths (walks)."""
+        return "remove_empty_paths"
 
     # ------------------------------------------------------------------ heuristic upper bounds
     def _objective_bound_uncovered_sequences(self, walks: list) -> list:
@@ -928,7 +1001,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             # Padding with copies of weight 0 (they use no new additional edge)
             padded_walks = walks + [walks[0]] * (self.k - num_greedy_walks)
 
-            weights = [min(self.w_max, b) for b in bottlenecks] + [0] * (self.k - num_greedy_walks)
+            weights = [min(self._objective_bound_weight_ub(), b) for b in bottlenecks] + [0] * (self.k - num_greedy_walks)
             results[heuristic] = self._objective_bound_evaluate(padded_walks, weights)
             self._objective_bound_record_heuristic_solution(results[heuristic], padded_walks)
 
@@ -936,7 +1009,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             covering = self._objective_bound_covering_walks(walks_edge_counts)
             try:
                 refitted = refit_weights_least_absolute_errors(
-                    walks_edge_counts, flows, self.edge_error_scaling, self.weight_type, self.w_max,
+                    walks_edge_counts, flows, self.edge_error_scaling, self.weight_type,
+                    math.floor(self._objective_bound_weight_ub() + 1e-9) if self.weight_type == int else self._objective_bound_weight_ub(),
                     covering, self._objective_bound_min_weight(), solver_options, time_limit,
                 )
             except Exception as exception:  # a heuristic only
@@ -1036,7 +1110,7 @@ class ObjectiveBoundTrustedEdgesMixin:
                 return solved
 
         # Continue solving the same model within the remaining time
-        self.solver.set_time_limit(max(time_limit - (time.perf_counter() - start_time), 0))
+        self.solver.set_time_limit(max(time_limit - (time.perf_counter() - start_time), 1e-3))
         solved = super().solve()
         self.solver.set_time_limit(time_limit)
         if not solved and incumbent is not None:
@@ -1092,3 +1166,39 @@ class ObjectiveBoundTrustedEdgesMixin:
         self._incumbent_edge_vars_sol = edge_values
         self._incumbent_objective_value = value
         self._has_incumbent_solution = True
+
+
+class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixin):
+    """
+    The objective-bound trusted edges for the least-squares models ([`kLeastSquares`](k-least-squares.md) and
+    [`kLeastSquaresCycles`](k-least-squares-cycles.md)), whose objective is $\\sum_e c_e (f_e - \\phi_e)^2$ plus the penalty of
+    the used additional edges. If $U \\geq OPT$, every edge with $c_e f_e^2 > U$ is covered by a path (walk) of positive
+    weight in every optimal solution. The heuristic and incumbent solutions are evaluated with the exact least-squares
+    objective. This is also an upper bound for the piecewise-linear outer approximation solved with HiGHS, whose objective is
+    at most the least-squares one, and equal to it for an uncovered edge (the residual $f_e$ is a breakpoint).
+    For the exact model, the chosen bound also becomes the model's `objective_upper_bound`, which bounds the residuals by
+    $\\sqrt{U / c_e}$. This is not done for the piecewise-linear approximation, whose breakpoints depend on these bounds:
+    so that the approximation, and thus its optimum, is the same with and without this optimization.
+    """
+
+    def _objective_bound_edge_cost(self, edge, flow_value: float, explained_flow: float) -> float:
+        return self.edge_error_scaling.get(edge, 1) * (flow_value - explained_flow) ** 2
+
+    def _objective_bound_uncovered_edge_cost(self, edge, flow_value: float) -> float:
+        return self.edge_error_scaling.get(edge, 1) * flow_value * flow_value
+
+    def _objective_bound_error_ub(self, edge) -> float:
+        # The residual ranges of the model are implied by the bounds on the weights and the products, except the radius
+        # sqrt(U / c_e) of a given upper bound U, which every solution of objective value at most U satisfies
+        return float("inf")
+
+    def _apply_least_squares_objective_bound(self):
+        """Computes the upper bound (see `_apply_objective_bound_trusted_edges`), which becomes `objective_upper_bound`."""
+        self._apply_objective_bound_trusted_edges()
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if not self.exact:
+            return
+        if upper_bound is not None and (self.objective_upper_bound is None or upper_bound < self.objective_upper_bound):
+            self.objective_upper_bound = upper_bound
+            self.edges_forced_by_objective_upper_bound = set(self.objective_bound_trusted_edges)
+            self.solve_statistics["objective_upper_bound_trusted_edges"] = len(self.edges_forced_by_objective_upper_bound)

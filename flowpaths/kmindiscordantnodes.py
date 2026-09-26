@@ -8,6 +8,9 @@ import copy
 
 
 class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -118,6 +121,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         max_flow = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = max_flow
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
         self.path_cover_mip_start_paths = self.optimization_options.get("path_cover_mip_start_paths", [])
@@ -154,6 +159,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         # This method is called from the current class to encode the problem
         self._encode_discordance_decomposition()
+        self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
 
         # This method is called from the current class to encode that every node and edge is covered by at least one path
         self._encode_cover_every_node_edge_constraints()
@@ -166,20 +172,58 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
+    def _get_discordance_thresholds(self, f_u_v):
+        """
+        Returns `(concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb)` for an element of flow value `f_u_v`:
+        the flow explained by the solution is concordant if it is in `[concordant_lb, concordant_ub]`, discordant (below) 
+        if it is at most `discordant_low_ub`, and discordant (above) if it is at least `discordant_high_lb`, where 
+        `[concordant_lb, concordant_ub]` is `[(1 - discordance_tolerance) * f_u_v, (1 + discordance_tolerance) * f_u_v]`. 
+
+        With integer weights the explained flow is an integer, so these are rounded to the integers inside the interval, 
+        and to the nearest integers outside it. (With a strict margin of 1 around a fractional interval end, some 
+        integer values were neither concordant nor discordant, which excluded them from the solutions.)
+        """
+        interval_lb = (1 - self.discordance_tolerance) * f_u_v
+        interval_ub = (1 + self.discordance_tolerance) * f_u_v
+        if self.weight_type == int:
+            concordant_lb = math.ceil(interval_lb - 1e-9)
+            concordant_ub = math.floor(interval_ub + 1e-9)
+            return concordant_lb, concordant_ub, concordant_lb - 1, concordant_ub + 1
+        strict_eps = 1e-6
+        return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
+
     def _encode_discordance_decomposition(self):
+
+        # The margin between the largest concordant and the smallest discordant (above) explained flow (see _get_discordance_thresholds)
+        _, concordant_ub, _, discordant_high_lb = self._get_discordance_thresholds(0)
+        strict_eps = discordant_high_lb - concordant_ub
+
+        # Upper bound on the path weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (some optimal solution satisfies it, see AbstractPathModelDAG._get_path_weights_ub), otherwise self.w_max.
+        # If a path has weight larger than this, lowering it to the maximum flow value keeps its nodes above their lower bounds, 
+        # and does not increase the number of discordant nodes. With float weights, an explained flow must not end up in 
+        # the interval (interval_ub, interval_ub + strict_eps), which the encoding forbids; since there are at most
+        # |E| such intervals of length strict_eps, the weight can be lowered to some value at most the maximum flow value 
+        # plus (|E| + 1) * strict_eps.
+        self.path_weights_ub = self._get_path_weights_ub(
+            max_flow_value=self.max_flow_value,
+            weight_type=self.weight_type,
+            default_ub=self.w_max,
+            margin=0 if self.weight_type == int else (self.G.number_of_edges() + 1) * strict_eps,
+        )
 
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -208,15 +252,13 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                 continue
 
             f_u_v = data[self.flow_attr]
-            interval_lb = (1 - self.discordance_tolerance) * f_u_v
-            interval_ub = (1 + self.discordance_tolerance) * f_u_v
+            concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
-
-            big_m = 2 * self.w_max
-            strict_eps = 1 if self.weight_type == int else 1e-6
+            # Upper bound on total_pi_u_v, from which we get the big-M constants below
+            max_total_pi_u_v = self.k * self.path_weights_ub
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -234,7 +276,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 
@@ -247,42 +289,43 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                 self.solver.add_indicator_constraint(
                     self.discordant_low_vars[(u, v)],
                     0,
-                    total_pi_u_v >= interval_lb,
+                    total_pi_u_v >= concordant_lb,
                     name=f"disc_ind_lb0_u={u}_v={v}",
                 )
                 self.solver.add_indicator_constraint(
                     self.discordant_low_vars[(u, v)],
                     1,
-                    total_pi_u_v <= interval_lb - strict_eps,
+                    total_pi_u_v <= discordant_low_ub,
                     name=f"disc_ind_lb1_u={u}_v={v}",
                 )
                 self.solver.add_indicator_constraint(
                     self.discordant_high_vars[(u, v)],
                     0,
-                    total_pi_u_v <= interval_ub,
+                    total_pi_u_v <= concordant_ub,
                     name=f"disc_ind_ub0_u={u}_v={v}",
                 )
                 self.solver.add_indicator_constraint(
                     self.discordant_high_vars[(u, v)],
                     1,
-                    total_pi_u_v >= interval_ub + strict_eps,
+                    total_pi_u_v >= discordant_high_lb,
                     name=f"disc_ind_ub1_u={u}_v={v}",
                 )
             else:
+                # Each big-M constant is the smallest one that deactivates its constraint for all 0 <= total_pi_u_v <= max_total_pi_u_v
                 self.solver.add_constraint(
-                    total_pi_u_v >= interval_lb - big_m * self.discordant_low_vars[(u, v)],
+                    total_pi_u_v >= concordant_lb - max(0, concordant_lb) * self.discordant_low_vars[(u, v)],
                     name=f"disc_lb_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= interval_ub + big_m * self.discordant_high_vars[(u, v)],
+                    total_pi_u_v <= concordant_ub + max(0, max_total_pi_u_v - concordant_ub) * self.discordant_high_vars[(u, v)],
                     name=f"disc_ub_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= interval_lb - strict_eps + big_m * (1 - self.discordant_low_vars[(u, v)]),
+                    total_pi_u_v <= discordant_low_ub + max(0, max_total_pi_u_v - discordant_low_ub) * (1 - self.discordant_low_vars[(u, v)]),
                     name=f"disc_force_low_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v >= interval_ub + strict_eps - big_m * (1 - self.discordant_high_vars[(u, v)]),
+                    total_pi_u_v >= discordant_high_lb - max(0, discordant_high_lb) * (1 - self.discordant_high_vars[(u, v)]),
                     name=f"disc_force_high_u={u}_v={v}",
                 )
 
@@ -347,6 +390,45 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         return expanded_path
 
+    def _order_seed_paths_by_fixed_edges(self, seed_paths):
+        """
+        Returns `self.k` seed paths, where the i-th contains the edges fixed to 1 in path i of the model and avoids 
+        the edges fixed to 0 in it (by the safety optimizations), so that the MIP start is consistent with these fixings: 
+        every seed path is assigned to a different model path (a bipartite matching), and the remaining model paths get 
+        copies of compatible seed paths. Returns `None` if this is not possible.
+        """
+        ones = {i: set() for i in range(self.k)}
+        zeros = {i: set() for i in range(self.k)}
+        for (u, v, i) in self.edges_set_to_one:
+            ones[i].add((u, v))
+        for (u, v, i) in self.edges_set_to_zero:
+            zeros[i].add((u, v))
+        seed_edges = [set(zip(path[:-1], path[1:])) for path in seed_paths]
+        compatible = {
+            j: [i for i in range(self.k) if ones[i] <= seed_edges[j] and not (zeros[i] & seed_edges[j])]
+            for j in range(len(seed_paths))
+        }
+
+        bipartite = nx.Graph()
+        seed_nodes = [("seed", j) for j in range(len(seed_paths))]
+        bipartite.add_nodes_from(seed_nodes)
+        bipartite.add_nodes_from(("path", i) for i in range(self.k))
+        bipartite.add_edges_from((("seed", j), ("path", i)) for j, paths in compatible.items() for i in paths)
+        matching = nx.bipartite.hopcroft_karp_matching(bipartite, top_nodes=seed_nodes)
+        if any(node not in matching for node in seed_nodes):
+            return None
+
+        ordered = [None] * self.k
+        for j in range(len(seed_paths)):
+            ordered[matching[("seed", j)][1]] = list(seed_paths[j])
+        for i in range(self.k):
+            if ordered[i] is None:
+                j = next((j for j in range(len(seed_paths)) if i in compatible[j]), None)
+                if j is None:
+                    return None
+                ordered[i] = list(seed_paths[j])
+        return ordered
+
     def _apply_path_cover_mip_start(self):
         """Seed the MILP with a structural path-cover witness when available."""
         if not self.path_cover_mip_start_paths:
@@ -377,8 +459,13 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         if not seeded_paths:
             return
 
-        while len(seeded_paths) < self.k:
-            seeded_paths.append(list(seeded_paths[0]))
+        seeded_paths = self._order_seed_paths_by_fixed_edges(seeded_paths)
+        if seeded_paths is None:
+            utils.logger.info(
+                f"{__name__}: Skipping path-cover MIP start because its paths cannot be assigned to the paths of the model "
+                f"consistently with the edges fixed by the safety optimizations.",
+            )
+            return
 
         path_edge_sets = [
             set(zip(path[:-1], path[1:]))
@@ -412,16 +499,16 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         for (u, v, i) in self.edge_indexes:
             start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
 
-        strict_eps = 1 if self.weight_type == int else 1e-6
         for (u, v) in self.edge_indexes_basic:
             total_pi_u_v = sum(seeded_weights[i] for i in range(self.k) if (u, v) in path_edge_sets[i])
-            if total_pi_u_v == 0:
+            if total_pi_u_v == 0 and self.flow_attr not in self.G[u][v]:
                 start_values[self.discordant_low_vars[(u, v)]] = 1.0
                 start_values[self.discordant_high_vars[(u, v)]] = 0.0
             else:
-                f_u_v = self.G[u][v][self.flow_attr]
-                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= (1 - self.discordance_tolerance) * f_u_v - strict_eps else 0.0
-                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= (1 + self.discordance_tolerance) * f_u_v + strict_eps else 0.0
+                # the same thresholds as in the model (integers, with integer weights)
+                _, _, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(self.G[u][v][self.flow_attr])
+                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= discordant_low_ub else 0.0
+                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= discordant_high_lb else 0.0
 
         if len(self.subpath_constraints) > 0:
             for (i, j), covered in covers.items():

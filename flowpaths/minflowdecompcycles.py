@@ -8,7 +8,10 @@ import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 
 class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
@@ -21,6 +24,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     optimize_with_given_weights = False
     optimize_with_given_weights_num_free_walks = 0
     add_min_gen_set_to_given_weights = False
+    use_flow_width_lowerbound = True
+    use_weighted_cut_lowerbound = True
+    optimize_with_component_split = True
 
     def __init__(
         self,
@@ -116,18 +122,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             if G.number_of_nodes() == 0:
                 utils.logger.error(f"{__name__}: The input graph G has no nodes. Please provide a graph with at least one node.")
                 raise ValueError(f"The input graph G has no nodes. Please provide a graph with at least one node.")
-            if len(additional_starts) + len(additional_ends) == 0:
-                self.G_internal = nedg.NodeExpandedDiGraph(
-                    G=G, 
-                    node_flow_attr=flow_attr
-                )
-            else:
-                self.G_internal = nedg.NodeExpandedDiGraph(
-                    G=G, 
-                    node_flow_attr=flow_attr,
-                    additional_starts=additional_starts,
-                    additional_ends=additional_ends,
-                )
+            # As in kFlowDecompCycles, the additional starts and ends are passed to the walk models (and to the
+            # width computation) as expanded nodes, so the expanded graph itself does not need them.
+            self.G_internal = nedg.NodeExpandedDiGraph(
+                G=G,
+                node_flow_attr=flow_attr
+            )
             subset_constraints_internal = self.G_internal.get_expanded_subpath_constraints(subset_constraints)
             additional_starts_internal = self.G_internal.get_expanded_additional_starts(additional_starts)
             additional_ends_internal = self.G_internal.get_expanded_additional_ends(additional_ends)
@@ -191,6 +191,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._given_weights_model = None
         self._mingenset_model = None
         self._source_flow = None
+        # Statistics of the lower bounds, added to solve_statistics
+        self._bounds_statistics = {}
+        self._component_models = None
+        self._preprocessing_cache = None
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -209,7 +213,16 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             This overloads the `solve()` method from `AbstractWalkModelDiGraph` class.
         """
         self.solve_time_start = time.perf_counter()
+        self._component_models = None
+        # The kFlowDecompCycles models for the different k share the preprocessing not depending on k
+        self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
         utils.logger.info(f"{__name__}: starting to solve the MinFlowDecompCycles model for graph id = {utils.fpid(self.G)}")
+
+        # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
+        if self.optimization_options.get("optimize_with_component_split", MinFlowDecompCycles.optimize_with_component_split):
+            component_split_plan = self._get_component_split_plan()
+            if component_split_plan is not None:
+                return self._solve_with_component_split(component_split_plan)
 
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecompCycles.optimize_with_given_weights):            
             self._solve_with_given_weights()
@@ -243,12 +256,13 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     elements_to_ignore=self.edges_to_ignore,
                     additional_starts=self.additional_starts,
                     additional_ends=self.additional_ends,
-                    optimization_options=self.optimization_options,
+                    optimization_options=self._get_optimization_options_with_cache(),
                     solver_options=fd_solver_options,
                 )
                 fd_model.solve()
 
             self.solve_statistics = fd_model.solve_statistics
+            self.solve_statistics.update(self._bounds_statistics)
             self.solve_time_ilp_total += self.solve_statistics.get("solve_time_ilp", 0)
             self.solve_statistics["solve_time"] = self.solve_time_elapsed
             self.solve_statistics["solve_time_ilp"] = self.solve_time_ilp_total
@@ -278,6 +292,93 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 return False
 
         return False
+
+    def _get_optimization_options_with_cache(self) -> dict:
+        # The optimization options of the kFlowDecompCycles models of the loop over k, with the cache they share
+        if self._preprocessing_cache is None:
+            return self.optimization_options
+        return {**self.optimization_options, "preprocessing_cache": self._preprocessing_cache}
+
+    def _get_component_split_plan(self):
+        """
+        Returns the plan for solving the weakly connected components of the internal graph separately
+        (see `componentsplit.plan_flow_decomposition_split`), or `None` if the graph is not split.
+        """
+        # The models on the components are built on edge-weighted graphs, which do not support additional start or
+        # end nodes, so we do not split in this case.
+        if len(self.additional_starts) + len(self.additional_ends) > 0:
+            return None
+        return componentsplit.plan_flow_decomposition_split(
+            G=self.G,
+            flow_attr=self.flow_attr,
+            edges_to_ignore=self.edges_to_ignore,
+            constraints=self.subset_constraints,
+            cyclic=True,
+            constraint_min_weight=componentsplit.constraint_min_weight(self.weight_type, self.subset_constraints_min_weight, self.solver_options),
+        )
+
+    def _solve_with_component_split(self, plan: dict) -> bool:
+        """
+        Solves a `MinFlowDecompCycles` model (with all the optimizations and lower bounds) on every weakly connected
+        component needing walks, within the remaining time budget, and merges their solutions.
+        """
+        self._component_models = []
+        component_solutions = []
+        # Without the options referring to the whole graph (e.g. the lower bound "lowerbound_k")
+        component_optimization_options = componentsplit.component_optimization_options(self.optimization_options)
+        # With float weights, the walk multiplicity bounds of the models depend on the smallest positive flow value of
+        # their graph: the models of the components use the value of the whole graph, as without the split
+        component_optimization_options["walk_multiplicity_min_weight"] = self.get_walk_multiplicity_min_weight(
+            self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, self.solver_options)
+
+        for index, component in enumerate(plan["components"]):
+            component_solver_options = copy.deepcopy(self.solver_options)
+            component_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+            # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+            if component_solver_options["time_limit"] <= 0:
+                utils.logger.info(f"{__name__}: time limit reached before solving component {index}")
+                self._set_component_split_statistics(plan)
+                return False
+            component_model = MinFlowDecompCycles(
+                G=component["graph"],
+                flow_attr=self.flow_attr,
+                flow_attr_origin="edge",
+                weight_type=self.weight_type,
+                subset_constraints=component["constraints"],
+                subset_constraints_coverage=self.subset_constraints_coverage,
+                subset_constraints_min_weight=self.subset_constraints_min_weight,
+                elements_to_ignore=component["edges_to_ignore"],
+                optimization_options=component_optimization_options,
+                solver_options=component_solver_options,
+            )
+            component_model.solve()
+            self._component_models.append(component_model)
+            if not component_model.is_solved():
+                utils.logger.info(f"{__name__}: component {index} of graph id = {utils.fpid(self.G)} was not solved")
+                self._set_component_split_statistics(plan)
+                return False
+            component_solutions.append(component_model.get_solution())
+
+        # The solutions of the components are in the node names of the internal graph
+        self._solution = {
+            "walks": [walk for solution in component_solutions for walk in solution["walks"]],
+            "weights": [componentsplit.as_weight_type(weight, self.weight_type) for solution in component_solutions for weight in solution["weights"]],
+        }
+        if self.flow_attr_origin == "node":
+            self._solution["_walks_internal"] = self._solution["walks"]
+            self._solution["walks"] = self.G_internal.get_condensed_paths(self._solution["walks"])
+        self.set_solved()
+        self._set_component_split_statistics(plan)
+        self.fd_model = None
+        return True
+
+    def _set_component_split_statistics(self, plan: dict):
+        self.solve_statistics = componentsplit.component_split_statistics(
+            statistics_list=[model.solve_statistics for model in self._component_models],
+            num_components=plan["num_components"],
+            num_solved=sum(1 for model in self._component_models if model.is_solved()),
+        )
+        self.solve_statistics["solve_time"] = self.solve_time_elapsed
 
     def _get_source_flow(self):
         if self._source_flow is None:
@@ -387,6 +488,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             subset_constraints_coverage=self.subset_constraints_coverage,
             subset_constraints_min_weight=self.subset_constraints_min_weight,
             elements_to_ignore=self.edges_to_ignore,
+            additional_starts=self.additional_starts,
+            additional_ends=self.additional_ends,
             optimization_options=given_weights_optimization_options,
             solver_options=given_weights_kfd_solver_options,
             )
@@ -440,6 +543,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def is_valid_solution(self) -> bool:
 
+        if self._component_models is not None:
+            return self.is_solved() and all(model.is_valid_solution() for model in self._component_models)
         return self.fd_model.is_valid_solution()
     
     def get_lowerbound_k(self):
@@ -449,7 +554,11 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self._lowerbound_k != None:
             return self._lowerbound_k
         
-        stDiGraph = stdigraph.stDiGraph(self.G)
+        # Walks may also start (end) at the additional starts (ends), so the width is computed with them.
+        # (The kFlowDecompCycles models of the loop over k reuse this stDiGraph, see utils/preprocessingcache.py)
+        stDiGraph = preprocessingcache.cached_st_graph(
+            self._preprocessing_cache, "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G, additional_starts=self.additional_starts, additional_ends=self.additional_ends))
 
         # Checking if we have been given some lowerbound to start with
         self._lowerbound_k = self.optimization_options.get("lowerbound_k", 1)
@@ -459,7 +568,29 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         edges_to_ignore = set(self.edges_to_ignore) | stDiGraph.get_zero_flow_edges(self.flow_attr)
         self._lowerbound_k = max(self._lowerbound_k, stDiGraph.get_width(edges_to_ignore=edges_to_ignore))
 
-        if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecompCycles.use_min_gen_set_lowerbound):  
+        # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow on the graph
+        # and one on its condensation (see flowpaths.utils.mfdbounds for why they are lower bounds on the number of
+        # walks, also with ignored edges, additional starts/ends and subset constraints)
+        use_flow_width = self.optimization_options.get("use_flow_width_lowerbound", MinFlowDecompCycles.use_flow_width_lowerbound)
+        use_weighted_cut = self.optimization_options.get("use_weighted_cut_lowerbound", MinFlowDecompCycles.use_weighted_cut_lowerbound)
+        if use_flow_width or use_weighted_cut:
+            min_flow_lowerbound = mfdbounds.compute_min_flow_lowerbound(
+                stDiGraph,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                weight_type=self.weight_type,
+                use_flow_width=use_flow_width,
+                use_weighted_cut=use_weighted_cut,
+                tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance),
+                statistics=self._bounds_statistics,
+            )
+            if min_flow_lowerbound is not None:
+                self._lowerbound_k = max(self._lowerbound_k, min_flow_lowerbound)
+
+        # The min gen set bound assumes that every walk starts at a source, so the flow out of the sources
+        # is the sum of the walk weights; this does not hold with additional starts or ends.
+        has_additional_starts_or_ends = len(self.additional_starts) + len(self.additional_ends) > 0
+        if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecompCycles.use_min_gen_set_lowerbound) and not has_additional_starts_or_ends:
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()
             if mingenset_lowerbound is not None:
                 self._lowerbound_k = max(self._lowerbound_k, mingenset_lowerbound)

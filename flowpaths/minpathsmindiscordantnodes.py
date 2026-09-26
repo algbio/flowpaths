@@ -312,8 +312,9 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             cover_type="edge",
             subpath_constraints=expanded_subpath_constraints,
             elements_to_ignore=ne_graph.edges_to_ignore,
-            additional_starts=additional_starts,
-            additional_ends=additional_ends,
+            # the path cover is on the node-expanded graph, so the additional starts (ends) are the nodes v.0 (v.1)
+            additional_starts=ne_graph.get_expanded_additional_starts(additional_starts or []),
+            additional_ends=ne_graph.get_expanded_additional_ends(additional_ends or []),
             optimization_options=optimization_options or {},
             solver_options=solver_options or {},
         )
@@ -336,9 +337,8 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             return fallback_lb, None
 
         min_path_cover_solution = min_path_cover_model.get_solution()
-        seed_paths = min_path_cover_solution.get("paths", [])
-        if seed_paths and isinstance(seed_paths[0][0], str) and seed_paths[0][0].startswith("source_"):
-            seed_paths = self._condense_expanded_seed_paths(seed_paths)
+        # The paths are in the node-expanded graph (v.0, v.1, ...), so we map them back to the original nodes.
+        seed_paths = self._condense_expanded_seed_paths(min_path_cover_solution.get("paths", []))
         lower_bound = min_path_cover_model.get_objective_value()
         self._path_cover_seed_info = {
             "lower_bound": lower_bound,

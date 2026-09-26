@@ -3,6 +3,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import preprocessingcache
 import copy
 import time
 
@@ -137,7 +138,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
-        self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDiGraph is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subset_constraints = subset_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         
@@ -160,11 +164,11 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints_coverage = subset_constraints_coverage
         
         self.flow_attr = flow_attr
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -179,12 +183,19 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
 
         # Call the constructor of the parent class AbstractPathModelDAG
-        # Build per-edge repetition upper bounds: use the edge flow when available,
-        # otherwise fall back to self.w_max (e.g., for source/sink helper edges).
-        self.edge_upper_bounds_dict = {
-            (u, v): (data[self.flow_attr] if self.flow_attr in data else self.w_max)
-            for u, v, data in self.G.edges(data=True)
-        }
+        # Build per-edge repetition upper bounds: use the edge flow when the decomposition must explain it,
+        # otherwise fall back to self.w_max (e.g., for source/sink helper edges, and for ignored edges,
+        # whose flow values do not constrain the walks). With float weights, these are scaled by the smallest walk weight considered.
+        self.edge_upper_bounds_dict = self.get_walk_multiplicity_bounds(
+            {
+                (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
+                for u, v, data in self.G.edges(data=True)
+            },
+            weight_type=self.weight_type,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+            ),
+        )
         super().__init__(
             G=self.G,
             k=self.k,
@@ -217,19 +228,35 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_flow_decomposition(self):
 
+        # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge, since 
+        # a walk using an edge that is not ignored has weight at most its flow value (see AbstractWalkModelDiGraph._get_walk_weights_ub),
+        # or the largest given weight; otherwise self.w_max.
+        self.path_weights_ub = self._get_walk_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+        if self.optimize_with_tight_weight_bounds:
+            self.path_weights_ub = max(self.path_weights_ub, max(self.optimization_options.get("given_weights", None) or [0]))
+
+        # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
+        # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
+        self.pi_ubs = {
+            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
+            for (u, v, i) in self.edge_indexes
+        }
+
         # pi vars 
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.pi_ubs,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -243,7 +270,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -258,11 +285,15 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"i={i}_u={u}_v={v}_10",
+                        # With optimize_with_tight_weight_bounds, this adds pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)],
+                        # which is stronger in the linear relaxation than the product encoding
+                        product_ub=self.pi_ubs[(u, v, i)] if self.optimize_with_tight_weight_bounds else None,
                     )
 
             self.solver.add_constraint(

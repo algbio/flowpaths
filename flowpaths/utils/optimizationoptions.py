@@ -25,7 +25,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_as_subpath_constraints",
     "optimize_with_safety_from_largest_antichain",
     "optimize_with_symmetry_breaking_lexicographic_paths",
+    "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_lp_tightening_constraints",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
+    "optimize_with_tight_weight_bounds",
     # kLeastAbsErrors, kLeastAbsErrorsCycles (see flowpaths/utils/objectivebound.py)
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_incumbent_time",
@@ -36,7 +39,19 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
+    "use_flow_width_lowerbound",
+    "use_weighted_cut_lowerbound",
+    # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_split",
+    # kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_dp",
+    # MinFlowDecomp, MinFlowDecompCycles, NumPathsOptimization (the loops over the number k of paths)
+    "optimize_with_cache_across_k",
+    # NumPathsOptimization
+    "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
+    "optimize_with_mfdw",
+    "mfdw_time_limit",
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
     "use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints",
@@ -53,6 +68,14 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safe_sequences_fix_zero_edges",
     "optimize_with_safety_as_subset_constraints",
     "optimize_with_max_safe_antichain_as_subset_constraints",
+    # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
+    "walk_multiplicity_min_weight",
+    # flowpaths.research.GivenWeightsSafety (research prototype)
+    "compute_lower_bound",
+    "heuristics",
+    "refit_heuristic_weights",
+    "use_prechecks",
+    "use_solution_pool",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
@@ -66,6 +89,7 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "given_weights",
     "lowerbound_k",
     "path_cover_mip_start_paths",
+    "preprocessing_cache",
     "objective_upper_bound_source",
 }
 

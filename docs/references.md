@@ -39,10 +39,17 @@ SEA 2024 - 22nd International Symposium on Experimental Algorithms, Leibniz Inte
 3. Francisco Sena, Alexandru I. Tomescu
 [**Fast and Flexible Flow Decompositions in General Graphs via Dominators**](https://arxiv.org/abs/2511.19153), arXiv, 2025
 
-The lower bounds on the number of paths used by [Minimum Flow Decomposition](minimum-flow-decomposition.md), namely the edge width (Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values (Proposition 16), appeared in:
+The lower bounds on the number of paths used by [Minimum Flow Decomposition](minimum-flow-decomposition.md), namely the edge width (Proposition 12), the weighted-cut bound (Proposition 14) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values (Proposition 16), appeared in:
 
 1. Bénédicte Vatinlen, Fabrice Chauvet, Philippe Chrétienne, Philippe Mahey
 [**Simple bounds and greedy algorithms for decomposing a flow into a minimal set of paths**](https://doi.org/10.1016/j.ejor.2006.05.043),
 European Journal of Operational Research 185(3), 1390--1401, 2008
+
+The flow-width lower bound for integer weights appeared in:
+
+1. Andreas Grigorjew, Wanchote Po Jiamjitrak, Brendan Mumey, Alexandru I. Tomescu
+[**Width Parameters for Minimum Flow Decomposition**](https://arxiv.org/abs/2409.20278), arXiv, 2024
+
+The MFDW model (minimum flow decomposition with given weights, option `optimize_with_mfdw`) appeared in the SEA 2024 paper above (Section 5).
 
 See the page of each decomposition model for some references to papers introducing them.

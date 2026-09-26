@@ -5,11 +5,17 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
+from flowpaths.utils import preprocessingcache
+from flowpaths.utils import warmstart
 
 class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWalkModelDiGraph):
     # We inherit both abstract bases so this optimizer can wrap either DAG path
     # models or cyclic walk models while exposing a unified API.
     
+    # Default values of the optimization options read by this class (from the optimization_options of the models)
+    optimize_with_cache_across_k = True
+    optimize_with_mip_start_from_previous_k = False
+
     # Storing some status names
     solved_status_name = "solved"
     timeout_status_name = "timeout"
@@ -134,6 +140,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self._pass_objective_upper_bound = self._model_accepts_objective_upper_bound()
 
         self.lowerbound_k = None
+        self._preprocessing_cache = None
         self._solution = None
         self._incumbent_solution = None
         self._incumbent_objective_value = None
@@ -219,6 +226,16 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         # Upper bound on the optimum for the next k (see _model_accepts_objective_upper_bound)
         objective_upper_bound_for_next_k = None
 
+        # The models for the different k share the preprocessing that does not depend on k (see utils/preprocessingcache.py)
+        model_optimization_options = self.kwargs.get("optimization_options", None) or {}
+        self._preprocessing_cache = None
+        if self._model_accepts_optimization_options() and model_optimization_options.get(
+                "optimize_with_cache_across_k", NumPathsOptimization.optimize_with_cache_across_k):
+            self._preprocessing_cache = preprocessingcache.PreprocessingCache()
+        # The model for k gets the solution for k-1 (plus a path of weight 0) as MIP start (see utils/warmstart.py)
+        use_mip_start_from_previous_k = model_optimization_options.get(
+            "optimize_with_mip_start_from_previous_k", NumPathsOptimization.optimize_with_mip_start_from_previous_k)
+
         for k in range(max(self.min_num_paths,self.get_lowerbound_k()), self.max_num_paths+1):
             remaining_time = self.time_limit - self.solve_time_elapsed
             if remaining_time <= 0:
@@ -228,7 +245,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 )
                 break
 
-            model_kwargs = copy.deepcopy(self.kwargs)
+            model_kwargs = self._add_preprocessing_cache(copy.deepcopy(self.kwargs))
             # Enforce a global wall-clock budget by capping each per-k model with
             # the remaining time (without overriding a stricter caller-provided cap).
             if self.time_limit != float("inf"):
@@ -250,6 +267,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
             model = self.model_type(**model_kwargs, k=k)
+            if use_mip_start_from_previous_k and previous_feasible_model is not None:
+                warmstart.set_mip_start_from_previous_model(previous_feasible_model, model)
             model.solve()
 
             model_status = None
@@ -462,10 +481,26 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         if self.lowerbound_k != None:
             return self.lowerbound_k
         
-        tmp_model = self.model_type(**self.kwargs, k = 1)
+        tmp_model = self.model_type(**self._add_preprocessing_cache(dict(self.kwargs)), k = 1)
         self.lowerbound_k = tmp_model.get_lowerbound_k()
 
         return self.lowerbound_k
+
+    def _model_accepts_optimization_options(self) -> bool:
+        try:
+            parameters = inspect.signature(self.model_type).parameters
+        except (TypeError, ValueError):
+            return False
+        return "optimization_options" in parameters or any(
+            parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values())
+
+    def _add_preprocessing_cache(self, model_kwargs: dict) -> dict:
+        # Adds the cache shared by the models of the loop over k to their optimization options
+        if self._preprocessing_cache is not None:
+            optimization_options = dict(model_kwargs.get("optimization_options", None) or {})
+            optimization_options["preprocessing_cache"] = self._preprocessing_cache
+            model_kwargs["optimization_options"] = optimization_options
+        return model_kwargs
     
     @property
     def solve_time_elapsed(self):
