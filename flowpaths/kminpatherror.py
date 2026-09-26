@@ -569,6 +569,28 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
 
+    def _given_weights_safety_instance(self):
+        """
+        The instance of the given-weights safety (see `flowpaths/utils/givenweightssafety.py`, kind `"mpe"`): the terms
+        $(f_e, c_e)$ of the edges attached to every model edge. The slacks of the paths form a flow, whose value is the
+        objective (without the penalties). The upper bound U comes from a restricted master heuristic.
+        """
+        from flowpaths.utils import givenweightssafety as gws
+        if len(self.path_length_factors) > 0:
+            return "path_length_factors are not supported"
+        terms = gws.model_terms(self, lambda e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
+        constraints = gws.model_subpath_constraints(self)
+        penalties = gws.model_penalties(self)
+        required = {edge for edge, ts in terms.items() if any(f > 0 for (f, _) in ts)}
+        return dict(
+            kind="mpe", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=None,
+            penalties=penalties, subpath_constraints=constraints,
+            min_weight=self._get_subpath_constraints_min_weight(int), required_edges=required,
+            weight_ub=self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max),
+            slack_ub=self.w_max, slack_factor=1.0,
+            objective_integral=all(gws.is_integral(p) for p in penalties.values()),
+        )
+
     def _get_error_terms_of_model_edge(self, edge) -> list:
         """
         The pairs (flow value, error scaling factor) of the edges of self.G attached to the edge of the model graph 
