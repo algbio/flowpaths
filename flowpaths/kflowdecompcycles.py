@@ -287,13 +287,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                         lb=0,
                         ub=self.path_weights_ub,
                         name=f"i={i}_u={u}_v={v}_10",
+                        # With optimize_with_tight_weight_bounds, this adds pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)],
+                        # which is stronger in the linear relaxation than the product encoding
+                        product_ub=self.pi_ubs[(u, v, i)] if self.optimize_with_tight_weight_bounds else None,
                     )
-                    if self.optimize_with_tight_weight_bounds:
-                        # pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)]: stronger in the linear relaxation than the product encoding
-                        self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] <= f_u_v * self.edge_vars[(u, v, i)],
-                            name=f"i={i}_u={u}_v={v}_10_pi_ub",
-                        )
 
             self.solver.add_constraint(
                 self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,

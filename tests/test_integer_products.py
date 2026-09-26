@@ -100,3 +100,28 @@ def test_min_path_error_path_length_factors(solver, factor, expected):
     assert model.is_solved()
     assert model.is_valid_solution()
     assert model.get_objective_value() == expected
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("integer_ub", [1, 3])
+def test_product_ub(solver, integer_ub):
+    # With product_ub, the product is at most product_ub * integer_var; for a binary integer variable, this replaces
+    # the row product <= ub * integer_var (the number of rows does not change)
+    rows = {}
+    for product_ub in [None, 4.0]:
+        s = sw.SolverWrapper(external_solver=solver, threads=1)
+        x = s.add_variables([0], name_prefix="x", lb=0, ub=integer_ub, var_type="integer")[0]
+        w = s.add_variables([0], name_prefix="w", lb=0, ub=10.0, var_type="continuous")[0]
+        p = s.add_variables([0], name_prefix="p", lb=0, ub=integer_ub * 10.0, var_type="continuous")[0]
+        s.add_integer_continuous_product_constraint(
+            integer_var=x, integer_ub=integer_ub, continuous_var=w, product_var=p, lb=0, ub=10.0, name="prod", product_ub=product_ub,
+        )
+        if solver == "gurobi":
+            s.solver.update()
+        rows[product_ub] = s.solver.getNumRow() if solver == "highs" else s.solver.NumConstrs
+        s.add_constraint(x == 1, name="fix_x")
+        s.set_objective(s.quicksum([p]), sense="maximize")
+        s.optimize()
+        assert s.get_model_status() == "kOptimal"
+        assert s.get_values({0: p})[0] == pytest.approx(10.0 if product_ub is None else 4.0, abs=1e-6)
+    assert rows[4.0] == rows[None] + (0 if integer_ub <= 1 else 1)
