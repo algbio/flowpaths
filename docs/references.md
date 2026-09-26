@@ -50,4 +50,6 @@ The flow-width lower bound for integer weights appeared in:
 1. Andreas Grigorjew, Wanchote Po Jiamjitrak, Brendan Mumey, Alexandru I. Tomescu
 [**Width Parameters for Minimum Flow Decomposition**](https://arxiv.org/abs/2409.20278), arXiv, 2024
 
+The MFDW model (minimum flow decomposition with given weights, option `optimize_with_mfdw`) appeared in the SEA 2024 paper above (Section 5).
+
 See the page of each decomposition model for some references to papers introducing them.

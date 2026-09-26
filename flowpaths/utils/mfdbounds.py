@@ -48,6 +48,17 @@ by condensing every SCC into one edge (the *condensation with parallel edges* of
 in topological order, so it traverses every edge between two SCCs at most once, and its image in this DAG is an
 `s`-`t` path. The images of the walks form a flow of value k, which satisfies the constraints above on the edges
 between SCCs, and which is at least 1 on the edge of every SCC containing a constrained edge with positive flow.
+
+# Upper bound: MFDW
+
+`MFDWModel` implements the MFD with given weights model (MFDW; Grigorjew et al., SEA 2024, Section 5, and Kloster et
+al., ALENEX 2018, Section 6): given a set W of weights, find the fewest paths decomposing the flow whose weights are
+all in W, where every weight can be used by any number of paths. It has one integer flow `x_{., w}` per weight
+`w in W`, with `f(e) = sum_w w * x_{e, w}` on the constrained edges, and minimizes the total value of these flows.
+It has no products of variables and no symmetries between paths. Every solution gives a flow decomposition (decompose
+each flow `x_{., w}` into paths of weight `w`), so its number of paths is an upper bound on the MFD; if W contains the
+weights of some minimum flow decomposition, it is optimal (SEA 2024, Lemma 8). As in SEA 2024, W is by default the
+powers of two up to the largest flow value, plus the flow values of the constrained edges.
 """
 
 import heapq
@@ -313,3 +324,221 @@ def compute_min_flow_lowerbound(
     utils.logger.debug(f"{__name__}: {name} lower bound = {value}")
     return value
 
+
+def get_mfdw_default_weights(flows: dict) -> list:
+    """
+    Returns the default weights of MFDW (SEA 2024, Section 6): the powers of two up to the largest flow value,
+    and the positive flow values of the constrained edges (`flows`, which must be integers). Sorted increasingly.
+    """
+    positive_flows = {int(round(f)) for f in flows.values() if f > 0}
+    if len(positive_flows) == 0:
+        return []
+    max_flow = max(positive_flows)
+    powers_of_two = {1 << i for i in range(max_flow.bit_length()) if (1 << i) <= max_flow}
+    return sorted(powers_of_two | positive_flows)
+
+
+class MFDWModel:
+    """
+    Minimum flow decomposition with given weights (MFDW) of a DAG, as an upper bound for `MinFlowDecomp`
+    (see the module documentation).
+
+    The model is solved by the (M)ILP solver given by `solver_options`. If it is solved, or a feasible solution is
+    found within the time limit, `get_solution()` returns its decomposition, in which identical paths are merged into
+    one path (whose weight is the sum of their weights), and paths using no constrained edge are removed. Its weights
+    are integers, so it is a valid decomposition for both integer and float weights.
+
+    Parameters
+    ----------
+    - `G: nx.DiGraph`: the DAG (edge-weighted; for node-weighted graphs, pass the node-expanded graph and its
+      ignored edges).
+    - `flow_attr: str`: the flow attribute of the edges.
+    - `edges_to_ignore: list`: the edges whose flow values need not be explained.
+    - `weights: list`: the weights W; by default `get_mfdw_default_weights`.
+    - `lowerbound: int`: a lower bound on the number of paths, added as a constraint (so that the solver stops as
+      soon as it finds a solution with this number of paths).
+    - `upperbound: int`: if given, only solutions with at most this number of paths are searched (for example, one
+      less than the size of a known decomposition); the model is infeasible if there is none.
+    - `solver_options: dict`: the solver options.
+
+    Raises `ValueError` if the flow values of the constrained edges are not non-negative integers.
+    """
+
+    def __init__(
+        self,
+        G: nx.DiGraph,
+        flow_attr: str,
+        edges_to_ignore: list = None,
+        weights: list = None,
+        lowerbound: int = 1,
+        upperbound: int = None,
+        solver_options: dict = None,
+    ):
+        import flowpaths.stdag as stdag
+
+        self.stG = stdag.stDAG(G)
+        self.flow_attr = flow_attr
+        self.edges_to_ignore = set(edges_to_ignore or [])
+        self.flows = get_constrained_flows(self.stG, flow_attr, self.edges_to_ignore)
+        if not all(f >= 0 and is_integral(f) for f in self.flows.values()):
+            utils.logger.error(f"{__name__}: MFDW needs non-negative integer flow values.")
+            raise ValueError("MFDW needs non-negative integer flow values.")
+        self.flows = {e: int(round(f)) for e, f in self.flows.items()}
+        self.weights = sorted({int(w) for w in weights}) if weights is not None else get_mfdw_default_weights(self.flows)
+        if any(w <= 0 for w in self.weights):
+            utils.logger.error(f"{__name__}: MFDW weights must be positive integers.")
+            raise ValueError("MFDW weights must be positive integers.")
+        self.lowerbound = lowerbound
+        self.upperbound = upperbound
+        self.solver_options = dict(solver_options or {})
+        self.solve_statistics = {}
+        self.solver = None
+        self._solution = None
+        self._is_solved = False
+
+    def solve(self) -> bool:
+        start_time = time.perf_counter()
+        stG = self.stG
+        weights = self.weights
+        if len(weights) == 0:
+            # all flow values are 0: leave this case to the models searching over k
+            return False
+
+        # x[(u, v, i)] = number of paths of weight weights[i] through (u, v); at most f(e) // weights[i] on a
+        # constrained edge (no variable if 0), unbounded on the other edges
+        indexes = []
+        upper_bounds = []
+        for u, v in stG.edges():
+            f = self.flows.get((u, v))
+            for i, w in enumerate(weights):
+                if f is None:
+                    indexes.append((u, v, i))
+                    upper_bounds.append(INF)
+                elif f >= w:
+                    indexes.append((u, v, i))
+                    upper_bounds.append(f // w)
+
+        self.solver = sw.SolverWrapper(**self.solver_options)
+        x = self.solver.add_variables(indexes, name_prefix="mfdw_x", lb=0, ub=upper_bounds, var_type="integer")
+        index_set = set(indexes)
+
+        # every x[., i] is an s-t flow
+        for v in stG.nodes():
+            if v == stG.source or v == stG.sink:
+                continue
+            for i in range(len(weights)):
+                in_vars = [x[(u, v, i)] for u in stG.predecessors(v) if (u, v, i) in index_set]
+                out_vars = [x[(v, w, i)] for w in stG.successors(v) if (v, w, i) in index_set]
+                if len(in_vars) + len(out_vars) == 0:
+                    continue
+                self.solver.add_constraint(
+                    self.solver.quicksum(in_vars) - self.solver.quicksum(out_vars) == 0,
+                    name=f"mfdw_conservation_v={v}_i={i}",
+                )
+
+        # the paths explain the flow values of the constrained edges
+        for (u, v), f in self.flows.items():
+            terms = [weights[i] * x[(u, v, i)] for i in range(len(weights)) if (u, v, i) in index_set]
+            if len(terms) == 0:
+                if f != 0:
+                    # f is positive and smaller than all weights: no solution
+                    self.solve_statistics["mfdw_status"] = "kInfeasible"
+                    return False
+                continue
+            self.solver.add_constraint(self.solver.quicksum(terms) == f, name=f"mfdw_flow_u={u}_v={v}")
+
+        source_vars = [x[(stG.source, v, i)] for v in stG.successors(stG.source) for i in range(len(weights))]
+        if self.lowerbound is not None and self.lowerbound > 1:
+            # valid, since every solution is a flow decomposition; the solver can then stop at a solution of this size
+            self.solver.add_constraint(self.solver.quicksum(source_vars) >= self.lowerbound, name="mfdw_lowerbound")
+        if self.upperbound is not None:
+            self.solver.add_constraint(self.solver.quicksum(source_vars) <= self.upperbound, name="mfdw_upperbound")
+        self.solver.set_objective(self.solver.quicksum(source_vars), sense="minimize")
+
+        self.solve_statistics["mfdw_num_weights"] = len(weights)
+        self.solve_statistics["mfdw_num_variables"] = len(indexes)
+        self.solver.optimize()
+        status = self.solver.get_model_status()
+        self.solve_statistics["mfdw_status"] = status
+
+        if status == "kOptimal" or (status == "kTimeLimit" and self.solver.has_feasible_solution()):
+            values = self.solver.get_values(x)
+            self._solution = self._decompose(values)
+            if self._solution is not None:
+                self._is_solved = True
+                self.solve_statistics["mfdw_num_paths"] = len(self._solution["paths"])
+                self.solve_statistics["mfdw_optimal"] = status == "kOptimal"
+
+        self.solve_statistics["mfdw_solve_time"] = time.perf_counter() - start_time
+        return self._is_solved
+
+    def _decompose(self, values: dict):
+        # Decomposes every flow x[., i] into paths of weight weights[i] (a path with bottleneck b in x[., i] gives one
+        # path of weight b * weights[i]), then merges identical paths.
+        stG = self.stG
+        flow_of_weight = {i: dict() for i in range(len(self.weights))}
+        for (u, v, i), value in values.items():
+            if value > 0.5:
+                flow_of_weight[i][(u, v)] = int(round(value))
+        path_weights = dict()
+        for i, w in enumerate(self.weights):
+            flow = flow_of_weight[i]
+            successors = {u: [] for u in stG.nodes()}
+            for (u, v) in flow:
+                successors[u].append(v)
+            while any(flow.get((stG.source, v), 0) > 0 for v in successors[stG.source]):
+                path = [stG.source]
+                while path[-1] != stG.sink:
+                    u = path[-1]
+                    next_node = next((v for v in successors[u] if flow.get((u, v), 0) > 0), None)
+                    if next_node is None:
+                        utils.logger.warning(f"{__name__}: the MFDW flow of weight {w} is not an s-t flow")
+                        return None
+                    path.append(next_node)
+                bottleneck = min(flow[(path[j], path[j + 1])] for j in range(len(path) - 1))
+                for j in range(len(path) - 1):
+                    flow[(path[j], path[j + 1])] -= bottleneck
+                internal_path = tuple(path[1:-1])
+                path_weights[internal_path] = path_weights.get(internal_path, 0) + bottleneck * w
+
+        paths = []
+        weights = []
+        for path, weight in path_weights.items():
+            # a path using no constrained edge explains no flow value, so we remove it
+            if any((path[j], path[j + 1]) in self.flows for j in range(len(path) - 1)):
+                paths.append(list(path))
+                weights.append(weight)
+
+        solution = {"paths": paths, "weights": weights}
+        if not self._is_valid_decomposition(solution, tolerance=0):
+            utils.logger.warning(f"{__name__}: the MFDW solution is not a valid flow decomposition")
+            return None
+        return solution
+
+    def _is_valid_decomposition(self, solution: dict, tolerance: float) -> bool:
+        explained = {e: 0 for e in self.flows}
+        for path, weight in zip(solution["paths"], solution["weights"]):
+            if weight <= 0:
+                return False
+            for j in range(len(path) - 1):
+                e = (path[j], path[j + 1])
+                if not self.stG.has_edge(*e):
+                    return False
+                if e in explained:
+                    explained[e] += weight
+            # every path is a source-to-sink path of stG
+            if len(path) == 0 or not self.stG.has_edge(self.stG.source, path[0]) or not self.stG.has_edge(path[-1], self.stG.sink):
+                return False
+        return all(abs(explained[e] - f) <= tolerance for e, f in self.flows.items())
+
+    def is_solved(self) -> bool:
+        return self._is_solved
+
+    def get_solution(self, remove_empty_paths: bool = True) -> dict:
+        if not self._is_solved:
+            utils.logger.error(f"{__name__}: MFDW model not solved.")
+            raise Exception("MFDW model not solved.")
+        return {"paths": [list(p) for p in self._solution["paths"]], "weights": list(self._solution["weights"])}
+
+    def is_valid_solution(self, tolerance: float = 0.001) -> bool:
+        return self._is_solved and self._is_valid_decomposition(self._solution, tolerance)

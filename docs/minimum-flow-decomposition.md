@@ -104,7 +104,7 @@ if mfd_model.is_solved():
 ```
 
 !!! info "Lower bounds on the number of paths"
-    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for $k = L, L+1, \dots$, and returns the first solution found. The lower bound $L$ is the maximum of the edge width of the graph (the minimum number of paths covering all edges; Vatinlen et al. 2008, Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values, since $k$ paths can generate at most $2^k$ distinct sums of weights (Vatinlen et al. 2008, Proposition 16). By default, it also uses the weighted-cut bound (Vatinlen et al. 2008, Proposition 14) and, with integer weights, the flow-width (Grigorjew et al., arXiv 2409.20278), computed together as one minimum flow. Further lower bounds can be enabled with the [optimization options](solver-options-optimizations.md).
+    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for $k = L, L+1, \dots$, and returns the first solution found. The lower bound $L$ is the maximum of the edge width of the graph (the minimum number of paths covering all edges; Vatinlen et al. 2008, Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values, since $k$ paths can generate at most $2^k$ distinct sums of weights (Vatinlen et al. 2008, Proposition 16). By default, it also uses the weighted-cut bound (Vatinlen et al. 2008, Proposition 14) and, with integer weights, the flow-width (Grigorjew et al., arXiv 2409.20278), computed together as one minimum flow. Further lower bounds, and the MFDW upper bound heuristic (Grigorjew et al., SEA 2024), can be enabled with the [optimization options](solver-options-optimizations.md).
 
 ## 3. References
 

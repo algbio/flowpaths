@@ -31,6 +31,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     use_subgraph_scanning_weights_in_given_weights_optimization = True
     use_flow_width_lowerbound = True
     use_weighted_cut_lowerbound = True
+    optimize_with_mfdw = False
+    mfdw_time_limit = 10
 
     def __init__(
         self,
@@ -216,7 +218,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._all_subgraph_weights = None
         self._given_weights_model = None
         self._source_flow = None
-        # Statistics of the lower bounds, added to solve_statistics
+        self._mfdw_model = None
+        # Statistics of the lower bounds and of the MFDW upper bound, added to solve_statistics
         self._bounds_statistics = {}
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
@@ -240,6 +243,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
+        if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
+            self._solve_with_mfdw()
+
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
@@ -250,6 +256,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if self._given_weights_model is not None and self._given_weights_model.is_solved():
                 if len(self._given_weights_model.get_solution(remove_empty_paths=True)["paths"]) == i:
                     fd_model = self._given_weights_model
+            # The MFDW solution has at least as many paths as a minimum flow decomposition, and no solution with
+            # fewer than i paths exists, so we use it once i reaches its number of paths.
+            if fd_model is None and self._mfdw_model is not None and self._mfdw_model.is_solved():
+                if len(self._mfdw_model.get_solution()["paths"]) <= i:
+                    fd_model = self._mfdw_model
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -351,6 +362,61 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.info(f"{__name__}: found an MFD solution with given weights in {len(sol['paths'])} paths weights {sol['weights']}")
         else:
             utils.logger.info(f"{__name__}: did NOT found an MFD solution with given weights")
+
+    def _solve_with_mfdw(self):
+        # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
+        # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
+        # used as a MIP start, since the search over k solves kFlowDecomp models only for k < U, where a solution with
+        # U paths is not feasible. As in SEA 2024, we do not use it with subpath constraints, since its paths need not
+        # satisfy them.
+        if len(self.subpath_constraints) > 0:
+            utils.logger.info(f"{__name__}: not solving MFDW, because there are subpath constraints")
+            return
+
+        lowerbound = self.get_lowerbound_k()
+
+        # The search over k accepts the greedy decomposition as soon as k reaches its number of paths (if the greedy
+        # applies: no ignored edges, conserved flow). So MFDW is useful only if it finds fewer paths than the greedy:
+        # we skip it if the greedy meets the lower bound, and otherwise search only for such solutions.
+        upperbound = None
+        if (self.optimization_options.get("optimize_with_greedy", kflowdecomp.kFlowDecomp.optimize_with_greedy)
+                and len(self.edges_to_ignore) == 0 and gu.check_flow_conservation(self.G, self.flow_attr)):
+            greedy_paths, _ = stdag.stDAG(self.G).decompose_using_max_bottleneck(self.flow_attr)
+            if len(greedy_paths) > 0:
+                self._bounds_statistics["greedy_num_paths"] = len(greedy_paths)
+                if len(greedy_paths) <= lowerbound:
+                    utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
+                    return
+                upperbound = len(greedy_paths) - 1
+
+        mfdw_solver_options = copy.deepcopy(self.solver_options)
+        mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        if remaining_time <= 0:
+            utils.logger.info(f"{__name__}: time limit reached, not solving MFDW")
+            return
+        mfdw_solver_options["time_limit"] = min(remaining_time, mfdw_time_limit if mfdw_time_limit is not None else float("inf"))
+        try:
+            mfdw_model = mfdbounds.MFDWModel(
+                G=self.G,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                lowerbound=lowerbound,
+                upperbound=upperbound,
+                solver_options=mfdw_solver_options,
+            )
+        except ValueError as e:
+            utils.logger.info(f"{__name__}: not solving MFDW: {e}")
+            return
+        mfdw_model.solve()
+        self._bounds_statistics.update(mfdw_model.solve_statistics)
+        if mfdw_model.is_solved():
+            self._mfdw_model = mfdw_model
+            utils.logger.info(f"{__name__}: MFDW found a flow decomposition with {len(mfdw_model.get_solution()['paths'])} paths (lower bound {lowerbound})")
+            if len(mfdw_model.get_solution()["paths"]) < lowerbound:
+                utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+        else:
+            utils.logger.info(f"{__name__}: MFDW found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")
 
     def _get_source_flow(self):
         if self._source_flow is None:

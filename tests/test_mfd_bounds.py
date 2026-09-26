@@ -1,6 +1,7 @@
 """
 Tests for the lower bounds of MinFlowDecomp and MinFlowDecompCycles computed as minimum flows (flow-width,
-weighted cut, and both combined; see flowpaths/utils/mfdbounds.py).
+weighted cut, and both combined; see flowpaths/utils/mfdbounds.py), and for the MFDW upper bound (option
+"optimize_with_mfdw").
 
 The bounds must never exceed the optimum, computed with the plain search over k (kFlowDecomp(Cycles) with all
 optimizations off, for k = 1, 2, ...), and the optima must not change when the options are switched on or off.
@@ -237,6 +238,7 @@ def test_bounds_are_valid_and_optima_unchanged_on_random_dags(seed):
         assert bound is None or bound <= optimum, (name, bound, optimum)
 
     for options in [{}, NEW_BOUNDS_OFF, {"use_flow_width_lowerbound": False}, {"use_weighted_cut_lowerbound": False},
+                    {"optimize_with_mfdw": True}, {**PLAIN_DAG, "optimize_with_mfdw": True},
                     {"use_subgraph_scanning_lowerbound": True}]:
         model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=weight_type, optimization_options=options,
                                  solver_options=SOLVER_OPTIONS, **kwargs)
@@ -272,10 +274,12 @@ def test_node_weighted_with_additional_starts_and_ends(seed, weight_type):
                                  optimization_options={**PLAIN_DAG, **NEW_BOUNDS_OFF}, solver_options=SOLVER_OPTIONS, **kwargs)
     assert reference.solve()
     optimum = reference.get_objective_value()
-    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=weight_type, solver_options=SOLVER_OPTIONS, **kwargs)
-    assert model.get_lowerbound_k() <= optimum
-    assert model.solve() and model.is_valid_solution()
-    assert model.get_objective_value() == optimum
+    for options in [{}, {"optimize_with_mfdw": True}]:
+        model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=weight_type, optimization_options=options,
+                                 solver_options=SOLVER_OPTIONS, **kwargs)
+        assert model.get_lowerbound_k() <= optimum
+        assert model.solve() and model.is_valid_solution()
+        assert model.get_objective_value() == optimum
 
 
 def test_bounds_statistics():
@@ -289,6 +293,123 @@ def test_bounds_statistics():
     model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=NEW_BOUNDS_OFF,
                              solver_options=SOLVER_OPTIONS)
     assert model.get_lowerbound_k() == 4
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# MFDW
+# ----------------------------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("seed", range(20))
+def test_mfdw_solutions_are_valid_decompositions(seed):
+    G, paths, weights = random_planted_dag(seed)
+    optimum = plain_mfd_size(G, int)
+    model = mfdbounds.MFDWModel(G, "flow", solver_options=SOLVER_OPTIONS)
+    assert model.solve()
+    assert model.is_valid_solution()
+    solution = model.get_solution()
+    assert all(w > 0 and isinstance(w, int) for w in solution["weights"])
+    assert len(set(map(tuple, solution["paths"]))) == len(solution["paths"])
+    assert len(solution["paths"]) >= optimum
+    # With the planted weights, the planted decomposition is an MFDW solution (SEA 2024, Lemma 8)
+    with_planted = mfdbounds.MFDWModel(G, "flow", weights=weights, solver_options=SOLVER_OPTIONS)
+    assert with_planted.solve() and with_planted.is_valid_solution()
+    assert optimum <= len(with_planted.get_solution()["paths"]) <= len(paths)
+
+
+def gap_instance():
+    # The lower bounds give 3 (log2 of 5 distinct values, and the weighted cut), the optimum and MFDW are 4
+    G = nx.DiGraph()
+    for u, v, f in [("1", "2", 8), ("2", "3", 7), ("2", "4", 5), ("2", "t", 2), ("3", "t", 7), ("4", "t", 5),
+                    ("s", "1", 8), ("s", "2", 6)]:
+        G.add_edge(u, v, flow=f)
+    return G
+
+
+def test_mfdw_certifies_without_search():
+    G = funnel_with_central_edge(scale=2)
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True, "optimize_with_greedy": False})
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 7
+    assert isinstance(model.fd_model, mfdbounds.MFDWModel)
+    assert model.solve_statistics["mfdw_num_paths"] == 7
+
+
+def test_mfdw_upper_bound_stops_search():
+    G = gap_instance()
+    assert plain_mfd_size(G, int) == 4
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True, "optimize_with_greedy": False})
+    assert model.get_lowerbound_k() == 3
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 4
+    # k = 3 was proven infeasible, and the MFDW solution was used for k = 4
+    assert isinstance(model.fd_model, mfdbounds.MFDWModel)
+
+
+def test_mfdw_only_searches_below_the_greedy():
+    # With the greedy on, MFDW looks only for decompositions with fewer paths than the greedy (here 4 = optimum,
+    # so there is none), and the greedy solution is accepted at k = 4
+    G = gap_instance()
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True})
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 4
+    assert model.solve_statistics["greedy_num_paths"] == 4
+    assert model.solve_statistics["mfdw_status"] == "kInfeasible"
+    assert model._mfdw_model is None
+
+
+def test_mfdw_skipped_when_greedy_meets_lower_bound():
+    G = funnel_with_central_edge(scale=2)
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True})
+    assert model.solve() and model.get_objective_value() == 7
+    assert model.solve_statistics["greedy_num_paths"] == 7
+    assert "mfdw_status" not in model.solve_statistics
+
+
+def test_mfdw_upperbound_constraint():
+    G, _, _ = random_planted_dag(3)
+    optimum = plain_mfd_size(G, int)
+    below = mfdbounds.MFDWModel(G, "flow", upperbound=optimum - 1, solver_options=SOLVER_OPTIONS)
+    assert not below.solve()
+    at = mfdbounds.MFDWModel(G, "flow", upperbound=optimum + 5, solver_options=SOLVER_OPTIONS)
+    assert at.solve() and at.is_valid_solution()
+    assert optimum <= len(at.get_solution()["paths"]) <= optimum + 5
+
+
+def test_mfdw_with_ignored_edges_and_zero_flow_edges():
+    G = gap_instance()
+    G.add_edge("1", "4", flow=0)
+    G.add_edge("s", "4", flow=100)
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             elements_to_ignore=[("s", "4")], optimization_options={"optimize_with_mfdw": True})
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == plain_mfd_size(G, int, elements_to_ignore=[("s", "4")])
+    assert all(("1", "4") not in zip(p[:-1], p[1:]) for p in model.get_solution()["paths"])
+
+
+def test_mfdw_not_used_with_subpath_constraints():
+    G = gap_instance()
+    constraints = [[("s", "1"), ("1", "2"), ("2", "t")]]
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, subpath_constraints=constraints,
+                             solver_options=SOLVER_OPTIONS, optimization_options={"optimize_with_mfdw": True})
+    assert model.solve() and model.is_valid_solution()
+    assert model._mfdw_model is None
+    assert "mfdw_status" not in model.solve_statistics
+    assert model.get_objective_value() == plain_mfd_size(G, int, subpath_constraints=constraints)
+
+
+def test_mfdw_not_used_with_fractional_flows():
+    G = gap_instance()
+    for u, v in G.edges():
+        G[u][v]["flow"] *= 0.5
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=float, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True})
+    assert model.solve() and model.is_valid_solution()
+    assert model._mfdw_model is None
+    assert model.get_objective_value() == 4
 
 
 # ----------------------------------------------------------------------------------------------------------------------

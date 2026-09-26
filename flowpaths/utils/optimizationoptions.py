@@ -35,6 +35,8 @@ OPTIMIZATION_OPTIONS = {
     "use_flow_width_lowerbound",
     "use_weighted_cut_lowerbound",
     # MinFlowDecomp
+    "optimize_with_mfdw",
+    "mfdw_time_limit",
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
     "use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints",
