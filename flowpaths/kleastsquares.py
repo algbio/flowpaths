@@ -667,6 +667,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             kind="ls", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
             heuristic=gws.objective_bound_heuristic(self, U), penalties=penalties, subpath_constraints=constraints,
             min_weight=self._get_subpath_constraints_min_weight(int), exact_quadratic=self.exact,
+            weight_ub=self.w_max, cover_edges={edge for edge, ts in terms.items() if any(term[0] > 0 for term in ts)},
         )
 
     def _encode_objective(self):

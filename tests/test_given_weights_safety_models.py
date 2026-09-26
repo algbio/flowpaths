@@ -238,7 +238,12 @@ def test_rag_safe_paths_in_every_optimal_solution(kind, seed, solver):
             engine = gws.ModelGivenWeightsSafety(D=m.G_model, k=m.k, solver_options=so, time_limit=60,
                                                  **dict(instance, U=U, heuristic=None))
             safe = engine.compute()
-            assert engine.certificate is None
+            if engine.certificate is not None:
+                # the engine found an optimal solution by itself: its paths are those of an optimal solution
+                D = m.G
+                cert = sorted(tuple(e for e in edges_of(m.contraction.expand_path(P)) if e[0] != D.source and e[1] != D.sink)
+                              for P in engine.certificate)
+                assert any(v <= OPT + 1e-7 * max(1, OPT) and sorted(P) == cert for v, P, _w in solutions)
             expanded = [[e for edge in P for e in m.contraction.get_expansion(edge)] for P in safe]
             check_safe_in_all_optima(expanded, solutions)
             if engine.lower_bound is not None:

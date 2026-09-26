@@ -908,6 +908,16 @@ class AbstractPathModelDAG(ABC):
             solver_options=self.solver_options, time_limit=self.given_weights_safety_time_limit, **instance)
         safe_paths = engine.compute()
         st = engine.stats
+        # If the heuristic of the given-weights safety improved the objective upper bound U of the objective-bound
+        # trusted edges (see utils/objectivebound.py), the edges trusted by the new U give more safe sequences
+        extra_lists = []
+        if st.get("U_source") == "restricted_master" and hasattr(self, "_objective_bound_trusted_edges_for") \
+                and self.optimize_with_safe_sequences:
+            trusted = set(self.trusted_edges_for_safety or set()) | self._objective_bound_trusted_edges_for(engine.U)
+            if trusted != set(self.trusted_edges_for_safety or set()):
+                extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
+                    G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
+                stats["given_weights_safety_new_trusted_edges"] = len(trusted - set(self.trusted_edges_for_safety or set()))
         stats["given_weights_safety_status"] = st["status"]
         stats["given_weights_safety_time"] = time.perf_counter() - start_time
         stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)
@@ -929,7 +939,7 @@ class AbstractPathModelDAG(ABC):
         if len(safe_paths) > 0 or engine.certificate is not None:
             stats["optimizations_applied"].add("optimize_with_given_weights_safety")
         utils.logger.info(f"{__name__}: given-weights safety: {st['status']}, {len(safe_paths)} safe paths, U = {engine.U}, LB = {engine.lower_bound}")
-        return [list(path) for path in safe_paths]
+        return [list(path) for path in safe_paths] + [list(seq) for seq in extra_lists]
 
     def _apply_safety_optimizations(self):
 

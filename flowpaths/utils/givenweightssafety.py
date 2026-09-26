@@ -274,16 +274,20 @@ class ModelGivenWeightsSafety:
       `min_weight`.
     - `known_safe_lists`: X-safe edge lists (the model's other safe lists), used as pre-checks.
     - `required_edges`: model edges that every solution of X covers with some path (for the heuristic).
+    - `cover_edges`: model edges covered by a minimum path cover among the candidate paths of the heuristic
+      (default: `required_edges`).
     - `weight_ub`, `slack_ub`: X's bounds on the weights and on the slacks (mpe), for the heuristic.
     - `slack_factor`: mpe: the largest path-length slack factor ($F$).
     - `exact_quadratic`: ls: whether the budget is the exact quadratic one.
     - `objective_integral`: whether X's objective value is always an integer (for the early stop).
+    - `improve_upper_bound`: lae, ls: also run the restricted master heuristic, and use its solution if it is better.
     - `solver_options`, `time_limit`.
     """
 
     def __init__(self, D, k, kind, terms, t, U=None, heuristic=None, penalties=None, subpath_constraints=(),
-                 min_weight=1, known_safe_lists=(), required_edges=(), weight_ub=None, slack_ub=None, slack_factor=1.0,
-                 exact_quadratic=False, objective_integral=False, solver_options=None, time_limit=DEFAULT_TIME_LIMIT):
+                 min_weight=1, known_safe_lists=(), required_edges=(), cover_edges=None, weight_ub=None, slack_ub=None, slack_factor=1.0,
+                 exact_quadratic=False, objective_integral=False, improve_upper_bound=True, solver_options=None,
+                 time_limit=DEFAULT_TIME_LIMIT):
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}, not {kind}")
         self.D = D
@@ -299,11 +303,14 @@ class ModelGivenWeightsSafety:
         self.min_weight = max(1, min_weight if min_weight is not None else 1)
         self.known_safe_lists = list(known_safe_lists)
         self.required_edges = set(required_edges)
+        # The edges covered by the minimum path cover of the candidate paths (default: the required edges)
+        self.cover_edges = set(required_edges) if cover_edges is None else set(cover_edges)
         self.weight_ub = weight_ub
         self.slack_ub = slack_ub
         self.slack_factor = float(slack_factor)
         self.exact_quadratic = bool(exact_quadratic)
         self.objective_integral = bool(objective_integral)
+        self.improve_upper_bound = bool(improve_upper_bound)
         self.solver_options = {key: value for key, value in (solver_options or {}).items() if key != "time_limit"}
         self.time_limit = float(time_limit)
         self.tolerance = float(self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
@@ -475,10 +482,15 @@ class ModelGivenWeightsSafety:
         return candidates
 
     def _min_path_cover(self) -> list:
-        """A minimum set of source-to-sink paths of D covering `required_edges` (a min flow with lower bounds)."""
+        """
+        A minimum set of source-to-sink paths of D covering `cover_edges` and the edges of the subpath constraints
+        (a min flow with lower bounds), decomposed so that the paths follow the subpath constraints when possible.
+        Returns walks (nodes of D without its source and sink).
+        """
         import networkx as nx
         D = self.D
-        required = {e for e in self.required_edges if e in self.edge_pos}
+        required = {e for e in self.cover_edges if e in self.edge_pos}
+        required |= {e for R in self.subpath_constraints for e in R if e in self.edge_pos}
         if len(required) == 0:
             return []
         G_nx = nx.DiGraph()
@@ -493,23 +505,131 @@ class ModelGivenWeightsSafety:
         if flow is None:
             return []
         residual = {(u, v): int(round(flow[u][v])) for (u, v) in D.edges() if flow[u].get(v, 0) > 0.5}
+        reach = D.reachable_nodes_from
         walks = []
+
+        def bfs(a, b):
+            """A path from a to b using edges with positive residual (list of nodes), or None."""
+            if a == b:
+                return [a]
+            pred, frontier = {a: None}, [a]
+            while frontier:
+                nxt = []
+                for x in frontier:
+                    for y in D.successors(x):
+                        if y not in pred and residual.get((x, y), 0) > 0:
+                            pred[y] = x
+                            if y == b:
+                                path = [b]
+                                while pred[path[-1]] is not None:
+                                    path.append(pred[path[-1]])
+                                return path[::-1]
+                            nxt.append(y)
+                frontier = nxt
+            return None
+
+        # First, one path of the flow through every subpath constraint, if possible
+        uncovered = []
+        for R in self.subpath_constraints:
+            if any(residual.get(e, 0) <= 0 for e in R):
+                uncovered.append(list(R))
+                continue
+            nodes, ok = [D.source], True
+            for e in R:
+                seg = bfs(nodes[-1], e[0])
+                if seg is None:
+                    ok = False
+                    break
+                nodes += seg[1:] + [e[1]]
+            seg = bfs(nodes[-1], D.sink) if ok else None
+            if seg is None or len(set(nodes + seg[1:])) != len(nodes + seg[1:]):
+                uncovered.append(list(R))
+                continue
+            nodes += seg[1:]
+            for e in _path_edges(nodes):
+                residual[e] -= 1
+            walks.append(nodes[1:-1])
         for _ in range(sum(val for (u, _v), val in residual.items() if u == D.source)):
             node, walk = D.source, []
+            active, position = None, 0
             while node != D.sink:
-                nxt = next((w for w in D.successors(node) if residual.get((node, w), 0) > 0), None)
-                if nxt is None:
+                outs = [w for w in D.successors(node) if residual.get((node, w), 0) > 0]
+                if not outs:
                     return walks
-                residual[(node, nxt)] -= 1
-                node = nxt
+                choice = None
+                if active is not None and position < len(active):
+                    target = active[position]
+                    if target[0] == node and target[1] in outs:
+                        choice = target[1]
+                    else:
+                        towards = [w for w in outs if target[0] in reach[w] or w == target[0]]
+                        choice = towards[0] if towards else None
+                if choice is None:
+                    active = None
+                    starts = [R for R in uncovered if R[0][0] == node and R[0][1] in outs]
+                    if starts:
+                        active, position = starts[0], 0
+                        choice = active[0][1]
+                    else:
+                        towards = [w for w in outs if any(R[0][0] in reach[w] or w == R[0][0] for R in uncovered)]
+                        choice = towards[0] if towards else max(outs, key=lambda w: residual[(node, w)])
+                if active is not None and position < len(active) and (node, choice) == active[position]:
+                    position += 1
+                    if position == len(active):
+                        uncovered = [R for R in uncovered if R is not active]
+                        active = None
+                residual[(node, choice)] -= 1
+                node = choice
                 if node != D.sink:
                     walk.append(node)
             walks.append(walk)
         return walks
 
-    def _restricted_master(self, deadline):
-        """X restricted to candidate paths (mpe, dn). Returns (objective, paths, weights) or None."""
+    def _restricted_master(self, deadline, rounds: int = 3, extra_candidates=()):
+        """
+        X restricted to candidate paths, solved again with the widest paths of the unexplained flow of the best solution
+        as new candidates (at most `rounds` times). Returns (objective, paths, weights) or None.
+        """
+        from flowpaths.utils import objectivebound
         candidates = self._candidate_paths(deadline)
+        seen = {tuple(P) for P in candidates}
+        for P in extra_candidates:
+            if tuple(P) not in seen and all(self.D.has_edge(*e) for e in _path_edges(P)):
+                seen.add(tuple(P))
+                candidates.append(list(P))
+        best = None
+        for _ in range(rounds):
+            if time.perf_counter() >= deadline:
+                break
+            result = self._solve_restricted_master(candidates, deadline)
+            if result is not None and (best is None or result[0] < best[0]):
+                best = result
+            if best is None or best[0] <= 0:
+                break
+            phi = defaultdict(int)
+            for P, wt in zip(best[1], best[2]):
+                for e in _path_edges(P):
+                    phi[e] += wt
+            capacity = {}
+            for e in self.base_edge_set:
+                values = [term[0] if self.kind != "dn" else (term[0] + term[1]) / 2 for term in self.terms.get(e, [])]
+                capacity[e] = max(0.0, sum(values) / len(values) - phi[e]) if values else float(self.t)
+            new = 0
+            try:
+                for walk, _ in objectivebound.widest_walks_greedy(self.D, capacity, self.k):
+                    nodes = tuple([self.D.source] + list(walk) + [self.D.sink])
+                    if nodes not in seen and all(self.D.has_edge(*e) for e in _path_edges(nodes)):
+                        seen.add(nodes)
+                        candidates.append(list(nodes))
+                        new += 1
+            except Exception:  # a heuristic only
+                break
+            if new == 0:
+                break
+        return best
+
+    def _solve_restricted_master(self, candidates, deadline):
+        """X restricted to the candidate paths (lists of nodes of D). Returns (objective, paths, weights) or None."""
         if len(candidates) == 0 or self.weight_ub is None or self.weight_ub < 1:
             return None
         W = int(min(self.t, math.floor(self.weight_ub + 1e-9)))
@@ -563,6 +683,18 @@ class ModelGivenWeightsSafety:
                 S.add_constraint(c * ph + sl >= c * f, name=f"rma_{u}_{v}_{ti}")
                 S.add_constraint(c * ph - sl <= c * f, name=f"rmb_{u}_{v}_{ti}")
             objective.append(S.quicksum(rho[p] for p in range(n)))
+        elif self.kind in ("lae", "ls"):
+            # ls: the absolute errors as a surrogate; the solution is evaluated with the exact objective
+            err = S.add_variables(term_index, name_prefix="rme", lb=0, ub=float("inf"), var_type="continuous")
+            for (u, v, ti) in term_index:
+                f, c = self.terms[(u, v)][ti][:2]
+                if not through[(u, v)]:
+                    S.add_constraint(err[(u, v, ti)] >= f, name=f"rme0_{u}_{v}_{ti}")
+                    continue
+                ph = S.quicksum(w[p] for p in through[(u, v)])
+                S.add_constraint(err[(u, v, ti)] + ph >= f, name=f"rmea_{u}_{v}_{ti}")
+                S.add_constraint(err[(u, v, ti)] - ph >= -f, name=f"rmeb_{u}_{v}_{ti}")
+            objective.append(S.quicksum(self.terms[(u, v)][ti][1] * err[(u, v, ti)] for (u, v, ti) in term_index))
         else:
             d = S.add_variables(term_index, name_prefix="rmd", lb=0, ub=1, var_type="binary")
             for (u, v, ti) in term_index:
@@ -639,9 +771,45 @@ class ModelGivenWeightsSafety:
             for term in terms:
                 if self.kind == "dn":
                     value += 0 if term[0] <= phi[e] <= term[1] else 1
+                elif self.kind == "lae":
+                    # X's error variables are integers (integer weights)
+                    value += term[1] * math.ceil(abs(term[0] - phi[e]) - 1e-9)
                 else:
-                    raise ValueError("evaluate() is implemented for mpe and dn")
+                    value += term[1] * (term[0] - phi[e]) ** 2
         return value
+
+    # ------------------------------------------------------------------ main entry point
+    def _run_heuristic(self, deadline, extra_candidates=()):
+        try:
+            return self._restricted_master(deadline, extra_candidates=extra_candidates)
+        except Exception as exception:  # a heuristic only
+            utils.logger.warning(f"{__name__}: the restricted master heuristic failed: {exception}")
+            return None
+
+    def _set_upper_bound(self, U):
+        self.U = float(U)
+        self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
+        self.phi_max = {e: self._phi_max(e) for e in self.st_edges}
+        self.y_ub = {e: [int(min(self.k, math.floor(self.phi_max[e] / (2 ** j) + 1e-9))) for j in range(self.L)]
+                     for e in self.st_edges}
+
+    def _embed_heuristic(self):
+        """The image of the heuristic solution in R_agg (or None), and its positive-weight paths (the core)."""
+        if self.heuristic is None:
+            return None, None
+        paths, weights = self.heuristic
+        # Weights above t can be lowered to t without increasing the objective (see the weight bound above)
+        weights = [max(0, min(int(round(w)), self.t)) for w in weights]
+        Y = self._embed(paths, weights)
+        if Y is None or not self._verify_class_flow(Y):
+            utils.logger.warning(f"{__name__}: the heuristic solution is not a solution of R_agg (not used)")
+            return None, None
+        core = [tuple(e for e in _path_edges(P) if e in self.base_edge_set) for P, w in zip(paths, weights) if w > 0]
+        return _ClassFlowSolution(Y, self.out_incidence, source="heuristic"), [P for P in core if len(P) > 0]
+
+    def _certified(self) -> bool:
+        return self.lower_bound is not None and self.heuristic is not None \
+            and self.lower_bound >= self.U - self.tolerance * max(1.0, abs(self.U))
 
     # ------------------------------------------------------------------ main entry point
     def compute(self) -> list:
@@ -649,33 +817,43 @@ class ModelGivenWeightsSafety:
         deadline = t_start + self.time_limit
         st = self.stats
         st["status"] = "running"
+        heuristic_deadline = t_start + HEURISTIC_TIME_FRACTION * self.time_limit
 
         # 1) upper bound U and the heuristic solution
+        t0 = time.perf_counter()
         if self.U is None:
             if self.kind not in ("mpe", "dn"):
                 st["status"] = "skipped: no upper bound"
                 return []
-            t0 = time.perf_counter()
-            try:
-                result = self._restricted_master(t_start + HEURISTIC_TIME_FRACTION * self.time_limit)
-            except Exception as exception:  # a heuristic only
-                utils.logger.warning(f"{__name__}: the restricted master heuristic failed: {exception}")
-                result = None
-            st["heuristic_time"] = time.perf_counter() - t0
-            if result is None:
-                st["status"] = "skipped: no upper bound"
-                st["total_time"] = time.perf_counter() - t_start
-                return []
-            self.U, paths, weights = result
-            self.heuristic = (paths, weights)
-            st["U_source"] = "restricted_master"
+            result = self._run_heuristic(heuristic_deadline)
+            if result is not None:
+                self.U, paths, weights = result
+                self.heuristic = (paths, weights)
+                st["U_source"] = "restricted_master"
+            else:
+                # A trivial bound on the objective of every solution of X (so also U >= OPT): every node discordant
+                # (dn), or every slack at its upper bound (mpe); the heuristic can still improve it below
+                penalty = sum(self.penalties.values())
+                if self.kind == "dn":
+                    self.U = float(sum(len(ts) for ts in self.terms.values()))
+                elif self.slack_ub is not None:
+                    self.U = float(self.k * math.floor(self.slack_ub + 1e-9) + penalty)
+                else:
+                    st["status"] = "skipped: no upper bound"
+                    st["heuristic_time"] = time.perf_counter() - t0
+                    st["total_time"] = time.perf_counter() - t_start
+                    return []
+                st["U_source"] = "trivial"
         else:
             st["U_source"] = "given"
-        st["U"] = self.U
-        self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
-        self.phi_max = {e: self._phi_max(e) for e in self.st_edges}
-        self.y_ub = {e: [int(min(self.k, math.floor(self.phi_max[e] / (2 ** j) + 1e-9))) for j in range(self.L)]
-                     for e in self.st_edges}
+            if self.improve_upper_bound and self.kind in ("lae", "ls"):
+                result = self._run_heuristic(heuristic_deadline)
+                if result is not None and result[0] < self.U - 1e-9 * max(1.0, abs(self.U)):
+                    self.U, paths, weights = result
+                    self.heuristic = (paths, weights)
+                    st["U_source"] = "restricted_master"
+        st["heuristic_time"] = time.perf_counter() - t0
+        self._set_upper_bound(self.U)
 
         # 2) pre-check blocks (X-safe)
         blocks = []
@@ -686,24 +864,9 @@ class ModelGivenWeightsSafety:
         def known_safe(P):
             return any(is_subpath(P, B) for B in blocks)
 
-        # 3) the relaxation
+        # 3) the relaxation, and the lower bound OPT(R_agg)
         relax = _ModelRelaxation(self)
         st["build_time"] = relax.build_time
-        pool, core = [], None
-        if self.heuristic is not None:
-            paths, weights = self.heuristic
-            # Weights above t can be lowered to t without increasing the objective (see the weight bound above)
-            weights = [max(0, min(int(round(w)), self.t)) for w in weights]
-            Y = self._embed(paths, weights)
-            if Y is not None and self._verify_class_flow(Y):
-                pool.append(_ClassFlowSolution(Y, self.out_incidence, source="heuristic"))
-                core = [tuple(e for e in _path_edges(P) if e in self.base_edge_set) for P, w in zip(paths, weights) if w > 0]
-                core = [P for P in core if len(P) > 0]
-                st["core_source"] = "heuristic"
-            else:
-                utils.logger.warning(f"{__name__}: the heuristic solution is not a solution of R_agg (not used)")
-
-        # 4) lower bound OPT(R_agg), and early stop if it reaches U
         lb_deadline = min(deadline, time.perf_counter() + LOWER_BOUND_TIME_FRACTION * self.time_limit)
         status, bound, sol, elapsed = relax.solve_min_budget(max(0.01, lb_deadline - time.perf_counter()))
         st["ilp_calls"] += 1
@@ -719,20 +882,47 @@ class ModelGivenWeightsSafety:
                 bound = math.ceil(bound - 1e-6)
             self.lower_bound = max(0.0, float(bound))
             st["lower_bound"] = self.lower_bound
-        if sol is not None:
-            pool.append(sol)
-        if self.lower_bound is not None and self.heuristic is not None \
-                and self.lower_bound >= self.U - self.tolerance * max(1.0, abs(self.U)):
+
+        # 4) if U > LB: the unit paths of the optimal solution of R_agg become candidate paths of the heuristic; with a
+        #    better U, R_agg is rebuilt (the old one is still a valid, weaker relaxation)
+        if sol is not None and not self._certified() and self.weight_ub is not None and time.perf_counter() < deadline:
+            t0 = time.perf_counter()
+            extra = [[self.D.source, P[0][0]] + [e[1] for e in P] + [self.D.sink] for P in self._unit_paths(sol)]
+            result = self._run_heuristic(time.perf_counter() + HEURISTIC_TIME_FRACTION * self.time_limit, extra)
+            st["heuristic_time"] += time.perf_counter() - t0
+            if result is not None and result[0] < self.U - 1e-9 * max(1.0, abs(self.U)):
+                self.heuristic = (result[1], result[2])
+                st["U_source"] = "restricted_master+R_agg"
+                self._set_upper_bound(result[0])
+                if not self._certified():
+                    relax = _ModelRelaxation(self)
+                    st["build_time"] += relax.build_time
+                    sol = None
+        st["U"] = self.U
+        if self._certified():
             self.certificate = [list(P) for P in self.heuristic[0]]
             st["status"] = "certified optimal"
             st["total_time"] = time.perf_counter() - t_start
             return []
+
+        pool = []
+        embedded, core = self._embed_heuristic()
+        if embedded is not None:
+            pool.append(embedded)
+            st["core_source"] = "heuristic"
+        if sol is not None:
+            pool.append(sol)
         if core is None:
             if sol is None:
-                st["status"] = "timed out"
-                st["timed_out"] = True
-                st["total_time"] = time.perf_counter() - t_start
-                return []
+                status, sol, elapsed = relax.solve_any(max(0.01, deadline - time.perf_counter()))
+                st["ilp_calls"] += 1
+                st["ilp_time"] += elapsed
+                if sol is None:
+                    st["status"] = "timed out"
+                    st["timed_out"] = True
+                    st["total_time"] = time.perf_counter() - t_start
+                    return []
+                pool.append(sol)
             core = self._unit_paths(sol)
             st["core_source"] = "R_solve"
 

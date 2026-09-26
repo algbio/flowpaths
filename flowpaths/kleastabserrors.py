@@ -842,6 +842,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
             kind="lae", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
             heuristic=gws.objective_bound_heuristic(self, U), penalties=penalties, subpath_constraints=constraints,
             min_weight=self._get_subpath_constraints_min_weight(int), objective_integral=integral,
+            weight_ub=self._objective_bound_weight_ub(),
+            cover_edges={edge for edge, ts in terms.items() if any(f > 0 for (f, _) in ts)},
         )
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin
