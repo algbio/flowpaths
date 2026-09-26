@@ -202,7 +202,6 @@ def test_mfd_split_node_weights(seed):
 def test_mfd_split_node_weights_additional_starts_ends(seed):
     # With additional start/end nodes, NodeExpandedDiGraph adds a global source and sink connecting all components;
     # these must not prevent the split.
-    rng = random.Random(400 + seed)
     G, paths = random_node_weighted_dag(seed, num_components=3)
     # Paths starting or ending inside the graph
     extra_paths = []
@@ -484,7 +483,6 @@ def brute_force_over_allocations(model_class, G, k, **kwargs):
     """The minimum over all allocations of k paths to the components of the sum of the optimal objectives of the
     components (with 0 paths: the sum of the flow values, for kLeastAbsErrors)."""
     components = [G.subgraph(c).copy() for c in nx.weakly_connected_components(G)]
-    cyclic = model_class in (fp.kMinPathErrorCycles, fp.kLeastAbsErrorsCycles)
 
     def optimum(H, j):
         if j == 0:
@@ -647,3 +645,28 @@ def test_split_given_weights_not_split():
     G, _ = noisy_multi_component_dag(3)
     model = solve_fixed_k(fp.kMinPathError, G, 3, SPLIT_ON, weight_type=int, solution_weights_superset=[1, 2, 3, 4, 5])
     assert model._component_split is None
+
+
+def test_mfd_split_constraint_coverage_by_length():
+    rng = random.Random(9)
+    G, paths = random_multi_component_dag(9, num_components=3, num_paths=4)
+    for u, v in G.edges():
+        G[u][v]["length"] = rng.randint(1, 5)
+    constraints = subpath_constraints_from_paths(rng, paths, 4)
+    kwargs = dict(weight_type=int, subpath_constraints=constraints, subpath_constraints_coverage_length=0.6, length_attr="length")
+    model_on, solution_on = solve_mfd(G, SPLIT_ON, **kwargs)
+    _, solution_off = solve_mfd(G, SPLIT_OFF, **kwargs)
+    assert len(solution_on["paths"]) == len(solution_off["paths"])
+    assert "component_split_components" in model_on.solve_statistics
+
+
+def test_klae_split_cover_every_edge_forced():
+    # With cover_every_edge, every component needs at least its width (over all edges) paths: with k equal to the
+    # sum of these widths, the allocation is forced
+    G, _ = noisy_multi_component_dag(5, num_components=2, num_internal_nodes=4, num_paths=3)
+    st = fp.stDAG(G)
+    k = st.get_width()
+    model_on, _ = check_fixed_k(fp.kLeastAbsErrors, G, k, SPLIT_ON, weight_type=int, cover_every_edge=True)
+    assert model_on.solve_statistics["component_split_mode"] == "forced"
+    covered = {e for path in model_on.get_solution()["paths"] for e in zip(path[:-1], path[1:])}
+    assert set(G.edges()) <= covered

@@ -18,7 +18,6 @@ a solution of the whole model.
 """
 
 import copy
-import math
 import time
 from collections import deque
 
