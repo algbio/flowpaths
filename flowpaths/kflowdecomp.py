@@ -12,6 +12,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
     optimize_with_greedy = True
     optimize_with_flow_safe_paths = True
+    # The model supports the unitig and Y-to-V contractions (see flowpaths/utils/contraction.py)
+    supports_contraction = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
     supports_symmetry_breaking_weight_order = True
 
@@ -283,10 +285,13 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
         # The products below then encode pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)], which is stronger in the linear 
         # relaxation than pi_vars[(u,v,i)] <= self.w_max * edge_vars[(u,v,i)].
-        self.pi_ubs = {
-            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
-            for (u, v, i) in self.edge_indexes
-        }
+        # On the edges of the model graph (see _contract_graph()), the bound is the smallest flow value of the edges of self.G 
+        # attached to the edge (all of them if the model is feasible), and self.w_max if there is none.
+        model_edge_pi_ubs = dict()
+        for edge in self.G_model.edges():
+            flow_values = self._get_flow_values_of_model_edge(edge) if self.optimize_with_tight_weight_bounds else []
+            model_edge_pi_ubs[edge] = min(flow_values) if len(flow_values) > 0 else self.w_max
+        self.pi_ubs = {(u, v, i): model_edge_pi_ubs[(u, v)] for (u, v, i) in self.edge_indexes}
         if self.optimize_with_tight_weight_bounds:
             self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
 
@@ -310,10 +315,12 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        # The model is built on the edges of the model graph self.G_model (see _contract_graph()); 
+        # each of them gets the equalities of the edges of self.G attached to it.
+        for u, v in self.G_model.edges():
+            flow_values = self._get_flow_values_of_model_edge((u, v))
+            if len(flow_values) == 0:
                 continue
-            f_u_v = data[self.flow_attr]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
@@ -339,10 +346,35 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                         product_ub=self.pi_ubs[(u, v, i)],
                     )
 
-            self.solver.add_constraint(
-                self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
-                name=f"10d_u={u}_v={v}",
-            )
+            # With contraction, the edges attached to (u,v) could have different flow values (with ignored edges, the 
+            # flow need not be conserved); then there is no solution, exactly as without contraction.
+            for index, f_u_v in enumerate(flow_values):
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    name=f"10d_u={u}_v={v}" if index == 0 else f"10d_u={u}_v={v}_{index}",
+                )
+
+    def _get_flow_values_of_model_edge(self, edge) -> list:
+        """
+        The distinct flow values of the edges of self.G (not ignored) attached to the edge of the model graph
+        (see `_contract_graph()`). Without contraction, this is the flow value of the edge itself, unless it is ignored.
+        """
+        flow_values = []
+        for original_edge in self.contraction.get_terms(edge):
+            if original_edge in self.edges_to_ignore:
+                continue
+            f = self.G.edges[original_edge][self.flow_attr]
+            if f not in flow_values:
+                flow_values.append(f)
+        return flow_values
+
+    def _get_y_to_v_contraction_edges_with_terms(self):
+        # The Y-to-V contraction is exact if the flow is conserved and every edge has the equality 
+        # "explained flow = flow value", that is, if there are no ignored edges (except the global source and 
+        # sink edges, which have no equality) and no subpath constraints.
+        if len(self.subpath_constraints) > 0 or set(self.edges_to_ignore) != set(self.G.source_sink_edges):
+            return None
+        return set(self.G.edges()) - set(self.G.source_sink_edges)
 
     def _encode_flow_decomposition_with_given_weights(self):
         
@@ -372,22 +404,20 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
-                continue
-            f_u_v = data[self.flow_attr]
-
-            self.solver.add_constraint(
-                self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
-                name=f"10d_u={u}_v={v}",
-            )
+        # (on the edges of the model graph, see _encode_flow_decomposition())
+        for u, v in self.G_model.edges():
+            for index, f_u_v in enumerate(self._get_flow_values_of_model_edge((u, v))):
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    name=f"10d_u={u}_v={v}" if index == 0 else f"10d_u={u}_v={v}_{index}",
+                )
 
         # We state that at most self.original_k paths can be used
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
             name="max_paths_original_k_paths",
@@ -395,8 +425,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_vars[(self.G.source, v, i)]
-                for v in self.G.successors(self.G.source)
+                self.edge_vars[(self.G_model.source, v, i)]
+                for v in self.G_model.successors(self.G_model.source)
                 for i in range(self.k)
             ),
             sense="minimize",

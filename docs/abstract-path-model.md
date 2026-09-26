@@ -52,6 +52,9 @@ flowchart LR
 
 !!! info "The $x_{u,v,i}$ variables are implemented as `edge_vars[(u, v, i)]`, see the class documentation below."
 
+!!! tip "Supporting the graph contraction in your model"
+    With the option `"optimize_with_unitig_contraction"` (see [graph contraction](solver-options-optimizations.md#graph-contraction)), the variables are created on the edges of a contracted graph `self.G_model`, instead of `self.G` (without contraction, `self.G_model` is `self.G`). A child class supports it if it sets the class attribute `supports_contraction = True`, and if it encodes its constraints on the edges `(u, v)` of `self.G_model`, using the *terms* of the edges `self.contraction.get_terms((u, v))` of `self.G` (their flow values, errors, and so on), since every solution path uses each of these edges exactly when it uses `(u, v)`. The solution paths are expanded back to paths of `self.G` automatically. The other child classes are always built on `self.G`.
+
 ::: flowpaths.abstractpathmodeldag
     options:
       filters: 
