@@ -99,6 +99,14 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 
                 Do not pass the parameter `k` here, as it will be handled by the internal optimization process.
 
+            !!! tip "Objective upper bounds"
+
+                If the model has a parameter `objective_upper_bound` and a method `get_objective_upper_bound_for_more_paths()`
+                (for example [k-Least Absolute Errors](k-least-absolute-errors.md)), then the objective value of the solution
+                for k paths/walks is passed as `objective_upper_bound` to the model for k + 1 paths/walks (adding a path/walk
+                of weight 0 to it gives a solution with k + 1 paths/walks of the same objective value), unless a smaller one
+                is passed in `**kwargs`.
+
         Raises
         ------
 
@@ -128,6 +136,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         if 'k' in self.kwargs:
             raise ValueError("Do not pass the parameter `k` in the keyword arguments of NumPathsOptimization. This will be iterated over internally to find the best number of paths/walks according to the stopping criteria.")
         
+        # Whether the objective value of the solution for k paths/walks can be passed as an upper bound to the model for k + 1
+        self._pass_objective_upper_bound = self._model_accepts_objective_upper_bound()
+
         self.lowerbound_k = None
         self._preprocessing_cache = None
         self._solution = None
@@ -137,6 +148,15 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self._is_solved = False
 
         utils.logger.info(f"{__name__}: created NumPathsOptimization with model_type = {model_type}")
+
+    def _model_accepts_objective_upper_bound(self) -> bool:
+        if not hasattr(self.model_type, "get_objective_upper_bound_for_more_paths"):
+            return False
+        try:
+            parameters = inspect.signature(self.model_type.__init__).parameters
+        except (TypeError, ValueError):
+            return False
+        return "objective_upper_bound" in parameters or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in parameters.values())
 
     def _get_unfiltered_solution_from_model(self, model):
         """
@@ -203,6 +223,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         selected_model = None
         self._incumbent_solution = None
         self._incumbent_objective_value = None
+        # Upper bound on the optimum for the next k (see _model_accepts_objective_upper_bound)
+        objective_upper_bound_for_next_k = None
 
         # The models for the different k share the preprocessing that does not depend on k (see utils/preprocessingcache.py)
         model_optimization_options = self.kwargs.get("optimization_options", None) or {}
@@ -233,6 +255,14 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 if "time_limit" in model_kwargs:
                     model_time_limit = model_kwargs.get("time_limit", float("inf"))
                     model_kwargs["time_limit"] = min(model_time_limit, remaining_time)
+
+            if self._pass_objective_upper_bound and objective_upper_bound_for_next_k is not None:
+                given_upper_bound = model_kwargs.get("objective_upper_bound")
+                if given_upper_bound is None or objective_upper_bound_for_next_k < given_upper_bound:
+                    model_kwargs["objective_upper_bound"] = objective_upper_bound_for_next_k
+                    options = dict(model_kwargs.get("optimization_options") or {})
+                    options["objective_upper_bound_source"] = "previous_k"
+                    model_kwargs["optimization_options"] = options
 
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
@@ -275,6 +305,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
                 previous_feasible_model = model
                 previous_solution_objective_value = current_solution_objective_value
+                if self._pass_objective_upper_bound:
+                    objective_upper_bound_for_next_k = model.get_objective_upper_bound_for_more_paths()
 
                 # Preserve paper-like timeout semantics: when current k hits the
                 # time limit but has an incumbent, return best-so-far.

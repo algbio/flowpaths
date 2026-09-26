@@ -191,6 +191,8 @@ KEYS_NOT_PASSED_TO_COMPONENTS = (
     "external_solution_paths",
     "lowerbound_k",
     "preprocessing_cache",
+    # The models of the components compute their own objective upper bounds (see utils/objectivebound.py)
+    "objective_upper_bound_source",
 )
 
 

@@ -58,7 +58,7 @@ This class implements a more general version, as follows:
     - Additional edges are not included in the edge-error term; they only contribute through the penalty term above.
 
 !!! success "Exact reductions from an upper bound on the optimum"
-    If you pass an upper bound $U \geq OPT$ as `objective_upper_bound` (e.g. the objective value of any feasible solution), then every edge $e \in E'$ with $\lambda_e f(e)^2 > U$ is added to the trusted edges for safety, because a solution not covering $e$ has objective value at least $\lambda_e f(e)^2 > U \geq OPT$. See [Section 4 of k-Least Squares](k-least-squares.md#4-exact-reductions-from-an-upper-bound-on-the-optimum).
+    If you pass an upper bound $U \geq OPT$ as `objective_upper_bound` (e.g. the objective value of any feasible solution), then every edge $e \in E'$ with $\lambda_e f(e)^2 > U$ is added to the trusted edges for safety, because a solution not covering $e$ has objective value at least $\lambda_e f(e)^2 > U \geq OPT$. By default, the model also computes such an upper bound itself, from heuristic solutions (walks extended with cycles, repaired to cover the subset constraints). See [Section 4 of k-Least Squares](k-least-squares.md#4-exact-reductions-from-an-upper-bound-on-the-optimum).
 
 ::: flowpaths.kleastsquarescycles
     options:

@@ -619,6 +619,11 @@ class AbstractWalkModelDiGraph(ABC):
 
         return True
 
+    def _trusted_edges_cache_key(self):
+        # The safe sequences depend on the trusted edges, which can depend on k (e.g. those of an objective upper bound
+        # in kLeastAbsErrorsCycles), so they are part of the keys of the cache shared by the models of a loop over k
+        return frozenset(self.trusted_edges_for_safety or [])
+
     def _apply_safety_optimizations(self):
 
         self.safe_lists = []
@@ -638,7 +643,7 @@ class AbstractWalkModelDiGraph(ABC):
             # The safe sequences do not depend on k: with the cache of a loop over k, they are computed only once
             # (on the model graph, so the key contains the contraction)
             self.safe_lists += preprocessingcache.cached(
-                self._preprocessing_cache, ("safe_sequences", len(self.trusted_edges_for_safety or []), self.contraction.method),
+                self._preprocessing_cache, ("safe_sequences", self._trusted_edges_cache_key(), self.contraction.method),
                 lambda: safetypathcoverscycles.maximal_safe_sequences_via_dominators(
                     G=self.G_model,
                     X=self._trusted_edges_for_safety_model,
@@ -749,7 +754,7 @@ class AbstractWalkModelDiGraph(ABC):
 
             # These edges do not depend on k: with the cache of a loop over k, they are computed only once
             zero_edges = preprocessingcache.cached(
-                self._preprocessing_cache, ("zero_edges", i, len(self.walks_to_fix), self.contraction.method),
+                self._preprocessing_cache, ("zero_edges", i, len(self.walks_to_fix), self._trusted_edges_cache_key(), self.contraction.method),
                 lambda: self._get_edges_to_fix_to_zero(walk), anchor=self.G)
 
             for (u, v) in zero_edges:
@@ -829,7 +834,7 @@ class AbstractWalkModelDiGraph(ABC):
 
         # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
         walks_to_fix = list(preprocessingcache.cached(
-            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self.contraction.method),
+            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method),
             lambda: self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
                 self.safe_lists,
                 large_constant=large_constant,

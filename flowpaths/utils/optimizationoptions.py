@@ -32,6 +32,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_y_to_v_contraction",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
+    # kLeastAbsErrors, kLeastAbsErrorsCycles (see flowpaths/utils/objectivebound.py)
+    "optimize_with_objective_bound_trusted_edges",
+    "objective_bound_incumbent_time",
+    "objective_bound_heuristics",
     # kFlowDecomp (and thus MinFlowDecomp)
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
@@ -89,6 +93,7 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "lowerbound_k",
     "path_cover_mip_start_paths",
     "preprocessing_cache",
+    "objective_upper_bound_source",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

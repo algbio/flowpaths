@@ -6,10 +6,11 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
+class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
@@ -38,6 +39,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         solver_options: dict = {},
         trusted_edges_for_safety: list = None,
         cover_every_edge: bool = False,
+        objective_upper_bound: float = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -163,6 +165,19 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         - `cover_every_edge: bool`, optional
 
             If set to `True`, every edge must be covered by at least one path in the solution. Default is `False`.
+            Then every edge (except the ignored ones, and the additional ones) is trusted for safety, since it appears in every solution.
+
+        - `objective_upper_bound: float`, optional
+
+            An upper bound $U$ on the optimal objective value, for example the objective value of a feasible solution. Default is `None`.
+            Every edge $e$ (not ignored) with $c_e \cdot f_e > U$, where $c_e$ is its error scaling factor and $f_e$ its flow value,
+            is covered by a path of positive weight in every optimal solution (otherwise its error alone would be $c_e f_e > U$),
+            so these edges are trusted for safety. If the model also finds a better upper bound (see the optimization option
+            `optimize_with_objective_bound_trusted_edges` in the [optimizations documentation](solver-options-optimizations.md#2-optimizations)),
+            the smallest one is used.
+
+            !!! warning "Global optimality"
+                If $U$ is smaller than the optimum, the model can return a suboptimal solution, or no solution.
 
         Raises
         ------
@@ -173,9 +188,13 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
             - ValueError: If `flow_attr_origin` is not "node" or "edge".
+            - If `objective_upper_bound` is not a non-negative number.
         """
     
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
+
+        # Validates objective_upper_bound, and stores the arguments (to rebuild the model, see the incumbent phase in solve())
+        self._init_objective_bound(objective_upper_bound, locals())
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -344,6 +363,11 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                 or self.subpath_constraints_coverage_length == 1:
                 for constraint in self.subpath_constraints:
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
+        # If every edge must be covered, then every edge (except the ignored ones, and the additional ones) appears in every solution
+        if self.cover_every_edge:
+            self.optimization_options["trusted_edges_for_safety"].update(
+                edge for edge in self.G.edges() if edge not in self.edges_to_ignore and edge not in self.additional_edges
+            )
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
         # Call the constructor of the parent class AbstractPathModelDAG
@@ -364,6 +388,11 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
         if componentsplit.setup_component_split(self):
             return
+
+        # Adds to the trusted edges those forced by an upper bound on the objective value (see ObjectiveBoundTrustedEdgesMixin).
+        # This is done after the component split (whose models compute their own upper bounds, for their own k),
+        # and before the safety optimizations are applied in create_solver_and_paths()
+        self._apply_objective_bound_trusted_edges()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -794,3 +823,59 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
     def get_lowerbound_k(self):
 
         return 1
+
+    # Hooks of ObjectiveBoundTrustedEdgesMixin
+
+    def _objective_bound_is_supported(self) -> bool:
+        # With given weights, the trusted edges are not used (no safe list is fixed to a path with a given weight)
+        return self.solution_weights_superset is None
+
+    def _objective_bound_trusted_edges_are_used(self) -> bool:
+        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths)
+
+    def _objective_bound_cover_every_edge(self) -> bool:
+        return self.cover_every_edge
+
+    def _objective_bound_allow_empty_walks(self) -> bool:
+        return self.allow_empty_paths
+
+    def _objective_bound_min_weight(self) -> float:
+        return self._get_subpath_constraints_min_weight(self.weight_type)
+
+    # The bounds of the variables, as in _encode_leastabserrors_decomposition()
+    def _objective_bound_weight_ub(self) -> float:
+        return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
+
+    def _objective_bound_product_ub(self, edge) -> float:
+        return self._objective_bound_weight_ub()
+
+    def _objective_bound_error_ub(self, edge) -> float:
+        if not self.optimize_with_tight_weight_bounds:
+            return self.w_max
+        flow_value = self.G.edges[edge][self.flow_attr]
+        return max(flow_value, self.k * self._objective_bound_weight_ub() - flow_value)
+
+    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
+        return objectivebound.covering_walks_of_subpath_constraints(self, walks_edge_counts)
+
+    def _objective_bound_constraint_sequences(self) -> list:
+        return self.subpath_constraints[:self.num_input_subpath_constraints]
+
+    def _objective_bound_required_sequences(self) -> list:
+        # The external safe paths are fixed to paths, or added as subpath constraints, so they are constraints of the model
+        return list(self.external_safe_paths or [])
+
+    def _objective_bound_solution_walks_and_weights(self):
+        self.get_solution(remove_empty_paths=False)
+        return self.get_solution_paths(), list(self.path_weights_sol)
+
+    def _objective_bound_incumbent_walks_and_weights(self):
+        weights = self.solver.get_values(self.path_weights_vars)
+        return self.get_incumbent_solution_paths(), [weights[i] for i in range(self.k)]
+
+    def get_incumbent_solution_paths(self) -> list:
+        # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        stored = self._objective_bound_stored_incumbent_walks()
+        if stored is not None:
+            return [list(walk) for walk in stored]
+        return super().get_incumbent_solution_paths()

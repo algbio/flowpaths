@@ -810,7 +810,8 @@ class AbstractPathModelDAG(ABC):
             self.optimize_with_safety_as_subpath_constraints,
             self.given_weights is None,
             len(self.external_safe_paths or []),
-            len(self.trusted_edges_for_safety or []),
+            # The trusted edges can depend on k (e.g. those of an objective upper bound in kLeastAbsErrors)
+            frozenset(self.trusted_edges_for_safety or []),
             self.num_input_subpath_constraints,
             self.subpath_constraints_coverage,
             self.subpath_constraints_coverage_length,

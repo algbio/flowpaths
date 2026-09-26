@@ -5,11 +5,12 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import objectivebound
 import copy
 import numpy as np
 import time
 
-class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
+class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, walkmodel.AbstractWalkModelDiGraph):
     def __init__(
         self,
         G: nx.DiGraph,
@@ -178,6 +179,9 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             - If `exact=True` and the solver is not Gurobi.
             - If `least_squares_breakpoints` or `objective_upper_bound` are invalid.
         """
+
+        # Stores the arguments (to rebuild the model, see the incumbent phase in solve(), and utils/objectivebound.py)
+        self._init_objective_bound(objective_upper_bound, locals())
 
         # Least-squares specific options
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
@@ -381,6 +385,10 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Adds to the trusted edges those forced by an upper bound on the objective value, which also bounds the residuals
+        # (see utils/objectivebound.py). This must be done before the safety optimizations and the residuals are encoded
+        self._apply_least_squares_objective_bound()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -810,3 +818,53 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
     def get_lowerbound_k(self):
 
         return 1
+
+    # Hooks of ObjectiveBoundTrustedEdgesMixin (see utils/objectivebound.py)
+
+    def _objective_bound_trusted_edges_are_used(self) -> bool:
+        return (
+            self.optimize_with_safe_sequences
+            or self.optimize_with_safety_as_subset_constraints
+            or self.optimize_with_max_safe_antichain_as_subset_constraints
+        )
+
+    def _objective_bound_allow_empty_walks(self) -> bool:
+        return self.allow_empty_walks
+
+    def _objective_bound_edge_upper_bound(self, edge) -> int:
+        return self.edge_upper_bounds[edge]
+
+    def _objective_bound_cycle_edges(self) -> set:
+        return {
+            (u, v) for (u, v) in self.G.edges()
+            if u != self.G.source and v != self.G.sink and self.G.is_scc_edge(u, v) and (u, v) not in self.additional_edges
+        }
+
+    def _objective_bound_min_weight(self) -> float:
+        return self._get_subset_constraints_min_weight(self.weight_type)
+
+    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
+        return objectivebound.covering_walks_of_subset_constraints(self, walks_edge_counts)
+
+    def _objective_bound_remove_empty_keyword(self) -> str:
+        return "remove_empty_walks"
+
+    def _objective_bound_reachable(self, node) -> set:
+        return self.G.nodes_reachable(node)
+
+    def _objective_bound_constraint_sequences(self) -> list:
+        return objectivebound.subset_constraint_sequences(self)
+
+    def _objective_bound_solution_walks_and_weights(self):
+        solution = self.get_solution(remove_empty_walks=False)
+        return solution.get("_walks_internal", solution["walks"]), list(solution["weights"])
+
+    def _objective_bound_incumbent_walks_and_weights(self):
+        return self.get_incumbent_solution_walks(), self._get_rounded_walk_weights()
+
+    def get_incumbent_solution_walks(self) -> list:
+        # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        stored = self._objective_bound_stored_incumbent_walks()
+        if stored is not None:
+            return [list(walk) for walk in stored]
+        return super().get_incumbent_solution_walks()
