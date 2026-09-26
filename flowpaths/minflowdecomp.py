@@ -8,6 +8,7 @@ import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
@@ -30,6 +31,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_given_weights = False
     use_subgraph_scanning_lowerbound = False
     use_subgraph_scanning_weights_in_given_weights_optimization = True
+    use_flow_width_lowerbound = True
+    use_weighted_cut_lowerbound = True
+    optimize_with_mfdw = False
+    mfdw_time_limit = 10
     optimize_with_component_split = True
 
     def __init__(
@@ -216,6 +221,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._all_subgraph_weights = None
         self._given_weights_model = None
         self._source_flow = None
+        self._mfdw_model = None
+        # Statistics of the lower bounds and of the MFDW upper bound, added to solve_statistics
+        self._bounds_statistics = {}
         self._component_models = None
         self._preprocessing_cache = None
 
@@ -249,6 +257,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
+        if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
+            self._solve_with_mfdw()
+
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
@@ -259,6 +270,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if self._given_weights_model is not None and self._given_weights_model.is_solved():
                 if len(self._given_weights_model.get_solution(remove_empty_paths=True)["paths"]) == i:
                     fd_model = self._given_weights_model
+            # The MFDW solution has at least as many paths as a minimum flow decomposition, and no solution with
+            # fewer than i paths exists, so we use it once i reaches its number of paths.
+            if fd_model is None and self._mfdw_model is not None and self._mfdw_model.is_solved():
+                if len(self._mfdw_model.get_solution()["paths"]) <= i:
+                    fd_model = self._mfdw_model
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -293,6 +309,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
                 self.set_solved()
                 self.solve_statistics = fd_model.solve_statistics
+                self.solve_statistics.update(self._bounds_statistics)
                 self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
                 self.fd_model = fd_model
                 return True
@@ -449,6 +466,61 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.info(f"{__name__}: found an MFD solution with given weights in {len(sol['paths'])} paths weights {sol['weights']}")
         else:
             utils.logger.info(f"{__name__}: did NOT found an MFD solution with given weights")
+
+    def _solve_with_mfdw(self):
+        # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
+        # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
+        # used as a MIP start, since the search over k solves kFlowDecomp models only for k < U, where a solution with
+        # U paths is not feasible. As in SEA 2024, we do not use it with subpath constraints, since its paths need not
+        # satisfy them.
+        if len(self.subpath_constraints) > 0:
+            utils.logger.info(f"{__name__}: not solving MFDW, because there are subpath constraints")
+            return
+
+        lowerbound = self.get_lowerbound_k()
+
+        # The search over k accepts the greedy decomposition as soon as k reaches its number of paths (if the greedy
+        # applies: no ignored edges, conserved flow). So MFDW is useful only if it finds fewer paths than the greedy:
+        # we skip it if the greedy meets the lower bound, and otherwise search only for such solutions.
+        upperbound = None
+        if (self.optimization_options.get("optimize_with_greedy", kflowdecomp.kFlowDecomp.optimize_with_greedy)
+                and len(self.edges_to_ignore) == 0 and gu.check_flow_conservation(self.G, self.flow_attr)):
+            greedy_paths, _ = stdag.stDAG(self.G).decompose_using_max_bottleneck(self.flow_attr)
+            if len(greedy_paths) > 0:
+                self._bounds_statistics["greedy_num_paths"] = len(greedy_paths)
+                if len(greedy_paths) <= lowerbound:
+                    utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
+                    return
+                upperbound = len(greedy_paths) - 1
+
+        mfdw_solver_options = copy.deepcopy(self.solver_options)
+        mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        if remaining_time <= 0:
+            utils.logger.info(f"{__name__}: time limit reached, not solving MFDW")
+            return
+        mfdw_solver_options["time_limit"] = min(remaining_time, mfdw_time_limit if mfdw_time_limit is not None else float("inf"))
+        try:
+            mfdw_model = mfdbounds.MFDWModel(
+                G=self.G,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                lowerbound=lowerbound,
+                upperbound=upperbound,
+                solver_options=mfdw_solver_options,
+            )
+        except ValueError as e:
+            utils.logger.info(f"{__name__}: not solving MFDW: {e}")
+            return
+        mfdw_model.solve()
+        self._bounds_statistics.update(mfdw_model.solve_statistics)
+        if mfdw_model.is_solved():
+            self._mfdw_model = mfdw_model
+            utils.logger.info(f"{__name__}: MFDW found a flow decomposition with {len(mfdw_model.get_solution()['paths'])} paths (lower bound {lowerbound})")
+            if len(mfdw_model.get_solution()["paths"]) < lowerbound:
+                utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+        else:
+            utils.logger.info(f"{__name__}: MFDW found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")
 
     def _get_source_flow(self):
         if self._source_flow is None:
@@ -609,8 +681,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 left=right_node_index - MinFlowDecomp.subgraph_lowerbound_size, 
                 right=right_node_index)
 
-            subgraph_subpath_constraints = [c for c in self.subpath_constraints if all(n in subgraph.nodes() for n in c)]
-            subgraph_edges_to_ignore = [e for e in self.edges_to_ignore if all(n in subgraph.nodes() for n in e)]
+            subgraph_subpath_constraints = self._get_subgraph_subpath_constraints(subgraph)
+            subgraph_edges_to_ignore = [e for e in self.edges_to_ignore if subgraph.has_edge(*e)]
             
             subgraph_optimization_options = copy.deepcopy(self.optimization_options)
             subgraph_optimization_options["use_subgraph_scanning_lowerbound"] = False
@@ -655,6 +727,26 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.solve_statistics["subgraph_scanning_time"] = time.perf_counter() - start_time
         
         return subgraph_scanning_lowerbound if subgraph_scanning_lowerbound > 0 else None
+
+    def _get_subgraph_subpath_constraints(self, subgraph: nx.DiGraph) -> list:
+        # The subpath constraints for the MFD of a window `subgraph` of the subgraph scanning lower bound.
+        # A window consists of consecutive nodes in topological order and of the edges incident to them. The nodes of
+        # a path of G in the window are consecutive on the path, so the edges of the path in the window form one path
+        # from a source to a sink of the window; these restrictions of the paths of a decomposition of G (with the
+        # same weights) form a decomposition of the window.
+        # - A constraint all of whose edges are in the window is covered by the restriction of the path covering it,
+        #   which contains the same edges of the constraint, so this holds for every coverage fraction.
+        # - If the constraints must be covered entirely, the edges of a constraint that are in the window are also
+        #   covered by the restriction of the path covering the constraint, so we keep them as a constraint.
+        # (Previously, the constraints were filtered as lists of nodes, which dropped all of them.)
+        coverage = self.subpath_constraints_coverage if self.subpath_constraints_coverage_length is None else self.subpath_constraints_coverage_length
+        full_coverage = coverage >= 1
+        subgraph_constraints = []
+        for constraint in self.subpath_constraints:
+            edges_in_window = [e for e in constraint if subgraph.has_edge(*e)]
+            if len(edges_in_window) == len(constraint) or (full_coverage and len(edges_in_window) > 0):
+                subgraph_constraints.append(edges_in_window)
+        return subgraph_constraints
 
     @property
     def solve_time_elapsed(self):
@@ -722,6 +814,24 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._lowerbound_k = max(self._lowerbound_k, math.ceil(math.log2(num_distinct_flow_values + 1)))
 
         self._lowerbound_k = max(self._lowerbound_k, stG.get_width(edges_to_ignore=edges_to_ignore))
+
+        # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow
+        # (see flowpaths.utils.mfdbounds for why they are lower bounds, also with ignored edges and subpath constraints)
+        use_flow_width = self.optimization_options.get("use_flow_width_lowerbound", MinFlowDecomp.use_flow_width_lowerbound)
+        use_weighted_cut = self.optimization_options.get("use_weighted_cut_lowerbound", MinFlowDecomp.use_weighted_cut_lowerbound)
+        if use_flow_width or use_weighted_cut:
+            min_flow_lowerbound = mfdbounds.compute_min_flow_lowerbound(
+                stG,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                weight_type=self.weight_type,
+                use_flow_width=use_flow_width,
+                use_weighted_cut=use_weighted_cut,
+                tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance),
+                statistics=self._bounds_statistics,
+            )
+            if min_flow_lowerbound is not None:
+                self._lowerbound_k = max(self._lowerbound_k, min_flow_lowerbound)
 
         if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecomp.use_min_gen_set_lowerbound):  
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()

@@ -35,6 +35,8 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
+    "use_flow_width_lowerbound",
+    "use_weighted_cut_lowerbound",
     # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
     "optimize_with_component_split",
     # kMinPathError, kLeastAbsErrors (and their versions with cycles)
@@ -44,6 +46,8 @@ OPTIMIZATION_OPTIONS = {
     # NumPathsOptimization
     "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
+    "optimize_with_mfdw",
+    "mfdw_time_limit",
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
     "use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints",
