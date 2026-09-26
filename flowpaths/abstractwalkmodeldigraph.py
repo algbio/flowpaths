@@ -8,6 +8,7 @@ import flowpaths.utils as utils
 import networkx as nx
 import time
 import copy
+import math
 from abc import ABC, abstractmethod
 from collections import Counter
 
@@ -31,6 +32,8 @@ class AbstractWalkModelDiGraph(ABC):
     # self.contraction.get_terms() on the edges of self.G_model (the child classes that do not support it
     # are always built on the uncontracted graph)
     supports_contraction = False
+    # The child classes with walk weights bound them by the maximum edge flow, instead of a looser bound (see _get_walk_weights_ub)
+    optimize_with_tight_weight_bounds = True
 
     @staticmethod
     def get_walk_multiplicity_min_weight(G: nx.DiGraph, flow_attr: str, edges_to_ignore, optimization_options: dict, solver_options: dict) -> float:
@@ -248,6 +251,7 @@ class AbstractWalkModelDiGraph(ABC):
         self.edge_upper_bounds_model = self.edge_upper_bounds
         # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
+        self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractWalkModelDiGraph.optimize_with_tight_weight_bounds)
 
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -537,6 +541,38 @@ class AbstractWalkModelDiGraph(ABC):
         if weight_type == int:
             return 1
         return AbstractWalkModelDiGraph.subset_constraints_min_weight_tolerance_factor * self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+
+    def _get_walk_weights_ub(self, max_flow_value: float, weight_type: type, default_ub: float, margin: float = 0) -> float:
+        """
+        Returns the upper bound on the walk weights used by the child classes with walk weights (the products of an edge 
+        variable and a walk weight are bounded by this times the multiplicity bound of the edge).
+
+        If `optimize_with_tight_weight_bounds` is `False`, this is `default_ub` (the child class' own bound, e.g. k times the 
+        maximum edge flow). Otherwise, it is `max(max_flow_value, m) + margin`, rounded up for int weights, where `max_flow_value` 
+        is the maximum flow value of an edge that is not ignored, and `m` is the minimum weight of a walk covering a subset 
+        constraint (see `_get_subset_constraints_min_weight`), if there are subset constraints.
+
+        This is exact for the models where lowering the weight of a walk whose weight exceeds `max_flow_value` does not
+        make the solution worse: every edge of such a walk is over-explained (its explained flow is at least the number
+        of times the walk uses it, times the walk weight), and it stays so if the walk weight is lowered to `max(max_flow_value, m)`. 
+        This holds for kFlowDecompCycles (every walk using an edge that is not ignored has weight at most its flow), 
+        kLeastAbsErrorsCycles (lowering the weight strictly decreases the errors, so every optimal solution satisfies the bound), 
+        and for kMinPathErrorCycles and kMinDiscordantNodesCycles (the errors do not increase, so some optimal solution satisfies the bound).
+        The walks do not change, so this is compatible with the safety optimizations.
+        `margin` is for models that need to lower the weights to a value in a slightly larger interval.
+        """
+        if not self.optimize_with_tight_weight_bounds:
+            return default_ub
+
+        # max_flow_value is -inf if all edges are ignored
+        weights_ub = max(0, max_flow_value)
+        if self.num_input_subset_constraints > 0:
+            weights_ub = max(weights_ub, self._get_subset_constraints_min_weight(weight_type))
+        weights_ub += margin
+        if weight_type == int:
+            weights_ub = math.ceil(weights_ub - 1e-9)
+        self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+        return weights_ub
 
     def _encode_subset_constraints_min_weight(self, weight_type: type, path_weights_vars: dict):
         """

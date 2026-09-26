@@ -25,10 +25,13 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_as_subpath_constraints",
     "optimize_with_safety_from_largest_antichain",
     "optimize_with_symmetry_breaking_lexicographic_paths",
+    "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
     "optimize_with_unitig_contraction",
     "optimize_with_y_to_v_contraction",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
+    "optimize_with_tight_weight_bounds",
     # kFlowDecomp (and thus MinFlowDecomp)
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
@@ -62,6 +65,12 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # flowpaths.research.GivenWeightsSafety (research prototype)
+    "compute_lower_bound",
+    "heuristics",
+    "refit_heuristic_weights",
+    "use_prechecks",
+    "use_solution_pool",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).

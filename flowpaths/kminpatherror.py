@@ -12,6 +12,8 @@ import copy
 class kMinPathError(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
 
     def __init__(
         self,
@@ -322,11 +324,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.optimization_options["optimize_with_subpath_constraints_as_safe_sequences"] = True
             self.optimization_options["optimize_with_safety_as_subpath_constraints"] = True
 
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
 
         self.path_length_ranges = path_length_ranges
@@ -364,9 +366,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=subpath_constraints_min_weight,
             length_attr=self.length_attr,
-            # The path lengths are needed for path_length_factors; the edge positions are not used
+            # The path lengths are needed only for path_length_factors; the edge positions are not used
             encode_edge_position=False,
-            encode_path_length=True,
+            encode_path_length=len(self.path_length_factors) > 0,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
@@ -383,6 +385,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class 
         if self.solution_weights_superset is None:
             self._encode_minpatherror_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_minpatherror_decomposition_with_given_weights()
 
@@ -394,12 +397,19 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def _encode_minpatherror_decomposition(self):
 
+        # Upper bound on the path weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (some optimal solution satisfies it, see AbstractPathModelDAG._get_path_weights_ub), otherwise self.w_max.
+        # The slacks keep the upper bound self.w_max.
+        self.path_weights_ub = self._get_path_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+
         # path weights 
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -408,12 +418,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-        # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+        # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         
@@ -467,14 +477,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 var_type="continuous",
             )
 
-            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i]
+            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
+            # where the slack is an integer at most self.w_max, and the factor is at most max(self.path_length_factors)
             for i in range(self.k):
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.path_slacks_vars[i],
+                    integer_ub=self.w_max,
                     continuous_var=self.slack_factors_vars[i],
                     product_var=self.scaled_slack_vars[i],
                     lb=0,
-                    ub=self.w_max * max(self.path_length_factors),
+                    ub=max(self.path_length_factors),
                     name=f"scaled_slack_i{i}",
                 )
                         
@@ -486,7 +498,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 continue
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -504,7 +516,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 
@@ -632,14 +644,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 var_type="continuous",
             )
 
-            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i]
+            # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
+            # where the slack is an integer at most self.w_max, and the factor is at most max(self.path_length_factors)
             for i in range(self.k):
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.path_slacks_vars[i],
+                    integer_ub=self.w_max,
                     continuous_var=self.slack_factors_vars[i],
                     product_var=self.scaled_slack_vars[i],
                     lb=0,
-                    ub=self.w_max * max(self.path_length_factors),
+                    ub=max(self.path_length_factors),
                     name=f"scaled_slack_i{i}",
                 )
                         
@@ -912,8 +926,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         for u, v, data in self.G.edges(data=True):
             if self.flow_attr in data and (u,v) not in self.edges_to_ignore and (u, v) not in self.additional_edges:
+                # The slacks must cover the error on the edge, scaled by its error scaling factor
                 if (
-                    # the error is scaled by the error scaling factor of the edge (1 if missing)
                     abs(data[self.flow_attr] - weight_from_paths[(u, v)]) * self.edge_error_scaling.get((u, v), 1)
                     > tolerance * num_paths_on_edges[(u, v)] + slack_from_paths[(u, v)]
                 ):

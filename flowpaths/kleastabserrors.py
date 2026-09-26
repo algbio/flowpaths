@@ -12,6 +12,8 @@ import copy
 class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
 
     def __init__(
         self,
@@ -316,11 +318,11 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                 self.optimization_options["optimize_with_subpath_constraints_as_safe_sequences"] = True
                 self.optimization_options["optimize_with_safety_as_subpath_constraints"] = True
         
-        self.w_max = self.k * self.weight_type(
-            self.G.get_max_flow_value_and_check_non_negative_flow(
-                flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
+            flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.w_max = self.k * self.weight_type(self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
 
         self.pi_vars = {}
@@ -371,6 +373,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             self._encode_leastabserrors_decomposition_with_given_weights()
         else:
             self._encode_leastabserrors_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
 
         # This method is called from the current class to add the objective function
         self._encode_objective()
@@ -383,19 +386,25 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
 
     def _encode_leastabserrors_decomposition(self):
 
+        # Upper bound on the path weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (every optimal solution satisfies it, see AbstractPathModelDAG._get_path_weights_ub), otherwise self.w_max
+        self.path_weights_ub = self._get_path_weights_ub(
+            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+        )
+
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -406,11 +415,17 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         # The error variables, one for every edge of the model graph and every distinct flow value of the edges attached to it
         self._compute_edge_error_groups()
         
+        # With optimize_with_tight_weight_bounds, the error on an edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), 
+        # where the explained flow is at most self.k * self.path_weights_ub
         self.edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
-            ub=self.w_max,
+            ub={
+                (u, v): max(self.G[u][v][self.flow_attr], self.k * self.path_weights_ub - self.G[u][v][self.flow_attr])
+                if self.optimize_with_tight_weight_bounds else self.w_max
+                for (u, v) in self.edge_indexes_basic
+            },
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -420,7 +435,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                 continue
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.w_max is a bound for self.path_weights_vars[(i)]
+            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
                     self.solver.add_constraint(
@@ -438,7 +453,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 

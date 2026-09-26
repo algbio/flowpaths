@@ -109,8 +109,8 @@ def test_additional_edges_objective_cycles():
     )
     model.solve()
     assert model.get_solution()["walks"] == [['s', 'a', 't']], "Expected walk not found"
-    assert model.get_solution()["weights"] == [40.0], "Expected weight not found"
-    assert model.get_objective_value() == 12, "Objective value should be 12 with the additional edge a->t used to resolve the cycle and the error on edge a->b."
+    assert model.get_solution()["weights"] == [pytest.approx(40.0)], "Expected weight not found"
+    assert model.get_objective_value() == pytest.approx(12), "Objective value should be 12 with the additional edge a->t used to resolve the cycle and the error on edge a->b."
 
     assert model.is_solved()
     assert model.is_valid_solution()
