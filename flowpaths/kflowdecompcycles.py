@@ -3,6 +3,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import preprocessingcache
 import copy
 import time
 
@@ -137,7 +138,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
-        self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDiGraph is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subset_constraints = subset_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         
