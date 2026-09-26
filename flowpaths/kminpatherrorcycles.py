@@ -2,6 +2,7 @@ import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
@@ -282,7 +283,13 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 solver_options=solver_options,
             ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (edge width of the graph)")
-        self.optimization_options = dict(optimization_options or {})
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
+            constraints=self.subset_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None)
         self.subset_constraints_coverage = subset_constraints_coverage
         
         # The maximum flow value of an edge that is not ignored
@@ -303,6 +310,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self._lowerbound_k = None
 
         self.solve_statistics = {}
+        automode.record_report(self)
         self.solve_time_start = time.perf_counter()
 
         if trusted_edges_for_safety_percentile is not None:

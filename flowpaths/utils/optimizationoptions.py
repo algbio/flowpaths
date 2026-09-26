@@ -17,6 +17,8 @@ from flowpaths.utils.logging import logger
 
 # Options that users can set. Their default values are class attributes of the models reading them.
 OPTIMIZATION_OPTIONS = {
+    # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
+    "mode",
     # AbstractPathModelDAG (all models on DAGs)
     "optimize_with_safe_paths",
     "optimize_with_safe_sequences",

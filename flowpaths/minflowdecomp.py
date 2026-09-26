@@ -7,6 +7,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
@@ -207,11 +208,19 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         self.length_attr = length_attr
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
+            constraints=self.subpath_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
 
         self.solve_statistics = {}
+        automode.record_report(self)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -309,6 +318,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
                 self.set_solved()
                 self.solve_statistics = fd_model.solve_statistics
+                automode.record_report(self)
                 self.solve_statistics.update(self._bounds_statistics)
                 self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
                 self.fd_model = fd_model
@@ -410,6 +420,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             num_components=plan["num_components"],
             num_solved=sum(1 for model in self._component_models if model.is_solved()),
         )
+        automode.record_report(self)
         self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
 
     def _solve_with_given_weights(self) -> bool:
