@@ -34,6 +34,14 @@ OPTIMIZATION_OPTIONS = {
     "use_min_gen_set_lowerbound",
     "use_flow_width_lowerbound",
     "use_weighted_cut_lowerbound",
+    # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_split",
+    # kMinPathError, kLeastAbsErrors (and their versions with cycles)
+    "optimize_with_component_dp",
+    # MinFlowDecomp, MinFlowDecompCycles, NumPathsOptimization (the loops over the number k of paths)
+    "optimize_with_cache_across_k",
+    # NumPathsOptimization
+    "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
     "optimize_with_mfdw",
     "mfdw_time_limit",
@@ -55,6 +63,12 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # flowpaths.research.GivenWeightsSafety (research prototype)
+    "compute_lower_bound",
+    "heuristics",
+    "refit_heuristic_weights",
+    "use_prechecks",
+    "use_solution_pool",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
@@ -68,6 +82,7 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "given_weights",
     "lowerbound_k",
     "path_cover_mip_start_paths",
+    "preprocessing_cache",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.
