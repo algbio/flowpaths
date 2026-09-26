@@ -601,3 +601,47 @@ CYCLIC_MODEL_CASE_NAMES = list(cyclic_model_cases(0).keys())
 @pytest.mark.parametrize("case", CYCLIC_MODEL_CASE_NAMES)
 def test_cyclic_models_same_optimum_random_graphs(case, seed):
     solve_and_check(cyclic_model_cases(seed)[case], contraction_names=("unitigs",))
+
+
+# ------------------------------------------------------------------------------------------
+# Composition with the component split (flowpaths/utils/componentsplit.py)
+# ------------------------------------------------------------------------------------------
+
+def test_mfd_component_split_and_unitig_contraction_with_subpath_constraints():
+    # A graph with three weakly connected components (two random graphs and the bubbles graph, relabeled),
+    # with subpath constraints in two of them
+    parts = [random_graph(3), random_graph(4), (bubbles_graph(), None, None)]
+    G = nx.DiGraph()
+    G.graph["id"] = "three_components"
+    constraints = []
+    for index, (H, paths, _) in enumerate(parts):
+        mapping = {v: f"c{index}_{v}" for v in H.nodes()}
+        G.add_edges_from((mapping[u], mapping[v], data) for u, v, data in H.edges(data=True))
+        if paths is not None:
+            constraints += [[(mapping[u], mapping[v]) for (u, v) in c] for c in random_subpaths(paths, index, num=1)]
+    assert nx.number_weakly_connected_components(G) == 3
+
+    objectives = []
+    for options in [
+        {"optimize_with_component_split": False},
+        {"optimize_with_component_split": True, "optimize_with_unitig_contraction": True},
+        {"optimize_with_component_split": True, "optimize_with_y_to_v_contraction": True, "optimize_with_unitig_contraction": True},
+    ]:
+        # Without the greedy, every component is solved with (M)ILPs
+        options = dict(options, optimize_with_greedy=False)
+        model = fp.MinFlowDecomp(G, "flow", weight_type=int, subpath_constraints=constraints,
+                                 optimization_options=options, solver_options=SOLVER_OPTIONS)
+        model.solve()
+        assert model.is_solved()
+        assert model.is_valid_solution()
+        objectives.append(model.get_objective_value())
+        if options["optimize_with_component_split"]:
+            # every component is solved separately, on its contracted graph
+            component_models = model._component_models
+            assert len(component_models) == 3
+            for component_model in component_models:
+                statistics = component_model.solve_statistics
+                assert "optimize_with_unitig_contraction" in statistics["optimizations_applied"] \
+                    or "optimize_with_y_to_v_contraction" in statistics["optimizations_applied"]
+                assert statistics["contracted_edge_number"] < statistics["original_edge_number"]
+    assert objectives[0] == objectives[1] == objectives[2]

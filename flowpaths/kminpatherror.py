@@ -4,6 +4,8 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 
 
@@ -267,7 +269,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # Add additional edges with default flow_attr 0
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
 
-        self.G = stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDAG is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdag",
+            lambda: stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.additional_edges = additional_edges_internal
@@ -367,6 +372,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
         )
+
+        # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
+        if componentsplit.setup_component_split(self):
+            return
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -865,6 +874,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             (up to `tolerance * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges.
         """
 
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.is_valid_solution()
+
         if self._solution is None:
             self.get_solution()
 
@@ -958,6 +970,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         return True
 
     def get_objective_value(self):
+
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.get_objective_value()
 
         self.check_is_solved()
 

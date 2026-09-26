@@ -175,8 +175,9 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
                 cover_type="edge",
                 subset_constraints=expanded_subset_constraints,
                 elements_to_ignore=ne_graph.edges_to_ignore,
-                additional_starts=additional_starts or [],
-                additional_ends=additional_ends or [],
+                # the walk cover is on the node-expanded graph, so the additional starts (ends) are the nodes v.0 (v.1)
+                additional_starts=ne_graph.get_expanded_additional_starts(additional_starts or []),
+                additional_ends=ne_graph.get_expanded_additional_ends(additional_ends or []),
                 optimization_options=optimization_options or {},
                 solver_options=solver_options or {},
             )

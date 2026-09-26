@@ -4,6 +4,7 @@ from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
+from flowpaths.utils import preprocessingcache
 import flowpaths.utils as utils
 import time
 import copy
@@ -275,6 +276,8 @@ class AbstractPathModelDAG(ABC):
         # which is computed in create_solver_and_paths(). See _contract_graph().
         self.contraction = contraction.GraphContraction.identity(self.G)
         self.G_model = self.G
+        # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
+        self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -354,11 +357,16 @@ class AbstractPathModelDAG(ABC):
         start_time = time.perf_counter()
         if self.supports_contraction:
             edges_with_terms = self._get_y_to_v_contraction_edges_with_terms() if self.optimize_with_y_to_v_contraction else None
+            # The contraction does not depend on k: with the cache of a loop over k, it is computed only once
             if edges_with_terms is not None:
-                self.contraction = contraction.GraphContraction.y_to_v(self.G, edges_with_terms=edges_with_terms)
+                self.contraction = preprocessingcache.cached(
+                    self._preprocessing_cache, ("contraction", "y_to_v", frozenset(edges_with_terms)),
+                    lambda: contraction.GraphContraction.y_to_v(self.G, edges_with_terms=edges_with_terms), anchor=self.G)
                 self.solve_statistics["optimizations_applied"].add("optimize_with_y_to_v_contraction")
             elif self.optimize_with_unitig_contraction:
-                self.contraction = contraction.GraphContraction.unitigs(self.G)
+                self.contraction = preprocessingcache.cached(
+                    self._preprocessing_cache, ("contraction", "unitigs"),
+                    lambda: contraction.GraphContraction.unitigs(self.G), anchor=self.G)
                 self.solve_statistics["optimizations_applied"].add("optimize_with_unitig_contraction")
         self.G_model = self.contraction.graph
 
@@ -747,6 +755,30 @@ class AbstractPathModelDAG(ABC):
             return self.subpath_constraints[:self.num_input_subpath_constraints]
         return [[edge for (edge, _, _) in triples] for triples in self._subpath_constraints_model]
 
+    def _get_safe_lists_and_optimizations(self):
+        # The safe lists, and the optimizations that _get_safe_lists() records in the statistics
+        applied_before = set(self.solve_statistics["optimizations_applied"])
+        safe_lists = self._get_safe_lists()
+        return safe_lists, self.solve_statistics["optimizations_applied"] - applied_before
+
+    def _safety_cache_key(self):
+        # The options on which the safety optimizations depend (the same for all models of a loop over k)
+        return (
+            self.optimize_with_safe_paths,
+            self.optimize_with_safe_sequences,
+            self.optimize_with_subpath_constraints_as_safe_sequences,
+            self.optimize_with_safety_from_largest_antichain,
+            self.optimize_with_safety_as_subpath_constraints,
+            self.given_weights is None,
+            len(self.external_safe_paths or []),
+            len(self.trusted_edges_for_safety or []),
+            self.num_input_subpath_constraints,
+            self.subpath_constraints_coverage,
+            self.subpath_constraints_coverage_length,
+            # the safe lists are computed on the model graph, so they depend on the contraction
+            self.contraction.method,
+        )
+
     def _compute_safe_lists(self):
         """
         Computes the safe lists (see `_get_safe_lists`) into `self.safe_lists`.
@@ -769,7 +801,11 @@ class AbstractPathModelDAG(ABC):
             utils.logger.debug(f"{__name__}: The paths have given weights, so the safe lists are not fixed to paths.")
             return
 
-        self.safe_lists = self._get_safe_lists()
+        # The safe lists do not depend on k: with the cache of a loop over k, they are computed only once
+        safe_lists, optimizations_applied = preprocessingcache.cached(
+            self._preprocessing_cache, ("safe_lists", self._safety_cache_key()), self._get_safe_lists_and_optimizations, anchor=self.G)
+        self.safe_lists = list(safe_lists)
+        self.solve_statistics["optimizations_applied"] |= optimizations_applied
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
@@ -845,39 +881,12 @@ class AbstractPathModelDAG(ABC):
             if not path or len(path) == 0:
                 continue
 
-            # Build the set of edges that should NOT be fixed to 0 for this layer i
-            # Start by protecting all edges in the path itself
-            protected_edges = set((u, v) for (u, v) in path if self.G_model.has_edge(u, v))
+            # These edges do not depend on k: with the cache of a loop over k, they are computed only once
+            zero_edges = preprocessingcache.cached(
+                self._preprocessing_cache, ("zero_edges", i, self._safety_cache_key()),
+                lambda: self._get_edges_to_fix_to_zero(path), anchor=self.G)
 
-            # Also protect edges that are reachable from the last node of the path
-            # or that can reach the first node of the path
-            first_node = path[0][0]
-            last_node = path[-1][1]
-            for (u, v) in self.G_model.edges:
-                if (u in self.G_model.reachable_nodes_from[last_node]) or (v in self.G_model.nodes_reaching[first_node]):
-                    protected_edges.add((u, v))
-
-            # Collect pairs of non-contiguous consecutive edges (gaps)
-            gap_pairs = []
-            for idx in range(len(path) - 1):
-                end_prev = path[idx][1]
-                start_next = path[idx + 1][0]
-                # We consider all consecutive edges as gap pairs, because there could be a cycle
-                # formed between them (this is not the case in DAGs)
-                if end_prev != start_next:
-                    gap_pairs.append((end_prev, start_next))
-
-            # For each gap, add edges that can lie on some path bridging the gap
-            for (current_last, current_start) in gap_pairs:
-                for (u, v) in self.G_model.edges:
-                    if (u in self.G_model.reachable_nodes_from[current_last]) and (v in self.G_model.nodes_reaching[current_start]):
-                    # if (u in reachable_from_last) and (v in can_reach_start):
-                        protected_edges.add((u, v))
-
-            # Now fix every other edge to 0 for this layer i
-            for (u, v) in self.G_model.edges:
-                if (u, v) in protected_edges:
-                    continue
+            for (u, v) in zero_edges:
                 # Queue zero-fix for batch bounds update
                 # self.solver.queue_fix_variable(self.edge_vars[(u, v, i)], int(0))
                 self.solver.add_constraint(
@@ -892,7 +901,49 @@ class AbstractPathModelDAG(ABC):
         self.solve_statistics["edge_variables=0"] = self.solve_statistics.get("edge_variables=0", 0) + fixed_zero_count
         utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
 
+    def _get_edges_to_fix_to_zero(self, path) -> list:
+        """The edges (in the order of `self.G_model.edges`) that no source-to-sink path containing the safe path or
+        sequence `path` can use (see `_apply_safety_optimizations_fix_zero_edges`)."""
+        # Build the set of edges that should NOT be fixed to 0 for this layer i
+        # Start by protecting all edges in the path itself
+        protected_edges = set((u, v) for (u, v) in path if self.G_model.has_edge(u, v))
+
+        # Also protect edges that are reachable from the last node of the path
+        # or that can reach the first node of the path
+        first_node = path[0][0]
+        last_node = path[-1][1]
+        for (u, v) in self.G_model.edges:
+            if (u in self.G_model.reachable_nodes_from[last_node]) or (v in self.G_model.nodes_reaching[first_node]):
+                protected_edges.add((u, v))
+
+        # Collect pairs of non-contiguous consecutive edges (gaps)
+        gap_pairs = []
+        for idx in range(len(path) - 1):
+            end_prev = path[idx][1]
+            start_next = path[idx + 1][0]
+            # We consider all consecutive edges as gap pairs, because there could be a cycle
+            # formed between them (this is not the case in DAGs)
+            if end_prev != start_next:
+                gap_pairs.append((end_prev, start_next))
+
+        # For each gap, add edges that can lie on some path bridging the gap
+        for (current_last, current_start) in gap_pairs:
+            for (u, v) in self.G_model.edges:
+                if (u in self.G_model.reachable_nodes_from[current_last]) and (v in self.G_model.nodes_reaching[current_start]):
+                # if (u in reachable_from_last) and (v in can_reach_start):
+                    protected_edges.add((u, v))
+
+        # Every other edge is fixed to 0 for this layer i
+        return [(u, v) for (u, v) in self.G_model.edges if (u, v) not in protected_edges]
+
     def _get_paths_to_fix_from_safe_lists(self) -> list:
+        # The paths to fix do not depend on k: with the cache of a loop over k, they are computed only once
+        if self.optimize_with_safety_from_largest_antichain and self.safe_lists:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
+        return list(preprocessingcache.cached(
+            self._preprocessing_cache, ("paths_to_fix", self._safety_cache_key()), self._compute_paths_to_fix_from_safe_lists, anchor=self.G))
+
+    def _compute_paths_to_fix_from_safe_lists(self) -> list:
         
         # Returns the paths to fix based on the safe lists.
         # The method finds the longest safe list for each edge and returns the paths to fix based on the longest safe list.
@@ -1113,6 +1164,10 @@ class AbstractPathModelDAG(ABC):
         Otherwise, it sets the solved attribute to False and returns False.
         """
         utils.logger.info(f"{__name__}: solving...")
+
+        # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.solve()
 
         # If we already received an external solution, we don't need to solve the model
         if self.external_solution_paths is not None:

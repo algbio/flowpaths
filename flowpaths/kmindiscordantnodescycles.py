@@ -152,7 +152,13 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         super().__init__(
             G=self.G,
             k=self.k,
-            max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
+                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                weight_type=self.weight_type,
+                min_weight=self.get_walk_multiplicity_min_weight(
+                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+                ),
+            ),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=1.0,
             subset_constraints_min_weight=subsequence_constraints_min_weight,
@@ -170,6 +176,26 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_objective()
 
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    def _get_discordance_thresholds(self, f_u_v):
+        """
+        Returns `(concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb)` for an element of flow value `f_u_v`:
+        the flow explained by the solution is concordant if it is in `[concordant_lb, concordant_ub]`, discordant (below) 
+        if it is at most `discordant_low_ub`, and discordant (above) if it is at least `discordant_high_lb`, where 
+        `[concordant_lb, concordant_ub]` is `[(1 - discordance_tolerance) * f_u_v, (1 + discordance_tolerance) * f_u_v]`. 
+
+        With integer weights the explained flow is an integer, so these are rounded to the integers inside the interval, 
+        and to the nearest integers outside it. (With a strict margin of 1 around a fractional interval end, some 
+        integer values were neither concordant nor discordant, which excluded them from the solutions.)
+        """
+        interval_lb = (1 - self.discordance_tolerance) * f_u_v
+        interval_ub = (1 + self.discordance_tolerance) * f_u_v
+        if self.weight_type == int:
+            concordant_lb = math.ceil(interval_lb - 1e-9)
+            concordant_ub = math.floor(interval_ub + 1e-9)
+            return concordant_lb, concordant_ub, concordant_lb - 1, concordant_ub + 1
+        strict_eps = 1e-6
+        return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
 
     def _encode_discordance_decomposition(self):
 
@@ -220,7 +246,6 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
 
             big_m = 2 * self.w_max
-            strict_eps = 1 if self.weight_type == int else 1e-6
 
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
@@ -236,6 +261,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds_model[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
@@ -246,8 +272,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             # The discordance indicators of every edge (a, b) of self.G attached to (u, v); without contraction, (a, b) = (u, v)
             for (a, b) in edges_with_terms:
                 f_a_b = self.G.edges[(a, b)][self.flow_attr]
-                interval_lb = (1 - self.discordance_tolerance) * f_a_b
-                interval_ub = (1 + self.discordance_tolerance) * f_a_b
+                concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_a_b)
 
                 self.solver.add_constraint(
                     self.discordant_low_vars[(a, b)] + self.discordant_high_vars[(a, b)] <= 1,
@@ -258,42 +283,42 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                     self.solver.add_indicator_constraint(
                         self.discordant_low_vars[(a, b)],
                         0,
-                        total_pi_u_v >= interval_lb,
+                        total_pi_u_v >= concordant_lb,
                         name=f"disc_ind_lb0_u={a}_v={b}",
                     )
                     self.solver.add_indicator_constraint(
                         self.discordant_low_vars[(a, b)],
                         1,
-                        total_pi_u_v <= interval_lb - strict_eps,
+                        total_pi_u_v <= discordant_low_ub,
                         name=f"disc_ind_lb1_u={a}_v={b}",
                     )
                     self.solver.add_indicator_constraint(
                         self.discordant_high_vars[(a, b)],
                         0,
-                        total_pi_u_v <= interval_ub,
+                        total_pi_u_v <= concordant_ub,
                         name=f"disc_ind_ub0_u={a}_v={b}",
                     )
                     self.solver.add_indicator_constraint(
                         self.discordant_high_vars[(a, b)],
                         1,
-                        total_pi_u_v >= interval_ub + strict_eps,
+                        total_pi_u_v >= discordant_high_lb,
                         name=f"disc_ind_ub1_u={a}_v={b}",
                     )
                 else:
                     self.solver.add_constraint(
-                        total_pi_u_v >= interval_lb - big_m * self.discordant_low_vars[(a, b)],
+                        total_pi_u_v >= concordant_lb - big_m * self.discordant_low_vars[(a, b)],
                         name=f"disc_lb_u={a}_v={b}",
                     )
                     self.solver.add_constraint(
-                        total_pi_u_v <= interval_ub + big_m * self.discordant_high_vars[(a, b)],
+                        total_pi_u_v <= concordant_ub + big_m * self.discordant_high_vars[(a, b)],
                         name=f"disc_ub_u={a}_v={b}",
                     )
                     self.solver.add_constraint(
-                        total_pi_u_v <= interval_lb - strict_eps + big_m * (1 - self.discordant_low_vars[(a, b)]),
+                        total_pi_u_v <= discordant_low_ub + big_m * (1 - self.discordant_low_vars[(a, b)]),
                         name=f"disc_force_low_u={a}_v={b}",
                     )
                     self.solver.add_constraint(
-                        total_pi_u_v >= interval_ub + strict_eps - big_m * (1 - self.discordant_high_vars[(a, b)]),
+                        total_pi_u_v >= discordant_high_lb - big_m * (1 - self.discordant_high_vars[(a, b)]),
                         name=f"disc_force_high_u={a}_v={b}",
                     )
 

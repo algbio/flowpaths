@@ -4,6 +4,8 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import componentsplit
+from flowpaths.utils import preprocessingcache
 import copy
 import numpy as np
 import time
@@ -230,7 +232,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         # Add additional edges with default flow_attr 0
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
 
-        self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDiGraph is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subset_constraints = subset_constraints_internal
         self.additional_edges = additional_edges_internal
 
@@ -337,7 +342,16 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
+                # (with the cache shared by the models of a loop over k, see utils/preprocessingcache.py, computed once)
+                preprocessingcache.cached(
+                    preprocessingcache.cache_for_st_graph(optimization_options, self.G), "edge_max_reachable_value",
+                    lambda: self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr), anchor=self.G),
+                weight_type=self.weight_type,
+                min_weight=self.get_walk_multiplicity_min_weight(
+                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+                ),
+            ),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
             subset_constraints_min_weight=subset_constraints_min_weight,
@@ -345,6 +359,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
+        if componentsplit.setup_component_split(self, trusted_edges_for_safety_percentile=trusted_edges_for_safety_percentile):
+            return
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -430,6 +448,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
                 self.solver.add_integer_continuous_product_constraint(
                     integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds_model[(u, v)],
                     continuous_var=self.path_weights_vars[(i)],
                     product_var=self.pi_vars[(u, v, i)],
                     lb=0,
@@ -453,6 +472,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds_model[(u, v)],
                         continuous_var=self.path_slacks_vars[i],
                         product_var=self.gamma_vars[(u, v, i)],
                         lb=0,
@@ -634,6 +654,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             (up to `tolerance * num_edge_walks_on_edges[(u, v)]`) to the flow value of the graph edges.
         """
 
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.is_valid_solution()
+
         if self._solution is None:
             self.get_solution()
 
@@ -699,6 +722,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         return True
 
     def get_objective_value(self):
+
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.get_objective_value()
 
         self.check_is_solved()
 

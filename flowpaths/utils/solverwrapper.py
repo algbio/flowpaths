@@ -199,6 +199,9 @@ class SolverWrapper:
         self._pending_lb_vars = []       # list[var]
         self._pending_lb_vals = []       # list[float]
 
+        # MIP start values (HiGHS), passed to the solver right before solving (see set_start_values)
+        self._pending_start_values = {}  # dict[column index, float]
+
     def queue_fix_variable(self, var, value: Union[int, float]):
         """Queue a variable to be fixed (LB=UB=value) in a later batch update."""
         self._pending_fix_vars.append(var)
@@ -404,8 +407,12 @@ class SolverWrapper:
         Notes
         -----
         - Gurobi: values are assigned to the ``Start`` attribute.
-        - HiGHS: current wrapper exposes no MIP-start support; the call is a
-          no-op and is kept for a uniform API.
+        - HiGHS: the values are passed with ``Highs.setSolution`` (as a sparse, possibly partial, solution) right
+          before the next ``optimize()``, so that variables and constraints can still be added after this call.
+          HiGHS completes a partial start by solving the model with the given values fixed (an LP if all
+          integer variables have a value, otherwise a MIP), and ignores it if it is infeasible.
+        - The start values do not change the optimal objective value, only (possibly) the solving time.
+          Several calls accumulate, and later values of the same variable overwrite earlier ones.
         """
         if not variable_values:
             return
@@ -418,9 +425,39 @@ class SolverWrapper:
             self.solver.setAttr(gp.GRB.Attr.Start, vars_to_seed, start_values)
             self.solver.update()
         elif self.external_solver == "highs":
-            utils.logger.debug(
-                f"{__name__}: Ignoring MIP-start request because HiGHS warm starts are not exposed by SolverWrapper.",
-            )
+            for var, value in variable_values.items():
+                self._pending_start_values[var.index] = float(value)
+            utils.logger.debug(f"{__name__}: queued {len(variable_values)} MIP start values for HiGHS.")
+
+    def _apply_pending_start_values(self):
+        """Pass the queued MIP start values to HiGHS (see ``set_start_values``)."""
+        if self.external_solver != "highs" or not self._pending_start_values:
+            return
+        indices = np.fromiter(self._pending_start_values.keys(), dtype=np.int32, count=len(self._pending_start_values))
+        values = np.fromiter(self._pending_start_values.values(), dtype=np.float64, count=len(self._pending_start_values))
+        status = self.solver.setSolution(len(indices), indices, values)
+        if status == highspy.HighsStatus.kError:
+            utils.logger.warning(f"{__name__}: HiGHS rejected the MIP start values (status {status}).")
+        else:
+            utils.logger.debug(f"{__name__}: passed {len(indices)} MIP start values to HiGHS (status {status}).")
+        self._pending_start_values = {}
+
+    def set_time_limit(self, time_limit: float):
+        """Change the time limit (in seconds) of the next ``optimize()`` call.
+
+        Parameters
+        ----------
+        time_limit : float
+            Must be positive (use ``float('inf')`` for no limit).
+        """
+        if not time_limit > 0:
+            utils.logger.error(f"{__name__}: The time limit must be positive, not {time_limit}.")
+            raise ValueError(f"The time limit must be positive, not {time_limit}.")
+        self.time_limit = time_limit
+        if self.external_solver == "highs":
+            self.solver.setOptionValue("time_limit", float(time_limit))
+        elif self.external_solver == "gurobi":
+            self.solver.setParam("TimeLimit", float(time_limit))
 
     def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str):
         """
@@ -448,7 +485,7 @@ class SolverWrapper:
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
         self.add_constraint(product_var >= continuous_var - ub * (1 - binary_var), name=name + "_d")
 
-    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str):
+    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str, integer_ub=None):
         """
         This function adds constraints to model the equality:
             integer_var * continuous_var = product_var
@@ -474,7 +511,13 @@ class SolverWrapper:
             The name of the constraint
         """
 
-        num_bits = ceil(log2(ub + 1))
+        if integer_ub is not None and integer_ub <= 1:
+            # integer_var is binary: a single McCormick product suffices
+            self.add_binary_continuous_product_constraint(binary_var=integer_var, continuous_var=continuous_var,
+                                                          product_var=product_var, lb=lb, ub=ub, name=name)
+            return
+        # the bits encode integer_var, so their number depends on its upper bound (if known)
+        num_bits = ceil(log2((integer_ub if integer_ub is not None else ub) + 1))
         bits = list(range(num_bits))
 
         binary_vars = self.add_variables(
@@ -594,6 +637,7 @@ class SolverWrapper:
         self._apply_pending_bound_updates()
 
         if self.external_solver == "highs":
+            self._apply_pending_start_values()
             self._prepare_highs_scheduler()
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):

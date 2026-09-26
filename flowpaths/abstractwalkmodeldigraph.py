@@ -3,6 +3,7 @@ from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
+from flowpaths.utils import preprocessingcache
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -30,6 +31,47 @@ class AbstractWalkModelDiGraph(ABC):
     # self.contraction.get_terms() on the edges of self.G_model (the child classes that do not support it
     # are always built on the uncontracted graph)
     supports_contraction = False
+
+    @staticmethod
+    def get_walk_multiplicity_min_weight(G: nx.DiGraph, flow_attr: str, edges_to_ignore, optimization_options: dict, solver_options: dict) -> float:
+        """
+        Returns the smallest walk weight assumed when bounding, with float weights, the number of times a walk traverses an edge
+        (see `get_walk_multiplicity_bounds`): the optimization option `walk_multiplicity_min_weight` if set, otherwise
+        min(1, the smallest positive flow value of an edge not in `edges_to_ignore`). This keeps the bounds of integer
+        weights on integer-valued flows, and it does not depend on the scale of fractional flows.
+        """
+        optimization_options = optimization_options or {}
+        min_weight = optimization_options.get("walk_multiplicity_min_weight", None)
+        if min_weight is not None:
+            if min_weight <= 0:
+                utils.logger.error(f"{__name__}: walk_multiplicity_min_weight must be positive, not {min_weight}")
+                raise ValueError(f"walk_multiplicity_min_weight must be positive, not {min_weight}")
+            return float(min_weight)
+        edges_to_ignore = set(edges_to_ignore or [])
+        tolerance = (solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+        positive_flows = [
+            data[flow_attr]
+            for u, v, data in G.edges(data=True)
+            if flow_attr in data and (u, v) not in edges_to_ignore and data[flow_attr] > tolerance
+        ]
+        return min(1.0, min(positive_flows)) if positive_flows else 1.0
+
+    @staticmethod
+    def get_walk_multiplicity_bounds(bounds: dict, weight_type: type, min_weight: float) -> dict:
+        """
+        Returns the upper bounds on the number of times a walk traverses each edge, from `bounds`, which hold
+        for walks of weight at least 1 (for example, the flow values of the edges in an exact decomposition).
+
+        With integer weights these are returned unchanged (but at least 1). With float weights, a walk of weight w traverses an edge
+        at most bound / w times, so the bounds are divided by `min_weight`, the smallest walk weight considered
+        (see `get_walk_multiplicity_min_weight`).
+        """
+        # Every bound is at least 1, since zero-weight walks can traverse any edge (for example, all walks when all flows 
+        # are zero); in exact decompositions, walks of positive weight still cannot use edges of zero flow.
+        if weight_type == int or min_weight >= 1:
+            return {edge: max(1, bound) for edge, bound in bounds.items()}
+        # rounding up by 1e-6 so that, e.g., 0.3 / 0.1 gives 3
+        return {edge: max(1.0, float(int(bound / min_weight + 1e-6))) for edge, bound in bounds.items()}
 
     def __init__(
         self,
@@ -204,6 +246,8 @@ class AbstractWalkModelDiGraph(ABC):
         self.contraction = contraction.GraphContraction.identity(self.G)
         self.G_model = self.G
         self.edge_upper_bounds_model = self.edge_upper_bounds
+        # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
+        self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
 
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -258,7 +302,10 @@ class AbstractWalkModelDiGraph(ABC):
         self.contraction = contraction.GraphContraction.identity(self.G)
         start_time = time.perf_counter()
         if self.supports_contraction and self.optimize_with_unitig_contraction:
-            self.contraction = contraction.GraphContraction.unitigs(self.G)
+            # The contraction does not depend on k: with the cache of a loop over k, it is computed only once
+            self.contraction = preprocessingcache.cached(
+                self._preprocessing_cache, ("contraction", "unitigs"),
+                lambda: contraction.GraphContraction.unitigs(self.G), anchor=self.G)
             self.solve_statistics["optimizations_applied"].add("optimize_with_unitig_contraction")
         self.G_model = self.contraction.graph
 
@@ -552,10 +599,15 @@ class AbstractWalkModelDiGraph(ABC):
         # The safe lists are computed on the model graph self.G_model (which is self.G, or its contraction), 
         # from the trusted edges mapped to it (see _contract_graph())
         if self.optimize_with_safe_sequences or self.optimize_with_safety_as_subset_constraints or self.optimize_with_max_safe_antichain_as_subset_constraints:
-            self.safe_lists += safetypathcoverscycles.maximal_safe_sequences_via_dominators(
-                G=self.G_model,
-                X=self._trusted_edges_for_safety_model,
-            )
+            # The safe sequences do not depend on k: with the cache of a loop over k, they are computed only once
+            # (on the model graph, so the key contains the contraction)
+            self.safe_lists += preprocessingcache.cached(
+                self._preprocessing_cache, ("safe_sequences", len(self.trusted_edges_for_safety or []), self.contraction.method),
+                lambda: safetypathcoverscycles.maximal_safe_sequences_via_dominators(
+                    G=self.G_model,
+                    X=self._trusted_edges_for_safety_model,
+                ),
+                anchor=self.G)
 
         if self.safe_lists is None:
             return
@@ -659,39 +711,12 @@ class AbstractWalkModelDiGraph(ABC):
             if not walk:
                 continue
 
-            # Build the set of edges that should NOT be fixed to 0 for this layer i
-            # Start by protecting all edges in the walk itself
-            protected_edges = set((u, v) for (u, v) in walk if self.G_model.has_edge(u, v))
+            # These edges do not depend on k: with the cache of a loop over k, they are computed only once
+            zero_edges = preprocessingcache.cached(
+                self._preprocessing_cache, ("zero_edges", i, len(self.walks_to_fix), self.contraction.method),
+                lambda: self._get_edges_to_fix_to_zero(walk), anchor=self.G)
 
-            # Also protect edges that are reachable from the last node of the walk
-            # or that can reach the first node of the walk
-            first_node = walk[0][0]
-            last_node = walk[-1][1]
-            for (u, v) in self.G_model.edges:
-                if (u in self.G_model.nodes_reachable(last_node)) or (v in self.G_model.nodes_reaching(first_node)):
-                    protected_edges.add((u, v))
-
-            # Collect pairs of non-contiguous consecutive edges (gaps)
-            gap_pairs = []
-            for idx in range(len(walk) - 1):
-                end_prev = walk[idx][1]
-                start_next = walk[idx + 1][0]
-                # We consider all consecutive edges as gap pairs, because there could be a cycle
-                # formed between them (this is not the case in DAGs)
-                if True or end_prev != start_next:
-                    gap_pairs.append((end_prev, start_next))
-
-            # For each gap, add edges that can lie on some path bridging the gap
-            for (current_last, current_start) in gap_pairs:
-                for (u, v) in self.G_model.edges:
-                    if (u in self.G_model.nodes_reachable(current_last)) and (v in self.G_model.nodes_reaching(current_start)):
-                    # if (u in reachable_from_last) and (v in can_reach_start):
-                        protected_edges.add((u, v))
-
-            # Now fix every other edge to 0 for this layer i
-            for (u, v) in self.G_model.edges:
-                if (u, v) in protected_edges:
-                    continue
+            for (u, v) in zero_edges:
                 # Queue zero-fix for batch bounds update
                 # self.solver.queue_fix_variable(self.edge_vars[(u, v, i)], int(0))
                 self.solver.add_constraint(
@@ -704,6 +729,41 @@ class AbstractWalkModelDiGraph(ABC):
         # Accumulate into solve statistics
         self.solve_statistics["edge_variables=0"] = self.solve_statistics.get("edge_variables=0", 0) + fixed_zero_count
         utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
+
+    def _get_edges_to_fix_to_zero(self, walk) -> list:
+        """The edges (in the order of `self.G_model.edges`) that no walk containing the safe walk `walk` can use
+        (see `_apply_safety_optimizations_fix_zero_edges`)."""
+        # Build the set of edges that should NOT be fixed to 0 for this layer i
+        # Start by protecting all edges in the walk itself
+        protected_edges = set((u, v) for (u, v) in walk if self.G_model.has_edge(u, v))
+
+        # Also protect edges that are reachable from the last node of the walk
+        # or that can reach the first node of the walk
+        first_node = walk[0][0]
+        last_node = walk[-1][1]
+        for (u, v) in self.G_model.edges:
+            if (u in self.G_model.nodes_reachable(last_node)) or (v in self.G_model.nodes_reaching(first_node)):
+                protected_edges.add((u, v))
+
+        # Collect pairs of non-contiguous consecutive edges (gaps)
+        gap_pairs = []
+        for idx in range(len(walk) - 1):
+            end_prev = walk[idx][1]
+            start_next = walk[idx + 1][0]
+            # We consider all consecutive edges as gap pairs, because there could be a cycle
+            # formed between them (this is not the case in DAGs)
+            if True or end_prev != start_next:
+                gap_pairs.append((end_prev, start_next))
+
+        # For each gap, add edges that can lie on some path bridging the gap
+        for (current_last, current_start) in gap_pairs:
+            for (u, v) in self.G_model.edges:
+                if (u in self.G_model.nodes_reachable(current_last)) and (v in self.G_model.nodes_reaching(current_start)):
+                # if (u in reachable_from_last) and (v in can_reach_start):
+                    protected_edges.add((u, v))
+
+        # Every other edge is fixed to 0 for this layer i
+        return [(u, v) for (u, v) in self.G_model.edges if (u, v) not in protected_edges]
 
     def _get_walks_to_fix_from_safe_lists(self) -> list:
      
@@ -731,11 +791,15 @@ class AbstractWalkModelDiGraph(ABC):
         if not self.contraction.is_identity:
             sequence_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
 
-        walks_to_fix = self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
-            self.safe_lists,
-            large_constant=large_constant,
-            sequence_lengths=sequence_lengths,
-        )
+        # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
+        walks_to_fix = list(preprocessingcache.cached(
+            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self.contraction.method),
+            lambda: self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
+                self.safe_lists,
+                large_constant=large_constant,
+                sequence_lengths=sequence_lengths,
+            ),
+            anchor=self.G))
         # Cache the result
         self.walks_to_fix = walks_to_fix
 
@@ -801,6 +865,10 @@ class AbstractWalkModelDiGraph(ABC):
         Otherwise, it sets the solved attribute to False and returns False.
         """
         utils.logger.info(f"{__name__}: solving...")
+
+        # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
+        if getattr(self, "_component_split", None) is not None:
+            return self._component_split.solve()
 
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()

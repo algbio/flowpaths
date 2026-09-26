@@ -3,6 +3,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import preprocessingcache
 import copy
 import time
 
@@ -140,7 +141,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
-        self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
+        # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDiGraph is built once
+        self.G = preprocessingcache.cached_st_graph(
+            preprocessingcache.get_cache(optimization_options), "stdigraph",
+            lambda: stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal))
         self.subset_constraints = subset_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         
@@ -182,12 +186,19 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
 
         # Call the constructor of the parent class AbstractPathModelDAG
-        # Build per-edge repetition upper bounds: use the edge flow when available,
-        # otherwise fall back to self.w_max (e.g., for source/sink helper edges).
-        self.edge_upper_bounds_dict = {
-            (u, v): (data[self.flow_attr] if self.flow_attr in data else self.w_max)
-            for u, v, data in self.G.edges(data=True)
-        }
+        # Build per-edge repetition upper bounds: use the edge flow when the decomposition must explain it,
+        # otherwise fall back to self.w_max (e.g., for source/sink helper edges, and for ignored edges,
+        # whose flow values do not constrain the walks). With float weights, these are scaled by the smallest walk weight considered.
+        self.edge_upper_bounds_dict = self.get_walk_multiplicity_bounds(
+            {
+                (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
+                for u, v, data in self.G.edges(data=True)
+            },
+            weight_type=self.weight_type,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+            ),
+        )
         super().__init__(
             G=self.G,
             k=self.k,
@@ -263,6 +274,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds_model[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
