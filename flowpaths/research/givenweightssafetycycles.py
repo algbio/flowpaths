@@ -412,6 +412,8 @@ class GivenWeightsSafetyCycles:
     - `solver_options`: for R (HiGHS by default; `{"external_solver": "gurobi"}`).
     - `x_optimization_options`: the optimization options of X (used by the probe that computes U).
     - `time_budget`: seconds for `compute()`; when it runs out, unproven candidates are dropped (sound).
+    - `cover_safe_sequences`: add the dominator safe sequences of X's trusted edges to R as relaxed subset
+      constraints (valid for the optimal solutions; the heuristic core may then fall outside R).
     - `group_test`: `"first"` (stop at the first feasible solution) or `"max"`.
     - `search`: `"topdown"` (btad640's level-by-level TopDown), `"pool"` (`_PoolGuidedSearch`), or `"auto"`
       (TopDown for the walk view, pool-guided for the condensation view: fastest in a first exploration).
@@ -419,7 +421,8 @@ class GivenWeightsSafetyCycles:
 
     def __init__(self, G, flow_attr, k=None, model="lae", subset_constraints=None, U=None, heuristic_solution=None,
                  views=("condensation", "walk"), connectivity=False, solver_options=None, x_optimization_options=None,
-                 time_budget=60.0, group_test="first", use_pool=True, search="auto"):
+                 time_budget=60.0, group_test="first", use_pool=True, search="auto",
+                 cover_safe_sequences=False):
         if model not in ("lae", "mpe"):
             raise ValueError("model must be 'lae' or 'mpe'")
         if model == "mpe" and U is None:
@@ -480,6 +483,20 @@ class GivenWeightsSafetyCycles:
         self.t = max(1, int(math.ceil(max(self.f.values(), default=1) - 1e-9)))
         self.L = max(1, int(math.ceil(math.log2(self.t + 1))))
         self.subset_constraints = [sorted(set(map(tuple, c))) for c in probe.subset_constraints]
+        self.num_input_constraints = len(self.subset_constraints)
+        if cover_safe_sequences:
+            # Every optimal solution has a positive walk containing each dominator safe sequence of the trusted edges
+            # (subset-constraint edges and T(U)), so its edges are covered by one class of pi(sigma'): a valid
+            # relaxed subset constraint of R for the optimal solutions (the only ones safety speaks about).
+            from flowpaths.utils import safetypathcoverscycles
+            trusted = set(probe.optimization_options.get("trusted_edges_for_safety", set()) or set())
+            if trusted:
+                base = {e for e in probe.G.edges() if e[0] != probe.G.source and e[1] != probe.G.sink}
+                seqs = safetypathcoverscycles.maximal_safe_sequences_via_dominators(G=probe.G, X=trusted) or []
+                for q in seqs:
+                    q = sorted({tuple(e) for e in q if tuple(e) in base})
+                    if len(q) > 0 and q not in self.subset_constraints:
+                        self.subset_constraints.append(q)
         self.U_rhs = None if U is None else float(U) + 1e-6 * max(1.0, float(U))
 
         # SCCs and the views

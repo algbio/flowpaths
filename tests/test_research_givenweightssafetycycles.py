@@ -266,15 +266,16 @@ def test_lae_brute_force_soundness(seed, k, ncons):
         pytest.skip("too many walks / infeasible")
     x_opt = x_optimum(G, k, cons)
     assert x_opt is not None and abs(x_opt - bf.opt) < 1e-6, "brute force and X disagree on the optimum"
-    for U, conn, search in ((bf.opt, False, "auto"), (bf.opt, True, "pool"), (bf.opt, False, "topdown"), (None, False, "auto")):
+    for U, conn, search, cover in ((bf.opt, False, "auto", False), (bf.opt, True, "pool", False),
+                                   (bf.opt, False, "topdown", False), (bf.opt, False, "auto", True), (None, False, "auto", False)):
         gws = GivenWeightsSafetyCycles(G, "flow", k=k, subset_constraints=cons, U=U, connectivity=conn, solver_options=SOPT,
-                                       search=search)
+                                       search=search, cover_safe_sequences=cover)
         if gws.U is None:
             continue
         assert gws.U >= bf.opt - 1e-6
         gws.compute()
         check_all(gws, bf)
-        if U is None or conn or search != "auto":
+        if U is None or conn or search != "auto" or cover:
             continue
         # plain vs fixed X
         X = gws.get_x_model(solver_options=dict(SOPT))
