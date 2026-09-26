@@ -17,8 +17,10 @@ import flowpaths.utils as utils
 
 
 def _start_paths_edges(model, paths: list) -> list:
-    # The edges of the source-to-sink paths of model.G for the given paths (lists of nodes, without source and sink)
+    # The edges of the source-to-sink paths of the model graph (on which the variables are defined: model.G, or its
+    # contraction model.G_model) for the given paths (lists of nodes of model.G, without source and sink)
     G = model.G
+    G_model = getattr(model, "G_model", G)
     result = []
     for path in paths:
         if len(path) == 0:
@@ -27,6 +29,11 @@ def _start_paths_edges(model, paths: list) -> list:
         edges = list(zip(nodes[:-1], nodes[1:]))
         if not all(G.has_edge(u, v) for u, v in edges):
             return None
+        if G_model is not G:
+            nodes = model.contraction.contract_path(nodes)
+            edges = list(zip(nodes[:-1], nodes[1:]))
+            if len(edges) == 0 or not all(G_model.has_edge(u, v) for u, v in edges):
+                return None
         result.append(edges)
     return result
 
@@ -90,7 +97,7 @@ def set_mip_start_from_smaller_solution(model, paths: list, weights: list, slack
         assignment[i] = c
 
     start_values = dict()
-    edges_of_graph = list(model.G.edges())
+    edges_of_graph = list(getattr(model, "G_model", model.G).edges())
     has_pi = len(getattr(model, "pi_vars", {}) or {}) > 0
     has_gamma = len(getattr(model, "gamma_vars", {}) or {}) > 0 and len(getattr(model, "path_length_factors", []) or []) == 0
     has_weights = len(getattr(model, "path_weights_vars", {}) or {}) > 0

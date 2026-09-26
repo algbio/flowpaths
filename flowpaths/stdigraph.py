@@ -496,21 +496,24 @@ class stDiGraph(AbstractSourceSinkGraph):
 
         return incompatible_sequences
 
-    def get_longest_incompatible_sequences_with_parallel_edges(self, sequences: list, large_constant: int = 0) -> list:
+    def get_longest_incompatible_sequences_with_parallel_edges(self, sequences: list, large_constant: int = 0, sequence_lengths: list = None) -> list:
         # Store only the single longest sequence per edge in the new condensation.
+        # The length of a sequence is its number of edges, or sequence_lengths[i] for the i-th sequence, if given.
+        if sequence_lengths is None:
+            sequence_lengths = [len(sequence) for sequence in sequences]
         best_sequence_idx_per_edge = {
             edge: None for edge in self._condensation_with_parallel_edges.edges()
         }
 
         for seq_index, sequence in enumerate(sequences):
-            seq_len = len(sequence)
+            seq_len = sequence_lengths[seq_index]
             for u, v in sequence:
                 if (u, v) not in self._edge_to_parallel_first_edge:
                     continue
 
                 first_edge = self._edge_to_parallel_first_edge[(u, v)]
                 current_idx = best_sequence_idx_per_edge[first_edge]
-                if current_idx is None or seq_len > len(sequences[current_idx]):
+                if current_idx is None or seq_len > sequence_lengths[current_idx]:
                     best_sequence_idx_per_edge[first_edge] = seq_index
 
                 # For subdivided parallel paths, the sequence also traverses the
@@ -518,14 +521,14 @@ class stDiGraph(AbstractSourceSinkGraph):
                 if first_edge in self._parallel_first_to_second_edge:
                     second_edge = self._parallel_first_to_second_edge[first_edge]
                     current_second_idx = best_sequence_idx_per_edge[second_edge]
-                    if current_second_idx is None or seq_len > len(sequences[current_second_idx]):
+                    if current_second_idx is None or seq_len > sequence_lengths[current_second_idx]:
                         best_sequence_idx_per_edge[second_edge] = seq_index
 
         weight_function = {
             edge: large_constant + (
                 0
                 if best_sequence_idx_per_edge[edge] is None
-                else len(sequences[best_sequence_idx_per_edge[edge]])
+                else sequence_lengths[best_sequence_idx_per_edge[edge]]
             )
             for edge in self._condensation_with_parallel_edges.edges()
         }

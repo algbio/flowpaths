@@ -861,3 +861,10 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     def _objective_bound_incumbent_walks_and_weights(self):
         return self.get_incumbent_solution_walks(), self._get_rounded_walk_weights()
+
+    def get_incumbent_solution_walks(self) -> list:
+        # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        stored = self._objective_bound_stored_incumbent_walks()
+        if stored is not None:
+            return [list(walk) for walk in stored]
+        return super().get_incumbent_solution_walks()

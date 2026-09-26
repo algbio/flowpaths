@@ -11,6 +11,9 @@ import flowpaths.utils as utils
 
 
 class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -222,7 +225,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -255,16 +258,17 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             var_type="binary",
         )
 
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        # The model is built on the edges of the model graph self.G_model (see _contract_graph()); every edge of self.G
+        # attached to it gets its discordance indicators, tied to the explained flow of the model edge.
+        for u, v in self.G_model.edges():
+            edges_with_terms = [edge for edge in self.contraction.get_terms((u, v)) if edge not in self.edges_to_ignore]
+            if len(edges_with_terms) == 0:
                 continue
 
-            f_u_v = data[self.flow_attr]
-            concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
             # Upper bound on total_pi_u_v (every walk can use the edge up to self.edge_upper_bounds[(u, v)] times),
             # from which we get the big-M constants below
-            max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub
+            max_total_pi_u_v = self.k * self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub
 
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
@@ -280,7 +284,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds[(u, v)],
+                        integer_ub=self.edge_upper_bounds_model[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
@@ -288,62 +292,68 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 
-            self.solver.add_constraint(
-                self.discordant_low_vars[(u, v)] + self.discordant_high_vars[(u, v)] <= 1,
-                name=f"disc_side_exclusive_u={u}_v={v}",
-            )
+            # The discordance indicators of every edge (a, b) of self.G attached to (u, v); without contraction, (a, b) = (u, v)
+            for (a, b) in edges_with_terms:
+                f_a_b = self.G.edges[(a, b)][self.flow_attr]
+                concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_a_b)
 
-            if self.solver.external_solver == "gurobi":
-                self.solver.add_indicator_constraint(
-                    self.discordant_low_vars[(u, v)],
-                    0,
-                    total_pi_u_v >= concordant_lb,
-                    name=f"disc_ind_lb0_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_low_vars[(u, v)],
-                    1,
-                    total_pi_u_v <= discordant_low_ub,
-                    name=f"disc_ind_lb1_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_high_vars[(u, v)],
-                    0,
-                    total_pi_u_v <= concordant_ub,
-                    name=f"disc_ind_ub0_u={u}_v={v}",
-                )
-                self.solver.add_indicator_constraint(
-                    self.discordant_high_vars[(u, v)],
-                    1,
-                    total_pi_u_v >= discordant_high_lb,
-                    name=f"disc_ind_ub1_u={u}_v={v}",
-                )
-            else:
-                # Each big-M constant is the smallest one that deactivates its constraint for all 0 <= total_pi_u_v <= max_total_pi_u_v
                 self.solver.add_constraint(
-                    total_pi_u_v >= concordant_lb - max(0, concordant_lb) * self.discordant_low_vars[(u, v)],
-                    name=f"disc_lb_u={u}_v={v}",
+                    self.discordant_low_vars[(a, b)] + self.discordant_high_vars[(a, b)] <= 1,
+                    name=f"disc_side_exclusive_u={a}_v={b}",
                 )
-                self.solver.add_constraint(
-                    total_pi_u_v <= concordant_ub + max(0, max_total_pi_u_v - concordant_ub) * self.discordant_high_vars[(u, v)],
-                    name=f"disc_ub_u={u}_v={v}",
-                )
-                self.solver.add_constraint(
-                    total_pi_u_v <= discordant_low_ub + max(0, max_total_pi_u_v - discordant_low_ub) * (1 - self.discordant_low_vars[(u, v)]),
-                    name=f"disc_force_low_u={u}_v={v}",
-                )
-                self.solver.add_constraint(
-                    total_pi_u_v >= discordant_high_lb - max(0, discordant_high_lb) * (1 - self.discordant_high_vars[(u, v)]),
-                    name=f"disc_force_high_u={u}_v={v}",
-                )
+
+                if self.solver.external_solver == "gurobi":
+                    self.solver.add_indicator_constraint(
+                        self.discordant_low_vars[(a, b)],
+                        0,
+                        total_pi_u_v >= concordant_lb,
+                        name=f"disc_ind_lb0_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_low_vars[(a, b)],
+                        1,
+                        total_pi_u_v <= discordant_low_ub,
+                        name=f"disc_ind_lb1_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_high_vars[(a, b)],
+                        0,
+                        total_pi_u_v <= concordant_ub,
+                        name=f"disc_ind_ub0_u={a}_v={b}",
+                    )
+                    self.solver.add_indicator_constraint(
+                        self.discordant_high_vars[(a, b)],
+                        1,
+                        total_pi_u_v >= discordant_high_lb,
+                        name=f"disc_ind_ub1_u={a}_v={b}",
+                    )
+                else:
+                    # Each big-M constant is the smallest one that deactivates its constraint for all 0 <= total_pi_u_v <= max_total_pi_u_v
+                    self.solver.add_constraint(
+                        total_pi_u_v >= concordant_lb - max(0, concordant_lb) * self.discordant_low_vars[(a, b)],
+                        name=f"disc_lb_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v <= concordant_ub + max(0, max_total_pi_u_v - concordant_ub) * self.discordant_high_vars[(a, b)],
+                        name=f"disc_ub_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v <= discordant_low_ub + max(0, max_total_pi_u_v - discordant_low_ub) * (1 - self.discordant_low_vars[(a, b)]),
+                        name=f"disc_force_low_u={a}_v={b}",
+                    )
+                    self.solver.add_constraint(
+                        total_pi_u_v >= discordant_high_lb - max(0, discordant_high_lb) * (1 - self.discordant_high_vars[(a, b)]),
+                        name=f"disc_force_high_u={a}_v={b}",
+                    )
 
     def _encode_cover_every_node_edge_constraints(self):
         """
         Adds constraints to ensure every expanded-graph edge (except source/sink helper edges)
         is covered by at least one walk.
         """
-        for u, v in self.G.edges():
-            if (u, v) in self.G.source_sink_edges:
+        for u, v in self.G_model.edges():
+            # The edge of the model graph must be covered if some edge of self.G attached to it (see _contract_graph()) must be covered
+            if all(edge in self.G.source_sink_edges for edge in self.contraction.get_terms((u, v))):
                 continue
 
             self.solver.add_constraint(

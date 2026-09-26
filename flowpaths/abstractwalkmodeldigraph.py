@@ -2,6 +2,7 @@ import flowpaths.stdigraph as stdigraph
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 import flowpaths.utils as utils
 import networkx as nx
@@ -25,6 +26,12 @@ class AbstractWalkModelDiGraph(ABC):
     # For float walk weights, the default minimum weight of a walk covering a subset constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int walk weights it is 1
     subset_constraints_min_weight_tolerance_factor = 100
+    # Contraction of the graph before building the (M)ILP (see flowpaths/utils/contraction.py)
+    optimize_with_unitig_contraction = False
+    # Whether the child class supports the contraction, that is, whether it encodes its edge terms via
+    # self.contraction.get_terms() on the edges of self.G_model (the child classes that do not support it
+    # are always built on the uncontracted graph)
+    supports_contraction = False
     # The child classes with walk weights bound them by the maximum edge flow, instead of a looser bound (see _get_walk_weights_ub)
     optimize_with_tight_weight_bounds = True
 
@@ -235,6 +242,13 @@ class AbstractWalkModelDiGraph(ABC):
             "optimize_with_safe_sequences_fix_zero_edges",
             AbstractWalkModelDiGraph.optimize_with_safe_sequences_fix_zero_edges,
         )
+        self.optimize_with_unitig_contraction = optimization_options.get("optimize_with_unitig_contraction", AbstractWalkModelDiGraph.optimize_with_unitig_contraction)
+
+        # The graph on which the (M)ILP is built (the model graph): G itself, or its contraction, 
+        # which is computed in create_solver_and_walks(). See _contract_graph().
+        self.contraction = contraction.GraphContraction.identity(self.G)
+        self.G_model = self.G
+        self.edge_upper_bounds_model = self.edge_upper_bounds
         # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractWalkModelDiGraph.optimize_with_tight_weight_bounds)
@@ -261,6 +275,9 @@ class AbstractWalkModelDiGraph(ABC):
         """
         self.solver = sw.SolverWrapper(**self.solver_options)
 
+        # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
+        self._contract_graph()
+
         self._encode_walks()
         
         start_time = time.perf_counter()
@@ -274,6 +291,68 @@ class AbstractWalkModelDiGraph(ABC):
         self.solve_statistics["edge_number"] = self.G.number_of_edges()
         self.solve_statistics["node_number"] = self.G.number_of_nodes()
 
+    def _contract_graph(self):
+        """
+        Computes the contraction `self.contraction` of `self.G` (see `flowpaths/utils/contraction.py`), and the model 
+        graph `self.G_model = self.contraction.graph`, on which the (M)ILP is built: the unitig contraction if 
+        `optimize_with_unitig_contraction` is set and the child class supports it, and the identity otherwise (then 
+        the (M)ILP is the same as without contraction). It then maps to the model graph the upper bounds on the edge 
+        multiplicities, the trusted edges, and the subset constraints.
+
+        Every edge of the model graph stands for a path of `self.G` (`self.contraction.get_expansion()`), and every 
+        walk uses all the edges of a unitig the same number of times. The child classes encode on each edge of the 
+        model graph the terms of the edges `self.contraction.get_terms()` of `self.G`.
+        """
+        self.contraction = contraction.GraphContraction.identity(self.G)
+        start_time = time.perf_counter()
+        if self.supports_contraction and self.optimize_with_unitig_contraction:
+            # The contraction does not depend on k: with the cache of a loop over k, it is computed only once
+            self.contraction = preprocessingcache.cached(
+                self._preprocessing_cache, ("contraction", "unitigs"),
+                lambda: contraction.GraphContraction.unitigs(self.G), anchor=self.G)
+            self.solve_statistics["optimizations_applied"].add("optimize_with_unitig_contraction")
+        self.G_model = self.contraction.graph
+
+        # The upper bound on the multiplicity of an edge of the model graph is the smallest one of the edges of its unitig
+        if self.contraction.is_identity:
+            self.edge_upper_bounds_model = self.edge_upper_bounds
+        else:
+            self.edge_upper_bounds_model = {
+                edge: min(self.edge_upper_bounds[e] for e in self.contraction.get_unitig_edges(edge))
+                for edge in self.G_model.edges()
+            }
+
+        # The trusted edges and the subset constraints, on the model graph
+        self._trusted_edges_for_safety_model = self.contraction.map_trusted_edges(self.trusted_edges_for_safety)
+        # For every subset constraint given as input, the list of triples (model edge, number of distinct edges of the
+        # constraint in the model edge, their total length); see _get_subset_constraint_terms()
+        self._subset_constraints_model = [
+            self.contraction.map_edge_multiset(list(dict.fromkeys(constraint))) for constraint in self.subset_constraints
+        ]
+
+        if not self.contraction.is_identity:
+            self.solve_statistics.update(self.contraction.get_statistics())
+            self.solve_statistics["contraction_time"] = time.perf_counter() - start_time
+            utils.logger.debug(f"{__name__}: {self.contraction.method} contraction from {self.G.number_of_edges()} to {self.G_model.number_of_edges()} edges.")
+
+    def _get_subset_constraint_terms(self, j: int) -> tuple:
+        """
+        Returns the pair `(terms, required)` for the subset constraint `j`, where `terms` is a list of pairs 
+        `(model edge, coefficient)`, such that walk `i` covers the subset constraint (with the required coverage)
+        if and only if `sum(coefficient * edge_used_vars[(u, v, i)]) >= required`.
+
+        For the constraints given as input, the coefficient of a model edge is the number of distinct edges of the 
+        constraint that it contains. The safe lists added as subset constraints (with 
+        `optimize_with_safety_as_subset_constraints` or `optimize_with_max_safe_antichain_as_subset_constraints`) 
+        are lists of edges of the model graph.
+        """
+        if j < self.num_input_subset_constraints:
+            terms = [(edge, count) for (edge, count, _) in self._subset_constraints_model[j]]
+        else:
+            terms = [(edge, 1) for edge in dict.fromkeys(self.subset_constraints[j])]
+        required = sum(count for (_, count) in terms) * self.subset_constraints_coverage
+        return terms, required
+
     def _encode_walks(self):
 
         # Encodes the paths in the graph by creating variables for edges and subsets to cover.
@@ -282,13 +361,13 @@ class AbstractWalkModelDiGraph(ABC):
         # to ensure the paths are valid according to the given subset constraints and safe lists.
 
         self.edge_indexes = [
-            (u, v, i) for i in range(self.k) for (u, v) in self.G.edges()
+            (u, v, i) for i in range(self.k) for (u, v) in self.G_model.edges()
         ]
         self.solve_statistics["edge_variables_total"] = len(self.edge_indexes)
 
         self.path_indexes = [(i) for i in range(self.k)]
         self.vertex_indexes = [
-            (v, i) for i in range(self.k) for v in self.G.nodes()
+            (v, i) for i in range(self.k) for v in self.G_model.nodes()
         ]
 
         ################################
@@ -301,20 +380,21 @@ class AbstractWalkModelDiGraph(ABC):
 
         # Basic
 
-        utils.logger.debug(f"{__name__}: Encoding walks for graph id = {utils.fpid(self.G)} with k = {self.k}")
+        utils.logger.debug(f"{__name__}: Encoding walks for graph id = {utils.fpid(self.G_model)} with k = {self.k}")
 
-        # Build per-index UBs for edge variables using self.edge_upper_bounds[(u,v)] repeated across layers
-        edge_ubs = [float(self.edge_upper_bounds[(u, v)]) for (u, v, i) in self.edge_indexes]
+        # Build per-index UBs for edge variables using self.edge_upper_bounds_model[(u,v)] repeated across layers
+        # (the upper bounds of the edges of the model graph, see _contract_graph())
+        edge_ubs = [float(self.edge_upper_bounds_model[(u, v)]) for (u, v, i) in self.edge_indexes]
         self.edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=edge_ubs, var_type="integer")
 
-        # Note that x[(u,v,i)] can take values bigger than 1 if using the edge (u,v) more times, but by our construction the self.G.source is
-        # also a source of the graph, so the walk cannot come back to self.G.source.
+        # Note that x[(u,v,i)] can take values bigger than 1 if using the edge (u,v) more times, but by our construction the self.G_model.source is
+        # also a source of the graph, so the walk cannot come back to self.G_model.source.
         for i in range(self.k):
             if not self.allow_empty_walks:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                     )
                     == 1,
                     name=f"17a_i={i}",
@@ -322,27 +402,27 @@ class AbstractWalkModelDiGraph(ABC):
             else:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                     )
                     <= 1,
                     name=f"17a_i={i}",
                 )
 
         for i in range(self.k):
-            for v in self.G.nodes:  # find all edges u->v->w for v in V\{s,t}
-                if v == self.G.source or v == self.G.sink:
+            for v in self.G_model.nodes:  # find all edges u->v->w for v in V\{s,t}
+                if v == self.G_model.source or v == self.G_model.sink:
                     continue
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G.predecessors(v))
-                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G.successors(v))
+                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
+                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v))
                     == 0,
                     f"17b_v={v}_i={i}",
                 )
 
         # Constraints to make sure the entire walk is strongly connected
         # Every vertex gets a distance d[v,i]
-        self.distance_vars = self.solver.add_variables(self.vertex_indexes, name_prefix="distance", lb=0, ub=self.G.number_of_nodes(), var_type="integer")
+        self.distance_vars = self.solver.add_variables(self.vertex_indexes, name_prefix="distance", lb=0, ub=self.G_model.number_of_nodes(), var_type="integer")
         self.edge_selected_vars = self.solver.add_variables(self.edge_indexes, name_prefix="selected_edge", lb=0, ub=1, var_type="binary")
 
         # Edge selected constraints
@@ -350,7 +430,7 @@ class AbstractWalkModelDiGraph(ABC):
         # 19a: If y[(u,v,i)] = 1, then x[(u,v,i)] >= 1
         # Equivalently, y[(u,v,i)] cannot be 1 without x[(u,v,i)] being at least 1
         for i in range(self.k):
-            for (u,v) in self.G.edges:
+            for (u,v) in self.G_model.edges:
                 self.solver.add_constraint(
                     self.edge_vars[(u, v, i)] >= self.edge_selected_vars[(u, v, i)],
                     name=f"21_edge_selected_u={u}_v={v}_i={i}",
@@ -358,15 +438,15 @@ class AbstractWalkModelDiGraph(ABC):
 
         # 19b: If a vertex is selected, then exactly one in-coming edge is selected
         for i in range(self.k):
-            for v in self.G.nodes:
-                if v == self.G.source:
+            for v in self.G_model.nodes:
+                if v == self.G_model.source:
                     continue
-                incoming_flow_v     = self.solver.quicksum( self.edge_vars[(u, v, i)]          for u in self.G.predecessors(v) )
-                incoming_selected_v = self.solver.quicksum( self.edge_selected_vars[(u, v, i)] for u in self.G.predecessors(v) )
+                incoming_flow_v     = self.solver.quicksum( self.edge_vars[(u, v, i)]          for u in self.G_model.predecessors(v) )
+                incoming_selected_v = self.solver.quicksum( self.edge_selected_vars[(u, v, i)] for u in self.G_model.predecessors(v) )
 
                 # If at least one x[(u,v,i)] is 1, then at least one y[(u,v,i)] is 1
                 # Big-M uses per-edge upper bounds for incoming edges to v
-                M_v = sum(self.edge_upper_bounds[(u, v)] for u in self.G.predecessors(v))
+                M_v = sum(self.edge_upper_bounds_model[(u, v)] for u in self.G_model.predecessors(v))
                 self.solver.add_constraint(
                     incoming_flow_v <= M_v * incoming_selected_v,
                     name=f"22a_vertex_selected_v={v}_i={i}",
@@ -380,13 +460,13 @@ class AbstractWalkModelDiGraph(ABC):
         # 18a: d[s,1] = 1
         for i in range(self.k):
             self.solver.add_constraint(
-                self.distance_vars[(self.G.source, i)] == 1,
+                self.distance_vars[(self.G_model.source, i)] == 1,
                 name=f"18a_i={i}",
             )
         # 19c: The distance strictly increases along selected edges
-        M = self.G.number_of_nodes() + 1
+        M = self.G_model.number_of_nodes() + 1
         for i in range(self.k):
-            for (u,v) in self.G.edges:
+            for (u,v) in self.G_model.edges:
                 # If edge is selected, distance must increase by at least 1 (or exactly 1, but exact equality not needed)
                 # Otherwise, we don't impose anything, which is why we use big M
                 self.solver.add_constraint(
@@ -421,7 +501,7 @@ class AbstractWalkModelDiGraph(ABC):
             self.edge_indexes, name_prefix="used_edge", lb=0, ub=1, var_type="binary"
         )
         for i in range(self.k):
-            for (u, v) in self.G.edges:
+            for (u, v) in self.G_model.edges:
                 # z_ei <= x_ei
                 self.solver.add_constraint(
                     self.edge_used_vars[(u, v, i)] <= self.edge_vars[(u, v, i)],
@@ -429,20 +509,18 @@ class AbstractWalkModelDiGraph(ABC):
                 )
                 # x_ei <= U * z_ei
                 self.solver.add_constraint(
-                    self.edge_vars[(u, v, i)] <= self.edge_upper_bounds[(u, v)] * self.edge_used_vars[(u, v, i)],
+                    self.edge_vars[(u, v, i)] <= self.edge_upper_bounds_model[(u, v)] * self.edge_used_vars[(u, v, i)],
                     name=f"x_le_Ue_min1_u={u}_v={v}_i={i}",
                 )
 
+        # For every constraint, its (model) edges with their coefficients, and the required coverage 
+        # (the number of distinct edges of the constraint, times the coverage fraction); see _get_subset_constraint_terms()
+        constraints_terms = [self._get_subset_constraint_terms(j) for j in range(len(self.subset_constraints))]
         for i in range(self.k):
-            for j in range(len(self.subset_constraints)):
-                # By default, the length of the constraints is its number of edges 
-                constraint_as_set = set(self.subset_constraints[j])
-                constraint_length = len(constraint_as_set)
-                # And the fraction of edges that we need to cover is self.subset_constraints_coverage
-                coverage_fraction = self.subset_constraints_coverage
+            for j, (terms, required) in enumerate(constraints_terms):
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_used_vars[(e[0], e[1], i)] for e in constraint_as_set)
-                    >= constraint_length * coverage_fraction
+                    self.solver.quicksum(self.edge_used_vars[(u, v, i)] * coefficient for ((u, v), coefficient) in terms)
+                    >= required
                     * self.subset_vars[(i, j)],
                     name=f"7a_i={i}_j={j}",
                 )
@@ -559,13 +637,16 @@ class AbstractWalkModelDiGraph(ABC):
         if self.optimize_with_safety_from_largest_antichain:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
 
+        # The safe lists are computed on the model graph self.G_model (which is self.G, or its contraction), 
+        # from the trusted edges mapped to it (see _contract_graph())
         if self.optimize_with_safe_sequences or self.optimize_with_safety_as_subset_constraints or self.optimize_with_max_safe_antichain_as_subset_constraints:
             # The safe sequences do not depend on k: with the cache of a loop over k, they are computed only once
+            # (on the model graph, so the key contains the contraction)
             self.safe_lists += preprocessingcache.cached(
-                self._preprocessing_cache, ("safe_sequences", self._trusted_edges_cache_key()),
+                self._preprocessing_cache, ("safe_sequences", self._trusted_edges_cache_key(), self.contraction.method),
                 lambda: safetypathcoverscycles.maximal_safe_sequences_via_dominators(
-                    G=self.G,
-                    X=self.trusted_edges_for_safety,
+                    G=self.G_model,
+                    X=self._trusted_edges_for_safety_model,
                 ),
                 anchor=self.G)
 
@@ -604,7 +685,7 @@ class AbstractWalkModelDiGraph(ABC):
                 edge_multiplicities = Counter(walk)  # keys are (u,v), values are number of occurrences
 
                 for (u, v), m in edge_multiplicities.items():
-                    if self.G.is_scc_edge(u, v):
+                    if self.G_model.is_scc_edge(u, v):
                         # Inside an SCC we allow multiple traversals; enforce lower bound = m
                         if self.optimize_with_safe_sequences_allow_geq_constraints:
                             if self.optimize_with_safe_sequences_fix_via_bounds:
@@ -673,7 +754,7 @@ class AbstractWalkModelDiGraph(ABC):
 
             # These edges do not depend on k: with the cache of a loop over k, they are computed only once
             zero_edges = preprocessingcache.cached(
-                self._preprocessing_cache, ("zero_edges", i, len(self.walks_to_fix), self._trusted_edges_cache_key()),
+                self._preprocessing_cache, ("zero_edges", i, len(self.walks_to_fix), self._trusted_edges_cache_key(), self.contraction.method),
                 lambda: self._get_edges_to_fix_to_zero(walk), anchor=self.G)
 
             for (u, v) in zero_edges:
@@ -691,18 +772,18 @@ class AbstractWalkModelDiGraph(ABC):
         utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
 
     def _get_edges_to_fix_to_zero(self, walk) -> list:
-        """The edges (in the order of `self.G.edges`) that no walk containing the safe walk `walk` can use
+        """The edges (in the order of `self.G_model.edges`) that no walk containing the safe walk `walk` can use
         (see `_apply_safety_optimizations_fix_zero_edges`)."""
         # Build the set of edges that should NOT be fixed to 0 for this layer i
         # Start by protecting all edges in the walk itself
-        protected_edges = set((u, v) for (u, v) in walk if self.G.has_edge(u, v))
+        protected_edges = set((u, v) for (u, v) in walk if self.G_model.has_edge(u, v))
 
         # Also protect edges that are reachable from the last node of the walk
         # or that can reach the first node of the walk
         first_node = walk[0][0]
         last_node = walk[-1][1]
-        for (u, v) in self.G.edges:
-            if (u in self.G.nodes_reachable(last_node)) or (v in self.G.nodes_reaching(first_node)):
+        for (u, v) in self.G_model.edges:
+            if (u in self.G_model.nodes_reachable(last_node)) or (v in self.G_model.nodes_reaching(first_node)):
                 protected_edges.add((u, v))
 
         # Collect pairs of non-contiguous consecutive edges (gaps)
@@ -717,13 +798,13 @@ class AbstractWalkModelDiGraph(ABC):
 
         # For each gap, add edges that can lie on some path bridging the gap
         for (current_last, current_start) in gap_pairs:
-            for (u, v) in self.G.edges:
-                if (u in self.G.nodes_reachable(current_last)) and (v in self.G.nodes_reaching(current_start)):
+            for (u, v) in self.G_model.edges:
+                if (u in self.G_model.nodes_reachable(current_last)) and (v in self.G_model.nodes_reaching(current_start)):
                 # if (u in reachable_from_last) and (v in can_reach_start):
                     protected_edges.add((u, v))
 
         # Every other edge is fixed to 0 for this layer i
-        return [(u, v) for (u, v) in self.G.edges if (u, v) not in protected_edges]
+        return [(u, v) for (u, v) in self.G_model.edges if (u, v) not in protected_edges]
 
     def _get_walks_to_fix_from_safe_lists(self) -> list:
      
@@ -745,12 +826,19 @@ class AbstractWalkModelDiGraph(ABC):
         if self.optimize_with_safety_from_largest_antichain:
             large_constant = self.G.number_of_edges() * self.G.number_of_edges()
 
+        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
+        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
+        sequence_lengths = None
+        if not self.contraction.is_identity:
+            sequence_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
+
         # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
         walks_to_fix = list(preprocessingcache.cached(
-            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key()),
-            lambda: self.G.get_longest_incompatible_sequences_with_parallel_edges(
+            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method),
+            lambda: self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
                 self.safe_lists,
                 large_constant=large_constant,
+                sequence_lengths=sequence_lengths,
             ),
             anchor=self.G))
         # Cache the result
@@ -938,6 +1026,9 @@ class AbstractWalkModelDiGraph(ABC):
                 continue
 
             walk = self._reconstruct_eulerian_walk(residual_graph, i)
+            if not self.contraction.is_identity and len(walk) > 0:
+                # From the model graph to self.G (the global source and sink are removed from the walk)
+                walk = self.contraction.expand_path([self.G_model.source] + walk + [self.G_model.sink])[1:-1]
             walks.append(walk)
 
         return walks
@@ -951,12 +1042,12 @@ class AbstractWalkModelDiGraph(ABC):
         """
         residual_graph = {}
         
-        # Initialize all vertices
-        for vertex in self.G.nodes():
+        # Initialize all vertices (of the model graph, on which the variables are defined)
+        for vertex in self.G_model.nodes():
             residual_graph[vertex] = []
         
         # Add edges based on solution values
-        for (u, v) in self.G.edges():
+        for (u, v) in self.G_model.edges():
             edge_key = (str(u), str(v), layer_i)
             if edge_key in edge_values:
                 multiplicity = round(edge_values[edge_key])
@@ -974,7 +1065,7 @@ class AbstractWalkModelDiGraph(ABC):
         graph = {v: neighbors[:] for v, neighbors in residual_graph.items()}
         
         # Start from source
-        current_vertex = self.G.source
+        current_vertex = self.G_model.source
         walk = [current_vertex]
         stack = []
 
@@ -1005,9 +1096,9 @@ class AbstractWalkModelDiGraph(ABC):
             utils.logger.error(f"{__name__}: Layer {layer_i}: {total_edges_remaining} edges not used")
 
         # Remove source and sink from the walk
-        if len(walk) >= 2 and walk[0] == self.G.source and walk[-1] == self.G.sink:
+        if len(walk) >= 2 and walk[0] == self.G_model.source and walk[-1] == self.G_model.sink:
             return walk[1:-1]
-        elif walk == [self.G.source]:
+        elif walk == [self.G_model.source]:
             return []
         else:
             utils.logger.error(f"{__name__}: Layer {layer_i}: Walk {walk} does not start with source or end with sink")

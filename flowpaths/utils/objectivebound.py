@@ -663,6 +663,8 @@ class ObjectiveBoundTrustedEdgesMixin:
         self.objective_bound_trusted_edges = set()
         # The best heuristic solution (objective value, walks), used as incumbent if the solver finds no better one
         self._objective_bound_heuristic_solution = None
+        # The walks of an incumbent stored by this class (instead of the edge values of the solver)
+        self._objective_bound_incumbent_walks = None
 
     def _objective_bound_counted_edges(self) -> list:
         """The edges whose error counts in the objective."""
@@ -1065,6 +1067,7 @@ class ObjectiveBoundTrustedEdgesMixin:
 
         Returns `True` if the model was solved to optimality, `False` otherwise.
         """
+        self._objective_bound_incumbent_walks = None
         if not self._objective_bound_incumbent_phase_applies():
             solved = super().solve()
             self._objective_bound_keep_heuristic_incumbent()
@@ -1159,13 +1162,18 @@ class ObjectiveBoundTrustedEdgesMixin:
         if self.has_incumbent_solution() and self._incumbent_objective_value is not None \
                 and self._incumbent_objective_value <= value:
             return
-        edge_values = {(u, v, i): 0 for i in range(self.k) for (u, v) in self.G.edges()}
-        for i, walk in enumerate(walks):
-            for (u, v), multiplicity in walk_edge_counts(self.G, walk).items():
-                edge_values[(u, v, i)] = multiplicity
-        self._incumbent_edge_vars_sol = edge_values
+        # The walks are stored as they are (lists of nodes of self.G), since the edge values of the solver refer to the
+        # model graph, which can be contracted; see get_stored_incumbent_walks()
+        self._objective_bound_incumbent_walks = [list(walk) for walk in walks]
+        self._incumbent_edge_vars_sol = None
         self._incumbent_objective_value = value
         self._has_incumbent_solution = True
+
+    def _objective_bound_stored_incumbent_walks(self):
+        """The walks of the incumbent stored by `_objective_bound_keep_better_incumbent()`, or `None`."""
+        if not self.has_incumbent_solution():
+            return None
+        return self._objective_bound_incumbent_walks
 
 
 class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixin):

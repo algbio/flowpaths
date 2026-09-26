@@ -8,6 +8,9 @@ import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
 
 class kPathCover(pathmodel.AbstractPathModelDAG):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -179,10 +182,12 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             for edge in zip(subpath_constraint[:-1], subpath_constraint[1:]):
                 subpath_constraint_edges.add(edge)
 
-        for u, v in self.G.edges():
-            if (u, v) in self.edges_to_ignore:
-                continue
-            if self.subpath_constraints_coverage == 1 and (u, v) in subpath_constraint_edges:
+        # The edges of the model graph self.G_model (see _contract_graph()) that stand for some edge that must be covered
+        for u, v in self.G_model.edges():
+            if all(
+                (edge in self.edges_to_ignore) or (self.subpath_constraints_coverage == 1 and edge in subpath_constraint_edges)
+                for edge in self.contraction.get_terms((u, v))
+            ):
                 continue
             
             # We require that  self.edge_vars[(u, v, i)] is 1 for at least one i

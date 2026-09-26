@@ -27,6 +27,9 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_lp_tightening_constraints",
+    # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
+    "optimize_with_unitig_contraction",
+    "optimize_with_y_to_v_contraction",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
     # kLeastAbsErrors, kLeastAbsErrorsCycles (see flowpaths/utils/objectivebound.py)
