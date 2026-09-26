@@ -331,12 +331,13 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_leastabserrors_decomposition(self):
 
-        # pi vars 
+        # pi vars: pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
+        # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -351,12 +352,17 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
-        
+
+        # The error on the edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), where the explained flow
+        # sum(pi_vars[(u,v,i)] for i) is at most self.k * self.edge_upper_bounds[(u,v)] * self.w_max
         self.edge_errors_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="ee",
             lb=0,
-            ub=self.w_max,
+            ub={
+                (u, v): max(self.G[u][v][self.flow_attr], self.k * self.edge_upper_bounds[(u, v)] * self.w_max - self.G[u][v][self.flow_attr])
+                for (u, v) in self.edge_indexes_basic
+            },
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
