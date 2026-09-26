@@ -516,3 +516,49 @@ def test_cyclic_node_weighted_additional_starts_and_ends(weight_type):
     assert model.get_lowerbound_k() <= optimum
     assert model.solve() and model.is_valid_solution()
     assert model.get_objective_value() == optimum
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# With the component split (optimize_with_component_split): the bounds and MFDW are applied per component
+# ----------------------------------------------------------------------------------------------------------------------
+
+def disjoint_union(*graphs):
+    U = nx.DiGraph()
+    U.graph["id"] = "union"
+    for j, G in enumerate(graphs):
+        U.update(nx.relabel_nodes(G, {v: f"c{j}_{v}" for v in G.nodes()}))
+    return U
+
+
+@pytest.mark.parametrize("weight_type", [int, float])
+def test_bounds_per_component(weight_type):
+    # Two funnels (weighted cut 7 = optimum each, width 4 each) and a gap instance (optimum 4)
+    U = disjoint_union(funnel_with_central_edge(2), funnel_with_central_edge(2), gap_instance())
+    model = fp.MinFlowDecomp(U, flow_attr="flow", weight_type=weight_type, solver_options=SOLVER_OPTIONS)
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 7 + 7 + 4
+    assert model.solve_statistics["component_split_components"] == 3
+    component_lowerbounds = sorted(m.get_lowerbound_k() for m in model._component_models)
+    assert component_lowerbounds == [3, 7, 7]
+    # without the new bounds, the funnels start from their width 4
+    off = fp.MinFlowDecomp(U, flow_attr="flow", weight_type=weight_type, solver_options=SOLVER_OPTIONS,
+                           optimization_options=NEW_BOUNDS_OFF)
+    assert off.solve() and off.get_objective_value() == 18
+    assert sorted(m.get_lowerbound_k() for m in off._component_models) == [3, 4, 4]
+
+
+def test_mfdw_per_component():
+    U = disjoint_union(funnel_with_central_edge(2), gap_instance())
+    model = fp.MinFlowDecomp(U, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={"optimize_with_mfdw": True, "optimize_with_greedy": False})
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 11
+    assert all(isinstance(m.fd_model, mfdbounds.MFDWModel) for m in model._component_models)
+
+
+def test_cyclic_bounds_per_component():
+    U = disjoint_union(funnel_with_cycles(), funnel_with_cycles())
+    model = fp.MinFlowDecompCycles(U, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS)
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 14
+    assert [m.get_lowerbound_k() for m in model._component_models] == [7, 7]
