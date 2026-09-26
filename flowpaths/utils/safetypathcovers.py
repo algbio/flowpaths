@@ -1,5 +1,6 @@
 import flowpaths.stdag as stdag
-from queue import Queue
+import flowpaths.utils.dominators as dominators
+from collections import deque
 from copy import deepcopy
 
 
@@ -23,10 +24,10 @@ def find_all_bridges(adj_dict, s, t) -> list:
     component = dict()  # [0] * n
     for v in adj_dict.keys():
         component[v] = 0
-    q = Queue(maxsize=n + 1)
+    q = deque()  # queue.Queue's locking dominated the running time
     component[s] = 1
     first_node = 0
-    q.put(s)
+    q.append(s)
 
     while component[t] == 0:  # do while :(
 
@@ -39,14 +40,14 @@ def find_all_bridges(adj_dict, s, t) -> list:
             z = p[first_node]
 
             bridges.append((y, z))
-            q.put(z)
+            q.append(z)
             component[z] = i
 
-        while not q.empty():
-            u = q.get()
+        while q:
+            u = q.popleft()
             for v in adj_dict[u]:
                 if component[v] == 0:
-                    q.put(v)
+                    q.append(v)
                     component[v] = i
         i = i + 1
 
@@ -85,12 +86,69 @@ def safe_sequences_of_base_edges(
     return safe_sequences(G, G.base_graph.edges(), no_duplicates, threads=threads)
 
 
+def _constraint_endpoints(edge):
+    if isinstance(edge, tuple):
+        return edge[0], edge[-1], [edge]
+    elif isinstance(edge, list):
+        if len(edge) == 0:
+            raise ValueError("Empty edge list provided")
+        return edge[0][0], edge[-1][-1], edge
+    else:
+        raise ValueError("Invalid edge format (must be `tuple` or `list`)")
+
+
 def safe_sequences(
+    G: stdag.stDAG, 
+    edges_or_subpath_constraints_to_cover: list, 
+    no_duplicates: bool = False, 
+    threads: int = 4,
+    use_bridges: bool = False,
+) -> list:
+    """
+    For every edge `(u,v)` (a tuple) or path (a list of edges, from `u` to `v`) in `edges_or_subpath_constraints_to_cover`,
+    the safe sequence (the edges on all `G.source`-`u` paths) + the edge or path + (the edges on all `v`-`G.sink` paths).
+
+    The arc dominators are computed once for the whole graph (`dominators.ArcDominance`, O(m log m)), and then each
+    sequence costs time proportional to its length. If `use_bridges` is True, the older implementation is used instead,
+    with two O(m) bridge searches per edge or path (kept for testing, same output). `threads` is used only by the older
+    implementation.
+    """
+
+    if use_bridges:
+        return _safe_sequences_via_bridges(G, edges_or_subpath_constraints_to_cover, no_duplicates, threads)
+
+    if edges_or_subpath_constraints_to_cover is None:
+        return []
+
+    sequences = set() if no_duplicates else []
+    items = list(edges_or_subpath_constraints_to_cover)
+    if len(items) == 0:
+        return []
+
+    dom = dominators.ArcDominance(G)
+    results = []
+    for edge in items:
+        u, v, sequence_edge = _constraint_endpoints(edge)
+        left_extension = dom.s_dominators_of_node(u)
+        right_extension = dom.t_dominators_of_node(v)
+        seq = left_extension[::-1] + sequence_edge + right_extension
+        results.append(tuple(seq) if no_duplicates else seq)
+
+    if no_duplicates:
+        sequences.update(results)
+    else:
+        sequences.extend(results)
+
+    return list(sequences) if no_duplicates else sequences
+
+
+def _safe_sequences_via_bridges(
     G: stdag.stDAG, 
     edges_or_subpath_constraints_to_cover: list, 
     no_duplicates: bool = False, 
     threads: int = 4
 ) -> list:
+    """The previous implementation of `safe_sequences` (two O(m) bridge searches per edge or path). Kept for testing."""
 
     if edges_or_subpath_constraints_to_cover is None:
         return []

@@ -2,7 +2,7 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.stdag as stdag
 import flowpaths.abstractsourcesinkgraph as abssg
 import flowpaths.utils.dominators as dominators
-from queue import Queue
+from collections import deque
 
 def find_path(adj_dict, s, t):
     """
@@ -51,11 +51,11 @@ def find_idom(adj_dict, s, t) -> list:
     component = dict()  # [0] * n
     for v in adj_dict.keys():
         component[v] = 0
-    q            = Queue(maxsize = n+1)
+    q            = deque()  # queue.Queue's locking dominated the running time
     component[s] = 1
     first_node   = 0
     first_bridge = None
-    q.put(s)
+    q.append(s)
 
     while component[t]==0: #do while :(
 
@@ -67,11 +67,11 @@ def find_idom(adj_dict, s, t) -> list:
             first_bridge = ( p[first_node-1] ,p[first_node] )
             break
 
-        while not q.empty():
-            u = q.get()
+        while q:
+            u = q.popleft()
             for v in adj_dict[u]:
                 if component[v]==0:
-                    q.put(v)
+                    q.append(v)
                     component[v]=i
         i = i+1
 
@@ -83,11 +83,11 @@ def find_idom(adj_dict, s, t) -> list:
 
     return first_bridge
 
-def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X = set()) -> list :
-
-    if X == None or len(X) == 0:
-        return []
-
+def _arc_immediate_dominators_via_bridges(G : abssg.AbstractSourceSinkGraph):
+    """
+    The immediate s- and t-dominator of every edge of `G` (a dict each, in the order of `G.edges`), with one O(m)
+    bridge search (`find_idom`) per edge, so O(m^2) in total. Kept for testing `_arc_immediate_dominators`.
+    """
     s_idoms = dict()
     t_idoms = dict()
 
@@ -101,6 +101,51 @@ def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X =
         s_idoms[(u,v)] = tuple(reversed(s_idom)) if s_idom != None else G.source
         t_idoms[(u,v)] = t_idom                  if t_idom != None else G.sink
 
+    return s_idoms, t_idoms
+
+def _arc_immediate_dominators(G : abssg.AbstractSourceSinkGraph):
+    """
+    Same output as `_arc_immediate_dominators_via_bridges`, but from the dominator trees of the node-split graph
+    (see `dominators.ArcDominance`), in O(m log m) time in total.
+
+    The immediate s-dominator of an edge `(u,v)` is the deepest edge on all `G.source`-`u` paths (i.e. the
+    `u`-`G.source` bridge closest to `u` in the reverse graph, which `find_idom` finds), or `G.source` if there is
+    no such edge. Symmetrically for the immediate t-dominator, with `v` and `G.sink`.
+    """
+    dom = dominators.ArcDominance(G)
+    s_idoms = dict()
+    t_idoms = dict()
+    for (u,v) in G.edges:
+        s_idom = dom.s_nearest[u]
+        t_idom = dom.t_nearest[v]
+        s_idoms[(u,v)] = s_idom if s_idom is not None else G.source
+        t_idoms[(u,v)] = t_idom if t_idom is not None else G.sink
+    return s_idoms, t_idoms
+
+def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X = set(), use_bridges : bool = False) -> list :
+    """
+    The maximal safe sequences of edges for the covers of the edges in `X` with `G.source`-`G.sink` paths (or walks,
+    if `G` has cycles), as in Sena, Rizzi, Tomescu (ESA 2025, arXiv:2411.03871 App. B) and Sena et al. (arXiv:2511.19153).
+
+    Every edge `e` in `X` has the safe sequence extension(e) = (the edges on all `G.source`-`e` paths) + `e` +
+    (the edges on all `e`-`G.sink` paths), which contains all edges (trusted or not) of the arc dominator chains of
+    `e`. The function returns the maximal ones (without duplicates), in the order of the "cores" found by the loop
+    below (which depends on the iteration order of `X`).
+
+    The immediate arc dominators are computed with `_arc_immediate_dominators` (O(m log m)), or, if
+    `use_bridges` is True, with the older one-bridge-search-per-edge `_arc_immediate_dominators_via_bridges`
+    (O(m^2), kept for testing). Both give the same output, in the same order. The rest takes time O(m) plus the
+    total length of the output, which can be quadratic (e.g. a chain of bubbles joined by single edges).
+    """
+
+    if X == None or len(X) == 0:
+        return []
+
+    if use_bridges:
+        s_idoms, t_idoms = _arc_immediate_dominators_via_bridges(G)
+    else:
+        s_idoms, t_idoms = _arc_immediate_dominators(G)
+
     T_s = dominators.Arc_Dominator_Tree(G.number_of_nodes(), G.source, s_idoms, G.edges, X, G.id+str("_s-domtree"))
     T_t = dominators.Arc_Dominator_Tree(G.number_of_nodes(), G.sink  , t_idoms, G.edges, X, G.id+str("_t-domtree"))
 
@@ -108,6 +153,50 @@ def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X =
 
     cores = []
     for leaf in leaves_s_X: # O(m): the paths are unitary, so no node can belong to two distinct s- (or t-) unitary paths
+        s_unitary_path = T_s.find_unitary_path_X(leaf,   "up")
+
+        # `leaf` is a core iff its unitary path going down in T_t (following unique X-children) is a prefix of
+        # `s_unitary_path` and ends in an X-leaf of T_t. We walk the T_t path lazily, stopping at the first
+        # mismatch, so this costs O(len(s_unitary_path)); the s-unitary paths are disjoint, so the loop is O(m).
+        # (Materializing the whole T_t path, as done before, costs O(m^2) in the worst case.)
+        node = leaf
+        i = 0
+        while i < len(s_unitary_path) and s_unitary_path[i] == node:
+            children = T_t.children_X[node]
+            if len(children) == 1:
+                node = children[0]
+                i += 1
+                continue
+            if len(children) == 0:
+                cores.append(leaf)
+            break
+
+    maximal_safe_sequences = []
+    for core in cores: # O(length of all maximal safe sequences), with no duplicates
+        s_doms = T_s.get_dominators(core)
+        t_doms = T_t.get_dominators(core)
+        maximal_safe_sequences.append( s_doms[::-1] + t_doms[1:] )
+    
+    return maximal_safe_sequences
+
+def _maximal_safe_sequences_via_dominators_reference(G : abssg.AbstractSourceSinkGraph, X = set()) -> list :
+    """
+    The previous implementation of `maximal_safe_sequences_via_dominators` (flowpaths up to commit babbdec), verbatim:
+    one bridge search per edge, and the T_t unitary paths materialized in full. Kept only for testing.
+    """
+
+    if X == None or len(X) == 0:
+        return []
+
+    s_idoms, t_idoms = _arc_immediate_dominators_via_bridges(G)
+
+    T_s = dominators.Arc_Dominator_Tree(G.number_of_nodes(), G.source, s_idoms, G.edges, X, G.id+str("_s-domtree"))
+    T_t = dominators.Arc_Dominator_Tree(G.number_of_nodes(), G.sink  , t_idoms, G.edges, X, G.id+str("_t-domtree"))
+
+    leaves_s_X = [ node for node,children in T_s.children_X.items() if len(children)==0 ]
+
+    cores = []
+    for leaf in leaves_s_X:
         s_unitary_path = T_s.find_unitary_path_X(leaf,   "up")
         t_unitary_path = T_t.find_unitary_path_X(leaf, "down")
         
@@ -127,7 +216,7 @@ def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X =
             cores.append(leaf)
 
     maximal_safe_sequences = []
-    for core in cores: # O(length of all maximal safe sequences), with no duplicates
+    for core in cores:
         s_doms = T_s.get_dominators(core)
         t_doms = T_t.get_dominators(core)
         maximal_safe_sequences.append( s_doms[::-1] + t_doms[1:] )
