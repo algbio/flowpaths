@@ -266,14 +266,15 @@ def test_lae_brute_force_soundness(seed, k, ncons):
         pytest.skip("too many walks / infeasible")
     x_opt = x_optimum(G, k, cons)
     assert x_opt is not None and abs(x_opt - bf.opt) < 1e-6, "brute force and X disagree on the optimum"
-    for U, conn in ((bf.opt, False), (bf.opt, True), (None, False)):
-        gws = GivenWeightsSafetyCycles(G, "flow", k=k, subset_constraints=cons, U=U, connectivity=conn, solver_options=SOPT)
+    for U, conn, search in ((bf.opt, False, "auto"), (bf.opt, True, "pool"), (bf.opt, False, "topdown"), (None, False, "auto")):
+        gws = GivenWeightsSafetyCycles(G, "flow", k=k, subset_constraints=cons, U=U, connectivity=conn, solver_options=SOPT,
+                                       search=search)
         if gws.U is None:
             continue
         assert gws.U >= bf.opt - 1e-6
         gws.compute()
         check_all(gws, bf)
-        if U is None or conn:
+        if U is None or conn or search != "auto":
             continue
         # plain vs fixed X
         X = gws.get_x_model(solver_options=dict(SOPT))
@@ -310,6 +311,18 @@ def test_mpe_brute_force_soundness(seed):
         gws = GivenWeightsSafetyCycles(G, "flow", k=k, model="mpe", U=opt, connectivity=conn, solver_options=SOPT)
         gws.compute()
         check_all(gws, bf)
+
+
+def test_search_strategies_agree():
+    """TopDown and the pool-guided search return the same maximal O-safe sequences (both views)."""
+    for seed in range(10):
+        G = random_cyclic_graph(seed)
+        res = []
+        for search in ("topdown", "pool"):
+            gws = GivenWeightsSafetyCycles(G, "flow", k=2, solver_options=SOPT, search=search)
+            gws.compute()
+            res.append({v: sorted(s) for v, s in gws.safe.items()})
+        assert res[0] == res[1]
 
 
 def test_gurobi_equals_highs():

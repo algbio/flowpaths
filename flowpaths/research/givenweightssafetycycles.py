@@ -413,11 +413,13 @@ class GivenWeightsSafetyCycles:
     - `x_optimization_options`: the optimization options of X (used by the probe that computes U).
     - `time_budget`: seconds for `compute()`; when it runs out, unproven candidates are dropped (sound).
     - `group_test`: `"first"` (stop at the first feasible solution) or `"max"`.
+    - `search`: `"topdown"` (btad640's level-by-level TopDown), `"pool"` (`_PoolGuidedSearch`), or `"auto"`
+      (TopDown for the walk view, pool-guided for the condensation view: fastest in a first exploration).
     """
 
     def __init__(self, G, flow_attr, k=None, model="lae", subset_constraints=None, U=None, heuristic_solution=None,
-                 views=("walk", "condensation"), connectivity=False, solver_options=None, x_optimization_options=None,
-                 time_budget=60.0, group_test="first", use_pool=True):
+                 views=("condensation", "walk"), connectivity=False, solver_options=None, x_optimization_options=None,
+                 time_budget=60.0, group_test="first", use_pool=True, search="auto"):
         if model not in ("lae", "mpe"):
             raise ValueError("model must be 'lae' or 'mpe'")
         if model == "mpe" and U is None:
@@ -433,6 +435,9 @@ class GivenWeightsSafetyCycles:
         self.time_budget = float(time_budget)
         self.solution_limit = 1 if group_test == "first" else None
         self.use_pool = use_pool
+        if search not in ("pool", "topdown", "auto"):
+            raise ValueError("search must be 'pool', 'topdown' or 'auto' (topdown for the walk view, pool for the condensation view)")
+        self.search = search
         self.stats = defaultdict(float)
         t0 = time.perf_counter()
 
@@ -701,7 +706,11 @@ class GivenWeightsSafetyCycles:
             core = [W for W in core if W]
             vst = defaultdict(float)
             oracle = _ViewOracle(self.relax, vw)
-            td = _TopDown(core, oracle, lambda P: False, deadline, self.solution_limit, pool, vst, use_pool=self.use_pool)
+            search = self.search if self.search != "auto" else ("topdown" if view == "walk" else "pool")
+            if search == "topdown":
+                td = _TopDown(core, oracle, lambda P: False, deadline, self.solution_limit, pool, vst, use_pool=self.use_pool)
+            else:
+                td = _PoolGuidedSearch(core, oracle, deadline, self.solution_limit, pool, vst)
             out = td.run()
             self.safe[view] = _maximal(out)
             for key, val in vst.items():
@@ -732,6 +741,109 @@ class GivenWeightsSafetyCycles:
             self.G_in, flow_attr=self.flow_attr, k=self.k, weight_type=int, subset_constraints=self.subset_constraints_in,
             optimization_options=optimization_options, solver_options=solver_options or {},
             external_safe_sequences=self.get_safe_sequences() if use_safe_sequences else [], **kwargs)
+
+
+class _PoolGuidedSearch:
+    """
+    Maximal O-safe windows of the core walks, where O(P) = "no y in R has excess_j(P) <= 0 for all j".
+
+    The windows refuted by the pool (some pool solution has excess <= 0 in all classes) are closed under taking
+    super-windows (excess(P) <= excess(Q) for Q inside P, by conservation), so for every start l the unrefuted
+    windows are [l, r) with r <= r_max(l). Each round group-tests the maximal unrefuted windows: if the ILP is
+    infeasible they are all O-safe, hence maximal O-safe; otherwise its solution refutes at least one of them and
+    joins the pool. This skips the level-by-level descent of TopDown (one ILP call per level on long walks).
+    """
+
+    def __init__(self, core, oracle, deadline, solution_limit, pool, stats):
+        seen, self.core = set(), []
+        for P in core:
+            P = tuple(P)
+            if P and P not in seen:
+                seen.add(P)
+                self.core.append(P)
+        self.oracle, self.deadline, self.solution_limit = oracle, deadline, solution_limit
+        self.pool, self.stats = pool, stats
+        self.timed_out = False
+        n_max = max((len(P) for P in self.core), default=0)
+        self.rmax = [np.full(len(P), len(P), dtype=np.int64) for P in self.core]
+        self._applied = [0] * len(self.core)
+        self._n_max = n_max
+
+    def _apply_pool(self):
+        """Lower r_max(l) with the pool solutions not yet applied to each core walk."""
+        g = self.oracle.relax.g
+        for ci, P in enumerate(self.core):
+            n = len(P)
+            eidx, gidx = self.oracle.core_eidx[ci], self.oracle.core_gidx[ci]
+            for sol in self.pool[self._applied[ci]:]:
+                OUT = self.oracle._out(sol)
+                Yv = sol.Y[:, eidx]
+                A = OUT[:, gidx] - Yv
+                A[:, 0] = 0
+                PA = np.cumsum(A, axis=1)  # L x n
+                # ex[j, l, r-1] = Yv[j, l] - (PA[j, r-1] - PA[j, l]) for r-1 >= l
+                ex = Yv[:, :, None] - (PA[:, None, :] - PA[:, :, None])
+                avoided = np.all(ex <= 0, axis=0)  # n x n, [l, r-1]
+                avoided &= np.triu(np.ones((n, n), dtype=bool))
+                any_av = avoided.any(axis=1)
+                first = np.where(any_av, avoided.argmax(axis=1), n)  # first r-1 refuted
+                self.rmax[ci] = np.minimum(self.rmax[ci], first)  # windows [l, r) with r <= first are unrefuted
+            self._applied[ci] = len(self.pool)
+
+    def _candidates(self):
+        cands = set()
+        for ci, P in enumerate(self.core):
+            best_r = -1
+            for l in range(len(P)):
+                r = int(self.rmax[ci][l])
+                if r <= l:
+                    continue
+                if r > best_r:  # not inside the window of an earlier start
+                    cands.add(P[l:r])
+                    best_r = r
+        return cands
+
+    def run(self):
+        self.oracle.register_core(self.core)
+        proven = set()
+        while True:
+            self._apply_pool()
+            self.stats["levels"] += 1
+            cands = self._candidates()
+            self.stats["candidates_generated"] += len(cands)
+            to_test = sorted(P for P in cands if P not in proven and not any(is_subpath(P, Q) for Q in proven))
+            if not to_test:
+                break
+            now = time.perf_counter()
+            if now >= self.deadline:
+                self.timed_out = True
+                break
+            st, sol, el = self.oracle.group_test(to_test, self.deadline - now, self.solution_limit)
+            self.stats["ilp_calls"] += 1
+            self.stats["ilp_time"] += el
+            self.stats["candidates_tested"] += len(to_test)
+            if st == "infeasible":
+                self.stats["infeasible_calls"] += 1
+                proven.update(to_test)
+                continue
+            if sol is None:
+                self.timed_out = True
+                break
+            if not self.oracle.avoided_batch(sol, [self._rep(P) for P in to_test]).any():
+                utils.logger.warning(f"{__name__}: group-test solution refutes no candidate (numerical issue?); stopping")
+                self.stats["stopped_no_progress"] = True
+                self.timed_out = True
+                break
+            self.pool.append(sol)
+        return proven
+
+    def _rep(self, P):
+        for ci, Q in enumerate(self.core):
+            n = len(P)
+            for l in range(len(Q) - n + 1):
+                if Q[l:l + n] == P:
+                    return (ci, l, l + n)
+        raise KeyError(P)
 
 
 def _maximal(seqs) -> list:
