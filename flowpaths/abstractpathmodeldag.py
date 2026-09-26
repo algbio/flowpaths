@@ -7,6 +7,7 @@ from flowpaths.utils import preprocessingcache
 import flowpaths.utils as utils
 import time
 import copy
+import math
 from abc import ABC, abstractmethod
 
 class AbstractPathModelDAG(ABC):
@@ -64,9 +65,14 @@ class AbstractPathModelDAG(ABC):
     # Off by default: in our experiments, the lexicographic ordering of the paths did not speed up the solvers,
     # and often slowed them down (e.g., with Gurobi on kLeastAbsErrors and MinFlowDecomp).
     optimize_with_symmetry_breaking_lexicographic_paths = False
+    # Off by default: in our experiments, ordering the paths by weight helped MinFlowDecomp with HiGHS a bit, 
+    # but slowed down kLeastAbsErrors (see _apply_symmetry_breaking_weight_order)
+    optimize_with_symmetry_breaking_weight_order = False
     # Off by default: in a DAG, these constraints are implied by the linear relaxation,
     # so they cannot improve its bound (see _apply_lp_tightening_constraints).
     optimize_with_lp_tightening_constraints = False
+    # The child classes with path weights bound them by the maximum edge flow, instead of a looser bound (see _get_path_weights_ub)
+    optimize_with_tight_weight_bounds = True
     # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
     subpath_constraints_min_weight_tolerance_factor = 100
@@ -263,6 +269,8 @@ class AbstractPathModelDAG(ABC):
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
         # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
+        self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
+        self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -520,6 +528,37 @@ class AbstractPathModelDAG(ABC):
                         path_weights_vars[i] >= min_weight * self.subpaths_vars[(i, j)],
                         name=f"7c_min_weight_i={i}_j={j}",
                     )
+
+    def _get_path_weights_ub(self, max_flow_value: float, weight_type: type, default_ub: float, margin: float = 0) -> float:
+        """
+        Returns the upper bound on the path weights (and on the products of an edge variable and a path weight) used by the
+        child classes with path weights.
+
+        If `optimize_with_tight_weight_bounds` is `False`, this is `default_ub` (the child class' own bound, e.g. k times the 
+        maximum edge flow). Otherwise, it is `max(max_flow_value, m) + margin`, rounded up for int weights, where `max_flow_value` 
+        is the maximum flow value of an edge that is not ignored, and `m` is the minimum weight of a path covering a subpath 
+        constraint (see `_get_subpath_constraints_min_weight`), if there are subpath constraints.
+
+        This is exact for the models where lowering the weight of a path whose weight exceeds `max_flow_value` does not
+        make the solution worse: every edge of such a path is over-explained (its explained flow is at least the path weight), 
+        and it stays so if the path weight is lowered to `max(max_flow_value, m)`. This holds for kLeastAbsErrors 
+        (lowering it strictly decreases the errors, so every optimal solution satisfies the bound), and for kMinPathError 
+        and kMinDiscordantNodes (the errors do not increase, so some optimal solution satisfies the bound). 
+        The paths do not change, so this is compatible with the safety optimizations and the symmetry breaking.
+        `margin` is for models that need to lower the weights to a value in a slightly larger interval.
+        """
+        if not self.optimize_with_tight_weight_bounds:
+            return default_ub
+
+        # max_flow_value is -inf if all edges are ignored
+        weights_ub = max(0, max_flow_value)
+        if self.num_input_subpath_constraints > 0:
+            weights_ub = max(weights_ub, self._get_subpath_constraints_min_weight(weight_type))
+        weights_ub += margin
+        if weight_type == int:
+            weights_ub = math.ceil(weights_ub - 1e-9)
+        self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+        return weights_ub
 
     def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
         """
@@ -912,6 +951,15 @@ class AbstractPathModelDAG(ABC):
         if not self.optimize_with_symmetry_breaking_lexicographic_paths:
             return    
 
+        # The lexicographic order and the weight order of the free paths cannot be imposed together (the lexicographically 
+        # smaller of two paths may be the heavier one in every optimal solution), so we apply only the weight order.
+        if self._uses_symmetry_breaking_weight_order():
+            utils.logger.warning(
+                f"{__name__}: both optimize_with_symmetry_breaking_lexicographic_paths and optimize_with_symmetry_breaking_weight_order "
+                f"are set; they cannot be combined, so only the weight order is applied."
+            )
+            return
+
         utils.logger.info(f"{__name__}: Applying symmetry breaking (lex, tie-propagation). Solver size before: {len(self.solver.get_all_variable_names())}")
 
         edge_list = list(self.G.edges())
@@ -996,6 +1044,44 @@ class AbstractPathModelDAG(ABC):
 
         utils.logger.info(f"{__name__}: Solver size after: {len(self.solver.get_all_variable_names())}")
     
+    def _uses_symmetry_breaking_weight_order(self) -> bool:
+        """
+        Returns whether the symmetry between the free paths is broken by ordering their weights (see `_apply_symmetry_breaking_weight_order`):
+        if `optimize_with_symmetry_breaking_weight_order` is set, the class has path weight variables 
+        (`supports_symmetry_breaking_weight_order`), and the path weights are not given.
+        """
+        return (
+            self.optimize_with_symmetry_breaking_weight_order
+            and getattr(self, "supports_symmetry_breaking_weight_order", False)
+            and self.given_weights is None
+        )
+
+    def _apply_symmetry_breaking_weight_order(self, path_weights_vars: dict):
+        """
+        Breaks the symmetry between the paths that were not fixed by the safety optimizations (the free paths), by ordering 
+        their weights: `path_weights_vars[i-1] <= path_weights_vars[i]` for every two consecutive free paths i - 1, i 
+        (Grigorjew et al., SEA 2024, constraint 11b). This adds k - 1 constraints, instead of the 2m(k - 1) binary variables 
+        and 6m(k - 1) constraints of `_apply_symmetry_breaking_lexicographic_paths`.
+
+        This is valid when the free paths are interchangeable, that is, when permuting them (with their weights and other 
+        variables) maps every solution to a solution of the same cost; then some optimal solution has them sorted by weight. 
+        This holds for kFlowDecomp, kLeastAbsErrors, kMinPathError and kMinDiscordantNodes, which call this method after creating their 
+        path weight variables, and set `supports_symmetry_breaking_weight_order = True`. 
+        It does not hold with given path weights, so then this does nothing. 
+        It cannot be combined with the lexicographic order of the free paths, so then only the weight order is applied.
+        """
+        if self.is_solved() or not self._uses_symmetry_breaking_weight_order():
+            return
+
+        # The first n_fixed paths were fixed to safe paths or sequences, so they are not interchangeable with the others
+        n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
+        for i in range(n_fixed + 1, self.k):
+            self.solver.add_constraint(
+                path_weights_vars[i - 1] <= path_weights_vars[i],
+                name=f"sym_weight_order_i={i}",
+            )
+        self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_weight_order")
+
     def _check_valid_subpath_constraints(self):
         """
         Checks if the subpath constraints are valid.

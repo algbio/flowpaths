@@ -12,6 +12,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
     optimize_with_greedy = True
     optimize_with_flow_safe_paths = True
+    # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
+    supports_symmetry_breaking_weight_order = True
 
     def __init__(
         self,
@@ -261,6 +263,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # This method is called from the current class to encode the flow decomposition
         if self.solution_weights_superset is None:
             self._encode_flow_decomposition()
+            self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
         else:
             self._encode_flow_decomposition_with_given_weights()
 
@@ -276,12 +279,23 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self.is_solved():
             return
 
+        # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
+        # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
+        # The products below then encode pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)], which is stronger in the linear 
+        # relaxation than pi_vars[(u,v,i)] <= self.w_max * edge_vars[(u,v,i)].
+        self.pi_ubs = {
+            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
+            for (u, v, i) in self.edge_indexes
+        }
+        if self.optimize_with_tight_weight_bounds:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub=self.pi_ubs,
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -322,6 +336,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                         lb=0,
                         ub=self.w_max,
                         name=f"10_u={u}_v={v}_i={i}",
+                        product_ub=self.pi_ubs[(u, v, i)],
                     )
 
             self.solver.add_constraint(

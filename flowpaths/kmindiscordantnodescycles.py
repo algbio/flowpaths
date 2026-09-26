@@ -126,6 +126,8 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             flow_attr=self.flow_attr,
             edges_to_ignore=self.edges_to_ignore,
         )
+        # The maximum flow value of an edge that is not ignored
+        self.max_flow_value = max_flow
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
 
@@ -196,18 +198,38 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_discordance_decomposition(self):
 
+        # The margin between the largest concordant and the smallest discordant (above) explained flow (see _get_discordance_thresholds)
+        _, concordant_ub, _, discordant_high_lb = self._get_discordance_thresholds(0)
+        strict_eps = discordant_high_lb - concordant_ub
+
+        # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
+        # (some optimal solution satisfies it, see AbstractWalkModelDiGraph._get_walk_weights_ub), otherwise self.w_max.
+        # If a walk has weight larger than this, lowering it to the maximum flow value keeps its nodes above their lower bounds,
+        # and does not increase the number of discordant nodes. With float weights, an explained flow must not end up in 
+        # the interval (interval_ub, interval_ub + strict_eps), which the encoding forbids; since there are at most
+        # |E| such intervals of length at most strict_eps, the weight can be lowered to some value at most the maximum flow value 
+        # plus (|E| + 1) * strict_eps.
+        self.path_weights_ub = self._get_walk_weights_ub(
+            max_flow_value=self.max_flow_value,
+            weight_type=self.weight_type,
+            default_ub=self.w_max,
+            margin=0 if self.weight_type == int else (self.G.number_of_edges() + 1) * strict_eps,
+        )
+
+        # pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
+        # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
         self.pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
             name_prefix="weights",
             lb=0,
-            ub=self.w_max,
+            ub=self.path_weights_ub,
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
@@ -240,8 +262,9 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
             concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
             total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
-
-            big_m = 2 * self.w_max
+            # Upper bound on total_pi_u_v (every walk can use the edge up to self.edge_upper_bounds[(u, v)] times),
+            # from which we get the big-M constants below
+            max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub
 
             for i in range(self.k):
                 if (u, v, i) in self.edges_set_to_zero:
@@ -261,7 +284,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self.path_weights_ub,
                         name=f"10_u={u}_v={v}_i={i}",
                     )
 
@@ -296,20 +319,21 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                     name=f"disc_ind_ub1_u={u}_v={v}",
                 )
             else:
+                # Each big-M constant is the smallest one that deactivates its constraint for all 0 <= total_pi_u_v <= max_total_pi_u_v
                 self.solver.add_constraint(
-                    total_pi_u_v >= concordant_lb - big_m * self.discordant_low_vars[(u, v)],
+                    total_pi_u_v >= concordant_lb - max(0, concordant_lb) * self.discordant_low_vars[(u, v)],
                     name=f"disc_lb_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= concordant_ub + big_m * self.discordant_high_vars[(u, v)],
+                    total_pi_u_v <= concordant_ub + max(0, max_total_pi_u_v - concordant_ub) * self.discordant_high_vars[(u, v)],
                     name=f"disc_ub_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v <= discordant_low_ub + big_m * (1 - self.discordant_low_vars[(u, v)]),
+                    total_pi_u_v <= discordant_low_ub + max(0, max_total_pi_u_v - discordant_low_ub) * (1 - self.discordant_low_vars[(u, v)]),
                     name=f"disc_force_low_u={u}_v={v}",
                 )
                 self.solver.add_constraint(
-                    total_pi_u_v >= discordant_high_lb - big_m * (1 - self.discordant_high_vars[(u, v)]),
+                    total_pi_u_v >= discordant_high_lb - max(0, discordant_high_lb) * (1 - self.discordant_high_vars[(u, v)]),
                     name=f"disc_force_high_u={u}_v={v}",
                 )
 

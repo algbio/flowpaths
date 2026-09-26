@@ -467,7 +467,7 @@ class SolverWrapper:
         elif self.external_solver == "gurobi":
             self.solver.setParam("TimeLimit", float(time_limit))
 
-    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str):
+    def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str, product_ub=None):
         """
         Description
         -----------
@@ -487,43 +487,63 @@ class SolverWrapper:
             lb (float): The lower bound of the continuous variable.
             ub (float): The upper bound of the continuous variable.
             name (str): The name of the constraint.
+            product_ub (float, optional): An upper bound on `product_var` smaller than `ub`, which holds in the model anyway
+                (for example, because of other constraints). If set, the constraint `product_var <= ub * binary_var` becomes
+                `product_var <= product_ub * binary_var`, which is stronger in the linear relaxation. Note that this 
+                also implies `continuous_var <= product_ub` when `binary_var` is 1.
         """
-        self.add_constraint(product_var <= ub * binary_var, name=name + "_a")
+        self.add_constraint(product_var <= (ub if product_ub is None else product_ub) * binary_var, name=name + "_a")
         self.add_constraint(product_var >= lb * binary_var, name=name + "_b")
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
         self.add_constraint(product_var >= continuous_var - ub * (1 - binary_var), name=name + "_d")
 
-    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str, integer_ub=None):
+    def add_integer_continuous_product_constraint(self, integer_var, continuous_var, product_var, lb, ub, name: str, integer_ub=None, product_ub=None):
         """
         This function adds constraints to model the equality:
             integer_var * continuous_var = product_var
 
         Assumptions
         -----------
-        lb <= product_var <= ub
+        - lb <= continuous_var <= ub
+        - 0 <= integer_var <= integer_ub, and integer_var is an integer variable
+
+        The integer variable is written in binary with ceil(log2(integer_ub + 1)) bits, and the product of every bit
+        with `continuous_var` is encoded as in `add_binary_continuous_product_constraint()`. If `integer_ub` <= 1,
+        then `integer_var` is binary, and this is a single binary * continuous product (no bits).
 
         !!!tip "Note"
             This works correctly also if `continuous_var` is an integer variable.
 
         Parameters
         ----------
-        binary_var : Variable
-            The binary variable.
+        integer_var : Variable
+            The integer variable.
         continuous_var : Variable
             The continuous variable (can also be integer).
         product_var : Variable
-            The variable that should be equal to the product of the binary and continuous variables.
+            The variable that should be equal to the product of the integer and continuous variables.
         lb, ub : float
             The lower and upper bounds of the continuous variable.
         name : str
             The name of the constraint
+        integer_ub : float, optional
+            An upper bound on `integer_var`, which determines the number of bits. If `None`, the bound `ub` of the
+            continuous variable is used instead, which is correct only if `integer_var` is at most `ub`.
+        product_ub : float, optional
+            An upper bound on `product_var`, which holds in the model anyway (for example, because of other constraints). 
+            If set, the constraint `product_var <= product_ub * integer_var` is added (it holds, since `product_var` is 0 
+            when `integer_var` is 0), which is stronger in the linear relaxation than the encoding when `product_ub` < `ub`. 
+            For a binary `integer_var`, it replaces the constraint `product_var <= ub * integer_var` of the product.
         """
 
         if integer_ub is not None and integer_ub <= 1:
             # integer_var is binary: a single McCormick product suffices
             self.add_binary_continuous_product_constraint(binary_var=integer_var, continuous_var=continuous_var,
-                                                          product_var=product_var, lb=lb, ub=ub, name=name)
+                                                          product_var=product_var, lb=lb, ub=ub, name=name,
+                                                          product_ub=product_ub)
             return
+        if product_ub is not None:
+            self.add_constraint(product_var <= product_ub * integer_var, name=f"{name}_prod_ub")
         # the bits encode integer_var, so their number depends on its upper bound (if known)
         num_bits = ceil(log2((integer_ub if integer_ub is not None else ub) + 1))
         bits = list(range(num_bits))
