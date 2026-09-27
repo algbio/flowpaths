@@ -1,0 +1,580 @@
+"""
+Safety beyond fixing: **excess-flow cuts** and **weight-determining cuts**, implemented once for all models on DAGs
+([`AbstractPathModelDAG`](abstract-path-model.md)) and, for the excess-flow cuts, on graphs with cycles
+([`AbstractWalkModelDiGraph`](abstract-walk-model.md)). See `notes/11_beyond_fixing_safety.md` §1 and §2.
+
+Both abstract classes inherit `SafetyCutsMixin`. A model gets the features by **declaring** what they need through
+small hooks (all optional; a model that declares nothing is unchanged):
+
+- `_exact_flow_edges()`: a dict `{edge of self.G: value}` of the edges whose explained flow (the sum of the weights of the
+  paths/walks using the edge, counted with multiplicity) equals `value` in **every feasible solution** of the model.
+  Example: in `kFlowDecomp`, all edges not in `edges_to_ignore`.
+- `_path_weight_terms()`: a dict `{i: weight of path i}`, whose values are solver variables or numbers (given weights).
+- `_edge_weight_product_vars()`: a dict `{(u, v, i): var}` of variables equal to `weight_i * edge_vars[(u, v, i)]` in
+  every feasible solution (on edges of the model graph `self.G_model`). Optional; without it, the cuts use weaker
+  linear bounds.
+- `_path_weight_ub()`: an upper bound on every path weight (default `self.w_max`).
+- `supports_symmetry_breaking_weight_order = True` (class attribute): the paths not fixed by the safety optimizations
+  are interchangeable (needed only to *assign* the weights determined by a cut to specific paths).
+- For the fixed weights to become linear, the model encodes its products `weight_i * edge_var` with
+  `self._encode_path_weight_product(...)` instead of `SolverWrapper.add_binary_continuous_product_constraint(...)`.
+
+The core calls `_apply_exact_cut_weights_fixings()` right after the safety optimizations (before the child class encodes
+its constraints), and `_finalize_safety_cuts()` once, at the beginning of `solve()` (after the child class has created its
+weight variables).
+
+## 1. Excess-flow cuts (`optimize_with_safety_excess_cuts`)
+
+Let $F$ be the exact edges with their values $f$. For a walk $P = (e_1, \\dots, e_\\ell)$ of the model graph whose first
+edge is exact, and whose internal nodes $u_1, \\dots, u_{\\ell-1}$ (the heads of $e_1, \\dots, e_{\\ell-1}$) have all their
+out-edges exact, define
+
+$$\\mathrm{excess}(P) = f(e_1) - \\sum_{i=1}^{\\ell-1} \\sum_{e' \\in \\delta^+(u_i),\\ e' \\neq e_{i+1}} f(e').$$
+
+With flow conservation this is the excess of Khan et al. (RECOMB 2022), $f(e_1) - \\sum_i (\\mathrm{out}(u_i) - f(e_{i+1}))$.
+
+**Claim.** In every feasible solution (paths or walks $j$ with weights $w_j$), $\\sum_j w_j \\cdot \\mathrm{occ}_j(P) \\geq
+\\mathrm{excess}(P)$, where $\\mathrm{occ}_j(P)$ is the number of occurrences of $P$ as consecutive edges of walk $j$ (in a
+DAG, $\\mathrm{occ}_j(P) = [\\text{path } j \\supseteq P] \\in \\{0, 1\\}$).
+
+**Proof.** Let $g_i = \\sum_j w_j \\cdot \\mathrm{occ}_j(e_1 \\dots e_i)$. Then $g_1 = f(e_1)$, since $e_1$ is exact. Every
+occurrence of $e_1 \\dots e_i$ ends at the internal node $u_i \\neq t$, so the walk continues with an out-edge of $u_i$; if
+this is not $e_{i+1}$, it is a traversal of some $e' \\neq e_{i+1}$, and different occurrences give different traversals
+(they end at different positions of the walk). The weighted number of traversals of $e'$ is its explained flow, $f(e')$.
+Thus $g_{i+1} \\geq g_i - \\sum_{e' \\neq e_{i+1}} f(e')$, and $g_\\ell \\geq \\mathrm{excess}(P)$. $\\square$
+
+The proof uses only the exactness of $e_1$ and of the out-edges of the internal nodes: no flow conservation (so it holds
+with ignored edges, whose explained flow is free: such edges are not in $F$, and walks are not extended through their
+tails), no restriction on the other constraints (subpath constraints, bounds, ... only remove solutions). Additional starts
+and ends are edges from the global source / to the global sink, which are never exact, so a walk is never extended
+through a node with an additional end. With cycles, the argument is the (sound) direction of the flowtigs theorem
+(Sena et al. 2024, `notes/papers/P19.md`) for $s$-$t$ walks, and it is also quantitative; walks are never extended
+through $t$ (no back arc $t \\to s$ is used), so it is sound for $s$-$t$ walks. On the contracted model graph, every
+solution uses an original edge exactly as many times as the model edge containing it, so a model edge is exact with
+the value of any exact original edge that it contains, and the argument is the same.
+
+**The cut.** For every such $P$ with excess > 0 (the maximal ones, enumerated by `excess_safe_walks()`), and every
+layer $j$:
+- if a model edge of $P$ is fixed to 0 in layer $j$ (by the safety optimizations), $\\mathrm{occ}_j(P) = 0$: the layer
+  is dropped;
+- in a DAG, if all edges of $P$ are fixed to 1 in layer $j$, then $w_j \\cdot \\mathrm{occ}_j(P) = w_j$;
+- otherwise, a new variable $v_{P,j} \\geq 0$ with $v_{P,j} \\leq \\pi_{e,j}$ for the edges $e \\in P$ with an exact product
+  variable $\\pi_{e,j} = w_j x_{e,j}$ (then $\\min_e \\pi_{e,j} = w_j \\min_e x_{e,j} \\geq w_j \\mathrm{occ}_j(P)$), or, without
+  product variables, $v_{P,j} \\leq c_j x_{e,j}$ for given weights $c_j$, or $v_{P,j} \\leq W x_{e,j}$ ($W$ the weight bound),
+  and in a DAG also $v_{P,j} \\leq w_j$.
+
+and the cut is $\\sum_{\\text{fixed } j} w_j + \\sum_{\\text{free } j} v_{P,j} \\geq \\mathrm{excess}(P)$. Every feasible solution
+extends to it (set $v_{P,j}$ to the minimum of its upper bounds, which is at least $w_j \\mathrm{occ}_j(P)$), so no solution
+is cut off. If no layer is free (e.g. when $k$ = the number of fixed layers, all pairwise incompatible, and $P$ is inside a
+fixed safe path), the cut is linear in the weights: $w_i \\geq \\mathrm{excess}(P)$ (the **linear special case**). With
+`safety_excess_cuts_mode = "linear"`, only these cuts (no new variables) are added.
+
+## 2. Weight-determining cuts (`optimize_with_exact_cut_weights`, DAGs only)
+
+Let $C$ be a level cut of the model graph (`stDAG.get_level_cuts()`, the helper also used by MinGenSet's partition
+constraints in `MinFlowDecomp`): every $s$-$t$ path crosses exactly one edge of $C$. Let $C^+$ be the exact edges of $C$ with
+positive value.
+
+**Claim 1.** If $|C^+| = k$, then in every feasible solution every path crosses exactly one edge of $C^+$, different
+paths cross different edges, and the weight of the path crossing $c$ is $f(c)$. **Proof.** Every $c \\in C^+$ has explained
+flow $f(c) > 0$, so some path of positive weight crosses it; a path crosses only one edge of $C$, so these are $k$ distinct
+paths, i.e. all of them, and each is the only path crossing its edge: its weight is $f(c)$. $\\square$
+(This holds also with ignored edges in $C$: no path crosses them.)
+
+Then the core adds, for all layers $j$: $x_{c,j} = 0$ for $c \\in C \\setminus C^+$, $\\sum_j x_{c,j} = 1$ for $c \\in C^+$, and
+$w_j = \\sum_{c \\in C^+} f(c) x_{c,j}$ (linear). Moreover, if every fixed layer $i$ (safe list $S_i$) is compatible with
+exactly one edge $c_i \\in C^+$ (it cannot use the others, see the fixing to zero), and the free layers are interchangeable,
+then the weights are **given**: layer $i$ gets $c_i$, and the free layers get the remaining edges of $C^+$ by increasing
+value (consistent with `optimize_with_symmetry_breaking_weight_order`). Layer $j$ then contains $c_j$ (a new safe
+edge: $x_{c_j,j} = 1$, and the edges incompatible with $c_j$ are fixed to 0), and $w_j = f(c_j)$ is a constant, so that
+the products $w_j x_{e,j}$ become linear (`_encode_path_weight_product`). **Proof.** Given a feasible solution, the fixed
+layers cross their unique compatible edges; permuting the free layers (which maps solutions to solutions of the same
+cost) makes free layer $j$ cross $c_j$. The assignment is not done with `optimize_with_symmetry_breaking_lexicographic_paths`.
+
+**Claim 2 (partition constraints, $|C^+| < k$).** For every layer $j$, $w_j \\leq \\sum_{c \\in C} u_c x_{c,j}$, where
+$u_c = f(c)$ if $c$ is exact and $u_c = W$ otherwise; and, if all edges of $C$ have exact product variables,
+$w_j = \\sum_{c \\in C} \\pi_{c,j}$. **Proof.** Path $j$ crosses exactly one $c \\in C$, and $w_j \\leq$ the explained flow of $c$.
+This is the "every weight is assigned to exactly one edge of $C$, and the weights on an edge sum to its flow" of MinGenSet
+(the second part is already a constraint of the flow models). These are added for at most `exact_cut_weights_max_cuts`
+level cuts, those with the most positive exact edges.
+
+With cycles, an $s$-$t$ walk can cross an $s$-$t$ cut several times, and no cut is crossed exactly once by every walk
+unless its edges are outside the strongly connected components; this is not implemented for the walk models.
+"""
+
+import time
+
+import networkx as nx
+
+from . import preprocessingcache
+from .logging import logger
+
+# Excess values at most this relative tolerance (times the largest exact value) are treated as 0
+EXCESS_RELATIVE_TOLERANCE = 1e-9
+
+# Defaults of the optimization options
+optimize_with_safety_excess_cuts = False
+safety_excess_cuts_mode = "general"
+safety_excess_cuts_max_paths = 20000
+optimize_with_exact_cut_weights = False
+exact_cut_weights_max_cuts = 5
+
+SAFETY_EXCESS_CUTS_MODES = ("general", "linear")
+
+
+def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: int = None,
+                      tolerance: float = None) -> list:
+    """
+    Enumerates the maximal walks $P$ of `G` (an s-t graph: stDAG or stDiGraph) with $\\mathrm{excess}(P) > 0$, where the
+    excess is computed from the exact edges `exact_flow` (dict edge -> value) as in the module documentation: the first
+    edge of $P$ is exact, and every internal node of $P$ (never the global source or sink) has all its out-edges exact.
+
+    A walk is maximal if it can be extended neither at the end nor at the beginning with positive excess. Walks with a
+    single edge are not returned (their cut is the flow constraint of the edge). The enumeration stops after `max_walks`
+    walks, and does not extend walks beyond `max_length` edges (both are needed only with cycles, or for huge graphs).
+    Stopping early is sound: fewer cuts are added.
+
+    Returns a list of pairs `(walk, excess)`, where `walk` is a tuple of edges.
+    """
+    if len(exact_flow) == 0:
+        return []
+    scale = max(1.0, max(abs(value) for value in exact_flow.values()))
+    if tolerance is None:
+        tolerance = EXCESS_RELATIVE_TOLERANCE * scale
+    if max_length is None:
+        max_length = G.number_of_edges() + 1
+    source, sink = G.source, G.sink
+
+    # out_exact[u] = total value of the out-edges of u, if they are all exact (None otherwise)
+    out_exact = dict()
+    for u in G.nodes():
+        if u == sink or u == source:
+            out_exact[u] = None
+            continue
+        out_edges = list(G.out_edges(u))
+        if len(out_edges) == 0 or not all(edge in exact_flow for edge in out_edges):
+            out_exact[u] = None
+        else:
+            out_exact[u] = sum(exact_flow[edge] for edge in out_edges)
+
+    def left_extendable(first_edge, excess) -> bool:
+        a = first_edge[0]
+        if out_exact.get(a) is None:
+            return False
+        for e0 in G.in_edges(a):
+            if e0 in exact_flow and excess + exact_flow[e0] - out_exact[a] > tolerance:
+                return True
+        return False
+
+    results = []
+    seen = set()
+    # Budget on the number of explored walks (the enumeration is output-sensitive, but a walk can have many extensions)
+    max_steps = None if max_walks is None else 50 * max_walks
+    steps = 0
+    for e1 in G.edges():
+        if e1 not in exact_flow or exact_flow[e1] <= tolerance:
+            continue
+        stack = [((e1,), exact_flow[e1])]
+        while stack:
+            walk, excess = stack.pop()
+            steps += 1
+            if max_steps is not None and steps > max_steps:
+                return results
+            u = walk[-1][1]
+            extended = False
+            if out_exact.get(u) is not None and len(walk) < max_length:
+                for e in G.out_edges(u):
+                    new_excess = excess - (out_exact[u] - exact_flow[e])
+                    if new_excess > tolerance:
+                        stack.append((walk + (e,), new_excess))
+                        extended = True
+            if extended or len(walk) < 2:
+                continue
+            if left_extendable(walk[0], excess):
+                continue
+            if walk not in seen:
+                seen.add(walk)
+                results.append((walk, excess))
+                if max_walks is not None and len(results) >= max_walks:
+                    return results
+    return results
+
+
+def exact_flows_on_model_graph(contraction, exact_flow: dict) -> dict:
+    """
+    Maps the exact edges of the original graph to the model graph (see `flowpaths/utils/contraction.py`): a model edge is
+    exact with value $f(o)$ if it contains an exact original edge $o$ (every solution uses $o$ exactly as many times as the
+    model edge). Model edges containing exact edges with different values are skipped (then the model is infeasible).
+    """
+    if contraction.is_identity:
+        return dict(exact_flow)
+    result = dict()
+    for model_edge in contraction.graph.edges():
+        values = set()
+        for original_edge in contraction.get_unitig_edges(model_edge):
+            if original_edge in exact_flow and contraction.get_model_edge(original_edge) is not None:
+                values.add(exact_flow[original_edge])
+        if len(values) == 1:
+            result[model_edge] = values.pop()
+    return result
+
+
+def _is_number(value) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+class SafetyCutsMixin:
+    """
+    The excess-flow cuts and the weight-determining cuts (see the module documentation), inherited by
+    `AbstractPathModelDAG` and `AbstractWalkModelDiGraph`. The child classes only implement the hooks below.
+    """
+
+    # ------------------------------------------------------------------ hooks implemented by the models
+    def _exact_flow_edges(self):
+        """`{edge of self.G: value}`: the edges whose explained flow equals `value` in every feasible solution, or `None`."""
+        return None
+
+    def _path_weight_terms(self):
+        """`{i: weight of path i}` (solver variables, or numbers for given weights), or `None`."""
+        return None
+
+    def _edge_weight_product_vars(self) -> dict:
+        """`{(u, v, i): var}` with `var == weight_i * edge_vars[(u, v, i)]` in every feasible solution (model graph edges)."""
+        return {}
+
+    def _path_weight_ub(self):
+        """An upper bound on the path weights."""
+        return getattr(self, "w_max", None)
+
+    # ------------------------------------------------------------------ options
+    def _init_safety_cuts_options(self, optimization_options: dict):
+        optimization_options = optimization_options or {}
+        self.optimize_with_safety_excess_cuts = optimization_options.get("optimize_with_safety_excess_cuts", optimize_with_safety_excess_cuts)
+        self.safety_excess_cuts_mode = optimization_options.get("safety_excess_cuts_mode", safety_excess_cuts_mode)
+        self.safety_excess_cuts_max_paths = optimization_options.get("safety_excess_cuts_max_paths", safety_excess_cuts_max_paths)
+        self.optimize_with_exact_cut_weights = optimization_options.get("optimize_with_exact_cut_weights", optimize_with_exact_cut_weights)
+        self.exact_cut_weights_max_cuts = optimization_options.get("exact_cut_weights_max_cuts", exact_cut_weights_max_cuts)
+        if self.safety_excess_cuts_mode not in SAFETY_EXCESS_CUTS_MODES:
+            logger.error(f"{__name__}: safety_excess_cuts_mode must be one of {SAFETY_EXCESS_CUTS_MODES}, not {self.safety_excess_cuts_mode!r}")
+            raise ValueError(f"safety_excess_cuts_mode must be one of {SAFETY_EXCESS_CUTS_MODES}, not {self.safety_excess_cuts_mode!r}")
+        # Set by _apply_exact_cut_weights_fixings(): {layer: fixed weight}, and the linear rows to add in _finalize_safety_cuts()
+        self._core_fixed_path_weights = dict()
+        self._exact_cut_weight_rows = []
+        self._exact_cut_partition_cuts = []
+        self._safety_cuts_finalized = False
+
+    # ------------------------------------------------------------------ helpers
+    def _safety_cuts_is_dag(self) -> bool:
+        import flowpaths.stdag as stdag
+        return isinstance(self.G_model, stdag.stDAG)
+
+    def _model_exact_flows(self):
+        """The exact edges of the model graph with their values (cached), or `None` if the model declares none."""
+        if getattr(self, "_model_exact_flows_cache", None) is not None:
+            return self._model_exact_flows_cache
+        exact = self._exact_flow_edges()
+        if not exact:
+            return None
+        self._model_exact_flows_cache = exact_flows_on_model_graph(self.contraction, exact)
+        return self._model_exact_flows_cache
+
+    def _fixed_layers(self) -> list:
+        """The safe lists fixed to the first layers (paths_to_fix on DAGs, walks_to_fix with cycles)."""
+        fixed = getattr(self, "paths_to_fix", None)
+        if fixed is None:
+            fixed = getattr(self, "walks_to_fix", None)
+        return list(fixed or [])[: self.k]
+
+    def _layer_zero_edges(self) -> list:
+        """For every layer, the set of model edges that it cannot use (fixed to 0, or incompatible with its safe list)."""
+        zeros = [set() for _ in range(self.k)]
+        for (u, v, i) in self.edges_set_to_zero:
+            zeros[i].add((u, v))
+        # If the fixing to zero is disabled, the edges incompatible with the fixed safe lists are still implied (DAGs)
+        if self._safety_cuts_is_dag() and not getattr(self, "optimize_with_safe_zero_edges", True):
+            for i, path in enumerate(self._fixed_layers()):
+                if path:
+                    zeros[i] |= set(self._fixed_layer_zero_edges(i, path))
+        return zeros
+
+    def _fixed_layer_zero_edges(self, i: int, path) -> list:
+        """The edges that no s-t path containing the safe list `path` (fixed to layer `i`) can use (DAGs; cached)."""
+        return preprocessingcache.cached(
+            self._preprocessing_cache, ("zero_edges", i, self._safety_cache_key()),
+            lambda: self._get_edges_to_fix_to_zero(path), anchor=self.G)
+
+    def _encode_path_weight_product(self, i: int, binary_var, weight_var, product_var, lb, ub, name: str, product_ub=None):
+        """
+        Encodes `product_var == weight_var * binary_var` for path `i`: if the weight of path `i` was fixed by the
+        weight-determining cuts, this is the linear `product_var == weight * binary_var`; otherwise the product of
+        `SolverWrapper.add_binary_continuous_product_constraint()`.
+        """
+        if i in self._core_fixed_path_weights:
+            self.solver.add_constraint(product_var == self._core_fixed_path_weights[i] * binary_var, name=name + "_fixedw")
+            return
+        self.solver.add_binary_continuous_product_constraint(
+            binary_var=binary_var, continuous_var=weight_var, product_var=product_var,
+            lb=lb, ub=ub, name=name, product_ub=product_ub)
+
+    # ------------------------------------------------------------------ §2: weight-determining cuts (before encoding)
+    def _apply_exact_cut_weights_fixings(self):
+        """
+        Called by the core after the safety optimizations, before the child class encodes its constraints. Finds the
+        level cuts (see the module documentation); if one has k positive exact edges, fixes the implied edge variables
+        and (if possible) the path weights; otherwise records the partition constraints of at most
+        `exact_cut_weights_max_cuts` cuts. The rows involving the weight variables are added in `_finalize_safety_cuts()`.
+        """
+        if not self.optimize_with_exact_cut_weights or self.is_solved():
+            return
+        if not self._safety_cuts_is_dag() or self.given_weights is not None or getattr(self, "allow_empty_paths", False):
+            return
+        exact = self._model_exact_flows()
+        if not exact:
+            return
+        start_time = time.perf_counter()
+        stats = self.solve_statistics
+        scale = max(1.0, max(abs(value) for value in exact.values()))
+        tolerance = EXCESS_RELATIVE_TOLERANCE * scale
+
+        cuts = preprocessingcache.cached(
+            self._preprocessing_cache, ("level_cuts", self.contraction.method), self.G_model.get_level_cuts, anchor=self.G)
+        best = None
+        candidates = []
+        for cut in cuts:
+            positive = [c for c in cut if c in exact and exact[c] > tolerance]
+            if best is None or len(positive) > len(best[1]):
+                best = (cut, positive)
+            candidates.append((len(positive), cut, positive))
+        stats["exact_cut_max_positive_edges"] = len(best[1]) if best is not None else 0
+        if best is None or len(best[1]) == 0:
+            return
+        if len(best[1]) > self.k:
+            # No k paths can explain more than k positive edges of a cut crossed once: the model is infeasible
+            stats["exact_cut_weights"] = "infeasible"
+            logger.debug(f"{__name__}: a level cut has {len(best[1])} > k = {self.k} positive exact edges")
+
+        determined = [(cut, positive) for (n, cut, positive) in candidates if n == self.k]
+        if len(determined) > 0:
+            self._apply_determined_weights(determined, exact, tolerance)
+        elif len(best[1]) <= self.k:
+            # Partition constraints of the cuts with the most positive exact edges (distinct cuts)
+            chosen, seen = [], set()
+            for n, cut, positive in sorted(candidates, key=lambda item: -item[0]):
+                key = frozenset(cut)
+                if n < 2 or key in seen:
+                    continue
+                seen.add(key)
+                chosen.append(cut)
+                if len(chosen) >= self.exact_cut_weights_max_cuts:
+                    break
+            self._exact_cut_partition_cuts = chosen
+            if chosen:
+                stats["exact_cut_weights"] = "partition"
+                stats["optimizations_applied"].add("optimize_with_exact_cut_weights")
+        stats["exact_cut_weights_time"] = time.perf_counter() - start_time
+
+    def _apply_determined_weights(self, determined: list, exact: dict, tolerance: float):
+        stats = self.solve_statistics
+        fixed_layers = self._fixed_layers()
+        n_fixed = len(fixed_layers)
+        interchangeable = getattr(self, "supports_symmetry_breaking_weight_order", False) \
+            and not getattr(self, "optimize_with_symmetry_breaking_lexicographic_paths", False)
+
+        # Choose the cut for which the fixed layers are each compatible with a single positive edge, if any
+        chosen, assignment = determined[0], None
+        for cut, positive in determined:
+            compat = []
+            for i, path in enumerate(fixed_layers):
+                zero = set(self._fixed_layer_zero_edges(i, path)) if path else set()
+                compat.append([c for c in positive if c not in zero])
+            if all(len(options) == 1 for options in compat) and len({options[0] for options in compat}) == n_fixed:
+                chosen = (cut, positive)
+                if interchangeable:
+                    rest = sorted((c for c in positive if c not in {options[0] for options in compat}), key=lambda c: exact[c])
+                    assignment = [options[0] for options in compat] + rest
+                break
+
+        cut, positive = chosen
+        positive_set = set(positive)
+        # No path crosses the other edges of the cut
+        for (u, v) in cut:
+            if (u, v) in positive_set:
+                continue
+            for j in range(self.k):
+                self._fix_edge_var(u, v, j, 0, "xcut0")
+        if assignment is not None:
+            for j, c in enumerate(assignment):
+                self._core_fixed_path_weights[j] = exact[c]
+                for d in positive:
+                    self._fix_edge_var(d[0], d[1], j, 1 if d == c else 0, "xcut")
+                # Layer j contains c: the edges incompatible with c are fixed to 0 (as for a safe list)
+                if j >= n_fixed:
+                    for (u, v) in self._get_edges_to_fix_to_zero([c]):
+                        self._fix_edge_var(u, v, j, 0, "xcutreach")
+            stats["exact_cut_weights"] = "given"
+        else:
+            for c in positive:
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.edge_vars[(c[0], c[1], j)] for j in range(self.k)) == 1,
+                    name=f"xcut_once_u={c[0]}_v={c[1]}")
+            # w_j = sum_c f(c) x_{c,j}, added in _finalize_safety_cuts()
+            self._exact_cut_weight_rows = [(j, [(c, exact[c]) for c in positive]) for j in range(self.k)]
+            stats["exact_cut_weights"] = "determined"
+        stats["exact_cut_weights_cut_size"] = len(cut)
+        stats["optimizations_applied"].add("optimize_with_exact_cut_weights")
+        logger.debug(f"{__name__}: a level cut with k = {self.k} positive exact edges determines the weights ({stats['exact_cut_weights']})")
+
+    def _fix_edge_var(self, u, v, j: int, value: int, name: str):
+        key = (u, v, j)
+        if value == 0:
+            if key in self.edges_set_to_zero:
+                return
+            self.solver.add_constraint(self.edge_vars[key] == 0, name=f"{name}_u={u}_v={v}_i={j}")
+            if key not in self.edges_set_to_one:
+                self.edges_set_to_zero[key] = True
+        else:
+            if key in self.edges_set_to_one:
+                return
+            self.solver.add_constraint(self.edge_vars[key] == 1, name=f"{name}_u={u}_v={v}_i={j}")
+            if key not in self.edges_set_to_zero:
+                self.edges_set_to_one[key] = True
+
+    # ------------------------------------------------------------------ finalization (at the beginning of solve())
+    def _finalize_safety_cuts(self):
+        """Adds the rows that need the weight variables of the child class (once)."""
+        if getattr(self, "_safety_cuts_finalized", True) or self.is_solved():
+            return
+        self._safety_cuts_finalized = True
+        if getattr(self, "solver", None) is None:
+            return
+        weights = self._path_weight_terms()
+        if weights is not None and len(weights) == self.k:
+            self._finalize_exact_cut_weights(weights)
+            if self.optimize_with_safety_excess_cuts:
+                self._apply_safety_excess_cuts(weights)
+
+    def _finalize_exact_cut_weights(self, weights: dict):
+        for j, value in self._core_fixed_path_weights.items():
+            if not _is_number(weights[j]):
+                self.solver.add_constraint(weights[j] == value, name=f"xcut_w_i={j}")
+        for j, terms in self._exact_cut_weight_rows:
+            if not _is_number(weights[j]):
+                self.solver.add_constraint(
+                    weights[j] == self.solver.quicksum(value * self.edge_vars[(c[0], c[1], j)] for (c, value) in terms),
+                    name=f"xcut_wsum_i={j}")
+        if self._exact_cut_partition_cuts:
+            exact = self._model_exact_flows()
+            products = self._edge_weight_product_vars() or {}
+            ub = self._path_weight_ub()
+            for index, cut in enumerate(self._exact_cut_partition_cuts):
+                for j in range(self.k):
+                    if _is_number(weights[j]):
+                        continue
+                    if ub is not None:
+                        self.solver.add_constraint(
+                            weights[j] <= self.solver.quicksum(
+                                (exact[c] if c in exact else ub) * self.edge_vars[(c[0], c[1], j)] for c in cut),
+                            name=f"xcut_part_{index}_i={j}")
+                    if all((c[0], c[1], j) in products for c in cut):
+                        self.solver.add_constraint(
+                            weights[j] == self.solver.quicksum(products[(c[0], c[1], j)] for c in cut),
+                            name=f"xcut_partsum_{index}_i={j}")
+
+    # ------------------------------------------------------------------ §1: excess-flow cuts
+    def _get_excess_safe_walks(self, exact: dict) -> list:
+        return list(preprocessingcache.cached(
+            self._preprocessing_cache, ("excess_safe_walks", self.contraction.method, self.safety_excess_cuts_max_paths),
+            lambda: excess_safe_walks(self.G_model, exact, max_walks=self.safety_excess_cuts_max_paths), anchor=self.G))
+
+    def _apply_safety_excess_cuts(self, weights: dict):
+        """Adds the excess-flow cuts (see the module documentation)."""
+        exact = self._model_exact_flows()
+        if not exact:
+            return
+        start_time = time.perf_counter()
+        stats = self.solve_statistics
+        is_dag = self._safety_cuts_is_dag()
+        walks = self._get_excess_safe_walks(exact)
+        products = self._edge_weight_product_vars() or {}
+        weight_ub = self._path_weight_ub()
+        zeros = self._layer_zero_edges()
+        ones = [set() for _ in range(self.k)]
+        for (u, v, i) in self.edges_set_to_one:
+            ones[i].add((u, v))
+        scale = max(1.0, max(abs(value) for value in exact.values()))
+        slack = EXCESS_RELATIVE_TOLERANCE * scale
+        linear_only = self.safety_excess_cuts_mode == "linear"
+
+        num_cuts, num_linear, num_vars, num_rows = 0, 0, 0, 0
+        pending = []
+        for walk, excess in walks:
+            walk_edges = set(walk)
+            fixed_terms, free_layers = [], []
+            for j in range(self.k):
+                if walk_edges & zeros[j]:
+                    continue
+                if is_dag and walk_edges <= ones[j]:
+                    fixed_terms.append(weights[j])
+                    continue
+                free_layers.append(j)
+            if linear_only and free_layers:
+                continue
+            pending.append((walk, excess, fixed_terms, free_layers))
+
+        index_list = [(p, j) for p, (_, _, _, free_layers) in enumerate(pending) for j in free_layers]
+        v_vars = {}
+        if index_list:
+            min_value = {p: min(exact.get(e, weight_ub if weight_ub is not None else float("inf")) for e in walk)
+                         for p, (walk, _, _, _) in enumerate(pending)}
+            ubs = {(p, j): min_value[p] for (p, j) in index_list}
+            ubs = {key: (value if value != float("inf") else 1e12) for key, value in ubs.items()}
+            v_vars = self.solver.add_variables(index_list, name_prefix="excut", lb=0, ub=ubs, var_type="continuous")
+            num_vars = len(index_list)
+
+        for p, (walk, excess, fixed_terms, free_layers) in enumerate(pending):
+            for j in free_layers:
+                v = v_vars[(p, j)]
+                bounded = False
+                for (u, w) in walk:
+                    if (u, w, j) in products:
+                        self.solver.add_constraint(v <= products[(u, w, j)], name=f"excut_{p}_{j}_{u}_{w}")
+                    elif _is_number(weights[j]):
+                        self.solver.add_constraint(v <= weights[j] * self.edge_vars[(u, w, j)], name=f"excut_{p}_{j}_{u}_{w}")
+                    elif weight_ub is not None:
+                        self.solver.add_constraint(v <= weight_ub * self.edge_vars[(u, w, j)], name=f"excut_{p}_{j}_{u}_{w}")
+                    else:
+                        continue
+                    bounded = True
+                    num_rows += 1
+                if is_dag and not _is_number(weights[j]):
+                    self.solver.add_constraint(v <= weights[j], name=f"excut_{p}_{j}_w")
+                    bounded = True
+                    num_rows += 1
+                if not bounded:
+                    logger.error(f"{__name__}: excess cut variable without upper bound")
+                    raise RuntimeError("excess cut variable without upper bound")
+            lhs = [term for term in fixed_terms] + [v_vars[(p, j)] for j in free_layers]
+            constant = sum(term for term in lhs if _is_number(term))
+            variables = [term for term in lhs if not _is_number(term)]
+            if len(variables) == 0:
+                # Only given weights: the cut is a constant inequality (if it is violated, the model is infeasible
+                # anyway, by the claim); nothing to add
+                if constant < excess - slack - 1e-6 * scale:
+                    logger.debug(f"{__name__}: an excess cut is violated by the given weights of the fixed layers")
+                continue
+            self.solver.add_constraint(
+                self.solver.quicksum(variables) >= excess - slack - constant, name=f"excut_{p}")
+            num_cuts += 1
+            num_rows += 1
+            if not free_layers:
+                num_linear += 1
+
+        stats["safety_excess_walks"] = len(walks)
+        stats["safety_excess_cuts"] = num_cuts
+        stats["safety_excess_cuts_linear"] = num_linear
+        stats["safety_excess_cuts_vars"] = num_vars
+        stats["safety_excess_cuts_rows"] = num_rows
+        stats["safety_excess_cuts_time"] = time.perf_counter() - start_time
+        if num_cuts > 0:
+            stats["optimizations_applied"].add("optimize_with_safety_excess_cuts")
+        logger.debug(f"{__name__}: added {num_cuts} excess-flow cuts ({num_linear} linear) from {len(walks)} walks")

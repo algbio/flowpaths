@@ -264,6 +264,30 @@ The statistics are in `solve_statistics`: `"given_weights_safety_status"` (`"app
 
 ### 2.9 Internal keys
 
+### 2.10 Safety beyond fixing: excess-flow cuts, weight-determining cuts, restarts
+
+These optimizations are implemented once in the core ([`AbstractPathModelDAG`](abstract-path-model.md) and
+[`AbstractWalkModelDiGraph`](abstract-walk-model.md), modules `flowpaths/utils/safetycuts.py` and
+`flowpaths/utils/safetyrestarts.py`, where the proofs are). A model gets them by declaring a few hooks: the edges whose
+explained flow is exact (`_exact_flow_edges()`), its path weights (`_path_weight_terms()`), optionally its products
+weight × edge variable (`_edge_weight_product_vars()`), and, for the restarts, its objective upper bound and how to
+rebuild itself with a smaller one. Today, the cuts are declared by `kFlowDecomp` and `kFlowDecompCycles` (thus
+`MinFlowDecomp` and `MinFlowDecompCycles`), and the restarts by the models with objective-bound trusted edges (§2.6).
+All are off by default (experimental).
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_safety_excess_cuts"` | `False` | For every maximal path (walk) $P$ with positive excess flow $\mathrm{excess}(P)$ (Khan et al.; computed from the exact edges only, so it holds with ignored edges), adds the valid inequality $\sum_j w_j\,[\text{path } j \supseteq P] \geq \mathrm{excess}(P)$, linearized with the product variables. Layers that cannot contain $P$ (fixed to 0 by safety) are dropped; if all remaining layers contain $P$ (fixed by safety), the cut is linear, e.g. $w_i \geq \mathrm{excess}(P)$. DAGs and graphs with cycles (sound for $s$-$t$ walks). | yes |
+| `"safety_excess_cuts_mode"` | `"general"` | `"linear"`: only the cuts without new variables. | yes |
+| `"safety_excess_cuts_max_paths"` | `20000` | Maximum number of paths (walks) $P$ enumerated. | yes |
+| `"optimize_with_exact_cut_weights"` | `False` | DAGs only. Uses the level cuts of the graph (crossed exactly once by every $s$-$t$ path; the helper `stDAG.get_level_cuts()` is shared with MinGenSet's partition constraints). If a level cut has exactly $k$ edges with positive exact flow, the path weights are determined: they are these flow values; the weights are fixed (and the products become linear) when the fixed layers each match one cut edge, otherwise linear constraints $w_j = \sum_c f(c) x_{c,j}$ are added. Otherwise, it adds the partition constraints $w_j \leq \sum_{c} f(c) x_{c,j}$ of the cuts with the most positive edges. | yes |
+| `"exact_cut_weights_max_cuts"` | `5` | Maximum number of level cuts giving partition constraints. | yes |
+| `"optimize_with_safety_restarts"` | `False` | Solves for at most `safety_restarts_phase_time` seconds; if not optimal, and the incumbent (feasible for the full model) has objective value $U' < U$ trusting new edges, rebuilds the model with $U'$ (more safety), passes the incumbent as a MIP start (DAGs), and repeats; otherwise continues with the current model. The time limit applies to the whole process. It replaces `objective_bound_incumbent_time` when both are set. | yes |
+| `"safety_restarts_phase_time"` | `10` | Time limit (seconds) of every phase before a restart. | yes |
+| `"safety_restarts_max_rounds"` | `5` | Maximum number of rebuilds. | yes |
+
+### 2.11 Internal keys
+
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. Walks with float weights (graphs with cycles)

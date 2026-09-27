@@ -48,6 +48,7 @@ class stDAG(AbstractSourceSinkGraph):
         self._reachable_edges_from = None
         self._nodes_reaching = None
         self._reachable_edges_rev_from = None
+        self._level_cuts = None
 
     @property
     def reachable_nodes_from(self):
@@ -98,6 +99,38 @@ class stDAG(AbstractSourceSinkGraph):
                     self._reachable_edges_rev_from[node] |= {(v, node)}
 
         return self._reachable_edges_rev_from
+
+    def get_level_cuts(self) -> list:
+        """
+        Returns the *level cuts* of the stDAG: the list `cuts`, where `cuts[i]` is the list of the edges `(u, v)` with
+        `level(u) <= i < level(v)`, for `i = 0, ..., level(sink) - 1`. Here `level(v)` is the number of edges of a longest
+        path from the global source to `v` (the global source has level 0).
+
+        **Every source-to-sink path crosses every level cut exactly once.** The levels strictly increase along a path
+        (every edge `(u, v)` has `level(u) < level(v)`), so a path from level 0 to level `level(sink)` has exactly one
+        edge going from a level `<= i` to a level `> i`. The same holds for every set `A` of nodes closed under
+        predecessors (here `A = {v : level(v) <= i}`), with the cut made of the edges leaving `A`.
+
+        Since `level_stDAG(v) = level_G(v) + 1` for the nodes of the base graph (the global source is linked only to
+        the sources of the base graph and to additional starts, which have in-neighbours of level `>= 1` if they are not
+        sources), the cuts `1, ..., level(sink) - 2` restricted to the edges of the base graph are the level cuts of the base
+        graph used by MinGenSet's partition constraints (see `MinFlowDecomp._get_partition_constraints_for_min_gen_set`).
+        Besides MinGenSet, they are used by the weight-determining cuts (`optimize_with_exact_cut_weights`, see
+        `flowpaths/utils/safetycuts.py`).
+
+        The result is computed once and cached (the graph is not modified after its construction).
+        """
+        if self._level_cuts is None:
+            level = dict()
+            for node in self.topological_order:
+                level[node] = max((level[u] + 1 for u in self.predecessors(node)), default=0)
+            max_level = max(level.values(), default=0)
+            cuts = [[] for _ in range(max_level)]
+            for u, v in self.edges():
+                for i in range(level[u], level[v]):
+                    cuts[i].append((u, v))
+            self._level_cuts = cuts
+        return self._level_cuts
 
     def get_width(
         self,

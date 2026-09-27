@@ -5,13 +5,15 @@ from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import safetycuts
+from flowpaths.utils import safetyrestarts
 import flowpaths.utils as utils
 import time
 import copy
 import math
 from abc import ABC, abstractmethod
 
-class AbstractPathModelDAG(ABC):
+class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, ABC):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
     following principles:
@@ -296,6 +298,10 @@ class AbstractPathModelDAG(ABC):
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
         self._given_weights_safety_key = None
+        # Excess-flow cuts, weight-determining cuts (see flowpaths/utils/safetycuts.py) and safety restarts (see
+        # flowpaths/utils/safetyrestarts.py), for the child classes declaring the needed hooks
+        self._init_safety_cuts_options(optimization_options)
+        self._init_safety_restarts_options(optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -340,6 +346,10 @@ class AbstractPathModelDAG(ABC):
         self._apply_safety_optimizations()
         self.solve_statistics["safety_optimizations_time"] = safe_lists_time + time.perf_counter() - start_time
         utils.logger.debug(f"{__name__}: Applied safety optimizations in {self.solve_statistics['safety_optimizations_time']} seconds.")
+
+        # Weight-determining cuts (see flowpaths/utils/safetycuts.py): fixings that must be known before the child class 
+        # encodes its constraints (the rows with the weight variables are added in _finalize_safety_cuts())
+        self._apply_exact_cut_weights_fixings()
 
         self._apply_symmetry_breaking_lexicographic_paths()
 
@@ -1355,6 +1365,17 @@ class AbstractPathModelDAG(ABC):
             self._is_solved = True
             return True
 
+        # The rows of the excess-flow and weight-determining cuts that need the variables of the child class
+        # (see flowpaths/utils/safetycuts.py)
+        self._finalize_safety_cuts()
+
+        # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
+        if self._safety_restarts_apply():
+            return self._solve_with_safety_restarts()
+        return self._solve_once()
+
+    def _solve_once(self) -> bool:
+        """Solves the (M)ILP once, within the time limit of the solver (see `solve()`)."""
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()
         self.solver.optimize()

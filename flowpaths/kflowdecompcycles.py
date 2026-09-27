@@ -320,6 +320,26 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     name=f"i={i}_u={u}_v={v}_10d" if index == 0 else f"i={i}_u={u}_v={v}_10d_{index}",
                 )
 
+    # ------------------------------------------------------------------ hooks of the core (see flowpaths/utils/safetycuts.py)
+    def _exact_flow_edges(self):
+        # Every edge that is not ignored has explained flow (counted with the multiplicities of the walks) equal to its flow value
+        return {edge: self.G.edges[edge][self.flow_attr] for edge in self.G.edges() if edge not in self.edges_to_ignore}
+
+    def _path_weight_terms(self):
+        if len(self.path_weights_vars) == 0:
+            return None
+        return {i: self.path_weights_vars[i] for i in range(self.k)}
+
+    def _edge_weight_product_vars(self) -> dict:
+        # pi_vars[(u, v, i)] = w_i * edge_vars[(u, v, i)] (edge_vars are multiplicities) on the model edges with a flow value
+        if len(self.pi_vars) == 0:
+            return {}
+        exact_model_edges = {edge for edge in self.G_model.edges() if len(self._get_flow_values_of_model_edge(edge)) > 0}
+        return {(u, v, i): var for (u, v, i), var in self.pi_vars.items() if (u, v) in exact_model_edges}
+
+    def _path_weight_ub(self):
+        return getattr(self, "path_weights_ub", self.w_max)
+
     def _get_flow_values_of_model_edge(self, edge) -> list:
         """
         The distinct flow values of the edges of self.G (not ignored) attached to the edge of the model graph

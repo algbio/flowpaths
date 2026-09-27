@@ -4,6 +4,8 @@ from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import safetycuts
+from flowpaths.utils import safetyrestarts
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -12,7 +14,7 @@ import math
 from abc import ABC, abstractmethod
 from collections import Counter
 
-class AbstractWalkModelDiGraph(ABC):
+class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, ABC):
     # storing some defaults
     optimize_with_safe_sequences = True
     optimize_with_safe_sequences_allow_geq_constraints = True
@@ -252,6 +254,10 @@ class AbstractWalkModelDiGraph(ABC):
         # The cache shared by the models of a loop over k, if self.G comes from it (see utils/preprocessingcache.py)
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractWalkModelDiGraph.optimize_with_tight_weight_bounds)
+        # Excess-flow cuts (see flowpaths/utils/safetycuts.py) and safety restarts (see flowpaths/utils/safetyrestarts.py),
+        # for the child classes declaring the needed hooks
+        self._init_safety_cuts_options(optimization_options)
+        self._init_safety_restarts_options(optimization_options)
 
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -911,6 +917,17 @@ class AbstractWalkModelDiGraph(ABC):
         if getattr(self, "_component_split", None) is not None:
             return self._component_split.solve()
 
+        # The rows of the excess-flow and weight-determining cuts that need the variables of the child class
+        # (see flowpaths/utils/safetycuts.py)
+        self._finalize_safety_cuts()
+
+        # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
+        if self._safety_restarts_apply():
+            return self._solve_with_safety_restarts()
+        return self._solve_once()
+
+    def _solve_once(self) -> bool:
+        """Solves the (M)ILP once, within the time limit of the solver (see `solve()`)."""
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()
         self.solver.optimize()
