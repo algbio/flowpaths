@@ -39,6 +39,11 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_excess_cuts",
     "safety_excess_cuts_mode",
     "safety_excess_cuts_max_paths",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models declaring the exact flow edges of
+    # flowpaths/utils/safetycuts.py (see flowpaths/utils/flowtigs.py; on DAGs, "optimize_with_flow_safe_paths" below is also
+    # read by the core)
+    "optimize_with_flowtigs",
+    "flowtigs_max_walks",
     # AbstractPathModelDAG (as above, on DAGs only)
     "optimize_with_exact_cut_weights",
     "exact_cut_weights_max_cuts",
@@ -51,7 +56,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_incumbent_time",
     "objective_bound_heuristics",
-    # kFlowDecomp (and thus MinFlowDecomp)
+    # kFlowDecomp (and thus MinFlowDecomp); "optimize_with_flow_safe_paths" is read by AbstractPathModelDAG, for the
+    # models declaring exact flow edges
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
     # MinFlowDecomp, MinFlowDecompCycles

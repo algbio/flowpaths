@@ -150,9 +150,8 @@ def test_kflowdecomp_external_safe_paths_not_fixed(weights):
     G = paths_graph([2, 5])
     user_safe_paths = [[("s", "x0"), ("x0", "t")]]
     model = given_weights_model(fp.kFlowDecomp, G, weights, {"external_safe_paths": user_safe_paths})
-    # The user's safe paths are kept (and merged with the flow-safe paths), but they are not fixed to paths with given weights
-    assert user_safe_paths[0] in model.external_safe_paths
-    assert len(model.external_safe_paths) > len(user_safe_paths)
+    # The user's safe paths are kept, but they are not fixed to paths with given weights
+    assert model.external_safe_paths == user_safe_paths
     assert model.paths_to_fix == []
     assert len(model.edges_set_to_one) == 0
     model.solve()

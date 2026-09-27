@@ -123,7 +123,7 @@ SAFETY_EXCESS_CUTS_MODES = ("general", "linear")
 
 
 def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: int = None,
-                      tolerance: float = None) -> list:
+                      tolerance: float = None, recurring: list = None) -> list:
     """
     Enumerates the maximal walks $P$ of `G` (an s-t graph: stDAG or stDiGraph) with $\\mathrm{excess}(P) > 0$, where the
     excess is computed from the exact edges `exact_flow` (dict edge -> value) as in the module documentation: the first
@@ -135,6 +135,14 @@ def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: in
     Stopping early is sound: fewer cuts are added.
 
     Returns a list of pairs `(walk, excess)`, where `walk` is a tuple of edges.
+
+    If `recurring` is a list, the *recurring cycles* are not expanded edge by edge (their length can be proportional to
+    the flow values): when a walk $C$ that is a cycle (it ends where it starts) can be extended with its own first edge
+    with positive excess, its forced continuation around $C$ is computed arithmetically (as in Lemma 13 of the Flowtigs
+    paper, see `flowpaths/utils/flowtigs.py`), and the tuple `(C, r, p, excess)` is appended to `recurring`: the walk
+    $C^r$ followed by the first `p` edges of $C$ ($r \geq 1$, $0 \leq p < |C|$) has positive excess and cannot be extended
+    at the end. These walks are then not in the returned list. With `recurring=None` (the default), the enumeration is
+    unchanged.
     """
     if len(exact_flow) == 0:
         return []
@@ -186,8 +194,11 @@ def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: in
                 for e in G.out_edges(u):
                     new_excess = excess - (out_exact[u] - exact_flow[e])
                     if new_excess > tolerance:
-                        stack.append((walk + (e,), new_excess))
                         extended = True
+                        if recurring is not None and e == walk[0]:
+                            recurring.append(_recurring_cycle(walk, excess, out_exact, exact_flow, tolerance))
+                            continue
+                        stack.append((walk + (e,), new_excess))
             if extended or len(walk) < 2:
                 continue
             if left_extendable(walk[0], excess):
@@ -198,6 +209,36 @@ def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: in
                 if max_walks is not None and len(results) >= max_walks:
                     return results
     return results
+
+
+# With zero leakage per round, a recurring cycle is unbounded (then no s-t walk decomposition exists): it is reported
+# with this many rounds
+RECURRING_UNBOUNDED_ROUNDS = 2
+
+
+def _recurring_cycle(cycle: tuple, excess: float, out_exact: dict, exact_flow: dict, tolerance: float) -> tuple:
+    """
+    The maximal continuation of the cycle `cycle` (a walk with positive excess `excess` that ends at the tail of its
+    first edge) around itself: `(cycle, r, p, final excess)` (see `excess_safe_walks()`). Appending the edge `cycle[j]`
+    lowers the excess by $\lambda_j = \mathrm{out}(\mathrm{tail}(e_j)) - f(e_j) \geq 0$ (all nodes of the cycle are
+    internal, with exact out-edges); a whole round lowers it by $L = \sum_j \lambda_j$, so the number of full rounds is
+    found by division, and the last (at most two) rounds edge by edge.
+    """
+    ell = len(cycle)
+    lam = [out_exact[e[0]] - exact_flow[e] for e in cycle]
+    L = sum(lam)
+    if L <= tolerance:
+        return (tuple(cycle), RECURRING_UNBOUNDED_ROUNDS, 0, excess)
+    jump = max(0, int((excess - tolerance) // L) - 1)
+    x = excess - jump * L
+    steps = jump * ell
+    j = 0
+    while x - lam[j % ell] > tolerance:
+        x -= lam[j % ell]
+        steps += 1
+        j += 1
+    total = ell + steps
+    return (tuple(cycle), total // ell, total % ell, x)
 
 
 def exact_flows_on_model_graph(contraction, exact_flow: dict) -> dict:

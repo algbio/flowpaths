@@ -98,7 +98,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | Key | Default | What it does | Exact |
 |---|---|---|---|
 | `"optimize_with_greedy"` | `True` | Decomposes the flow greedily into heaviest paths (maximum bottleneck); if this uses at most k paths, it is returned without solving the (M)ILP. Applied only when there are no ignored edges and the flow is conserved. | yes (in `MinFlowDecomp`, the greedy solution is accepted only for the smallest feasible number of paths) |
-| `"optimize_with_flow_safe_paths"` | `True` | Computes the paths that appear in some path of every flow decomposition, with the excess-flow criterion (Khan et al., RECOMB 2022), and uses them like the safe paths above. Applied only when the flow is conserved. Set it to `False` when using given path weights (`solution_weights_superset`). | yes |
+| `"optimize_with_flow_safe_paths"` | `True` | Computes the paths that appear in some path of every flow decomposition, with the excess-flow criterion (Khan et al., RECOMB 2022), and uses them like the safe paths above. Computed by the core from the exact edges only (those not ignored), so it is sound also with ignored edges; it is the part (a) of the flowtigs (Section 2.10), for every model on DAGs declaring exact flow edges. Not used with given path weights (`solution_weights_superset`). | yes |
 | `"optimize_with_y_to_v_contraction"` | `False` | Builds the (M)ILP on the graph where every node with in-degree 1 is merged into its predecessor, and every node with out-degree 1 into its successor (the *Y-to-V contraction* of Kloster et al., ALENEX 2018, used by Grigorjew et al., SEA 2024). Applied only when there are no subpath constraints and no ignored edges (so that the flow is conserved); otherwise, the unitig contraction is applied if `"optimize_with_unitig_contraction"` is set. Also with given path weights. See [Graph contraction](#graph-contraction) below. | yes |
 
 #### Graph contraction
@@ -284,7 +284,32 @@ All are off by default (experimental).
 | `"safety_restarts_phase_time"` | `10` | Time limit (seconds) of every phase before a restart. | yes |
 | `"safety_restarts_max_rounds"` | `5` | Maximum number of rebuilds. | yes |
 
-### 2.10 Internal keys
+### 2.10 Flowtigs: flow-safe walks via the back arc
+
+Implemented once in the core ([`AbstractPathModelDAG`](abstract-path-model.md) and
+[`AbstractWalkModelDiGraph`](abstract-walk-model.md), module `flowpaths/utils/flowtigs.py`, where the proof is), for the
+models declaring the edges whose explained flow is exact (`_exact_flow_edges()`: `kFlowDecomp`, `kFlowDecompCycles`, thus
+`MinFlowDecomp` and `MinFlowDecompCycles`). Following Sena et al. (*Flowtigs*, bioRxiv 2023.11.17.567499), the back arc
+$t \to s$ with the total flow turns the flow into a circulation, whose walks of positive excess (*flowtigs*) are safe for
+the $s$-$t$ walks of every solution (the sound direction of the flowtigs theorem; it is not complete with cycles). The
+back arc is skipped with additional starts or ends, ignored edges, or without flow conservation (then only (a) is
+computed, from the exact edges). The flowtigs give:
+
+- (a) the maximal flowtigs avoiding the back arc: safe walks (on DAGs, the flow-safe paths of Khan et al.);
+- (b) the flowtigs $A \cdot (t, s) \cdot B$: some walk starts with $B$ and ends with $A$, so both are fixed to the same walk;
+- (c) the recurring cycles $C^r C'$: some walk traverses the edges of $C$ at least $r$ times (lower bounds on the
+  multiplicity variables of its layer).
+
+They join the pool of safe lists (dominator sequences, subpath / subset constraints extended to safe sequences) before
+the antichain selection and the fixing to zero. Then, when every layer is fixed, a flowtig that only one layer can contain
+(all others have one of its edges fixed to 0) is fixed to that layer, and so on (*unique-layer propagation*).
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_flowtigs"` | `False` | (a), (b), (c) and the unique-layer propagation, on DAGs and on graphs with cycles. The statistics are `"flowtigs_walks"`, `"flowtigs_pairs"`, `"flowtigs_recurring"`, `"flowtigs_back_arc"` (`"used"` or `"skipped: <reason>"`), `"flowtigs_propagated"`, `"flowtigs_new_bounds"`, `"flowtigs_time"`. | yes |
+| `"flowtigs_max_walks"` | `20000` | Maximum number of walks of each enumeration (stopping early is sound). | yes |
+
+### 2.11 Internal keys
 
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

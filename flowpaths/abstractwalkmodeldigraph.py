@@ -6,6 +6,7 @@ from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import safetycuts
 from flowpaths.utils import safetyrestarts
+from flowpaths.utils import flowtigs
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -14,7 +15,7 @@ import math
 from abc import ABC, abstractmethod
 from collections import Counter
 
-class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, ABC):
+class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, flowtigs.FlowtigsMixin, ABC):
     # storing some defaults
     optimize_with_safe_sequences = True
     optimize_with_safe_sequences_allow_geq_constraints = True
@@ -257,6 +258,8 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
         # Excess-flow cuts (see flowpaths/utils/safetycuts.py) and safety restarts (see flowpaths/utils/safetyrestarts.py),
         # for the child classes declaring the needed hooks
         self._init_safety_cuts_options(optimization_options)
+        # Flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
+        self._init_flowtigs_options(optimization_options)
         self._init_safety_restarts_options(optimization_options)
 
         self._is_solved = False
@@ -656,6 +659,9 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
                 ),
                 anchor=self.G)
 
+        # The flowtigs of the models declaring exact flow edges (see flowpaths/utils/flowtigs.py) join the pool
+        self.safe_lists += self._flowtig_safe_lists()
+
         if self.safe_lists is None:
             return
 
@@ -679,7 +685,7 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
             return
 
         # Otherwise, we fix variables using the walks to fix
-        if self.optimize_with_safe_sequences:
+        if self.optimize_with_safe_sequences or self.optimize_with_flowtigs:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safe_lists")
             # Iterate over walks to fix (up to k layers) and enforce per-edge multiplicity
             for i in range(min(len(self.walks_to_fix), self.k)):
@@ -720,6 +726,10 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
                             )
                         self.edges_set_to_one[(u, v, i)] = True
                         self.solve_statistics["edge_variables=1"] += 1
+
+            # Flowtigs: the full multiplicities of the fixed recurring cycles, and the unique-layer propagation
+            # (see flowpaths/utils/flowtigs.py)
+            self._apply_flowtigs_propagation()
 
     def _apply_safety_optimizations_fix_zero_edges(self):
         """
@@ -840,7 +850,7 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
 
         # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
         walks_to_fix = list(preprocessingcache.cached(
-            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method),
+            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method, self.optimize_with_flowtigs),
             lambda: self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
                 self.safe_lists,
                 large_constant=large_constant,

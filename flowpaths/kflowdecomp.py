@@ -3,12 +3,10 @@ import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.utils.graphutils as gu
 import flowpaths.abstractpathmodeldag as pathmodel
-import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import preprocessingcache
-from flowpaths.utils import safetycuts
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
@@ -229,24 +227,12 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
         
-        # The flow-safe paths of Khan et al. are computed from the flow values of all edges, so they are safe only if
-        # no edge is ignored (the explained flow of an ignored edge is free). With ignored edges, the flow-safe paths are
-        # computed from the excess of the edges that are not ignored (see flowpaths/utils/safetycuts.py), which is sound
-        # also without flow conservation. (Before, the flow values of the ignored edges were used, which could cut off
-        # all solutions; bug E28 in the notes.)
-        if self.optimize_with_flow_safe_paths and satisfies_flow_conservation and len(edges_to_ignore_internal) == 0:
-            start_time = time.perf_counter()
-            # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
-            external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
-            self.optimization_options["external_safe_paths"] = external_safe_paths + preprocessingcache.cached(
-                self._preprocessing_cache, "flow_safe_paths", lambda: sfd.compute_flow_decomp_safe_paths(G=G, flow_attr=self.flow_attr), anchor=self.G)
-            self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
-        elif self.optimize_with_flow_safe_paths and len(edges_to_ignore_internal) > 0 and solution_weights_superset is None:
-            start_time = time.perf_counter()
-            external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
-            self.optimization_options["external_safe_paths"] = external_safe_paths + preprocessingcache.cached(
-                self._preprocessing_cache, "flow_safe_paths_exact_edges", self._get_flow_safe_paths_of_exact_edges, anchor=self.G)
-            self.solve_statistics["flow_safe_paths_time"] = time.perf_counter() - start_time
+        # The flow-safe paths of Khan et al. (optimize_with_flow_safe_paths) are computed by the core, for every model
+        # declaring exact flow edges (see _exact_flow_edges() and flowpaths/utils/flowtigs.py): they are the maximal paths
+        # with positive excess computed from the edges that are not ignored, which is sound also with ignored edges and
+        # without flow conservation. (Before, the flow values of the ignored edges were used, which could cut off all
+        # solutions; bug E28 in the notes.) With optimize_with_flowtigs, the core also adds the flowtigs through the back
+        # arc t -> s.
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
 
@@ -412,14 +398,6 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             if f not in flow_values:
                 flow_values.append(f)
         return flow_values
-
-    def _get_flow_safe_paths_of_exact_edges(self) -> list:
-        """The maximal paths of self.G with positive excess computed from the edges that are not ignored (lists of edges 
-        of the input graph, without the global source and sink), see `safetycuts.excess_safe_walks()`."""
-        exact = {edge: self.G.edges[edge][self.flow_attr] for edge in self.G.edges()
-                 if edge not in self.edges_to_ignore and self.flow_attr in self.G.edges[edge]}
-        walks = safetycuts.excess_safe_walks(self.G, exact, max_walks=safetycuts.safety_excess_cuts_max_paths)
-        return [list(walk) for walk, _ in walks]
 
     def _get_y_to_v_contraction_edges_with_terms(self):
         # The Y-to-V contraction is exact if the flow is conserved and every edge has the equality 

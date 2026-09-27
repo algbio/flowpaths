@@ -7,13 +7,14 @@ from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import safetycuts
 from flowpaths.utils import safetyrestarts
+from flowpaths.utils import flowtigs
 import flowpaths.utils as utils
 import time
 import copy
 import math
 from abc import ABC, abstractmethod
 
-class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, ABC):
+class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, flowtigs.FlowtigsMixin, ABC):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
     following principles:
@@ -90,6 +91,10 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
+    # Flow-safe paths (Khan et al.) and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring
+    # _exact_flow_edges() (kFlowDecomp)
+    optimize_with_flow_safe_paths = True
+    optimize_with_flowtigs = flowtigs.optimize_with_flowtigs
 
     def __init__(
         self,
@@ -302,6 +307,9 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         # flowpaths/utils/safetyrestarts.py), for the child classes declaring the needed hooks
         self._init_safety_cuts_options(optimization_options)
         self._init_safety_restarts_options(optimization_options)
+        # Flow-safe paths and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
+        self.optimize_with_flow_safe_paths = optimization_options.get("optimize_with_flow_safe_paths", type(self).optimize_with_flow_safe_paths)
+        self._init_flowtigs_options(optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -777,6 +785,9 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         if self._external_safe_paths_model is not None:
             safe_lists += self._external_safe_paths_model
 
+        # The flow-safe paths and the flowtigs of the models declaring exact flow edges (see flowpaths/utils/flowtigs.py)
+        safe_lists += self._flowtig_safe_lists()
+
         if self.trusted_edges_for_safety is None:
             utils.logger.warning(f"{__name__}: No trusted edges provided for safety optimizations.")
 
@@ -839,6 +850,8 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
             self.contraction.method,
             # the R_agg safe paths depend on k and on the upper bound (None when they are not computed yet, or off)
             self._given_weights_safety_key,
+            self.optimize_with_flow_safe_paths,
+            self.optimize_with_flowtigs,
         )
 
     def _compute_safe_lists(self):
@@ -980,6 +993,13 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
             utils.logger.debug(f"{__name__}: Fixed {self.solve_statistics['edge_variables=1']} edge variables to 1 via safety optimizations.")
 
             self._apply_safety_optimizations_fix_zero_edges()
+
+            # Flowtigs: the unique-layer propagation (see flowpaths/utils/flowtigs.py)
+            self._apply_flowtigs_propagation()
+
+    def _flowtigs_plain_walks_enabled(self) -> bool:
+        # On DAGs, (a) are the flow-safe paths of Khan et al.
+        return bool(self.optimize_with_flow_safe_paths or self.optimize_with_flowtigs)
 
     def _apply_safety_optimizations_fix_zero_edges(self):
         """
