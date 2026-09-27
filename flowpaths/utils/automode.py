@@ -197,6 +197,14 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         if wc is not None:
             lb = max(lb, wc)
         feats["lb"] = lb
+        # Weight-determining level cuts (DAGs): does some level cut have exactly k positive, non-ignored edges, where k
+        # is the model's k (kFD) or the lower bound, i.e. the first k tried (MFD)? Then the path weights are determined.
+        feats["level_cut_matches_k"] = None
+        if not model.endswith("_cycles"):
+            target = feats["k"] if model == "kfd" else lb
+            sizes = [sum(1 for e in cut if e not in edges_to_ignore and flows.get(e, 0) > 0)
+                     for cut in stG.get_level_cuts()]
+            feats["level_cut_matches_k"] = target in sizes
         # UB: the greedy (maximum-bottleneck) decomposition, when the flow is conserved (DAGs only)
         if not model.endswith("_cycles") and len(edges_to_ignore) == 0 and _conserves_flow(stG, flow_attr):
             paths, _ = stG.decompose_using_max_bottleneck(flow_attr)
@@ -354,6 +362,14 @@ def _define_rules():
                   "stops at U; it is useless when the greedy decomposition already meets the lower bound.",
         decide=_decide_mfdw,
         evidence="MFD without constraints: gap >= 2: 1.53-1.77x; gap = 0: 0.77x (overhead only)"))
+    register_auto_rule(AutoRule(
+        name="exact_cut_weights", keys=("optimize_with_exact_cut_weights",), models=frozenset({"mfd", "kfd"}),
+        mechanism="A level cut is crossed exactly once by every path; if it has k positive edges, the path weights are "
+                  "its flow values, and the model becomes linear (given weights).",
+        decide=lambda f: (({"optimize_with_exact_cut_weights": bool(f.get("level_cut_matches_k"))},
+                           f"a level cut with k positive edges: {f.get('level_cut_matches_k')}",
+                           bool(f.get("level_cut_matches_k")))),
+        evidence="hard MFD DAGs: applies on 20/52 at k = lower bound; 34 -> 36 solved, 1.65x (geo-mean)"))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
