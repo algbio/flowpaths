@@ -35,6 +35,11 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
     # Whether the edge values of the incumbent are rounded to 0/1 (paths in a DAG) or kept as multiplicities (walks)
     _incumbent_edge_values_are_binary = False
 
+    # Path polishing (see _polish_invalid_solution()): the default of the optimization option "path_polishing", and
+    # the tolerance of the second step
+    path_polishing = True
+    path_polishing_tolerance = 1e-9
+
     # ------------------------------------------------------------------ hooks of the child abstract classes
     def _has_external_solution(self) -> bool:
         """Whether the solution was given from outside (e.g. `external_solution_paths`), so that there is nothing to solve."""
@@ -166,8 +171,13 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
 
         # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
         if self._safety_restarts_apply():
-            return self._solve_with_safety_restarts()
-        return self._solve_once()
+            solved = self._solve_with_safety_restarts()
+        else:
+            solved = self._solve_once()
+        if solved:
+            # If the solution of the solver is numerically invalid, re-fit its weights (see _polish_invalid_solution())
+            solved = self._polish_invalid_solution()
+        return solved
 
     def _solve_once(self) -> bool:
         """Solves the (M)ILP once, within the time limit of the solver (see `solve()`)."""
@@ -197,6 +207,84 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
 
         self._is_solved = False
         return False
+
+    # ------------------------------------------------------------------ path polishing (E29)
+    def _reset_solution_cache(self):
+        """Forgets the solution read from the solver, after the solver solved the model again. Models caching their
+        solution elsewhere than in `self._solution` (and `self.edge_vars_sol`) extend this method."""
+        self._solution = None
+        self.edge_vars_sol = {}
+
+    def _solution_validity(self):
+        """`is_valid_solution()` of the current solution, or `None` if it cannot be checked."""
+        try:
+            self.get_solution()
+            return bool(self.is_valid_solution())
+        except Exception as e:
+            utils.logger.debug(f"{__name__}: could not check the validity of the solution: {e}")
+            return None
+
+    def _polish_invalid_solution(self) -> bool:
+        """
+        **Path polishing** (called by `solve()` after an optimal solve). The solvers accept integrality violations
+        within their tolerance; a violation on an edge variable is amplified by the big-M constants of the weight
+        products, and the solution can then fail `is_valid_solution()`, although the paths (walks) are right (E29 in
+        the notes). If the solution is valid (the usual case), nothing is done. Otherwise:
+
+        1. the paths (walks) of the solver are kept: the edge variables are fixed to their rounded values, and the
+           model is solved again from scratch (the solver's presolve removes the fixed variables, so the products
+           become exact), which re-fits only the weights and the other variables (errors, slacks), a small problem;
+        2. if this is not optimal, or still invalid, the bounds are restored, and the model is solved once more with
+           tolerance `path_polishing_tolerance` (1e-9).
+
+        `solve_statistics["path_polishing"]` records the outcome (`"refit"`, `"resolved_tolerance"` or `"failed"`), and
+        `solve_statistics["path_polishing_time"]` its time. With the optimization option `"path_polishing": False`,
+        nothing is done. Returns whether the model is solved.
+        """
+        if not getattr(self, "path_polishing", AbstractSourceSinkModel.path_polishing):
+            return True
+        if getattr(self, "solver", None) is None or self._has_external_solution() or len(getattr(self, "edge_vars", {})) == 0:
+            return True
+        if self._solution_validity() is not False:
+            return True
+
+        start_time = time.perf_counter()
+        statistics_before = dict(self.solve_statistics)
+        utils.logger.warning(f"{__name__}: the solution of the solver is not valid; re-fitting its weights with its paths fixed (path polishing)")
+        keys = list(self.edge_vars.keys())
+        variables = [self.edge_vars[key] for key in keys]
+        values = self.solver.get_values(self.edge_vars)
+        lbs, ubs = self.solver.get_variable_bounds(variables)
+        rounded = [min(max(float(round(values[key])), lb), ub) for key, lb, ub in zip(keys, lbs, ubs)]
+
+        # 1. The paths fixed, the weights re-fitted
+        self.solver.set_variable_bounds(variables, rounded, rounded)
+        # (from scratch: the previous solution satisfies the fixed bounds within the tolerance, so the solver could
+        # return it unchanged)
+        self.solver.clear_solution()
+        solved = self._solve_once()
+        self._reset_solution_cache()
+        if solved and self._solution_validity():
+            outcome = "refit"
+        else:
+            # 2. The model solved again, with a smaller tolerance
+            self.solver.set_variable_bounds(variables, lbs, ubs)
+            tolerance = self.solver.tolerance
+            self.solver.set_tolerance(self.path_polishing_tolerance)
+            self.solver.clear_solution()
+            solved = self._solve_once()
+            self.solver.set_tolerance(tolerance)
+            self._reset_solution_cache()
+            outcome = "resolved_tolerance" if solved and self._solution_validity() else "failed"
+        if solved:
+            # The statistics of the first solve (the time of the polishing is recorded separately)
+            self.solve_statistics.clear()
+            self.solve_statistics.update(statistics_before)
+        self.solve_statistics["path_polishing"] = outcome
+        self.solve_statistics["path_polishing_time"] = time.perf_counter() - start_time
+        if outcome == "failed":
+            utils.logger.warning(f"{__name__}: path polishing failed (solved = {solved})")
+        return solved
 
     def _store_incumbent_solution(self):
         """Capture the current solver incumbent into dedicated instance variables."""

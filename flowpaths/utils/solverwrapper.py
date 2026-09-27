@@ -1273,6 +1273,54 @@ class SolverWrapper:
                 utils.logger.error(f"{__name__}: Could not fix highs variable: {e}")
                 raise
 
+    def get_variable_bounds(self, variables: list) -> tuple:
+        """Returns the lists `(lower bounds, upper bounds)` of the given backend variables (see `set_variable_bounds`)."""
+        self._apply_pending_bound_updates()
+        if self.external_solver == "gurobi":
+            return [var.LB for var in variables], [var.UB for var in variables]
+        if len(variables) == 0:
+            return [], []
+        idxs = np.array([var.index for var in variables], dtype=np.int32)
+        _, _, _, lowers, uppers, _ = self.solver.getCols(len(idxs), idxs)
+        return list(lowers), list(uppers)
+
+    def set_variable_bounds(self, variables: list, lbs: list, ubs: list):
+        """Sets the bounds of the given backend variables (for example, to fix them, and later restore their bounds)."""
+        if len(variables) == 0:
+            return
+        if self.external_solver == "gurobi":
+            for var, lb, ub in zip(variables, lbs, ubs):
+                var.LB = lb
+                var.UB = ub
+            self.solver.update()
+        elif self.external_solver == "highs":
+            idxs = np.array([var.index for var in variables], dtype=np.int32)
+            self.solver.changeColsBounds(len(idxs), idxs, np.array(lbs, dtype=np.float64), np.array(ubs, dtype=np.float64))
+
+    def clear_solution(self):
+        """Forgets the current solution (and basis), so that the next `optimize()` solves the model from scratch: after
+        changing bounds, a solver may otherwise return its previous solution if it is feasible within the tolerance."""
+        if self.external_solver == "highs":
+            self.solver.clearSolver()
+        elif self.external_solver == "gurobi":
+            self.solver.reset()
+
+    def set_tolerance(self, tolerance: float):
+        """Sets the tolerance of the solver (gaps and feasibility tolerances), as the solver option `"tolerance"` does."""
+        if tolerance < 1e-9:
+            utils.logger.error(f"{__name__}: The tolerance value must be >=1e-9.")
+            raise ValueError("The tolerance value must be >=1e-9.")
+        self.tolerance = tolerance
+        if self.external_solver == "highs":
+            self.solver.setOptionValue("mip_rel_gap", tolerance)
+            self.solver.setOptionValue("mip_feasibility_tolerance", tolerance)
+            self.solver.setOptionValue("mip_abs_gap", tolerance)
+            self.solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
+        elif self.external_solver == "gurobi":
+            self.solver.setParam("MIPGap", tolerance)
+            self.solver.setParam("IntFeasTol", tolerance)
+            self.solver.setParam("FeasibilityTol", tolerance)
+
     def _run_with_timeout(self, timeout, func):
         """Execute ``func`` with an additional coarse timeout.
 
