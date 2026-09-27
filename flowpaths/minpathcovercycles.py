@@ -148,6 +148,7 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
     def solve(self) -> bool:
 
         self.solve_time_start = time.perf_counter()
+        self._incumbent_k = None
         
         # A minimum path cover has at most as many walks as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
@@ -188,6 +189,10 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
                 # it means that the solver stopped because of an unexpected termination,
                 # thus we cannot conclude that the model is infeasible.
                 # In this case, we stop the search.
+                # If the solver found a cover with k = i before the time limit, it is kept (see get_incumbent_k()).
+                if model.has_incumbent_solution():
+                    self._incumbent_k = i
+                    self.solve_statistics["mpc_incumbent_k"] = i
                 return False
             
         return False
@@ -212,6 +217,13 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self.check_is_solved()
         return self._solution
     
+    def get_incumbent_k(self):
+        """
+        If `solve()` stopped at the time limit, and the solver had found a feasible cover with the number k of walks of
+        the last iteration (an upper bound on the minimum), returns this k; otherwise returns `None`.
+        """
+        return getattr(self, "_incumbent_k", None)
+
     def get_objective_value(self):
 
         self.check_is_solved()

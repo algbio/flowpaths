@@ -165,6 +165,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
     def solve(self) -> bool:
 
         self.solve_time_start = time.perf_counter()
+        self._incumbent_k = None
         
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
             utils.logger.info(f"{__name__}: iteration with k = {i}")
@@ -205,6 +206,10 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 # it means that the solver stopped because of an unexpected termination,
                 # thus we cannot conclude that the model is infeasible.
                 # In this case, we stop the search.
+                # If the solver found a cover with k = i before the time limit, it is kept (see get_incumbent_k()).
+                if model.has_incumbent_solution():
+                    self._incumbent_k = i
+                    self.solve_statistics["mpc_incumbent_k"] = i
                 return False
             
         return False
@@ -229,6 +234,13 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.check_is_solved()
         return self._solution
     
+    def get_incumbent_k(self):
+        """
+        If `solve()` stopped at the time limit, and the solver had found a feasible cover with the number k of paths of
+        the last iteration (an upper bound on the minimum), returns this k; otherwise returns `None`.
+        """
+        return getattr(self, "_incumbent_k", None)
+
     def get_objective_value(self):
 
         self.check_is_solved()

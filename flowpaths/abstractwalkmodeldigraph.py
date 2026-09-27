@@ -300,6 +300,8 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self._encode_subset_constraints()
 
         self.solve_statistics["graph_width"] = self.G.get_width()
+        # How k = None was set, if the child class computed the constrained width (see stDAG.get_width, E27)
+        self.solve_statistics.update(getattr(self.G, "constrained_width_statistics", None) or {})
         self.solve_statistics["edge_number"] = self.G.number_of_edges()
         self.solve_statistics["node_number"] = self.G.number_of_nodes()
 

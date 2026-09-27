@@ -140,6 +140,7 @@ class stDAG(AbstractSourceSinkGraph):
         subpath_constraints_coverage_length: float = None,
         length_attr: str = None,
         solver_options: dict = None,
+        on_timeout: str = "raise",
     ) -> int:
         """
         Calculate and return the width of the graph.
@@ -152,6 +153,16 @@ class stDAG(AbstractSourceSinkGraph):
         Returns
         ----------
         - int: The width of the graph.
+
+        With `subpath_constraints`, the width is the minimum number of paths covering the edges and satisfying the constraints
+        (computed with [`MinPathCover`](minimum-path-cover.md) within the time limit of `solver_options`).
+        If this does not finish within the time limit:
+
+        - with `on_timeout="raise"` (the default), a `ValueError` is raised;
+        - with `on_timeout="fallback"` (used by the models when `k=None`), the number of paths of the best cover found
+          (the incumbent of the solver, an upper bound on the constrained width) is returned, or, if there is none, the
+          width without the constraints (a lower bound: then a model with this k may be infeasible), with a warning.
+          How the value was obtained is stored in `self.constrained_width_statistics`.
         """
 
         if subpath_constraints is not None:
@@ -178,8 +189,27 @@ class stDAG(AbstractSourceSinkGraph):
             )
             mpc_model.solve()
             if not mpc_model.is_solved():
-                utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCover.")
-                raise ValueError("Could not compute constrained width with MinPathCover.")
+                if on_timeout != "fallback":
+                    utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCover.")
+                    raise ValueError("Could not compute constrained width with MinPathCover.")
+                # E27: the best cover found, or the width without the constraints
+                incumbent_k = mpc_model.get_incumbent_k()
+                width = self.get_width(edges_to_ignore=edges_to_ignore)
+                if incumbent_k is not None:
+                    # The width without the constraints is a lower bound: if the cover found has this size, it is optimal
+                    status = "optimal" if incumbent_k <= width else "incumbent"
+                    if status == "incumbent":
+                        utils.logger.warning(
+                            f"{__name__}: MinPathCover did not finish within the time limit; using the number of paths of the best "
+                            f"cover found, {incumbent_k} (an upper bound on the constrained width).")
+                    self.constrained_width_statistics = {"constrained_width_status": status, "constrained_width_value": incumbent_k}
+                    return incumbent_k
+                utils.logger.warning(
+                    f"{__name__}: MinPathCover did not find the constrained width (time limit reached, or infeasible constraints), and found no cover; using the width "
+                    f"without the constraints, {width} (a lower bound: the model may be infeasible with this number of paths).")
+                self.constrained_width_statistics = {"constrained_width_status": "unconstrained_fallback", "constrained_width_value": width}
+                return width
+            self.constrained_width_statistics = {"constrained_width_status": "optimal", "constrained_width_value": mpc_model.get_objective_value()}
             return mpc_model.get_objective_value()
 
         if self.width is not None and (edges_to_ignore is None or len(edges_to_ignore) == 0):

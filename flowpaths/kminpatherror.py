@@ -310,6 +310,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
                 length_attr=self.length_attr,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset

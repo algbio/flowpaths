@@ -53,7 +53,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 - If you know k, use the k-model variant.
 - If unknown on DAGs, `MinFlowDecomp` finds the minimum k by solving increasing k values starting from a width-based lower bound.
 - See “[Optimizing k](numpathsoptimization.md)” (NumPathsOptimization) for routines and tips.
-- Finally, some models allow passing no k (or `k = None`), and they set it internally as the minimum number of paths/walks needed to cover all edges of the graph (computed internally by the model).
+- Finally, some models allow passing no k (or `k = None`), and they set it internally as the minimum number of paths/walks needed to cover all edges of the graph (computed internally by the model). With subpath (subset) constraints, this is the minimum number of paths/walks that cover the edges and satisfy the constraints, a small ILP solved within the time limit; if it does not finish in time, k is set to the number of paths/walks of the best cover found, or, if none was found, to the width without the constraints (a warning is logged, and `solve_statistics["constrained_width_status"]` says which).
 
 ## What are “safe paths” and “safe sequences” optimizations?
 

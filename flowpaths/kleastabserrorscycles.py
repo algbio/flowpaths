@@ -294,6 +294,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
