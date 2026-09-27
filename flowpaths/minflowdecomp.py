@@ -2,6 +2,7 @@ import time
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.kflowdecomp as kflowdecomp
+import flowpaths.kpathcover as kpathcover
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
@@ -37,6 +38,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_mfdw = False
     mfdw_time_limit = 10
     optimize_with_component_split = True
+    optimize_with_constrained_cover_skip = False
 
     def __init__(
         self,
@@ -294,6 +296,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
                     return False
+                # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
+                if self._constrained_cover_is_infeasible(i, fd_solver_options):
+                    continue
                 fd_model = kflowdecomp.kFlowDecomp(
                     G=self.G,
                     flow_attr=self.flow_attr,
@@ -331,6 +336,44 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _constrained_cover_is_infeasible(self, k: int, solver_options: dict) -> bool:
+        """
+        With the option `optimize_with_constrained_cover_skip` (default `False`) and subpath constraints: whether no
+        k s-t paths cover the edges with positive flow (not ignored) and contain every subpath constraint (with its
+        coverage). The positive-weight paths of a flow decomposition with at most k paths are such a cover, so if the
+        0/1 model `kPathCover` with k paths is infeasible, then so is `kFlowDecomp` with k paths, and k is skipped.
+        This is the relaxation "R_structural(k) infeasible" of `research/cover-safety` (notes/08, final pass), a
+        lower bound checked with a cheaper model than kFlowDecomp. If the check does not finish (time limit), k is
+        not skipped. The skipped values of k are in `solve_statistics["constrained_cover_skipped_k"]`.
+        """
+        if len(self.subpath_constraints) == 0 or not self.optimization_options.get(
+                "optimize_with_constrained_cover_skip", MinFlowDecomp.optimize_with_constrained_cover_skip):
+            return False
+        start_time = time.perf_counter()
+        zero_flow_edges = [(u, v) for u, v, data in self.G.edges(data=True) if data.get(self.flow_attr, None) == 0]
+        cover_model = kpathcover.kPathCover(
+            G=self.G,
+            k=k,
+            cover_type="edge",
+            subpath_constraints=self.subpath_constraints,
+            subpath_constraints_coverage=self.subpath_constraints_coverage,
+            subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            length_attr=self.length_attr,
+            elements_to_ignore=list(set(self.edges_to_ignore) | set(zero_flow_edges)),
+            solver_options=solver_options,
+        )
+        cover_model.solve()
+        infeasible = (not cover_model.is_solved()) and cover_model.solver.get_model_status() == sw.SolverWrapper.infeasible_status
+        statistics = self._bounds_statistics
+        statistics["constrained_cover_time"] = statistics.get("constrained_cover_time", 0) + time.perf_counter() - start_time
+        # The time of the check is taken from the budget of the kFlowDecomp model with k paths
+        if "time_limit" in solver_options:
+            solver_options["time_limit"] = max(self.time_limit - self.solve_time_elapsed, 1e-3)
+        if infeasible:
+            statistics.setdefault("constrained_cover_skipped_k", []).append(k)
+            utils.logger.info(f"{__name__}: no {k} paths cover the edges and the subpath constraints; skipping k = {k}")
+        return infeasible
 
     def _get_optimization_options_with_cache(self) -> dict:
         # The optimization options of the kFlowDecomp models of the loop over k, with the cache they share

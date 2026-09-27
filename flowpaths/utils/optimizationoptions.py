@@ -78,6 +78,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
     "optimize_with_mfdw",
+    "optimize_with_constrained_cover_skip",
     "mfdw_time_limit",
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
