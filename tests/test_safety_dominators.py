@@ -1,5 +1,5 @@
 """
-Tests for the near-linear safety preprocessing (arc dominators via Lengauer-Tarjan on the node-split graph).
+Tests for the near-linear safety preprocessing (arc dominators via networkx.immediate_dominators on the node-split graph).
 
 The new `maximal_safe_sequences_via_dominators` and `safe_sequences` must return exactly the same lists (same
 sequences, in the same order) as the previous implementations, which ran one O(m) bridge search per edge.
