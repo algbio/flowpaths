@@ -262,9 +262,7 @@ These options are read by `kLeastAbsErrors`, `kMinPathError`, `kLeastSquares` an
 
 The statistics are in `solve_statistics`: `"given_weights_safety_status"` (`"applied"`, `"certified optimal"`, `"timed out"`, or `"skipped: <reason>"`), `"given_weights_safety_time"`, `"given_weights_safety_ilp_calls"`, `"given_weights_safety_ilp_time"`, `"given_weights_safety_upper_bound"`, `"given_weights_safety_lower_bound"`, `"given_weights_safety_num_safe_paths"`, `"given_weights_safety_safe_paths_total_length"` (in edges of the input graph) and `"given_weights_safety_certified"` (1 if $U$ = the lower bound). The safe paths (lists of edges of the model's internal graph) are in `model.given_weights_safety_paths`.
 
-### 2.9 Internal keys
-
-### 2.10 Safety beyond fixing: excess-flow cuts, weight-determining cuts, restarts
+### 2.9 Safety beyond fixing: excess-flow cuts, weight-determining cuts, restarts
 
 These optimizations are implemented once in the core ([`AbstractPathModelDAG`](abstract-path-model.md) and
 [`AbstractWalkModelDiGraph`](abstract-walk-model.md), modules `flowpaths/utils/safetycuts.py` and
@@ -286,7 +284,8 @@ All are off by default (experimental).
 | `"safety_restarts_phase_time"` | `10` | Time limit (seconds) of every phase before a restart. | yes |
 | `"safety_restarts_max_rounds"` | `5` | Maximum number of rebuilds. | yes |
 
-### 2.11 Internal keys
+### 2.10 Internal keys
+
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
