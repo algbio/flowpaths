@@ -220,7 +220,7 @@ def test_min_flow_decomp_cycles_same_optimum(seed):
 
 
 def test_excess_cuts_fix_flow_safe_paths_with_ignored_edges():
-    # Bug E27: the flow-safe paths of Khan et al. used the flow of ignored edges (a -> b -> d), which cut off the
+    # Bug E28: the flow-safe paths of Khan et al. used the flow of ignored edges (a -> b -> d), which cut off the
     # only solution x -> a -> c -> d -> y forced by the subpath constraint
     G = nx.DiGraph()
     for u, v, f in [("a", "b", 5), ("a", "c", 5), ("b", "d", 5), ("c", "d", 5), ("x", "a", 10), ("d", "y", 10)]:

@@ -225,7 +225,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # no edge is ignored (the explained flow of an ignored edge is free). With ignored edges, the flow-safe paths are
         # computed from the excess of the edges that are not ignored (see flowpaths/utils/safetycuts.py), which is sound
         # also without flow conservation. (Before, the flow values of the ignored edges were used, which could cut off
-        # all solutions; bug E27 in the notes.)
+        # all solutions; bug E28 in the notes.)
         if self.optimize_with_flow_safe_paths and satisfies_flow_conservation and len(edges_to_ignore_internal) == 0:
             start_time = time.perf_counter()
             # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
