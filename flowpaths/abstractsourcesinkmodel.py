@@ -122,7 +122,10 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         `product <= default_ub * edge_vars[(u, v, i)]`.
         """
         values = self._model_edge_exact_flow_values(edge) if self.optimize_with_tight_weight_bounds else []
-        return min(values) if len(values) > 0 else default_ub
+        if len(values) == 0:
+            return default_ub
+        self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
+        return min(values)
 
     # ------------------------------------------------------------------ default hooks of the safety cuts, from the products
     def _edge_weight_product_vars(self) -> dict:

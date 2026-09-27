@@ -37,6 +37,7 @@ nav:
     - Solver options and optimizations: solver-options-optimizations.md
     - Various utils: utils.md
   - Developing New Models:
+    - How to add a new model: adding-a-model.md
     - Solver Wrapper: solver-wrapper.md
     - Abstract Path Model: abstract-path-model.md
     - stDAG: stdag.md
