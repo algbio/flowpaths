@@ -339,7 +339,8 @@ def _define_rules():
         mechanism="When the allocation of the k paths to the components is not forced, a min-sum DP over small "
                   "per-component models replaces the model of the whole graph.",
         decide=_decide_component_dp,
-        evidence="kLAE, components >= 2: 1.13x, 3 -> 4 solved of 28; kMPE with k = width: forced, 1.00x"))
+        evidence="kLAE, components >= 2: 1.13x, 3 -> 4 solved of 28; kMPE with k = width + 2: 1.45x, 8 -> 12 solved; "
+                 "kMPE with k = width: forced, 1.00x"))
     register_auto_rule(AutoRule(
         name="unitig_contraction", keys=("optimize_with_unitig_contraction",),
         models=ALL_MODELS,
