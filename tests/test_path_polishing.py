@@ -112,3 +112,28 @@ def test_min_flow_decomp_gets_polished_k_models():
         kfd.kFlowDecomp = original
     assert mfd.is_solved() and mfd.is_valid_solution()
     assert mfd.solve_statistics.get("path_polishing") == "refit"
+
+
+def test_a_wrong_infeasibility_at_small_tolerance_restores_the_first_solution():
+    # Simulates E1 (HiGHS at tolerance 1e-9 wrongly reports infeasible): the model is made infeasible while the
+    # tolerance is 1e-9. The first solution must be restored, so that no loop over k concludes infeasibility.
+    G, paths, weights = random_graph(1)
+    k = len(paths)
+    model = failing(fp.kFlowDecomp, 10)(G, flow_attr="flow", k=k, optimization_options={"optimize_with_greedy": False},
+                                         solver_options=SOLVER_OPTIONS)
+    solver = model.solver
+    original_set_tolerance = solver.set_tolerance
+    weight = model.path_weights_vars[0]
+    lb, ub = solver.get_variable_bounds([weight])
+
+    def set_tolerance(tolerance):
+        original_set_tolerance(tolerance)
+        big = model.w_max + 1
+        if tolerance < 1e-6:
+            solver.set_variable_bounds([weight], [big], [big])
+        else:
+            solver.set_variable_bounds([weight], lb, ub)
+    solver.set_tolerance = set_tolerance
+    model.solve()
+    assert model.is_solved()
+    assert model.solve_statistics["path_polishing"] == "failed_restored"

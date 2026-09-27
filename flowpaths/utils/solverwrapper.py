@@ -1305,6 +1305,15 @@ class SolverWrapper:
         elif self.external_solver == "gurobi":
             self.solver.reset()
 
+    def set_start_from_all_values(self, values: list):
+        """MIP start from the values of all variables, in insertion order (as returned by `get_all_variable_values()`)."""
+        if self.external_solver == "highs":
+            self._pending_start_values = {index: float(value) for index, value in enumerate(values)}
+        elif self.external_solver == "gurobi":
+            import gurobipy as gp
+            self.solver.setAttr(gp.GRB.Attr.Start, self.solver.getVars(), [float(value) for value in values])
+            self.solver.update()
+
     def set_tolerance(self, tolerance: float):
         """Sets the tolerance of the solver (gaps and feasibility tolerances), as the solver option `"tolerance"` does."""
         if tolerance < 1e-9:

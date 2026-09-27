@@ -238,9 +238,13 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
            model is solved again from scratch (the solver's presolve removes the fixed variables, so the products
            become exact), which re-fits only the weights and the other variables (errors, slacks), a small problem;
         2. if this is not optimal, or still invalid, the bounds are restored, and the model is solved once more with
-           tolerance `path_polishing_tolerance` (1e-9).
+           tolerance `path_polishing_tolerance` (1e-9);
+        3. if this is not solved (a solver can wrongly report infeasibility at a small tolerance: E1 in the notes;
+           or it can reach the time limit), the first solution is restored (MIP start at the original tolerance), so
+           that no caller concludes infeasibility: the result is then the same as without polishing.
 
-        `solve_statistics["path_polishing"]` records the outcome (`"refit"`, `"resolved_tolerance"` or `"failed"`), and
+        `solve_statistics["path_polishing"]` records the outcome (`"refit"`, `"resolved_tolerance"`, `"failed_restored"` (the invalid
+        solution is kept) or `"failed"`), and
         `solve_statistics["path_polishing_time"]` its time. With the optimization option `"path_polishing": False`,
         nothing is done. Returns whether the model is solved.
         """
@@ -254,6 +258,7 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         start_time = time.perf_counter()
         statistics_before = dict(self.solve_statistics)
         utils.logger.warning(f"{__name__}: the solution of the solver is not valid; re-fitting its weights with its paths fixed (path polishing)")
+        original_values = list(self.solver.get_all_variable_values())
         keys = list(self.edge_vars.keys())
         variables = [self.edge_vars[key] for key in keys]
         values = self.solver.get_values(self.edge_vars)
@@ -279,6 +284,15 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
             self.solver.set_tolerance(tolerance)
             self._reset_solution_cache()
             outcome = "resolved_tolerance" if solved and self._solution_validity() else "failed"
+            if not solved:
+                # 3. With a small tolerance, a solver can wrongly report infeasibility (E1 in the notes: HiGHS at 1e-9),
+                #    or not finish in time. The model is feasible within the tolerance: its first solution is restored
+                #    (as a MIP start, at the original tolerance), so that no caller concludes infeasibility (e.g. the
+                #    loops over k), and the result is the same as without polishing (with "failed_restored")
+                self.solver.set_start_from_all_values(original_values)
+                solved = self._solve_once()
+                self._reset_solution_cache()
+                outcome = "failed_restored" if solved else "failed"
         if solved:
             # The statistics of the first solve (the time of the polishing is recorded separately)
             self.solve_statistics.clear()
