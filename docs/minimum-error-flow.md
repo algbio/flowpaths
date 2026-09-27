@@ -157,10 +157,10 @@ $$
 i.e. the corrected flow is the (weighted) Euclidean projection of the weights onto the cone of flows. With
 `weight_type=float` this is a convex QP, solved by HiGHS or Gurobi, and its optimum is unique on the edges with an
 error term. Its value $L^*$ is a lower bound for [k-Least Squares](k-least-squares.md) at every $k$, which
-[Sparsest Least Squares](sparsest-least-squares.md) uses. With `weight_type=int`, Gurobi solves the convex MIQP, and
-HiGHS an exact piecewise-linear MILP: the flow values are restricted to $[f^*(e) - m, f^*(e) + m]$ around the continuous
-optimum $f^*$, with a tangent of the square at every integer value, where $m$ is the number of edges with an error term
-(exact by the proximity theorem of Hochbaum and Shanthikumar, J. ACM 1990, for totally unimodular constraints).
+[Sparsest Least Squares](sparsest-least-squares.md) uses. With `weight_type=int`, both solvers solve an exact piecewise-linear MILP: the flow values are restricted to a window
+$[f^*(e) - W, f^*(e) + W]$ around the continuous optimum $f^*$, with a tangent of the square at every integer value (a convex
+piecewise-linear cost flow, whose linear relaxation has an integral optimum). The window starts at $W = 2$ and grows (times 4)
+while the optimum touches its ends; at most, $W = m$, the number of edges with an error term (exact by the proximity theorem of Hochbaum and Shanthikumar, J. ACM 1990, for totally unimodular constraints).
 
 ``` python
 correction_model = fp.MinErrorFlow(graph, flow_attr="flow", error_norm="l2")

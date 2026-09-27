@@ -120,7 +120,8 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
             the returned $k$ is then a lower bound on the smallest $k$ within the budget. With Gurobi (`exact`), the
             model is the exact MIQP. With integer weights, `least_squares_breakpoints="integer"` makes the approximation exact.
 
-        After `solve()`, `solve_statistics` also contains `"L_star"`, `"L_star_int"` (integer weights), `"objective_budget"`,
+        After `solve()`, `solve_statistics` also contains `"L_star"`, `"L_star_int"` (integer weights with the default
+        `epsilon_abs`, `None` otherwise), `"objective_budget"`,
         `"lowerbound_k_forced_edges"`, `"lower_bound_time"`, `"true_objective_value"` and `"budget_satisfied"`.
 
         Raises
@@ -148,7 +149,8 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
         lower_bound_start = time.perf_counter()
         self.L_star = self._least_squared_error_of_a_flow(G, flow_attr, float, kwargs, solver_options)
         self.L_star_int = None
-        if weight_type == int:
+        # L*_int is needed only for the default epsilon_abs
+        if weight_type == int and objective_budget is None and epsilon_abs is None:
             self.L_star_int = self._least_squared_error_of_a_flow(G, flow_attr, int, kwargs, solver_options)
         lower_bound_time = time.perf_counter() - lower_bound_start
 

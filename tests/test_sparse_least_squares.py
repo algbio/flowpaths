@@ -276,6 +276,26 @@ def test_l2_integer_vs_brute_force(solver, request):
         assert abs(model.get_solution()["objective_value"] - expected) < TOL
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3, 5, 8])
+def test_l2_integer_window_growth(seed, monkeypatch):
+    # The adaptive window (starting at half-width 1) gives the same optimum as the full proximity window
+    G = random_dag(seed, n=8, max_flow=40)
+    results = []
+    for initial in (1, 10 ** 6):
+        monkeypatch.setattr(fp.MinErrorFlow, "l2_initial_window", initial)
+        model = fp.MinErrorFlow(G, flow_attr="flow", weight_type=int, error_norm="l2")
+        model.solve()
+        assert model.is_solved()
+        assert_is_flow(G, corrected(model, G))
+        results.append(model.get_objective_value())
+        windows = model.solve_statistics["l2_windows"]
+        assert windows == sorted(windows) and windows[-1] <= G.number_of_edges()
+    assert abs(results[0] - results[1]) < TOL
+    continuous = fp.MinErrorFlow(G, flow_attr="flow", error_norm="l2")
+    continuous.solve()
+    assert continuous.get_objective_value() <= results[0] + TOL
+
+
 def test_l2_normalized_is_the_frank_wolfe_relaxation():
     # min_{x unit flow, tau >= 0} ||x - tau r||^2, then rescaled by alpha = <x, r> / ||x||^2
     for G in (doc_dag(), tiny_dag(), random_dag(4)):
