@@ -392,7 +392,9 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
               and (t is None or t <= max_trusted_fraction))
         return ({key: on}, f"gap = {_fmt(f.get('gap'))}, |T(U)|/m = {_fmt(t)} (on iff gap > 0 and |T(U)|/m <= "
                            f"{max_trusted_fraction})", on)
-    return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset(ERROR_MODELS),
+    # Evidence (results/feeling/rag_models, notes/09): R_agg helped only kLAE on DAGs (HiGHS 21 -> 29 solved, 1.20x);
+    # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain.
+    return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}),
                     mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
                               "every such solution contains.", decide=decide)
 
@@ -402,6 +404,7 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
 # --------------------------------------------------------------------------------------------------------------------
 
 _define_rules()
+register_auto_rule(rule_given_weights_safety())
 
 
 def get_mode(optimization_options: dict) -> str:

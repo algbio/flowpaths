@@ -179,10 +179,12 @@ def test_register_auto_rule_hook():
         automode.AUTO_RULES[:] = [r for r in automode.AUTO_RULES if r.name != "test_rule"]
 
 
-def test_given_weights_safety_hook_is_placeholder():
-    # The R_agg rule (research/given-weights-safety) is not registered yet; its placeholder exists
-    assert hasattr(automode, "rule_given_weights_safety")
-    assert all(r.name != "given_weights_safety" for r in automode.AUTO_RULES)
+def test_given_weights_safety_rule_is_registered_for_klae_only():
+    # The R_agg rule is registered (results/feeling/rag_models: it helps kLAE on DAGs only)
+    rules = [r for r in automode.AUTO_RULES if r.name == "given_weights_safety"]
+    assert len(rules) == 1
+    assert rules[0].models == frozenset({"klae"})
+    assert rules[0].keys == ("optimize_with_given_weights_safety",)
 
 
 # ------------------------------------------------------------------------------------------
