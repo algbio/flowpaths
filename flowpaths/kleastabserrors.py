@@ -2,6 +2,7 @@ import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
@@ -320,7 +321,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
         # We copy the optimization options, since we change some of them below (e.g. for given weights)
-        self.optimization_options = dict(optimization_options) if optimization_options else {}
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
+            constraints=self.subpath_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -354,6 +361,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
         self._lowerbound_k = None
 
         self.solve_statistics = {}
+        automode.record_report(self)
         
         # If we get subpath constraints, and the coverage fraction is 1
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety

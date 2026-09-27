@@ -7,6 +7,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
@@ -170,12 +171,20 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
+            constraints=self.subset_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
         self.solve_time_ilp_total = 0
 
         self.solve_statistics = {}
+        automode.record_report(self)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -262,6 +271,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 fd_model.solve()
 
             self.solve_statistics = fd_model.solve_statistics
+            automode.record_report(self)
             self.solve_statistics.update(self._bounds_statistics)
             self.solve_time_ilp_total += self.solve_statistics.get("solve_time_ilp", 0)
             self.solve_statistics["solve_time"] = self.solve_time_elapsed
@@ -378,6 +388,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             num_components=plan["num_components"],
             num_solved=sum(1 for model in self._component_models if model.is_solved()),
         )
+        automode.record_report(self)
         self.solve_statistics["solve_time"] = self.solve_time_elapsed
 
     def _get_source_flow(self):

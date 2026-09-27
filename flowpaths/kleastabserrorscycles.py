@@ -2,6 +2,7 @@ import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
@@ -294,7 +295,13 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
             ))
-        self.optimization_options = dict(optimization_options or {})
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
+            constraints=self.subset_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None)
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
@@ -315,6 +322,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
         self._lowerbound_k = None
 
         self.solve_statistics = {}
+        automode.record_report(self)
         self.solve_time_start = time.perf_counter()
         
         # If we get subset constraints, and the coverage fraction is 1

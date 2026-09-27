@@ -22,6 +22,7 @@ import time
 from collections import deque
 
 import networkx as nx
+from flowpaths.utils import automode
 
 import flowpaths.utils as utils
 
@@ -800,6 +801,7 @@ class ComponentSplitModel:
         if not isinstance(statistics.get("optimizations_applied"), set):
             statistics["optimizations_applied"] = set()
         self.model.solve_statistics = statistics
+        automode.record_report(self.model)
 
     def get_objective_value(self):
         self.model.check_is_solved()

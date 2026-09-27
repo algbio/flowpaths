@@ -5,6 +5,7 @@ import flowpaths.utils.graphutils as gu
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
+from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import preprocessingcache
 
@@ -205,7 +206,14 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._lowerbound_k = None
         
         self.solve_statistics = {}
-        self.optimization_options = dict(optimization_options or {})
+        # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
+        # options that the user did not set are chosen from features of the graph; the models created internally receive
+        # the resolved options (without "mode")
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
+            constraints=self.subpath_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=solution_weights_superset)
+        automode.record_report(self)
 
         greedy_solution_paths = None
         self.optimize_with_greedy = self.optimization_options.get("optimize_with_greedy", kFlowDecomp.optimize_with_greedy)
@@ -491,6 +499,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 }
             self.set_solved()
             self.solve_statistics = {}
+            automode.record_report(self)
             self.solve_statistics["greedy_solve_time"] = time.perf_counter() - start_time
             return True
 
