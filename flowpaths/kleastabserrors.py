@@ -832,6 +832,28 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
 
         return 1
 
+    def _given_weights_safety_instance(self):
+        """
+        The instance of the given-weights safety (see `flowpaths/utils/givenweightssafety.py`, kind `"lae"`): the terms
+        $(f_e, c_e)$ of the edges attached to every model edge, and the upper bound U of the objective-bound heuristics
+        (shared with the trusted edges T(U)), with its heuristic solution.
+        """
+        from flowpaths.utils import givenweightssafety as gws
+        U = self.solve_statistics.get("objective_upper_bound")
+        if U is None:
+            return "no objective upper bound (see optimize_with_objective_bound_trusted_edges)"
+        terms = gws.model_terms(self, lambda e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
+        constraints = gws.model_subpath_constraints(self)
+        penalties = gws.model_penalties(self)
+        integral = all(c == 1 for ts in terms.values() for (_, c) in ts) and all(gws.is_integral(p) for p in penalties.values())
+        return dict(
+            kind="lae", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
+            heuristic=gws.objective_bound_heuristic(self, U), penalties=penalties, subpath_constraints=constraints,
+            min_weight=self._get_subpath_constraints_min_weight(int), objective_integral=integral,
+            weight_ub=self._objective_bound_weight_ub(),
+            cover_edges={edge for edge, ts in terms.items() if any(f > 0 for (f, _) in ts)},
+        )
+
     # Hooks of ObjectiveBoundTrustedEdgesMixin
 
     def _objective_bound_is_supported(self) -> bool:
@@ -839,7 +861,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
         return self.solution_weights_superset is None
 
     def _objective_bound_trusted_edges_are_used(self) -> bool:
-        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths)
+        # The given-weights safety also uses the upper bound
+        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths
+                                               or self.optimize_with_given_weights_safety)
 
     def _objective_bound_cover_every_edge(self) -> bool:
         return self.cover_every_edge

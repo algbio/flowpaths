@@ -84,6 +84,10 @@ class AbstractPathModelDAG(ABC):
     # self.contraction.get_terms() on the edges of self.G_model (the child classes that do not support it
     # are always built on the uncontracted graph)
     supports_contraction = False
+    # Given-weights safety (R_agg, see flowpaths/utils/givenweightssafety.py): off by default; the child classes
+    # supporting it implement _given_weights_safety_instance()
+    optimize_with_given_weights_safety = False
+    given_weights_safety_time_limit = 30.0
 
     def __init__(
         self,
@@ -286,6 +290,12 @@ class AbstractPathModelDAG(ABC):
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
+        self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
+        self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
+        # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
+        self.given_weights_safety_paths = []
+        self._given_weights_safety_certificate = None
+        self._given_weights_safety_key = None
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -817,6 +827,8 @@ class AbstractPathModelDAG(ABC):
             self.subpath_constraints_coverage_length,
             # the safe lists are computed on the model graph, so they depend on the contraction
             self.contraction.method,
+            # the R_agg safe paths depend on k and on the upper bound (None when they are not computed yet, or off)
+            self._given_weights_safety_key,
         )
 
     def _compute_safe_lists(self):
@@ -847,9 +859,87 @@ class AbstractPathModelDAG(ABC):
         self.safe_lists = list(safe_lists)
         self.solve_statistics["optimizations_applied"] |= optimizations_applied
 
+        # The R_agg safe paths join the pool of safe lists, before the antichain selection and the fixings
+        self.safe_lists += self._compute_given_weights_safety(self.safe_lists)
+
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
+
+    def _given_weights_safety_instance(self):
+        """
+        Child classes supporting given-weights safety (see `flowpaths/utils/givenweightssafety.py`) return here the
+        keyword arguments of `ModelGivenWeightsSafety` describing their instance on the model graph (except `D`, `k`,
+        `known_safe_lists`, `solver_options` and `time_limit`), or a string with the reason why it does not apply.
+        """
+        return "not supported by this model"
+
+    def _compute_given_weights_safety(self, known_safe_lists: list) -> list:
+        """
+        If `optimize_with_given_weights_safety` is set, computes the R_agg safe paths on the model graph (see
+        `flowpaths/utils/givenweightssafety.py`), records them in `self.given_weights_safety_paths` (as lists of edges
+        of `self.G`), and returns them (as lists of edges of the model graph). If the lower bound OPT(R_agg) reaches the
+        upper bound U, the heuristic solution is optimal: its paths are then fixed to the layers (see
+        `_get_paths_to_fix_from_safe_lists`). The statistics are recorded in `solve_statistics` (keys
+        `given_weights_safety_*`).
+        """
+        self._given_weights_safety_key = None
+        self._given_weights_safety_certificate = None
+        self.given_weights_safety_paths = []
+        if not self.optimize_with_given_weights_safety:
+            return []
+        stats = self.solve_statistics
+        start_time = time.perf_counter()
+        if self.given_weights is not None:
+            instance = "the path weights are given"
+        elif getattr(self, "weight_type", None) != int:
+            instance = "requires integer weights (weight_type=int)"
+        elif self.optimize_with_safety_as_subpath_constraints:
+            instance = "not combined with optimize_with_safety_as_subpath_constraints"
+        else:
+            instance = self._given_weights_safety_instance()
+        if isinstance(instance, str):
+            stats["given_weights_safety_status"] = "skipped: " + instance
+            utils.logger.info(f"{__name__}: given-weights safety skipped: {instance}")
+            return []
+        from flowpaths.utils import givenweightssafety as gws
+        engine = gws.ModelGivenWeightsSafety(
+            D=self.G_model, k=self.k, known_safe_lists=known_safe_lists,
+            solver_options=self.solver_options, time_limit=self.given_weights_safety_time_limit, **instance)
+        safe_paths = engine.compute()
+        st = engine.stats
+        # If the heuristic of the given-weights safety improved the objective upper bound U of the objective-bound
+        # trusted edges (see utils/objectivebound.py), the edges trusted by the new U give more safe sequences
+        extra_lists = []
+        if st.get("U_source") == "restricted_master" and hasattr(self, "_objective_bound_trusted_edges_for") \
+                and self.optimize_with_safe_sequences:
+            trusted = set(self.trusted_edges_for_safety or set()) | self._objective_bound_trusted_edges_for(engine.U)
+            if trusted != set(self.trusted_edges_for_safety or set()):
+                extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
+                    G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
+                stats["given_weights_safety_new_trusted_edges"] = len(trusted - set(self.trusted_edges_for_safety or set()))
+        stats["given_weights_safety_status"] = st["status"]
+        stats["given_weights_safety_time"] = time.perf_counter() - start_time
+        stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)
+        stats["given_weights_safety_ilp_time"] = st.get("ilp_time", 0.0)
+        stats["given_weights_safety_upper_bound"] = engine.U
+        stats["given_weights_safety_lower_bound"] = engine.lower_bound
+        stats["given_weights_safety_num_safe_paths"] = len(safe_paths)
+        stats["given_weights_safety_safe_paths_total_length"] = sum(
+            len(self.contraction.get_expansion(edge)) for path in safe_paths for edge in path)
+        stats["given_weights_safety_certified"] = 1 if engine.certificate is not None else 0
+        if engine.certificate is not None:
+            self._given_weights_safety_certificate = [
+                [(u, v) for u, v in zip(path[:-1], path[1:])] for path in engine.certificate]
+        self.given_weights_safety_paths = [
+            [e for edge in path for e in self.contraction.get_expansion(edge)] for path in safe_paths]
+        self._given_weights_safety_key = (
+            self.k, engine.U, tuple(tuple(path) for path in safe_paths),
+            None if engine.certificate is None else tuple(tuple(path) for path in engine.certificate))
+        if len(safe_paths) > 0 or engine.certificate is not None:
+            stats["optimizations_applied"].add("optimize_with_given_weights_safety")
+        utils.logger.info(f"{__name__}: given-weights safety: {st['status']}, {len(safe_paths)} safe paths, U = {engine.U}, LB = {engine.lower_bound}")
+        return [list(path) for path in safe_paths] + [list(seq) for seq in extra_lists]
 
     def _apply_safety_optimizations(self):
 
@@ -977,6 +1067,9 @@ class AbstractPathModelDAG(ABC):
         return [(u, v) for (u, v) in self.G_model.edges if (u, v) not in protected_edges]
 
     def _get_paths_to_fix_from_safe_lists(self) -> list:
+        # If given-weights safety proved a heuristic solution optimal, its k paths are fixed to the k layers
+        if self._given_weights_safety_certificate is not None:
+            return [list(path) for path in self._given_weights_safety_certificate]
         # The paths to fix do not depend on k: with the cache of a loop over k, they are computed only once
         if self.optimize_with_safety_from_largest_antichain and self.safe_lists:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")

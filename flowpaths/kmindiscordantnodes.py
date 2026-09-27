@@ -337,6 +337,30 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                         name=f"disc_force_high_u={a}_v={b}",
                     )
 
+    def _given_weights_safety_instance(self):
+        """
+        The instance of the given-weights safety (see `flowpaths/utils/givenweightssafety.py`, kind `"dn"`): the
+        integer concordance interval of every node (expanded edge) attached to every model edge, and a budget on the
+        number of discordant nodes. The upper bound U comes from a restricted master heuristic.
+        """
+        from flowpaths.utils import givenweightssafety as gws
+
+        def term(e):
+            lo, hi, _, _ = self._get_discordance_thresholds(self.G.edges[e][self.flow_attr])
+            return (int(lo), int(hi))
+
+        terms = gws.model_terms(self, term)
+        constraints = gws.model_subpath_constraints(self)
+        required = {edge for edge in self.G_model.edges()
+                    if not all(e in self.G.source_sink_edges for e in self.contraction.get_terms(edge))}
+        return dict(
+            kind="dn", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=None,
+            subpath_constraints=constraints, min_weight=self._get_subpath_constraints_min_weight(int),
+            required_edges=required,
+            weight_ub=self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max),
+            objective_integral=True,
+        )
+
     def _encode_cover_every_node_edge_constraints(self):
         """
         Adds constraints to ensure that every node and edge of the input graph is covered by at least one path.

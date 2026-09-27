@@ -75,6 +75,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # AbstractPathModelDAG (kLeastAbsErrors, kMinPathError, kLeastSquares, kMinDiscordantNodes; see
+    # flowpaths/utils/givenweightssafety.py)
+    "optimize_with_given_weights_safety",
+    "given_weights_safety_time_limit",
     # flowpaths.research.GivenWeightsSafety (research prototype)
     "compute_lower_bound",
     "heuristics",

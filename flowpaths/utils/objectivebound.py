@@ -663,6 +663,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         self.objective_bound_trusted_edges = set()
         # The best heuristic solution (objective value, walks), used as incumbent if the solver finds no better one
         self._objective_bound_heuristic_solution = None
+        self._objective_bound_heuristic_weights = None
         # The walks of an incumbent stored by this class (instead of the edge values of the solver)
         self._objective_bound_incumbent_walks = None
 
@@ -828,6 +829,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             objective += self._objective_bound_edge_cost(e, flow_value, explained)
         if len(self.additional_edges) > 0:
             objective += self.additional_edges_lambda * sum(1 for e in self.additional_edges if e in used_edges)
+        # The weights of the evaluated solution (after rounding, clipping and repairs), for _objective_bound_record_heuristic_solution
+        self._objective_bound_last_evaluated_weights = list(weights)
         return objective
 
     def get_objective_upper_bound_for_more_paths(self):
@@ -1033,6 +1036,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             return
         if self._objective_bound_heuristic_solution is None or value < self._objective_bound_heuristic_solution[0]:
             self._objective_bound_heuristic_solution = (value, list(walks))
+            # Their weights, as evaluated by _objective_bound_evaluate (used by the given-weights safety)
+            self._objective_bound_heuristic_weights = list(getattr(self, "_objective_bound_last_evaluated_weights", []))
 
     def _objective_bound_keep_heuristic_incumbent(self):
         """At the time limit, if the best heuristic solution is better than the incumbent of the solver, it becomes the incumbent."""
