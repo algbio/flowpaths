@@ -220,6 +220,7 @@ mode changes the running time, never the optimal objective value.
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
+| given-weights safety (R_agg) | `optimize_with_given_weights_safety` | `kLeastAbsErrors` (DAG), UB &minus; LB &gt; 0 and &#124;T(U)&#124;/m &le; 0.5 | the class-flow relaxation of the solutions of objective &le; U proves more safe paths |
 
 The thresholds were derived on half of a development set of 380 instances (MFD, kLAE, kMPE, MFD and kMPE with cycles;
 HiGHS, 1 thread, 60 s) and validated on the other half. Further rules can be added with
@@ -245,9 +246,9 @@ flowchart TD
     G -- "yes: the MFDW bound U<br/>stops the k-loop at U" --> MFDW["MFDW before the k-loop"]
     MFDW --> ALW
     ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted)"]
-    ALW -. "hook: error model, gap > 0,<br/>|T(U)|/m small" .-> RAGG["R_agg given-weights safety<br/>(to be added)"]
+    ALW -- "kLAE, UB > LB, |T(U)|/m ≤ 0.5:<br/>class-flow relaxation proves more safe paths" --> RAGG["R_agg given-weights safety"]
     ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
-    RAGG -.-> OUT
+    RAGG --> OUT
 ```
 
 ### 2.8 Given-weights safety (experimental)
