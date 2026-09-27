@@ -81,6 +81,13 @@ class SolverWrapper:
             ``kInfeasible`` (Gurobi's ``CUTOFF`` status is mapped to it). Default
             ``None`` (no cutoff). With the piecewise-linear least-squares models,
             the cutoff applies to the objective of the model that is solved.
+        - ``objective_target`` (float): for minimization, stop as soon as a
+            solution of objective value at most this value is found (HiGHS option
+            ``objective_target``, Gurobi parameter ``BestObjStop``; for
+            mixed-integer models). The model status is then ``kObjectiveTarget``
+            (Gurobi's ``USER_OBJ_LIMIT`` is mapped to it), and the models count
+            it as solved (the solution is feasible, but not proven optimal).
+            Default ``None``.
 
     Attributes
     ----------
@@ -133,6 +140,8 @@ class SolverWrapper:
         17: "kMemoryLimit",
         # CUTOFF: no solution within the objective cutoff (see `objective_cutoff`), as HiGHS' kInfeasible
         6: "kInfeasible",
+        # USER_OBJ_LIMIT: a solution within the objective target was found (see `objective_target`), as HiGHS
+        15: "kObjectiveTarget",
     }
 
     def __init__(
@@ -163,6 +172,16 @@ class SolverWrapper:
                 utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
                 raise ValueError("objective_cutoff is supported only for minimization")
             self.objective_cutoff = float(self.objective_cutoff)
+        self.objective_target = kwargs.get("objective_target", None)
+        if self.objective_target is not None:
+            if isinstance(self.objective_target, bool) or not isinstance(self.objective_target, (int, float)) \
+                    or self.objective_target != self.objective_target:
+                utils.logger.error(f"{__name__}: objective_target must be a number, not {self.objective_target!r}")
+                raise ValueError(f"objective_target must be a number, not {self.objective_target!r}")
+            if self.optimization_sense != "minimize":
+                utils.logger.error(f"{__name__}: objective_target is supported only for minimization")
+                raise ValueError("objective_target is supported only for minimization")
+            self.objective_target = float(self.objective_target)
 
         self.did_timeout = False
         # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
@@ -185,6 +204,8 @@ class SolverWrapper:
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
             if self.objective_cutoff is not None:
                 self.solver.setOptionValue("objective_bound", self.objective_cutoff)
+            if self.objective_target is not None:
+                self.solver.setOptionValue("objective_target", self.objective_target)
         elif self.external_solver == "gurobi":
             import gurobipy
 
@@ -199,6 +220,8 @@ class SolverWrapper:
             self.env.setParam("FeasibilityTol", self.tolerance)
             if self.objective_cutoff is not None:
                 self.env.setParam("Cutoff", self.objective_cutoff)
+            if self.objective_target is not None:
+                self.env.setParam("BestObjStop", self.objective_target)
 
             gurobi_params = kwargs.get("gurobi_params", {})
             if gurobi_params is None:
@@ -917,7 +940,7 @@ class SolverWrapper:
         if status in ("kOptimal", 2):
             return True
 
-        if status != "kTimeLimit":
+        if status not in ("kTimeLimit", "kObjectiveTarget"):
             return False
 
         if self.external_solver == "gurobi":

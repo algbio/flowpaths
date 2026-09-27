@@ -164,6 +164,30 @@ def test_objective_cutoff(solver, request):
         sw.SolverWrapper(external_solver="highs", objective_cutoff="1")
 
 
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+def test_objective_target(solver, request):
+    if solver == "gurobi":
+        request.getfixturevalue("gurobi")
+    rng = random.Random(1)
+    n = 30
+    weights = [rng.randint(5, 50) for _ in range(n)]
+    costs = [rng.randint(5, 50) for _ in range(n)]
+
+    def solve(**options):
+        s = sw.SolverWrapper(external_solver=solver, threads=1, **options)
+        x = s.add_variables(list(range(n)), "x", lb=0, ub=1, var_type="binary")
+        s.add_constraint(s.quicksum(weights[i] * x[i] for i in range(n)) >= 300, "c")
+        s.set_objective(s.quicksum(costs[i] * x[i] for i in range(n)))
+        s.optimize()
+        return s
+
+    optimum = solve().get_objective_value()
+    s = solve(objective_target=10 * optimum)
+    assert s.get_model_status() in ("kObjectiveTarget", "kOptimal")
+    assert s.has_feasible_solution()
+    assert s.get_objective_value() <= 10 * optimum + 1e-6
+
+
 # --------------------------------------------------------------------------------------
 # MinErrorFlow
 # --------------------------------------------------------------------------------------
@@ -352,6 +376,11 @@ def test_sparsest_vs_brute_force(solver, tiny_brute_force, request):
         assert model.solve_statistics["budget_satisfied"]
         assert abs(model.get_objective_value() - bf[expected_k]) < TOL
         assert model.is_valid_solution()
+        # Stopping at the first decomposition within the budget: same k, objective within the budget
+        first = sparsest(G, solver, objective_budget=budget, optimize_fit=False)
+        assert first.is_solved()
+        assert first.solve_statistics["num_paths"] == expected_k
+        assert first.get_objective_value() <= budget + 1e-6
 
 
 @pytest.mark.parametrize("solver", ["highs", "gurobi"])

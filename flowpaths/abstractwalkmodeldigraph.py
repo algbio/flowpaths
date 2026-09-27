@@ -943,7 +943,9 @@ class AbstractWalkModelDiGraph(safetycuts.SafetyCutsMixin, safetyrestarts.Safety
         self._incumbent_edge_vars_sol = None
 
         solver_status = self.solver.get_model_status()
-        if solver_status == "kOptimal" or solver_status == 2:
+        # With the solver option objective_target, a solution within the target counts as solved (see SolverWrapper)
+        if solver_status == "kOptimal" or solver_status == 2 or (
+                solver_status == "kObjectiveTarget" and self.solver.has_feasible_solution()):
             self._is_solved = True
             utils.logger.info(f"{__name__}: solved successfully. Objective value: {self.get_objective_value()}")
             return True

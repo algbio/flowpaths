@@ -38,6 +38,9 @@ gets:
 - `objective_upper_bound` $= B$, which enables its exact reductions (the edges with $c_e w(e)^2 > B$ must be covered by a
   path, and every residual is at most $\sqrt{B / c_e}$ in absolute value); they keep all solutions of objective at most $B$.
 
+With `optimize_fit=False`, the solver option `objective_target` $= B$ is also set, so the model for a $k$ stops at its
+first solution within the budget (the smallest $k$ is the same, but the fit at this $k$ is not optimized).
+
 The first $k$ tried is at least the minimum number of paths covering the edges with $c_e w(e)^2 > B$. The loop records every
 $k$ tried in `solve_statistics["k_history"]`.
 

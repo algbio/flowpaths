@@ -24,6 +24,7 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
         min_num_paths: int = 1,
         max_num_paths: int | None = None,
         time_limit: float = float("inf"),
+        optimize_fit: bool = True,
         **kwargs,
     ):
         """
@@ -98,6 +99,12 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
 
             The time limit (in seconds) of the whole loop. Default is `float("inf")`.
 
+        - `optimize_fit: bool`, optional
+
+            If `True` (default), the returned decomposition has the least objective value among the decompositions with the
+            smallest $k$. If `False`, the solver stops at the first decomposition within the budget (solver option
+            `objective_target` $= B$), which is faster; the smallest $k$ is the same.
+
         - `**kwargs`
 
             The other parameters of [k-Least Squares](k-least-squares.md) (for example `flow_attr_origin`,
@@ -158,6 +165,9 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
         model_kwargs = dict(kwargs)
         model_solver_options = dict(solver_options)
         model_solver_options["objective_cutoff"] = self._budget_with_slack
+        if not optimize_fit:
+            model_solver_options["objective_target"] = self._budget_with_slack
+        self.optimize_fit = optimize_fit
         model_kwargs["solver_options"] = model_solver_options
         model_kwargs["objective_upper_bound"] = self._budget_with_slack
         model_kwargs["weight_type"] = weight_type
@@ -203,7 +213,7 @@ class SparsestLeastSquares(npo.NumPathsOptimization):
                 if not graph.has_edge(u, v):
                     graph.add_edge(u, v)
                     elements_to_ignore.append((u, v))
-        options = {key: value for key, value in solver_options.items() if key != "objective_cutoff"}
+        options = {key: value for key, value in solver_options.items() if key not in ("objective_cutoff", "objective_target")}
         model = mef.MinErrorFlow(
             graph,
             flow_attr=flow_attr,
