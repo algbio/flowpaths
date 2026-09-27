@@ -30,6 +30,9 @@ class SolverWrapper:
             - tangent-line (outer) approximations of a square, ``t >= x^2``
     - Build linear objectives without triggering a solve (HiGHS) or with native
         semantics (Gurobi)
+    - Build separable convex quadratic objectives $\\sum c (x - a)^2$ + linear
+        with ``set_sum_of_squares_objective``: with both backends for continuous
+        models (HiGHS solves convex QPs), and with Gurobi also for MIQPs.
     - Build **quadratic** objectives (e.g. sums of squares) with Gurobi, by
         passing a ``gurobipy.QuadExpr`` to ``set_objective``. HiGHS cannot solve
         mixed-integer quadratic programs (MIQPs), so a quadratic objective is
@@ -71,6 +74,13 @@ class SolverWrapper:
             (default ``"minimize"``).
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
             through via ``Env.setParam`` before model creation.
+        - ``objective_cutoff`` (float): for minimization, discard every solution
+            whose objective value is larger than this value (HiGHS option
+            ``objective_bound``, Gurobi parameter ``Cutoff``; for mixed-integer
+            models). If no solution is within the cutoff, the model status is
+            ``kInfeasible`` (Gurobi's ``CUTOFF`` status is mapped to it). Default
+            ``None`` (no cutoff). With the piecewise-linear least-squares models,
+            the cutoff applies to the objective of the model that is solved.
 
     Attributes
     ----------
@@ -121,6 +131,8 @@ class SolverWrapper:
         9: "kTimeLimit",
         10: "kSolutionLimit",
         17: "kMemoryLimit",
+        # CUTOFF: no solution within the objective cutoff (see `objective_cutoff`), as HiGHS' kInfeasible
+        6: "kInfeasible",
     }
 
     def __init__(
@@ -141,9 +153,22 @@ class SolverWrapper:
             utils.logger.error(f"{__name__}: The optimization sense must be either `minimize` or `maximize`.")
             raise ValueError(f"Optimization sense {self.optimization_sense} is not supported. Only [\"minimize\", \"maximize\"] are supported.")
 
+        self.objective_cutoff = kwargs.get("objective_cutoff", None)
+        if self.objective_cutoff is not None:
+            if isinstance(self.objective_cutoff, bool) or not isinstance(self.objective_cutoff, (int, float)) \
+                    or self.objective_cutoff != self.objective_cutoff:
+                utils.logger.error(f"{__name__}: objective_cutoff must be a number, not {self.objective_cutoff!r}")
+                raise ValueError(f"objective_cutoff must be a number, not {self.objective_cutoff!r}")
+            if self.optimization_sense != "minimize":
+                utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
+                raise ValueError("objective_cutoff is supported only for minimization")
+            self.objective_cutoff = float(self.objective_cutoff)
+
         self.did_timeout = False
         # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
         self.objective_is_quadratic = False
+        # Set to True by `set_sum_of_squares_objective` when a Hessian was passed to HiGHS
+        self._highs_has_hessian = False
 
         if self.external_solver == "highs":
             self.solver = HighsCustom()
@@ -158,6 +183,8 @@ class SolverWrapper:
             self.solver.setOptionValue("mip_abs_gap", self.tolerance)
             self.solver.setOptionValue("mip_rel_gap", self.tolerance)
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
+            if self.objective_cutoff is not None:
+                self.solver.setOptionValue("objective_bound", self.objective_cutoff)
         elif self.external_solver == "gurobi":
             import gurobipy
 
@@ -170,6 +197,8 @@ class SolverWrapper:
             self.env.setParam("MIPGap", self.tolerance)
             self.env.setParam("IntFeasTol", self.tolerance)
             self.env.setParam("FeasibilityTol", self.tolerance)
+            if self.objective_cutoff is not None:
+                self.env.setParam("Cutoff", self.objective_cutoff)
 
             gurobi_params = kwargs.get("gurobi_params", {})
             if gurobi_params is None:
@@ -675,6 +704,7 @@ class SolverWrapper:
         self.optimization_sense = sense
 
         if self.external_solver == "highs":
+            self._clear_highs_hessian()
             self.solver.set_objective_without_solving(expr, sense=sense)
         elif self.external_solver == "gurobi":
             import gurobipy
@@ -686,6 +716,108 @@ class SolverWrapper:
         self.objective_is_quadratic = is_quadratic
         if is_quadratic:
             utils.logger.debug(f"{__name__}: Set a quadratic objective (the model is a (MI)QP).")
+
+    def set_sum_of_squares_objective(self, terms, linear_expr=None, sense="minimize"):
+        """Set (and replace) the convex quadratic objective $\\sum_j c_j (\\sum_i b_{ji} x_i - a_j)^2$ + ``linear_expr``.
+
+        Parameters
+        ----------
+        terms : iterable of (float, variable | list of (float, variable), float)
+            Triples ``(c, x, a)`` for the term $c (x - a)^2$, or ``(c, [(b_1, x_1), (b_2, x_2), ...], a)`` for the term
+            $c (b_1 x_1 + b_2 x_2 + \\dots - a)^2$, with ``c >= 0``.
+        linear_expr : linear expression, optional
+            A linear expression added to the objective (e.g. a penalty).
+        sense : {"minimize", "min"}
+            Only minimization is supported (the objective is convex).
+
+        Notes
+        -----
+        - HiGHS solves the resulting convex QP if the model has no integer variables (HiGHS cannot solve MIQPs:
+          a `ValueError` is raised otherwise). The quadratic part is passed to HiGHS as a Hessian matrix, so no product
+          of variables is built in the highspy modelling layer.
+        - Gurobi solves it also with integer variables (convex MIQP).
+        - The objective value reported by `get_objective_value` includes the constant $\\sum_j c_j a_j^2$.
+        """
+        if sense not in ["minimize", "min"]:
+            utils.logger.error(f"{__name__}: set_sum_of_squares_objective supports only minimization, not {sense}")
+            raise ValueError(f"set_sum_of_squares_objective supports only minimization, not {sense}")
+        affine_terms = []
+        for (c, x, a) in terms:
+            c = float(c)
+            if c < 0 or c != c:
+                utils.logger.error(f"{__name__}: the coefficients of a sum of squares must be >= 0")
+                raise ValueError("The coefficients of a sum of squares objective must be >= 0 (convexity).")
+            if c == 0:
+                continue
+            combination = [(float(b), y) for (b, y) in x] if isinstance(x, (list, tuple)) else [(1.0, x)]
+            affine_terms.append((c, combination, float(a)))
+
+        if self.external_solver == "gurobi":
+            import gurobipy
+
+            expr = gurobipy.QuadExpr()
+            for c, combination, a in affine_terms:
+                inner = gurobipy.LinExpr([b for b, _ in combination], [y for _, y in combination]) - a
+                expr.add(inner * inner, c)
+            if linear_expr is not None:
+                expr.add(linear_expr)
+            self.solver.setObjective(expr, gurobipy.GRB.MINIMIZE)
+            self.optimization_sense = "minimize"
+            self.objective_is_quadratic = True
+            return
+
+        # HiGHS: linear part + Hessian (HiGHS minimizes 1/2 x^T Q x + c^T x + offset)
+        integrality = list(self.solver.getLp().integrality_)
+        if any(t != highspy.HighsVarType.kContinuous for t in integrality):
+            utils.logger.error(f"{__name__}: HiGHS cannot solve mixed-integer quadratic programs")
+            raise ValueError(
+                "HiGHS cannot solve mixed-integer quadratic programs (MIQP): set_sum_of_squares_objective requires a "
+                "model with only continuous variables with HiGHS. Use external_solver='gurobi', or a piecewise-linear "
+                "approximation (see SolverWrapper.add_square_outer_approximation_constraints)."
+            )
+        hessian = {}  # (row, col) with row >= col -> value
+        linear_coefficients = {}
+        constant = 0.0
+        variable_of_index = {}
+        for c, combination, a in affine_terms:
+            # c (sum_i b_i x_i - a)^2 = c sum_{i,j} b_i b_j x_i x_j - 2 c a sum_i b_i x_i + c a^2
+            for b_i, x_i in combination:
+                variable_of_index[x_i.index] = x_i
+                linear_coefficients[x_i.index] = linear_coefficients.get(x_i.index, 0.0) - 2.0 * c * a * b_i
+                for b_j, x_j in combination:
+                    if x_i.index >= x_j.index:
+                        key = (x_i.index, x_j.index)
+                        # the Hessian of c (b^T x)^2 is 2 c b b^T; the lower triangle holds each off-diagonal pair once
+                        hessian[key] = hessian.get(key, 0.0) + 2.0 * c * b_i * b_j
+            constant += c * a * a
+        linear = self.solver.qsum([]) if linear_expr is None else linear_expr
+        for j, coefficient in linear_coefficients.items():
+            if coefficient != 0:
+                linear = linear + coefficient * variable_of_index[j]
+        linear = linear + constant
+        self._clear_highs_hessian()
+        self.solver.set_objective_without_solving(linear, sense="minimize")
+        self.optimization_sense = "minimize"
+        num_cols = self.solver.numVariables
+        entries = sorted((col, row, value) for (row, col), value in hessian.items() if value != 0)
+        index = np.array([row for _, row, _ in entries], dtype=np.int32)
+        values = np.array([value for _, _, value in entries], dtype=np.float64)
+        start = np.searchsorted(np.array([col for col, _, _ in entries], dtype=np.int64), np.arange(num_cols + 1)).astype(np.int32)
+        status = self.solver.passHessian(num_cols, len(entries), highspy.HessianFormat.kTriangular, start, index, values)
+        if status != highspy.HighsStatus.kOk:
+            utils.logger.error(f"{__name__}: HiGHS passHessian returned {status}")
+            raise ValueError(f"HiGHS could not set the quadratic objective (passHessian returned {status}).")
+        self._highs_has_hessian = True
+        self.objective_is_quadratic = True
+
+    def _clear_highs_hessian(self):
+        if self.external_solver == "highs" and self._highs_has_hessian:
+            num_cols = self.solver.numVariables
+            self.solver.passHessian(num_cols, 0, highspy.HessianFormat.kTriangular,
+                                    np.zeros(num_cols + 1, dtype=np.int32), np.array([], dtype=np.int32),
+                                    np.array([], dtype=np.float64))
+            self._highs_has_hessian = False
+            self.objective_is_quadratic = False
 
     def optimize(self):
         """Run the solver.

@@ -15,6 +15,7 @@ from .kleastabserrorscycles import kLeastAbsErrorsCycles
 from .kleastsquares import kLeastSquares
 from .kleastsquarescycles import kLeastSquaresCycles
 from .numpathsoptimization import NumPathsOptimization
+from .sparsestleastsquares import SparsestLeastSquares
 from .stdag import stDAG
 from .stdigraph import stDiGraph
 from .nodeexpandeddigraph import NodeExpandedDiGraph
@@ -45,6 +46,7 @@ __all__ = [
     "kLeastSquares",
     "kLeastSquaresCycles",
     "NumPathsOptimization",
+    "SparsestLeastSquares",
     "stDAG",
     "stDiGraph",
     "NodeExpandedDiGraph",

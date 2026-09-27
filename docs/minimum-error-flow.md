@@ -148,11 +148,42 @@ This class implements a more general version, as follows:
     \sum_{(u,v) \in E'}\lambda_{(u,v)} \cdot \Big|f(u,v) - w(u,v)\Big| + \lambda \sum_{(s,v) \in E} f(s,v).
     $$
 
-## 4. References
+## 4. Squared errors (L2)
+
+With `error_norm="l2"`, the objective is the sum of the (scaled) squared errors
+$$
+\sum_{(u,v) \in E'}\lambda_{(u,v)} \cdot \Big(f(u,v) - w(u,v)\Big)^2 + \lambda \sum_{(s,v) \in E} f(s,v),
+$$
+i.e. the corrected flow is the (weighted) Euclidean projection of the weights onto the cone of flows. With
+`weight_type=float` this is a convex QP, solved by HiGHS or Gurobi, and its optimum is unique on the edges with an
+error term. Its value $L^*$ is a lower bound for [k-Least Squares](k-least-squares.md) at every $k$, which
+[Sparsest Least Squares](sparsest-least-squares.md) uses. With `weight_type=int`, Gurobi solves the convex MIQP, and
+HiGHS an exact piecewise-linear MILP: the flow values are restricted to $[f^*(e) - m, f^*(e) + m]$ around the continuous
+optimum $f^*$, with a tangent of the square at every integer value, where $m$ is the number of edges with an error term
+(exact by the proximity theorem of Hochbaum and Shanthikumar, J. ACM 1990, for totally unimodular constraints).
+
+``` python
+correction_model = fp.MinErrorFlow(graph, flow_attr="flow", error_norm="l2")
+correction_model.solve()
+corrected_graph = correction_model.get_corrected_graph()
+```
+
+!!! info "Frank-Wolfe (Besançon, ECAI 2025)"
+    The Frank-Wolfe methods of ref. [3] optimize a different relaxation: $\min \|x - \tau w\|^2$ over the flows $x$ of
+    value 1 (the convex hull of the source-to-sink paths) and $\tau \geq 0$, followed by the best rescaling
+    $\alpha x$. Equivalently, it minimizes $\|y - w\|^2 / |y|^2$ over the flows $y$, where $|y|$ is the flow value.
+    This is available as `error_norm="l2_normalized"` (acyclic graphs, `weight_type=float`, `sparsity_lambda=0`): on
+    the TCBB 2024 inexact instances, its optimum coincides with the point to which his code converges (relative
+    distance about $10^{-6}$), while it differs from the projection `"l2"` (median relative distance $2 \cdot 10^{-3}$,
+    and squared error larger by $0.2\%$ in the median, up to $8\%$).
+
+## 5. References
 
 1. Alexandru I. Tomescu, Anna Kuosmanen, Romeo Rizzi, Veli Mäkinen
 [**A novel min-cost flow method for estimating transcript expression with RNA-Seq**](http://www.biomedcentral.com/1471-2105/14/S5/S15) BMC Bioinformatics 14(S-5), S15, 2013 [(preprint)](http://cs.helsinki.fi/u/tomescu/papers/RECOMB-Seq-2013.pdf)
 2. Elsa Bernard, Laurent Jacob, Julien Mairal, Jean-Philippe Vert
 [**Efficient RNA isoform identification and quantification from RNA-Seq data with network flows**](https://doi.org/10.1093/bioinformatics/btu317), Bioinformatics, Volume 30, Issue 17, September 2014, Pages 2447–2455
+3. Mathieu Besançon
+[**Efficient Sparse Flow Decomposition Methods for RNA Multi-Assembly**](https://arxiv.org/abs/2501.14662), ECAI 2025
 
 ::: flowpaths.minerrorflow

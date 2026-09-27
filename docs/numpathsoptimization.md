@@ -34,4 +34,6 @@ This routine is also used by specialized wrappers that optimize $k$ automaticall
 - [Minimum-Paths Minimum Discordant Nodes](min-paths-min-discordant-nodes.md)
 - [Minimum-Paths Minimum Discordant Nodes in General Graphs](min-paths-min-discordant-nodes-cycles.md)
 
+After `solve()`, `solve_statistics["k_history"]` lists every $k$ tried, with the model status, whether it was solved, and the time (construction and solve). See also [Sparsest Least Squares](sparsest-least-squares.md), a loop over $k$ with a budget on the least-squares objective.
+
 ::: flowpaths.numpathsoptimization
