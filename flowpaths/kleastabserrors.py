@@ -11,7 +11,7 @@ from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.AbstractPathModelDAG):
+class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
@@ -848,24 +848,6 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin
 
-    def _objective_bound_is_supported(self) -> bool:
-        # With given weights, the trusted edges are not used (no safe list is fixed to a path with a given weight)
-        return self.solution_weights_superset is None
-
-    def _objective_bound_trusted_edges_are_used(self) -> bool:
-        # The given-weights safety also uses the upper bound
-        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths
-                                               or self.optimize_with_given_weights_safety)
-
-    def _objective_bound_cover_every_edge(self) -> bool:
-        return self.cover_every_edge
-
-    def _objective_bound_allow_empty_walks(self) -> bool:
-        return self.allow_empty_paths
-
-    def _objective_bound_min_weight(self) -> float:
-        return self._get_subpath_constraints_min_weight(self.weight_type)
-
     # The bounds of the variables, as in _encode_leastabserrors_decomposition()
     def _objective_bound_weight_ub(self) -> float:
         return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
@@ -878,16 +860,6 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
             return self.w_max
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self._objective_bound_weight_ub() - flow_value)
-
-    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
-        return objectivebound.covering_walks_of_subpath_constraints(self, walks_edge_counts)
-
-    def _objective_bound_constraint_sequences(self) -> list:
-        return self.subpath_constraints[:self.num_input_subpath_constraints]
-
-    def _objective_bound_required_sequences(self) -> list:
-        # The external safe paths are fixed to paths, or added as subpath constraints, so they are constraints of the model
-        return list(self.external_safe_paths or [])
 
     def _objective_bound_solution_walks_and_weights(self):
         self.get_solution(remove_empty_paths=False)

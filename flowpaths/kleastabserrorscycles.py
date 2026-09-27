@@ -13,7 +13,7 @@ import math
 import numpy as np
 import time
 
-class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walkmodel.AbstractWalkModelDiGraph):
+class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
@@ -689,19 +689,6 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin
 
-    def _objective_bound_trusted_edges_are_used(self) -> bool:
-        return (
-            self.optimize_with_safe_sequences
-            or self.optimize_with_safety_as_subset_constraints
-            or self.optimize_with_max_safe_antichain_as_subset_constraints
-        )
-
-    def _objective_bound_allow_empty_walks(self) -> bool:
-        return self.allow_empty_walks
-
-    def _objective_bound_edge_upper_bound(self, edge) -> int:
-        return self.edge_upper_bounds[edge]
-
     # The bounds of the variables, as in _encode_leastabserrors_decomposition()
     def _objective_bound_weight_ub(self) -> float:
         return self._get_walk_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
@@ -712,28 +699,6 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
     def _objective_bound_error_ub(self, edge) -> float:
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self.edge_upper_bounds[edge] * self._objective_bound_weight_ub() - flow_value)
-
-    def _objective_bound_cycle_edges(self) -> set:
-        return {
-            (u, v) for (u, v) in self.G.edges()
-            if u != self.G.source and v != self.G.sink and self.G.is_scc_edge(u, v) and (u, v) not in self.additional_edges
-        }
-
-    def _objective_bound_min_weight(self) -> float:
-        return self._get_subset_constraints_min_weight(self.weight_type)
-
-    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
-        return objectivebound.covering_walks_of_subset_constraints(self, walks_edge_counts)
-
-    def _objective_bound_remove_empty_keyword(self) -> str:
-        return "remove_empty_walks"
-
-    def _objective_bound_reachable(self, node) -> set:
-        return self.G.nodes_reachable(node)
-
-    def _objective_bound_constraint_sequences(self) -> list:
-        # A subset constraint is a set of edges: we keep every edge once, in the order of its first occurrence
-        return objectivebound.subset_constraint_sequences(self)
 
     def _objective_bound_solution_walks_and_weights(self):
         self.get_solution(remove_empty_walks=False)

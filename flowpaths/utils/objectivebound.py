@@ -1273,3 +1273,88 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
             self.objective_upper_bound = upper_bound
             self.edges_forced_by_objective_upper_bound = set(self.objective_bound_trusted_edges)
             self.solve_statistics["objective_upper_bound_trusted_edges"] = len(self.edges_forced_by_objective_upper_bound)
+
+
+class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
+    """
+    The hooks of the objective-bound trusted edges shared by the models on DAGs (`kLeastAbsErrors`, `kLeastSquares`),
+    which derive from [`AbstractPathModelDAG`](abstract-path-model.md) and have the attributes `solution_weights_superset`
+    and `cover_every_edge`. The models list it before their abstract class, e.g.
+    `class kLeastAbsErrors(ObjectiveBoundPathsMixin, AbstractPathModelDAG)`; `kLeastSquares` lists
+    `LeastSquaresObjectiveBoundTrustedEdgesMixin` first. They implement only the hooks that depend on their objective.
+    """
+
+    def _objective_bound_is_supported(self) -> bool:
+        # With given weights (solution_weights_superset), the paths are not interchangeable
+        return self.solution_weights_superset is None
+
+    def _objective_bound_trusted_edges_are_used(self) -> bool:
+        # The safe paths/sequences, and the given-weights safety, use the trusted edges (not with given weights)
+        return self.given_weights is None and (
+            self.optimize_with_safe_sequences or self.optimize_with_safe_paths or self.optimize_with_given_weights_safety)
+
+    def _objective_bound_cover_every_edge(self) -> bool:
+        return self.cover_every_edge
+
+    def _objective_bound_allow_empty_walks(self) -> bool:
+        return self.allow_empty_paths
+
+    def _objective_bound_min_weight(self) -> float:
+        # The minimum weight of a path covering a subpath constraint (see AbstractPathModelDAG)
+        return self._get_subpath_constraints_min_weight(self.weight_type)
+
+    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
+        return covering_walks_of_subpath_constraints(self, walks_edge_counts)
+
+    def _objective_bound_constraint_sequences(self) -> list:
+        return self.subpath_constraints[:self.num_input_subpath_constraints]
+
+    def _objective_bound_required_sequences(self) -> list:
+        # The external safe paths are fixed to paths (of any weight)
+        return list(self.external_safe_paths or [])
+
+
+class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
+    """
+    The hooks of the objective-bound trusted edges shared by the models on graphs with cycles (`kLeastAbsErrorsCycles`,
+    `kLeastSquaresCycles`), which derive from [`AbstractWalkModelDiGraph`](abstract-walk-model.md) and have the
+    attributes `edge_upper_bounds` and `additional_edges`. See `ObjectiveBoundPathsMixin`.
+    """
+
+    def _objective_bound_trusted_edges_are_used(self) -> bool:
+        # The safety optimizations of the walk models that use the trusted edges
+        return (
+            self.optimize_with_safe_sequences
+            or self.optimize_with_safety_as_subset_constraints
+            or self.optimize_with_max_safe_antichain_as_subset_constraints
+        )
+
+    def _objective_bound_allow_empty_walks(self) -> bool:
+        return self.allow_empty_walks
+
+    def _objective_bound_edge_upper_bound(self, edge) -> int:
+        # The upper bound on the number of times a walk uses the edge
+        return self.edge_upper_bounds[edge]
+
+    def _objective_bound_cycle_edges(self) -> set:
+        # The edges inside strongly connected components, which the greedy heuristic can use repeatedly
+        return {
+            (u, v) for (u, v) in self.G.edges()
+            if u != self.G.source and v != self.G.sink and self.G.is_scc_edge(u, v) and (u, v) not in self.additional_edges
+        }
+
+    def _objective_bound_min_weight(self) -> float:
+        # The minimum weight of a walk covering a subset constraint (see AbstractWalkModelDiGraph)
+        return self._get_subset_constraints_min_weight(self.weight_type)
+
+    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
+        return covering_walks_of_subset_constraints(self, walks_edge_counts)
+
+    def _objective_bound_remove_empty_keyword(self) -> str:
+        return "remove_empty_walks"
+
+    def _objective_bound_reachable(self, node) -> set:
+        return self.G.nodes_reachable(node)
+
+    def _objective_bound_constraint_sequences(self) -> list:
+        return subset_constraint_sequences(self)
