@@ -219,6 +219,7 @@ mode changes the running time, never the optimal objective value.
 | component DP | `optimize_with_component_dp` | error model, components &ge; 2, and the allocation of k is not forced (`kLeastAbsErrors`, or k > width) | a min-sum DP over small per-component models replaces the model of the whole graph |
 | unitig contraction | `optimize_with_unitig_contraction` | fraction of edges kept by the contraction &le; 0.99 | a path uses all edges of a unitig or none, so one variable per unitig replaces one per edge |
 | MFDW | `optimize_with_mfdw` | `MinFlowDecomp`, integer weights, no subpath constraints, and greedy &minus; lower bound &ge; 1 | the MFDW upper bound U stops the search over k at U; if the greedy meets the lower bound, it is already optimal |
+| weight-determining cuts | `optimize_with_exact_cut_weights` | `MinFlowDecomp` or `kFlowDecomp` on a DAG, and some level cut has exactly k positive edges (k of `kFlowDecomp`; for MFD the lower bound, the first k tried) | every path crosses a level cut exactly once, so the path weights are the flow values of its k edges, and the model becomes the linear given-weights model (see [2.9](#29-safety-beyond-fixing-excess-flow-cuts-weight-determining-cuts-restarts)) |
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
@@ -242,11 +243,14 @@ flowchart TD
     U{"unitig kept-edge<br/>fraction ≤ 0.99?"} -- "yes: a path uses a whole unitig,<br/>one variable per unitig" --> CON["unitig contraction"]
     U -- "no: nothing to contract<br/>(most cyclic graphs)" --> M
     CON --> M
-    M{"MFD on a DAG, int weights,<br/>no subpath constraints?"} -- "no" --> ALW
+    M{"MFD on a DAG, int weights,<br/>no subpath constraints?"} -- "no" --> XC
     M -- "yes" --> G{"gap = greedy − LB ≥ 1?"}
-    G -- "no: greedy meets the LB,<br/>certified optimal without an ILP" --> ALW
+    G -- "no: greedy meets the LB,<br/>certified optimal without an ILP" --> XC
     G -- "yes: the MFDW bound U<br/>stops the k-loop at U" --> MFDW["MFDW before the k-loop"]
-    MFDW --> ALW
+    MFDW --> XC
+    XC{"MFD or kFD on a DAG: a level cut<br/>with k positive edges?<br/>(k = the lower bound for MFD)"} -- "yes: every path crosses the cut once,<br/>so the weights are its flow values" --> XCW["weight-determining cuts<br/>(linear, given-weights model)"]
+    XC -- "no" --> ALW
+    XCW --> ALW
     ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted)"]
     ALW -- "kLAE, UB > LB, |T(U)|/m ≤ 0.5:<br/>class-flow relaxation proves more safe paths" --> RAGG["R_agg given-weights safety"]
     ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
