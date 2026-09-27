@@ -106,7 +106,7 @@ def _arc_immediate_dominators_via_bridges(G : abssg.AbstractSourceSinkGraph):
 def _arc_immediate_dominators(G : abssg.AbstractSourceSinkGraph):
     """
     Same output as `_arc_immediate_dominators_via_bridges`, but from the dominator trees of the node-split graph
-    (see `dominators.ArcDominance`), in O(m log m) time in total.
+    (see `dominators.ArcDominance`, which uses networkx.immediate_dominators).
 
     The immediate s-dominator of an edge `(u,v)` is the deepest edge on all `G.source`-`u` paths (i.e. the
     `u`-`G.source` bridge closest to `u` in the reverse graph, which `find_idom` finds), or `G.source` if there is
@@ -132,7 +132,7 @@ def maximal_safe_sequences_via_dominators(G : abssg.AbstractSourceSinkGraph, X =
     `e`. The function returns the maximal ones (without duplicates), in the order of the "cores" found by the loop
     below (which depends on the iteration order of `X`).
 
-    The immediate arc dominators are computed with `_arc_immediate_dominators` (O(m log m)), or, if
+    The immediate arc dominators are computed with `_arc_immediate_dominators` (networkx dominators), or, if
     `use_bridges` is True, with the older one-bridge-search-per-edge `_arc_immediate_dominators_via_bridges`
     (O(m^2), kept for testing). Both give the same output, in the same order. The rest takes time O(m) plus the
     total length of the output, which can be quadratic (e.g. a chain of bubbles joined by single edges).
