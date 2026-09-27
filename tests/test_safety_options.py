@@ -153,9 +153,11 @@ def test_kflowdecomp_keeps_user_external_safe_paths():
         optimization_options={"optimize_with_greedy": False, "external_safe_paths": user_safe_paths},
         solver_options=SOLVER_OPTIONS,
     )
-    assert user_safe_paths[0] in model.external_safe_paths
-    assert all(path in model.external_safe_paths for path in flow_safe_paths)
-    assert len(model.external_safe_paths) == len(flow_safe_paths) + 1
+    # The flow-safe paths are computed by the core (flowpaths/utils/flowtigs.py), and pooled with the user's safe paths
+    assert model.external_safe_paths == user_safe_paths
+    assert user_safe_paths[0] in model.safe_lists
+    assert all(any(path == safe_list[i:i + len(path)] for safe_list in model.safe_lists for i in range(len(safe_list)))
+               for path in flow_safe_paths)
     # The user's list is not modified
     assert user_safe_paths == [[("b", "d")]]
 
