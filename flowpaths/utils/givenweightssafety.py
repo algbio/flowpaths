@@ -89,6 +89,9 @@ from flowpaths.research.givenweightssafety import (
     _ClassFlowRelaxation,
     _ClassFlowSolution,
     _TopDown,
+    SEARCH_STRATEGIES,
+    make_safe_path_search,
+    seed_statistics,
     _maximal_paths,
     _contiguous_blocks,
     _set_time_limit,
@@ -103,6 +106,8 @@ KINDS = ("lae", "mpe", "ls", "dn")
 
 # Defaults of the optimization options (read by AbstractPathModelDAG)
 DEFAULT_TIME_LIMIT = 30.0
+# The search for the maximal R-safe paths inside the heuristic paths (see SEARCH_STRATEGIES; all give the same paths)
+DEFAULT_STRATEGY = "topdown"
 # Fractions of the time limit for the restricted master heuristic and for the lower bound
 HEURISTIC_TIME_FRACTION = 0.25
 LOWER_BOUND_TIME_FRACTION = 0.25
@@ -282,14 +287,21 @@ class ModelGivenWeightsSafety:
     - `objective_integral`: whether X's objective value is always an integer (for the early stop).
     - `improve_upper_bound`: lae, ls: also run the restricted master heuristic, and use its solution if it is better.
     - `solver_options`, `time_limit`.
+    - `strategy`: the search for the maximal safe paths inside the core paths: `"topdown"` (btad640's TopDown, shrinking
+      the core paths), `"bottomup"` (growing the known-safe seeds by one arc per round) or `"bidirectional"` (binary
+      searches along the staircase of maximal safe paths, one walk per seed). All three return the same paths
+      (see `flowpaths/research/givenweightssafety.py`, `_StaircaseSearch`); they differ in the number of ILP calls.
     """
 
     def __init__(self, D, k, kind, terms, t, U=None, heuristic=None, penalties=None, subpath_constraints=(),
                  min_weight=1, known_safe_lists=(), required_edges=(), cover_edges=None, weight_ub=None, slack_ub=None, slack_factor=1.0,
                  exact_quadratic=False, objective_integral=False, improve_upper_bound=True, solver_options=None,
-                 time_limit=DEFAULT_TIME_LIMIT):
+                 time_limit=DEFAULT_TIME_LIMIT, strategy=DEFAULT_STRATEGY):
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}, not {kind}")
+        if strategy not in SEARCH_STRATEGIES:
+            raise ValueError(f"strategy must be one of {SEARCH_STRATEGIES}, not {strategy!r}")
+        self.strategy = strategy
         self.D = D
         self.k = int(k)
         self.kind = kind
@@ -926,9 +938,15 @@ class ModelGivenWeightsSafety:
             core = self._unit_paths(sol)
             st["core_source"] = "R_solve"
 
-        # 5) TopDown
-        engine = _TopDown(core, relax, known_safe, deadline, 1, pool, st, use_pool=True)
+        # 5) the search (TopDown by default)
+        st.update(seed_statistics(core, known_safe))
+        t0 = time.perf_counter()
+        calls0 = st["ilp_calls"]
+        engine = make_safe_path_search(self.strategy, core, relax, known_safe, deadline, 1, pool, st, use_pool=True)
         found = engine.run()
+        st["strategy"] = self.strategy
+        st["search_time"] = time.perf_counter() - t0
+        st["search_ilp_calls"] = st["ilp_calls"] - calls0
         st["timed_out"] = engine.timed_out
         st["pool_size"] = len(pool)
         self.safe_paths = [list(P) for P in _maximal_paths(list(found))]

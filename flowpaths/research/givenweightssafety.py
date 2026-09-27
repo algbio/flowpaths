@@ -554,6 +554,319 @@ class _TopDown:
         return safe_out
 
 
+# --------------------------------------------------------------------------------------------------
+# Alternative search strategies: seeded bottom-up and bidirectional (staircase) search
+# --------------------------------------------------------------------------------------------------
+
+SEARCH_STRATEGIES = ("topdown", "bottomup", "bidirectional")
+
+
+class _StaircaseSearch:
+    """
+    Seeded bottom-up (`mode="bottomup"`) or bidirectional binary search (`mode="bidirectional"`) for the maximal
+    O-safe subpaths of the core paths, where O(P) = "P is R-safe, or `known_safe(P)`" (monotone under subpaths).
+    Same interface and same output (up to `_maximal_paths`) as `_TopDown`.
+
+    Per core path C (n edges) and left end l, let R(l) = max{r : C[l:r] is O-safe} (R(l) = l if the edge C[l] is not).
+    R is nondecreasing, and the maximal O-safe subpaths of C are the C[l:R(l)] with R(l) > max(l, R(l-1)) (the corners
+    of the staircase). The search keeps bounds lo[l] <= R(l) < hi[l] (C[l:lo[l]] proven O-safe, C[l:hi[l]] proven
+    O-unsafe, hi[l] = n+1 if unknown); lo propagates to the right and hi to the left (subpaths of O-safe paths are
+    O-safe, superpaths of O-unsafe paths are O-unsafe).
+
+    Knowledge comes from:
+    - seeds: the maximal known-safe subpaths of C (the pre-check blocks mapped into C), giving the initial lo;
+    - read-off: every R_agg solution (pool, group tests) proves O-unsafe every C[l:r] that it avoids and that is not
+      known safe; since the excess of C[l:r] is nonincreasing in r, one pass per solution gives the smallest such r
+      for every l (hi);
+    - group tests (as in TopDown): infeasible => all candidates R-safe (lo); feasible => the avoided ones are unsafe,
+      the others are tested again.
+
+    Rounds:
+    - bottomup: every unresolved l proposes the one-arc extension of its current safe path, to the right
+      (C[l:lo[l]+1]) or, if the safe path of l+1 is longer, to the left (C[l:lo[l+1]], the left extension of
+      C[l+1:lo[l+1]]); all proposals are tested together. A right extension contained in the pending right extension
+      of l-1 waits for its outcome (lazy: it is tested only once that one is proven unsafe). Stops when every l is
+      resolved (lo[l]+1 = hi[l]).
+    - bidirectional: one walk per segment of C, starting at 0 and at every seed corner; a walk alternates a binary
+      search for R(l) over (lo[l], hi[l]) and a binary search for the next corner l' = min{l' > l : C[l':R(l)+1]
+      O-safe}; it stops when l' reaches the next walk's start. The probes of all walks form one group test per round.
+    The output is exact (all corners are resolved exactly), so it equals TopDown's when nothing times out.
+    """
+
+    def __init__(self, core, oracle, known_safe, deadline, solution_limit, pool, stats, use_pool=True,
+                 mode="bottomup"):
+        if mode not in ("bottomup", "bidirectional"):
+            raise ValueError(f"unknown search mode {mode}")
+        seen = set()
+        self.core = []
+        for P in core:
+            P = tuple(P)
+            if len(P) > 0 and P not in seen:
+                seen.add(P)
+                self.core.append(P)
+        self.oracle = oracle
+        self.known_safe = known_safe
+        self.deadline = deadline
+        self.solution_limit = solution_limit
+        self.pool = pool
+        self.stats = stats
+        self.use_pool = use_pool
+        self.mode = mode
+        self.timed_out = False
+
+    # ---------------------------------------------------------------- bounds
+    def _seed(self):
+        self.seedlo, self.lo, self.hi = [], [], []
+        seeds = 0
+        for C in self.core:
+            n = len(C)
+            s = _seed_extents(C, self.known_safe)
+            seeds += int(np.sum(s[1:] > np.maximum(s[:-1], np.arange(1, n)))) + int(n > 0 and s[0] > 0)
+            self.seedlo.append(s)
+            self.lo.append(s.copy())
+            self.hi.append(np.full(n, n + 1, dtype=np.int64))
+        self.stats["search_seeds"] = self.stats.get("search_seeds", 0) + seeds
+
+    def _propagate(self, ci):
+        lo, hi = self.lo[ci], self.hi[ci]
+        np.maximum.accumulate(lo, out=lo)
+        hi[:] = np.minimum.accumulate(hi[::-1])[::-1]
+        bad = hi <= lo
+        if bad.any():
+            utils.logger.warning(f"{__name__}: safe/unsafe bounds conflict (numerical issue?); keeping the safe ones")
+            hi[bad] = lo[bad] + 1
+
+    def _read_off(self, sol):
+        """Lower hi[ci][l] to the smallest r such that sol avoids C[l:r] and C[l:r] is not known safe."""
+        if getattr(sol, "Y", None) is None or not hasattr(self.oracle, "core_eidx"):
+            return  # not a class-flow solution (e.g. a test oracle): only the candidate-level read-off is used
+        for ci, C in enumerate(self.core):
+            n = len(C)
+            eidx, tidx = self.oracle.core_eidx[ci], self.oracle.core_tidx[ci]
+            Yv = sol.Y[:, eidx]
+            A = sol.OUT[:, tidx] - Yv
+            A[:, 0] = 0
+            if (A < 0).any():
+                continue  # not a flow (rounding): only the candidate-level read-off is used
+            PA = np.cumsum(A, axis=1)
+            ls = np.arange(n)
+            r = ls + 1
+            for j in range(PA.shape[0]):
+                # avoided iff for all j: PA[j, r-1] >= Yv[j, l] + PA[j, l]
+                idx = np.searchsorted(PA[j], Yv[j] + PA[j], side="left")
+                r = np.maximum(r, np.maximum(idx, ls) + 1)
+            r = np.where(r <= n, np.maximum(r, self.seedlo[ci] + 1), n + 1)
+            np.minimum(self.hi[ci], r, out=self.hi[ci])
+            self._propagate(ci)
+
+    def _resolved(self, ci, l):
+        return self.lo[ci][l] >= len(self.core[ci]) or self.hi[ci][l] == self.lo[ci][l] + 1
+
+    def _status(self, ci, l, r):
+        if r <= self.lo[ci][l]:
+            return "safe"
+        if r >= self.hi[ci][l]:
+            return "unsafe"
+        return None
+
+    # ---------------------------------------------------------------- one batch of candidates
+    def _test(self, cands):
+        """cands: set of (ci, l, r). Resolves all of them (or times out)."""
+        by_path = defaultdict(list)
+        for (ci, l, r) in cands:
+            by_path[self.core[ci][l:r]].append((ci, l, r))
+        self.stats["candidates_generated"] += len(by_path)
+
+        def apply(P, safe):
+            for (ci, l, r) in by_path[P]:
+                if safe:
+                    self.lo[ci][l] = max(self.lo[ci][l], r)
+                else:
+                    self.hi[ci][l] = min(self.hi[ci][l], r)
+            for ci in {c for (c, _l, _r) in by_path[P]}:
+                self._propagate(ci)
+
+        remaining = []
+        for P, occ in by_path.items():
+            sts = {self._status(*o) for o in occ} - {None}
+            if "safe" in sts:
+                apply(P, True)
+                self.stats["resolved_by_precheck"] += 1
+            elif "unsafe" in sts:
+                apply(P, False)
+                self.stats["resolved_by_pool"] += 1
+            else:
+                remaining.append(P)
+        while remaining:
+            now = time.perf_counter()
+            if now >= self.deadline:
+                self.timed_out = True
+                return
+            st, sol, elapsed = self.oracle.group_test(list(remaining), self.deadline - now, self.solution_limit)
+            self.stats["ilp_calls"] += 1
+            self.stats["ilp_time"] += elapsed
+            self.stats["candidates_tested"] += len(remaining)
+            if st == "infeasible":
+                self.stats["infeasible_calls"] += 1
+                for P in remaining:
+                    apply(P, True)
+                return
+            if sol is None:
+                self.timed_out = True
+                return
+            self.pool.append(sol)
+            mask = self.oracle.avoided_batch(sol, [by_path[P][0] for P in remaining])
+            if not mask.any():
+                utils.logger.warning(f"{__name__}: group-test solution avoids no candidate (numerical issue?); stopping")
+                self.stats["stopped_no_progress"] = True
+                self.timed_out = True
+                return
+            for P, a in zip(remaining, mask):
+                if a:
+                    apply(P, False)
+            self._read_off(sol)
+            nxt = []
+            for P in remaining:
+                sts = {self._status(*o) for o in by_path[P]} - {None}
+                if "safe" in sts:
+                    apply(P, True)
+                elif "unsafe" not in sts:
+                    nxt.append(P)
+            remaining = nxt
+
+    # ---------------------------------------------------------------- strategies
+    def _bottomup_candidates(self):
+        cands = set()
+        for ci, C in enumerate(self.core):
+            n = len(C)
+            lo, hi = self.lo[ci], self.hi[ci]
+            for l in range(n):
+                if self._resolved(ci, l):
+                    continue
+                r = lo[l] + 1
+                if l + 1 < n and lo[l + 1] > r and hi[l] > lo[l + 1]:
+                    r = int(lo[l + 1])  # the left extension of C[l+1:lo[l+1]]
+                elif l > 0 and lo[l] == lo[l - 1] and hi[l - 1] > r:
+                    continue  # C[l:r] lies in the pending extension of C[l-1:lo[l-1]]: wait for its outcome
+                cands.add((ci, l, int(r)))
+        return cands
+
+    def _walk_probe(self, w):
+        """Advance walk w as far as the bounds allow; return its next probe (ci, l, r), or None if it is finished."""
+        ci = w["ci"]
+        C = self.core[ci]
+        n = len(C)
+        lo, hi = self.lo[ci], self.hi[ci]
+        while True:
+            if w["phase"] == "A":
+                l = w["l"]
+                if l >= min(n, w["end"]) and l != w["start"]:
+                    return None
+                if self._resolved(ci, l):
+                    R = int(lo[l])
+                    if R >= n:
+                        return None
+                    w.update(phase="B", R=R, a=l, b=R + 1)
+                    continue
+                return (ci, l, int((lo[l] + hi[l]) // 2))
+            # phase B: smallest l' in (a, b] with C[l':R+1] O-safe (b = R+1: the empty path)
+            R, a, b = w["R"], w["a"], w["b"]
+            while a + 1 < b and hi[a + 1] <= R + 1:
+                a += 1
+            while b - 1 > a and lo[b - 1] >= R + 1:
+                b -= 1
+            w["a"], w["b"] = a, b
+            if a + 1 == b:
+                if b >= min(n, w["end"]):
+                    return None
+                w.update(phase="A", l=b)
+                continue
+            return (ci, (a + b) // 2, R + 1)
+
+    def run(self):
+        self.oracle.register_core(self.core)
+        self._seed()
+        if self.use_pool:
+            for sol in self.pool:
+                self._read_off(sol)
+        if self.mode == "bottomup":
+            while not self.timed_out:
+                cands = self._bottomup_candidates()
+                if not cands:
+                    break
+                self.stats["levels"] += 1
+                self._test(cands)
+        else:
+            walks = []
+            for ci, C in enumerate(self.core):
+                n = len(C)
+                s = self.seedlo[ci]
+                starts = [0] + [l for l in range(1, n) if s[l] > max(s[l - 1], l)]
+                for i, l in enumerate(starts):
+                    end = starts[i + 1] if i + 1 < len(starts) else n
+                    walks.append(dict(ci=ci, start=l, end=end, phase="A", l=l))
+            self.stats["search_walks"] = self.stats.get("search_walks", 0) + len(walks)
+            while not self.timed_out:
+                cands = set()
+                active = []
+                for w in walks:
+                    probe = self._walk_probe(w)
+                    if probe is not None:
+                        cands.add(probe)
+                        active.append(w)
+                walks = active
+                if not cands:
+                    break
+                self.stats["levels"] += 1
+                self._test(cands)
+        safe_out = set()
+        for ci, C in enumerate(self.core):
+            lo = self.lo[ci]
+            for l in range(len(C)):
+                if lo[l] > l and (l == 0 or lo[l] > lo[l - 1]):
+                    safe_out.add(C[l:int(lo[l])])
+        return safe_out
+
+
+def _seed_extents(C, known_safe) -> np.ndarray:
+    """s[l] = max{r : C[l:r] known safe} (s[l] = l if none); nondecreasing (two pointers, O(|C|) predicate calls)."""
+    n = len(C)
+    s = np.arange(n, dtype=np.int64)
+    r = 0
+    for l in range(n):
+        r = max(r, l)
+        while r < n and known_safe(C[l:r + 1]):
+            r += 1
+        s[l] = r
+    return s
+
+
+def seed_statistics(core, known_safe) -> dict:
+    """Cheap features of the search instance: total core length, edges of the core covered by the seeds (the maximal
+    known-safe subpaths of the core paths), and the number and total length of the seeds."""
+    out = dict(core_length=0, seed_covered=0, seed_count=0, seed_total_length=0)
+    for C in {tuple(P) for P in core if len(P) > 0}:
+        s = _seed_extents(C, known_safe)
+        n = len(C)
+        out["core_length"] += n
+        out["seed_covered"] += int(np.sum(s > np.arange(n)))
+        for l in range(n):
+            if s[l] > l and (l == 0 or s[l] > s[l - 1]):
+                out["seed_count"] += 1
+                out["seed_total_length"] += int(s[l] - l)
+    return out
+
+
+def make_safe_path_search(strategy, core, oracle, known_safe, deadline, solution_limit, pool, stats, use_pool=True):
+    """The search engine for `strategy` in `SEARCH_STRATEGIES` (all return the same maximal safe paths)."""
+    if strategy == "topdown":
+        return _TopDown(core, oracle, known_safe, deadline, solution_limit, pool, stats, use_pool=use_pool)
+    if strategy in ("bottomup", "bidirectional"):
+        return _StaircaseSearch(core, oracle, known_safe, deadline, solution_limit, pool, stats, use_pool=use_pool,
+                                mode=strategy)
+    raise ValueError(f"given-weights safety strategy must be one of {SEARCH_STRATEGIES}, not {strategy!r}")
+
+
 def _maximal_paths(paths) -> list:
     """Remove duplicates and every path that is a contiguous subpath of another one."""
     uniq = sorted({tuple(P) for P in paths if len(P) > 0}, key=lambda P: (-len(P), P))
@@ -695,7 +1008,8 @@ class GivenWeightsSafety:
 
         Research knobs: `"use_solution_pool"` (True), `"use_prechecks"` (True),
         `"heuristics"` (`["greedy", "min_error_flow_greedy"]`), `"refit_heuristic_weights"` (True),
-        `"compute_lower_bound"` (False; LAE: minimise the error over $R_{agg}$, a lower bound on $OPT_X$).
+        `"compute_lower_bound"` (False; LAE: minimise the error over $R_{agg}$, a lower bound on $OPT_X$),
+        `"given_weights_safety_strategy"` (`"topdown"`, `"bottomup"` or `"bidirectional"`; see `_StaircaseSearch`).
 
     Use `compute()` to get the maximal safe paths (edge lists with the node names of `G`), `stats` for
     statistics, and `get_x_model(...)` / `get_optimization_options(...)` to hand the result over to X.
@@ -746,6 +1060,7 @@ class GivenWeightsSafety:
         self.optimization_options = dict(optimization_options or {})
         self.use_solution_pool = self.optimization_options.get("use_solution_pool", True)
         self.use_prechecks = self.optimization_options.get("use_prechecks", True)
+        self.strategy = self.optimization_options.get("given_weights_safety_strategy", "topdown")
         self.heuristics = self.optimization_options.get("heuristics", GivenWeightsSafety.default_heuristics)
         self.refit = self.optimization_options.get("refit_heuristic_weights", True)
         self.compute_lower_bound = self.optimization_options.get("compute_lower_bound", False)
@@ -1219,10 +1534,13 @@ class GivenWeightsSafety:
             st["lower_bound_status"] = status
             st["lower_bound_time"] = elapsed
 
-        # 5) TopDown
-        engine = _TopDown(core, relax, known_safe, deadline, self.solution_limit, pool, st,
-                          use_pool=self.use_solution_pool)
+        # 5) the search (TopDown by default)
+        t0 = time.perf_counter()
+        engine = make_safe_path_search(self.strategy, core, relax, known_safe, deadline, self.solution_limit, pool, st,
+                                       use_pool=self.use_solution_pool)
         found = engine.run()
+        st["strategy"] = self.strategy
+        st["search_time"] = time.perf_counter() - t0
         st["timed_out"] = engine.timed_out
         self._pool = pool
         st["pool_size"] = len(pool)

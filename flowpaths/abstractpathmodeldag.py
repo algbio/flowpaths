@@ -88,6 +88,7 @@ class AbstractPathModelDAG(ABC):
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
+    given_weights_safety_strategy = "topdown"
 
     def __init__(
         self,
@@ -292,6 +293,7 @@ class AbstractPathModelDAG(ABC):
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
+        self.given_weights_safety_strategy = optimization_options.get("given_weights_safety_strategy", AbstractPathModelDAG.given_weights_safety_strategy)
         # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
@@ -905,7 +907,8 @@ class AbstractPathModelDAG(ABC):
         from flowpaths.utils import givenweightssafety as gws
         engine = gws.ModelGivenWeightsSafety(
             D=self.G_model, k=self.k, known_safe_lists=known_safe_lists,
-            solver_options=self.solver_options, time_limit=self.given_weights_safety_time_limit, **instance)
+            solver_options=self.solver_options, time_limit=self.given_weights_safety_time_limit,
+            strategy=self.given_weights_safety_strategy, **instance)
         safe_paths = engine.compute()
         st = engine.stats
         # If the heuristic of the given-weights safety improved the objective upper bound U of the objective-bound
@@ -922,6 +925,12 @@ class AbstractPathModelDAG(ABC):
         stats["given_weights_safety_time"] = time.perf_counter() - start_time
         stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)
         stats["given_weights_safety_ilp_time"] = st.get("ilp_time", 0.0)
+        stats["given_weights_safety_strategy"] = self.given_weights_safety_strategy
+        stats["given_weights_safety_search_time"] = st.get("search_time", 0.0)
+        stats["given_weights_safety_search_ilp_calls"] = st.get("search_ilp_calls", 0)
+        stats["given_weights_safety_search_levels"] = st.get("levels", 0)
+        for key in ("core_length", "seed_covered", "seed_count", "seed_total_length"):
+            stats[f"given_weights_safety_{key}"] = st.get(key, 0)
         stats["given_weights_safety_upper_bound"] = engine.U
         stats["given_weights_safety_lower_bound"] = engine.lower_bound
         stats["given_weights_safety_num_safe_paths"] = len(safe_paths)
