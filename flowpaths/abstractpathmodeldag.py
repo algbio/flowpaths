@@ -88,6 +88,9 @@ class AbstractPathModelDAG(ABC):
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
+    # research prototype: k-bounded path-cover safety (flowpaths/research/coversafety.py)
+    optimize_with_cover_safety = False
+    cover_safety_time_limit = 30.0
 
     def __init__(
         self,
@@ -296,6 +299,10 @@ class AbstractPathModelDAG(ABC):
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
         self._given_weights_safety_key = None
+        self.optimize_with_cover_safety = optimization_options.get("optimize_with_cover_safety", AbstractPathModelDAG.optimize_with_cover_safety)
+        self.cover_safety_time_limit = optimization_options.get("cover_safety_time_limit", AbstractPathModelDAG.cover_safety_time_limit)
+        self.cover_safety_paths = []
+        self._cover_safety_key = None
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -829,6 +836,8 @@ class AbstractPathModelDAG(ABC):
             self.contraction.method,
             # the R_agg safe paths depend on k and on the upper bound (None when they are not computed yet, or off)
             self._given_weights_safety_key,
+            # the R_structural(k) safe paths depend on k (None when they are not computed yet, or off)
+            self._cover_safety_key,
         )
 
     def _compute_safe_lists(self):
@@ -861,6 +870,12 @@ class AbstractPathModelDAG(ABC):
 
         # The R_agg safe paths join the pool of safe lists, before the antichain selection and the fixings
         self.safe_lists += self._compute_given_weights_safety(self.safe_lists)
+
+        # Research prototype: the k-bounded path-cover safe paths (R_structural(k)) join the pool too
+        self._cover_safety_key = None
+        if self.optimize_with_cover_safety:
+            from flowpaths.research import coversafety
+            self.safe_lists += coversafety.model_cover_safety(self, self.safe_lists)
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists

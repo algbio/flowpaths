@@ -79,6 +79,9 @@ OPTIMIZATION_OPTIONS = {
     # flowpaths/utils/givenweightssafety.py)
     "optimize_with_given_weights_safety",
     "given_weights_safety_time_limit",
+    # flowpaths.research.coversafety (research prototype; AbstractPathModelDAG)
+    "optimize_with_cover_safety",
+    "cover_safety_time_limit",
     # flowpaths.research.GivenWeightsSafety (research prototype)
     "compute_lower_bound",
     "heuristics",
