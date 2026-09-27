@@ -1,3 +1,4 @@
+import networkx as nx
 class Arc_Dominator_Tree:
 
     def __init__(self, n:int, start:str, idoms:dict, edgelist : list, X : set, id:str):
@@ -64,10 +65,10 @@ class Arc_Dominator_Tree:
         return path
 
 
-def immediate_dominators(succ: list, root: int) -> list:
+def immediate_dominators(succ: list, root: int) -> tuple:
     """
-    Immediate dominators of a flow graph, with the Lengauer-Tarjan algorithm ("simple" version, with path
-    compression but without balanced linking), in time O(m log n).
+    Immediate dominators of a flow graph, computed with networkx (`networkx.immediate_dominators`, the algorithm of
+    Cooper, Harvey and Kennedy, "A simple, fast dominance algorithm", 2006).
 
     Parameters
     ----------
@@ -78,90 +79,19 @@ def immediate_dominators(succ: list, root: int) -> list:
         The start node.
 
     Returns
-    ----------
-    - A tuple `(idom, preorder)`: `idom[x]` is the immediate dominator of `x`, with `idom[root] = root`, and
-      `idom[x] = -1` if `x` is not reachable from `root`; `preorder` lists the nodes reachable from `root` in DFS
-      preorder, so that `idom[x]` comes before `x` in it (for all `x != root`).
-
-    Everything is iterative, so there is no recursion limit on the depth of the graph.
+    -------
+    - `(idom, preorder)`: `idom[x]` is the immediate dominator of `x` (`idom[root] = root`, and `-1` if `x` is not
+      reachable from `root`); `preorder` lists the nodes reachable from `root` in DFS preorder, so that the immediate
+      dominator of every node precedes it.
     """
-    n = len(succ)
-    dfnum = [-1] * n
-    vertex = []   # vertex[i] = node with DFS number i
-    parent = []   # parent[i] = DFS number of the DFS-tree parent of vertex[i]
-
-    # Iterative DFS, numbering the nodes in preorder
-    dfnum[root] = 0
-    vertex.append(root)
-    parent.append(-1)
-    stack = [(root, iter(succ[root]))]
-    while stack:
-        x, it = stack[-1]
-        for y in it:
-            if dfnum[y] == -1:
-                dfnum[y] = len(vertex)
-                parent.append(dfnum[x])
-                vertex.append(y)
-                stack.append((y, iter(succ[y])))
-                break
-        else:
-            stack.pop()
-
-    N = len(vertex)
-    # Predecessors, in DFS numbers, restricted to the reachable nodes
-    pred = [[] for _ in range(N)]
-    for i in range(N):
-        for y in succ[vertex[i]]:
-            pred[dfnum[y]].append(i)
-
-    semi = list(range(N))
-    idom = [0] * N
-    ancestor = [-1] * N
-    label = list(range(N))
-    bucket = [[] for _ in range(N)]
-
-    def evaluate(v):
-        if ancestor[v] == -1:
-            return v
-        # Path compression, iterative: collect the path to the (current) forest root, then compress top-down
-        path = []
-        x = v
-        while ancestor[ancestor[x]] != -1:
-            path.append(x)
-            x = ancestor[x]
-        while path:
-            y = path.pop()
-            a = ancestor[y]
-            if semi[label[a]] < semi[label[y]]:
-                label[y] = label[a]
-            ancestor[y] = ancestor[a]
-        return label[v]
-
-    for w in range(N - 1, 0, -1):
-        sw = semi[w]
-        for v in pred[w]:
-            u = evaluate(v)
-            if semi[u] < sw:
-                sw = semi[u]
-        semi[w] = sw
-        bucket[sw].append(w)
-        p = parent[w]
-        ancestor[w] = p
-        for v in bucket[p]:
-            u = evaluate(v)
-            idom[v] = u if semi[u] < semi[v] else p
-        bucket[p] = []
-
-    for w in range(1, N):
-        if idom[w] != semi[w]:
-            idom[w] = idom[idom[w]]
-
-    result = [-1] * n
-    result[root] = root
-    for w in range(1, N):
-        result[vertex[w]] = vertex[idom[w]]
-
-    return result, vertex
+    H = nx.DiGraph()
+    H.add_nodes_from(range(len(succ)))
+    H.add_edges_from((u, v) for u, out in enumerate(succ) for v in out)
+    idom = [-1] * len(succ)
+    for x, d in nx.immediate_dominators(H, root).items():
+        idom[x] = d
+    preorder = list(nx.dfs_preorder_nodes(H, root))
+    return idom, preorder
 
 
 class ArcDominance:
@@ -175,7 +105,7 @@ class ArcDominance:
     They are computed on the node-split graph, where every edge `(u,v)` becomes a new node between `u` and `v`:
     `f` s-dominates `x` iff the node of `f` dominates `x` in the split graph. One run of `immediate_dominators`
     from `G.source` (and one on the reverse split graph from `G.sink`) thus gives all arc dominators, in time
-    O(m log m) in total, instead of one O(m) bridge search per edge.
+    networkx (Cooper, Harvey and Kennedy), instead of one O(m) bridge search per edge.
 
     After construction:
 
