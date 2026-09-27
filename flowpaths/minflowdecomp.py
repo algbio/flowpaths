@@ -363,23 +363,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _solve_with_component_split(self, plan: dict) -> bool:
         """
         Solves a `MinFlowDecomp` model (with all the optimizations and lower bounds) on every weakly connected
-        component needing paths, within the remaining time budget, and merges their solutions.
+        component needing paths, within the remaining time budget, and merges their solutions
+        (see `componentsplit.solve_flow_decomposition_on_components`, shared with `MinFlowDecompCycles`).
         """
-        self._component_models = []
-        component_solutions = []
-        # Without the options referring to the whole graph (e.g. the lower bound "lowerbound_k")
-        component_optimization_options = componentsplit.component_optimization_options(self.optimization_options)
-
-        for index, component in enumerate(plan["components"]):
-            component_solver_options = copy.deepcopy(self.solver_options)
-            if "time_limit" in component_solver_options:
-                component_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
-                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
-                if component_solver_options["time_limit"] <= 0:
-                    utils.logger.info(f"{__name__}: time limit reached before solving component {index}")
-                    self._set_component_split_statistics(plan)
-                    return False
-            component_model = MinFlowDecomp(
+        def make_component_model(component, optimization_options, solver_options):
+            return MinFlowDecomp(
                 G=component["graph"],
                 flow_attr=self.flow_attr,
                 flow_attr_origin="edge",
@@ -390,38 +378,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                 length_attr=self.length_attr,
                 elements_to_ignore=component["edges_to_ignore"],
-                optimization_options=component_optimization_options,
-                solver_options=component_solver_options,
+                optimization_options=optimization_options,
+                solver_options=solver_options,
             )
-            component_model.solve()
-            self._component_models.append(component_model)
-            if not component_model.is_solved():
-                utils.logger.info(f"{__name__}: component {index} of graph id = {utils.fpid(self.G)} was not solved")
-                self._set_component_split_statistics(plan)
-                return False
-            component_solutions.append(component_model.get_solution())
 
-        # The solutions of the components are in the node names of the internal graph
-        self._solution = {
-            "paths": [path for solution in component_solutions for path in solution["paths"]],
-            "weights": [componentsplit.as_weight_type(weight, self.weight_type) for solution in component_solutions for weight in solution["weights"]],
-        }
-        if self.flow_attr_origin == "node":
-            self._solution["_paths_internal"] = self._solution["paths"]
-            self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
-        self.set_solved()
-        self._set_component_split_statistics(plan)
-        self.fd_model = None
-        return True
-
-    def _set_component_split_statistics(self, plan: dict):
-        self.solve_statistics = componentsplit.component_split_statistics(
-            statistics_list=[model.solve_statistics for model in self._component_models],
-            num_components=plan["num_components"],
-            num_solved=sum(1 for model in self._component_models if model.is_solved()),
-        )
-        automode.record_report(self)
-        self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+        # Without the options referring to the whole graph (e.g. the lower bound "lowerbound_k")
+        return componentsplit.solve_flow_decomposition_on_components(
+            self, plan, make_component_model,
+            component_optimization_options=componentsplit.component_optimization_options(self.optimization_options),
+            sequences_key="paths", time_statistic_key="mfd_solve_time")
 
     def _solve_with_given_weights(self) -> bool:
 

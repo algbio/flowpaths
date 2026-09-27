@@ -660,6 +660,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
         solution_copy["weights"] = non_empty_weights
         return solution_copy
 
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kLeastAbsErrorsAdapter()
+
     def get_solution(self, remove_empty_paths=True):
         """
         Retrieves the solution for the flow decomposition problem.

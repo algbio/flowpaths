@@ -800,6 +800,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         return solution_copy
 
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kMinPathErrorAdapter()
+
     def get_solution(self, remove_empty_paths=True):
         """
         Retrieves the solution for the flow decomposition problem.

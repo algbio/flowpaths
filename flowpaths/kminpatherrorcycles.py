@@ -558,6 +558,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         solution_copy["slacks"] = non_empty_slacks
         return solution_copy
 
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kMinPathErrorCyclesAdapter()
+
     def get_solution(self, remove_empty_walks=True):
         """
         Retrieves the solution for the flow decomposition problem.
