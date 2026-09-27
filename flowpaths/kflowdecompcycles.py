@@ -252,10 +252,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
         # On the edges of the model graph (see _contract_graph()), the bound is the smallest flow value of the edges of self.G 
         # attached to the edge (all of them if the model is feasible), and self.w_max if there is none.
-        model_edge_pi_ubs = dict()
-        for edge in self.G_model.edges():
-            flow_values = self._get_flow_values_of_model_edge(edge) if self.optimize_with_tight_weight_bounds else []
-            model_edge_pi_ubs[edge] = min(flow_values) if len(flow_values) > 0 else self.w_max
+        # (core helper, see AbstractSourceSinkModel._get_weight_product_ub())
+        model_edge_pi_ubs = {edge: self._get_weight_product_ub(edge, self.w_max) for edge in self.G_model.edges()}
         self.pi_ubs = {(u, v, i): model_edge_pi_ubs[(u, v)] for (u, v, i) in self.edge_indexes}
 
         # pi vars 
@@ -281,36 +279,23 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # The model is built on the edges of the model graph self.G_model (see _contract_graph()); 
         # each of them gets the equalities of the edges of self.G attached to it.
         for u, v in self.G_model.edges():
-            flow_values = self._get_flow_values_of_model_edge((u, v))
+            flow_values = self._model_edge_exact_flow_values((u, v))
             if len(flow_values) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
-            # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)] (edge_vars are
+            # multiplicities), assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)] (core helper)
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds_model[(u, v)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.path_weights_ub,
-                        name=f"i={i}_u={u}_v={v}_10",
-                        # With optimize_with_tight_weight_bounds, this adds pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)],
-                        # which is stronger in the linear relaxation than the product encoding
-                        product_ub=self.pi_ubs[(u, v, i)] if self.optimize_with_tight_weight_bounds else None,
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
+                    name=f"i={i}_u={u}_v={v}_10",
+                    # With optimize_with_tight_weight_bounds, this adds pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)],
+                    # which is stronger in the linear relaxation than the product encoding
+                    product_ub=self.pi_ubs[(u, v, i)] if self.optimize_with_tight_weight_bounds else None,
+                )
 
             # With contraction, the edges attached to (u,v) could have different flow values (with ignored edges, the 
             # flow need not be conserved); then there is no solution, exactly as without contraction.
@@ -325,34 +310,11 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # Every edge that is not ignored has explained flow (counted with the multiplicities of the walks) equal to its flow value
         return {edge: self.G.edges[edge][self.flow_attr] for edge in self.G.edges() if edge not in self.edges_to_ignore}
 
-    def _path_weight_terms(self):
-        if len(self.path_weights_vars) == 0:
-            return None
-        return {i: self.path_weights_vars[i] for i in range(self.k)}
-
-    def _edge_weight_product_vars(self) -> dict:
-        # pi_vars[(u, v, i)] = w_i * edge_vars[(u, v, i)] (edge_vars are multiplicities) on the model edges with a flow value
-        if len(self.pi_vars) == 0:
-            return {}
-        exact_model_edges = {edge for edge in self.G_model.edges() if len(self._get_flow_values_of_model_edge(edge)) > 0}
-        return {(u, v, i): var for (u, v, i), var in self.pi_vars.items() if (u, v) in exact_model_edges}
-
     def _path_weight_ub(self):
         return getattr(self, "path_weights_ub", self.w_max)
 
-    def _get_flow_values_of_model_edge(self, edge) -> list:
-        """
-        The distinct flow values of the edges of self.G (not ignored) attached to the edge of the model graph
-        (see `_contract_graph()`). Without contraction, this is the flow value of the edge itself, unless it is ignored.
-        """
-        flow_values = []
-        for original_edge in self.contraction.get_terms(edge):
-            if original_edge in self.edges_to_ignore:
-                continue
-            f = self.G.edges[original_edge][self.flow_attr]
-            if f not in flow_values:
-                flow_values.append(f)
-        return flow_values
+    # The products pi_vars = w_i * edge_vars and the weights are known to the core (they are encoded with
+    # _encode_weight_product()), as are the exact flow values of the model edges (_model_edge_exact_flow_values())
 
     def _encode_given_weights(self):
 

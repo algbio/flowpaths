@@ -44,6 +44,93 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         """Records in `solve_statistics` the statistics of one solver call started at `start_time` (see `_solve_once()`)."""
         pass
 
+    def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                                          product_ub=None, integer_ub=None, is_path_weight: bool = True):
+        """
+        Encodes `product_var == weight_var * edge_vars[(u, v, i)]`, where `edge_vars` are binary (paths in a DAG) or
+        multiplicities (walks). Implemented by `AbstractPathModelDAG` and `AbstractWalkModelDiGraph`; the models call
+        `_encode_weight_product()` instead.
+        """
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ weight products (core helper for all models)
+    def _encode_weight_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                               product_ub=None, integer_ub=None, is_path_weight: bool = True):
+        """
+        Encodes `product_var == weight_var * edge_vars[(u, v, i)]` on the edge `(u, v)` of the model graph `self.G_model`,
+        for path/walk `i`. Every model with path/walk weights encodes its products with this method, and so inherits:
+
+        - the edges fixed by the safety optimizations: `product_var == 0` if `(u, v, i)` is in `self.edges_set_to_zero`,
+          and `product_var == weight_var` if it is in `self.edges_set_to_one`;
+        - the weights fixed by the weight-determining cuts (DAGs, see `flowpaths/utils/safetycuts.py`): then the product
+          is the linear `product_var == weight * edge_vars[(u, v, i)]` (only if `is_path_weight`);
+        - the binary (DAG) or bit-wise (walks, `integer_ub` bits, by default the multiplicity bound of the edge)
+          McCormick encoding of the product, with the bound `product_ub` on `product_var` if given
+          (see `_get_weight_product_ub()`, which gives the tight bounds of the models declaring `_exact_flow_edges()`);
+        - if `is_path_weight` (the default; pass `False` for other multipliers, e.g. the slacks of kMinPathError),
+          the product is recorded, so the core knows `{(u, v, i): product_var}` and the weights `{i: weight_var}`
+          (the default hooks `_edge_weight_product_vars()` and `_path_weight_terms()` of the safety cuts).
+
+        `weight_ub` is an upper bound on `weight_var`, and `name` the name of the product constraints.
+        """
+        if is_path_weight:
+            self._core_weight_products[(u, v, i)] = product_var
+            self._core_path_weights[i] = weight_var
+        if (u, v, i) in self.edges_set_to_zero:
+            self.solver.add_constraint(product_var == 0, name=f"i={i}_u={u}_v={v}_10b")
+        elif (u, v, i) in self.edges_set_to_one:
+            self.solver.add_constraint(product_var == weight_var, name=f"i={i}_u={u}_v={v}_10b")
+        else:
+            self._encode_edge_multiplicity_product(
+                u, v, i, product_var=product_var, weight_var=weight_var, weight_ub=weight_ub, name=name,
+                product_ub=product_ub, integer_ub=integer_ub, is_path_weight=is_path_weight)
+
+    def _model_edge_exact_flow_values(self, edge) -> list:
+        """
+        The distinct values of the exact edges of `self.G` (see `_exact_flow_edges()`) whose terms the model graph edge
+        `edge` carries (`self.contraction.get_terms(edge)`, in this order). Without contraction, this is `[f(edge)]` if
+        `edge` is exact, and `[]` otherwise. With contraction, all of them are equal in every feasible solution (the
+        explained flow of the model edge equals each of them); if they differ, the model is infeasible.
+        """
+        cache = getattr(self, "_model_edge_exact_values_cache", None)
+        if cache is None or cache[0] is not self.contraction:
+            cache = (self.contraction, dict(), self._exact_flow_edges() or dict())
+            self._model_edge_exact_values_cache = cache
+        values_of_edge, exact = cache[1], cache[2]
+        if edge not in values_of_edge:
+            values = []
+            for original_edge in self.contraction.get_terms(edge):
+                if original_edge not in exact:
+                    continue
+                value = exact[original_edge]
+                if value not in values:
+                    values.append(value)
+            values_of_edge[edge] = values
+        return values_of_edge[edge]
+
+    def _get_weight_product_ub(self, edge, default_ub):
+        """
+        An upper bound on the products `weight_i * edge_vars[(u, v, i)]` of the model graph edge `edge = (u, v)`: with
+        `optimize_with_tight_weight_bounds`, the smallest exact flow value of the edge (the products of an exact edge are
+        non-negative and sum up to its flow value), if the edge is exact; otherwise `default_ub`.
+        The bound `product <= f(u, v) * edge_vars[(u, v, i)]` is stronger in the linear relaxation than
+        `product <= default_ub * edge_vars[(u, v, i)]`.
+        """
+        values = self._model_edge_exact_flow_values(edge) if self.optimize_with_tight_weight_bounds else []
+        return min(values) if len(values) > 0 else default_ub
+
+    # ------------------------------------------------------------------ default hooks of the safety cuts, from the products
+    def _edge_weight_product_vars(self) -> dict:
+        # The products encoded with _encode_weight_product(); a model can override this hook
+        return getattr(self, "_core_weight_products", {})
+
+    def _path_weight_terms(self):
+        # The weights of the products encoded with _encode_weight_product(), if all k are known; a model can override this hook
+        weights = getattr(self, "_core_path_weights", {})
+        if len(weights) != self.k:
+            return None
+        return {i: weights[i] for i in range(self.k)}
+
     # ------------------------------------------------------------------ solving
     def solve(self) -> bool:
         """

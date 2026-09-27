@@ -216,6 +216,9 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
+        # The products weight * edge_vars encoded with the core helper _encode_weight_product(), and their weights
+        self._core_weight_products = {}
+        self._core_path_weights = {}
         self.subset_vars = {}
 
         self.solver_options = solver_options
@@ -902,6 +905,14 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
                     utils.logger.error(f"{__name__}: subset {subset} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subset {subset} contains the edge {e} which is not in the graph.")
 
+
+    def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                                          product_ub=None, integer_ub=None, is_path_weight: bool = True):
+        # edge_vars are multiplicities, at most integer_ub (by default, the bound of the model edge)
+        self.solver.add_integer_continuous_product_constraint(
+            integer_var=self.edge_vars[(u, v, i)],
+            integer_ub=self.edge_upper_bounds_model[(u, v)] if integer_ub is None else integer_ub,
+            continuous_var=weight_var, product_var=product_var, lb=0, ub=weight_ub, name=name, product_ub=product_ub)
 
     # solve(), _solve_once() and the solved / incumbent state are in the common core, AbstractSourceSinkModel
     # (flowpaths/abstractsourcesinkmodel.py); this is its hook
