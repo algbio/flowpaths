@@ -196,7 +196,61 @@ These options are read by `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSqu
 | `"objective_bound_heuristics"` | `["greedy", "min_error_flow_greedy"]` | The heuristic solutions giving $U$: the greedy decomposition into the $k$ heaviest paths (walks, extended with cycles) of the flow values, or of a minimum-error flow, repaired to cover the subpath (subset) constraints, with their bottlenecks as weights, or with re-fitted weights (a small (M)ILP). Every heuristic solution is used only if it is feasible for the model. Pass `[]` to use only `objective_upper_bound`. | yes |
 | `"objective_bound_incumbent_time"` | `0` | If positive, the solver first runs for at most this number of seconds. If it does not find an optimal solution, and the objective value of its best solution trusts new edges, then the model is rebuilt with them, and solved within the remaining time limit. | yes |
 
-### 2.7 Internal keys
+### 2.7 Auto mode: optimizations chosen from features of the input
+
+With `optimization_options={"mode": "auto"}`, the models `MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`,
+`kMinPathError` and their versions with cycles choose the optimizations below from cheap features of the input
+(milliseconds; one min-flow, one greedy decomposition, one unitig pass). The principle is: *an optimization is applied
+when a feature says that its mechanism has something to work on*. All these optimizations are exact, so the auto
+mode changes the running time, never the optimal objective value.
+
+- **Explicit options always win.** A key that you set in `optimization_options` is never changed by a rule (the
+  rule is reported as `"overridden by the user"`). For example, `{"mode": "auto", "optimize_with_unitig_contraction": False}`.
+- **Report.** `solve_statistics["auto_mode"]` holds the features, and for every rule whether it fired, the values it
+  set, and why (with the feature values).
+- **Default.** `"mode"` defaults to `"default"` (the static defaults of the tables above), so that existing code and
+  results are unchanged. The other models accept `"mode": "auto"` and use their static defaults.
+
+| Rule | Keys set | Feature test | Mechanism |
+|---|---|---|---|
+| component split | `optimize_with_component_split` | components &ge; 2 (on otherwise too: a no-op) | a path lies in one weakly connected component, so several small models replace one large one |
+| component DP | `optimize_with_component_dp` | error model, components &ge; 2, and the allocation of k is not forced (`kLeastAbsErrors`, or k > width) | a min-sum DP over small per-component models replaces the model of the whole graph |
+| unitig contraction | `optimize_with_unitig_contraction` | fraction of edges kept by the contraction &le; 0.99 | a path uses all edges of a unitig or none, so one variable per unitig replaces one per edge |
+| MFDW | `optimize_with_mfdw` | `MinFlowDecomp`, integer weights, no subpath constraints, and greedy &minus; lower bound &ge; 1 | the MFDW upper bound U stops the search over k at U; if the greedy meets the lower bound, it is already optimal |
+| weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
+| objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
+| tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
+
+The thresholds were derived on half of a development set of 380 instances (MFD, kLAE, kMPE, MFD and kMPE with cycles;
+HiGHS, 1 thread, 60 s) and validated on the other half. Further rules can be added with
+`flowpaths.utils.automode.register_auto_rule()`.
+
+``` mermaid
+flowchart TD
+    IN(["model + graph + options"]) --> MODE{"optimization_options<br/>mode = 'auto'?"}
+    MODE -- "no: static defaults" --> OUT
+    MODE -- "yes: features in ms" --> C{"components ≥ 2?"}
+    C -- "yes: a path lies in one component,<br/>so several small models replace one" --> SPLIT["component split"]
+    C -- "no: nothing to split" --> U
+    SPLIT --> D{"error model and allocation<br/>not forced? (kLAE, or k > width)"}
+    D -- "yes: min-sum DP over<br/>per-component models" --> DP["component DP"]
+    D -- "no: every component needs<br/>its width (kMPE, k = width)" --> U
+    DP --> U
+    U{"unitig kept-edge<br/>fraction ≤ 0.99?"} -- "yes: a path uses a whole unitig,<br/>one variable per unitig" --> CON["unitig contraction"]
+    U -- "no: nothing to contract<br/>(most cyclic graphs)" --> M
+    CON --> M
+    M{"MFD on a DAG, int weights,<br/>no subpath constraints?"} -- "no" --> ALW
+    M -- "yes" --> G{"gap = greedy − LB ≥ 1?"}
+    G -- "no: greedy meets the LB,<br/>certified optimal without an ILP" --> ALW
+    G -- "yes: the MFDW bound U<br/>stops the k-loop at U" --> MFDW["MFDW before the k-loop"]
+    MFDW --> ALW
+    ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted)"]
+    ALW -. "hook: error model, gap > 0,<br/>|T(U)|/m small" .-> RAGG["R_agg given-weights safety<br/>(to be added)"]
+    ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
+    RAGG -.-> OUT
+```
+
+### 2.8 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
