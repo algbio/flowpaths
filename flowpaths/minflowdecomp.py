@@ -552,22 +552,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         partition_constraints = set()
 
-        # Sources get level 0, nodes with in-neighbors only sources get level 1, and so on
-        level = dict()
-        max_level = 0
-        for node in nx.topological_sort(self.G):
-            if self.G.in_degree(node) == 0:
-                level[node] = 0
-            else:
-                level[node] = max([level[n] for n in self.G.predecessors(node)]) + 1
-                max_level = max(max_level, level[node])
-
-        level_edges = [[] for _ in range(max_level)]
-
-        # An edge (u,v) is at level i if level[u] <= i and level[v] >= i+1
-        for u, v in self.G.edges():
-            for i in range(level[u], level[v]):
-                level_edges[i].append((u, v))
+        # The level cuts of the graph: the edges spanning each level boundary, where the sources get level 0, the nodes 
+        # with in-neighbours only sources get level 1, and so on. Every source-to-sink path crosses such a cut exactly once.
+        # They are computed by the shared helper stDAG.get_level_cuts() (also used by the weight-determining cuts of
+        # optimize_with_exact_cut_weights, see flowpaths/utils/safetycuts.py): the level cuts 1, ..., level(sink) - 2
+        # of the stDAG, without its source and sink edges, are the level cuts of self.G.
+        stG = preprocessingcache.cached_st_graph(self._preprocessing_cache, "stdag", lambda: stdag.stDAG(self.G))
+        level_edges = [
+            [(u, v) for (u, v) in cut if u != stG.source and v != stG.sink]
+            for cut in stG.get_level_cuts()[1:-1]
+        ]
+        max_level = len(level_edges)
 
         source_flow = self._get_source_flow()
 

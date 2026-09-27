@@ -32,6 +32,19 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_y_to_v_contraction",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models declaring the hooks of flowpaths/utils/safetycuts.py
+    # (exact flow edges, path weights: kFlowDecomp, kFlowDecompCycles, thus MinFlowDecomp and MinFlowDecompCycles)
+    "optimize_with_safety_excess_cuts",
+    "safety_excess_cuts_mode",
+    "safety_excess_cuts_max_paths",
+    # AbstractPathModelDAG (as above, on DAGs only)
+    "optimize_with_exact_cut_weights",
+    "exact_cut_weights_max_cuts",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models declaring the hooks of flowpaths/utils/safetyrestarts.py
+    # (the models with objective-bound trusted edges: kLeastAbsErrors, kLeastSquares and their versions with cycles)
+    "optimize_with_safety_restarts",
+    "safety_restarts_phase_time",
+    "safety_restarts_max_rounds",
     # kLeastAbsErrors, kLeastAbsErrorsCycles (see flowpaths/utils/objectivebound.py)
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_incumbent_time",

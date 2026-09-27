@@ -1068,6 +1068,9 @@ class ObjectiveBoundTrustedEdgesMixin:
         Returns `True` if the model was solved to optimality, `False` otherwise.
         """
         self._objective_bound_incumbent_walks = None
+        # The iterated safety restarts of the core (see flowpaths/utils/safetyrestarts.py) generalize the incumbent phase
+        if self._safety_restarts_apply():
+            return super().solve()
         if not self._objective_bound_incumbent_phase_applies():
             solved = super().solve()
             self._objective_bound_keep_heuristic_incumbent()
@@ -1121,6 +1124,61 @@ class ObjectiveBoundTrustedEdgesMixin:
         self._objective_bound_keep_heuristic_incumbent()
         phase["total_time"] = time.perf_counter() - start_time
         return solved
+
+    # ------------------------------------------------------------------ hooks of the safety restarts of the core
+    # (see flowpaths/utils/safetyrestarts.py)
+    def _safety_restarts_supported(self) -> bool:
+        return (
+            self.optimize_with_objective_bound_trusted_edges
+            and self._objective_bound_is_supported()
+            and self._objective_bound_trusted_edges_are_used()
+            and not self._objective_bound_cover_every_edge()
+            and self.solve_statistics.get("objective_upper_bound") != 0
+        )
+
+    def _safety_restarts_upper_bound(self):
+        return self.solve_statistics.get("objective_upper_bound")
+
+    def _safety_restarts_incumbent(self):
+        if not self.has_incumbent_solution():
+            return None
+        walks, weights = self._objective_bound_incumbent_walks_and_weights()
+        # The objective value of the incumbent, if it is feasible for the full model
+        value = self._objective_bound_evaluate(walks, weights)
+        if value is None:
+            return None
+        return (value, walks, weights)
+
+    def _safety_restarts_improves_safety(self, value) -> bool:
+        return not self._objective_bound_trusted_edges_for(value) <= self.trusted_edges_for_safety
+
+    def _safety_restarts_rebuild(self, value):
+        return self._objective_bound_rebuilt_model(value)
+
+    def _safety_restarts_best_known(self):
+        if self._objective_bound_heuristic_solution is None:
+            return None
+        value, walks = self._objective_bound_heuristic_solution
+        return (value, walks, None)
+
+    def _safety_restarts_keep_incumbent(self, incumbent):
+        self._objective_bound_keep_better_incumbent((incumbent[0], incumbent[1]))
+
+    def _objective_bound_rebuilt_model(self, upper_bound: float):
+        """The model rebuilt with `objective_upper_bound` = `upper_bound` (the objective value of a feasible solution)."""
+        kwargs = dict(self._objective_bound_init_kwargs)
+        # Do not compute the width again
+        if kwargs.get("k") is None:
+            kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        options["objective_bound_incumbent_time"] = 0
+        options["objective_upper_bound_source"] = "incumbent"
+        # The heuristics give larger upper bounds than the current one
+        options["objective_bound_heuristics"] = []
+        kwargs["optimization_options"] = options
+        kwargs["solver_options"] = dict(kwargs.get("solver_options") or {})
+        kwargs["objective_upper_bound"] = upper_bound
+        return type(self)(**kwargs)
 
     def _objective_bound_rebuild_and_solve(self, incumbent, start_time: float, time_limit: float, phase: dict) -> bool:
         """Rebuilds the model with `objective_upper_bound` = the objective value of the incumbent, and solves it."""
