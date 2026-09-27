@@ -239,7 +239,8 @@ class AutoRule:
     - `keys`: the keys of `optimization_options` it sets. If the user set any of them, the rule is not applied.
     - `models`: the model kinds it applies to.
     - `mechanism`: one sentence: why the optimization helps.
-    - `decide(features) -> (values: dict, reason: str)`: the values of `keys`, and why (with the feature values).
+    - `decide(features) -> (values: dict, reason: str[, fired: bool])`: the values of `keys`, why (with the feature
+      values), and whether the optimization acts (default: some value is true).
     """
     name: str
     keys: tuple
@@ -264,12 +265,143 @@ def register_auto_rule(rule: AutoRule, before: Optional[str] = None):
         AUTO_RULES.append(rule)
 
 
-# The rules are defined in _define_rules() below, after the ablation study (results/feeling/auto_rules/summary.md)
+# Thresholds (derived on half A of the ablation study, validated on half B; results/feeling/auto_rules/summary.md)
+UNITIG_KEPT_FRACTION_MAX = 0.99   # contract when the unitig contraction removes at least 1% of the edges
+MFDW_MIN_GAP = 1                  # solve MFDW when the greedy decomposition is not certified by the lower bound
+COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the DP when there are >= 2 components
+
+ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
+WEIGHTED_MODELS = ALL_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
+
+
+def _fmt(value):
+    return f"{value:.3g}" if isinstance(value, float) else str(value)
+
+
+def _decide_component_split(f):
+    c = f["components"]
+    if c >= 2:
+        return {"optimize_with_component_split": True}, f"components = {c} >= 2: every component is solved separately", True
+    return {"optimize_with_component_split": True}, f"components = {c}: nothing to split (no-op)", False
+
+
+def _decide_component_dp(f):
+    c, k, w = f["components"], f["k"], f["width"]
+    # kMinPathError must cover every edge, so a component c needs at least width(c) paths: with k = width the
+    # allocation is forced, and the DP has nothing to choose. kLeastAbsErrors components can get 0 paths.
+    free = f["model"] in ("klae", "klae_cycles") or (k is not None and w is not None and k > w)
+    if c >= COMPONENT_DP_MIN_COMPONENTS and free and not f["given_weights"]:
+        return ({"optimize_with_component_dp": True},
+                f"components = {c} >= {COMPONENT_DP_MIN_COMPONENTS} and the allocation of k = {k} paths is not forced", True)
+    why = (f"components = {c} < {COMPONENT_DP_MIN_COMPONENTS}" if c < COMPONENT_DP_MIN_COMPONENTS else
+           "given weights" if f["given_weights"] else f"the allocation of k = {k} = width paths is forced")
+    return {"optimize_with_component_dp": False}, why, False
+
+
+def _decide_unitig_contraction(f):
+    kept = f["unitig_kept_fraction"]
+    if kept is not None and kept <= UNITIG_KEPT_FRACTION_MAX:
+        return ({"optimize_with_unitig_contraction": True},
+                f"unitig kept-edge fraction = {_fmt(kept)} <= {UNITIG_KEPT_FRACTION_MAX}: fewer variables and rows", True)
+    return ({"optimize_with_unitig_contraction": False},
+            f"unitig kept-edge fraction = {_fmt(kept)} > {UNITIG_KEPT_FRACTION_MAX}: nothing to contract", False)
+
+
+def _decide_mfdw(f):
+    gap = f["gap"]
+    if f["has_constraints"]:
+        return {"optimize_with_mfdw": False}, "subpath constraints (MFDW does not support them)", False
+    if f["weight_type"] != "int":
+        return {"optimize_with_mfdw": False}, f"weight_type = {f['weight_type']} (MFDW needs integer weights)", False
+    if gap is not None and gap < MFDW_MIN_GAP:
+        return {"optimize_with_mfdw": False}, f"greedy = {f['ub']} = lower bound {f['lb']}: already certified optimal", False
+    return ({"optimize_with_mfdw": True},
+            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
+             else "no greedy certificate (ignored edges or flow not conserved)")
+            + ": MFDW gives an upper bound that stops the search over k earlier", True)
+
+
+def _always(key, reason):
+    return lambda f: ({key: True}, reason, True)
+
+
+def _define_rules():
+    AUTO_RULES[:] = []
+    register_auto_rule(AutoRule(
+        name="component_split", keys=("optimize_with_component_split",),
+        models=frozenset({"mfd", "mfd_cycles", "klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
+        mechanism="Every path lies in one weakly connected component, so several small models replace one large one.",
+        decide=_decide_component_split,
+        evidence="components >= 2: MFD 1.32x (30 graphs), kMPE 1.26x (28); kLAE 1.00x (its allocation is never forced, see component_dp)"))
+    register_auto_rule(AutoRule(
+        name="component_dp", keys=("optimize_with_component_dp",),
+        models=frozenset({"klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
+        mechanism="When the allocation of the k paths to the components is not forced, a min-sum DP over small "
+                  "per-component models replaces the model of the whole graph.",
+        decide=_decide_component_dp,
+        evidence="kLAE, components >= 2: 1.13x, 3 -> 4 solved of 28; kMPE with k = width: forced, 1.00x"))
+    register_auto_rule(AutoRule(
+        name="unitig_contraction", keys=("optimize_with_unitig_contraction",),
+        models=ALL_MODELS,
+        mechanism="A path uses all edges of a unitig or none, so one variable per unitig replaces one per edge.",
+        decide=_decide_unitig_contraction,
+        evidence="speed-up grows as the kept fraction falls: <= 0.48: MFD 1.29x, kLAE 1.40x, kMPE 1.93x; "
+                 "> 0.76: 1.00-1.11x; kept = 1 (most cyclic graphs): 0.93-1.02x"))
+    register_auto_rule(AutoRule(
+        name="mfdw", keys=("optimize_with_mfdw",), models=frozenset({"mfd"}),
+        mechanism="The linear MFDW model (weights from a fixed set) gives an upper bound U, so the search over k "
+                  "stops at U; it is useless when the greedy decomposition already meets the lower bound.",
+        decide=_decide_mfdw,
+        evidence="MFD without constraints: gap >= 2: 1.53-1.77x; gap = 0: 0.77x (overhead only)"))
+    register_auto_rule(AutoRule(
+        name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
+        mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
+                  "decomposition when it meets the bound (milliseconds, one min-flow).",
+        decide=_always("use_weighted_cut_lowerbound", "always (one min-flow, milliseconds)"),
+        evidence="MFD 1.04x overall, 1.54x on the graphs where it closes the gap to the greedy; cyclic 1.00x"))
+    register_auto_rule(AutoRule(
+        name="objective_bound_trust", keys=("optimize_with_objective_bound_trusted_edges",),
+        models=frozenset({"klae", "klae_cycles"}),
+        mechanism="An edge whose error alone exceeds an upper bound U is in every optimal solution, so it is trusted "
+                  "for safety (|T(U)|/m of the edges).",
+        decide=_always("optimize_with_objective_bound_trusted_edges", "always (the heuristics for U are cheap)"),
+        evidence="kLAE 1.03x; 1.08-1.09x when |T(U)|/m > 0, 1.01x otherwise"))
+    register_auto_rule(AutoRule(
+        name="tight_weight_bounds", keys=("optimize_with_tight_weight_bounds",), models=WEIGHTED_MODELS,
+        mechanism="Bounding the path weights by the largest flow value F instead of k*F tightens the big-M "
+                  "constants of the products, and the LP relaxation.",
+        decide=_always("optimize_with_tight_weight_bounds", "always (exact, no cost)"),
+        evidence="MFD 1.08x, kLAE 1.01x, kMPE 1.03x, cyclic MFD 1.01x, cyclic kMPE 0.95x (not reproduced across the halves)"))
+    # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
+    # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
+
+
+def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
+                              max_trusted_fraction: float = 0.5) -> AutoRule:
+    """
+    Hook for the given-weights safety (R_agg) of notes/09 §1, to be registered with `register_auto_rule()` once it is
+    an option of the models (the option key is a parameter, since it does not exist yet). Draft rule (to be
+    confirmed by its own ablation): error models with UB > LB (`gap > 0`, else U = LB certifies the optimum), and
+    only when the objective-bound safety T(U) leaves most edges untrusted (`trusted_by_u_fraction <=
+    max_trusted_fraction`), without given weights.
+    """
+    def decide(f):
+        t = f.get("trusted_by_u_fraction")
+        on = (not f["given_weights"] and f.get("gap") is not None and f["gap"] > 0
+              and (t is None or t <= max_trusted_fraction))
+        return ({key: on}, f"gap = {_fmt(f.get('gap'))}, |T(U)|/m = {_fmt(t)} (on iff gap > 0 and |T(U)|/m <= "
+                           f"{max_trusted_fraction})", on)
+    return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset(ERROR_MODELS),
+                    mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
+                              "every such solution contains.", decide=decide)
 
 
 # --------------------------------------------------------------------------------------------------------------------
 # 3. Resolution
 # --------------------------------------------------------------------------------------------------------------------
+
+_define_rules()
+
 
 def get_mode(optimization_options: dict) -> str:
     mode = (optimization_options or {}).get(MODE_KEY, DEFAULT_MODE)
@@ -297,14 +429,15 @@ def resolve_options(model: str, features: dict, optimization_options: dict) -> t
                                  "reason": f"overridden by the user ({', '.join(sorted(user_keys & set(rule.keys)))})"})
             continue
         try:
-            values, reason = rule.decide(features)
+            decision = rule.decide(features)
+            values, reason = decision[0], decision[1]
+            fired = decision[2] if len(decision) > 2 else any(bool(v) for v in values.values())
         except Exception as e:  # pragma: no cover - defensive: a failing rule leaves the static defaults
             logger.warning(f"{__name__}: auto rule {rule.name} failed ({e}); using the default values")
             rules_report.append({"rule": rule.name, "fired": False, "values": {}, "reason": f"error: {e}"})
             continue
         options.update(values)
-        rules_report.append({"rule": rule.name, "fired": bool(values) and any(bool(v) for v in values.values()),
-                             "values": dict(values), "reason": reason})
+        rules_report.append({"rule": rule.name, "fired": bool(fired), "values": dict(values), "reason": reason})
     report = {"mode": "auto", "model": model, "features": features, "rules": rules_report}
     return options, report
 
