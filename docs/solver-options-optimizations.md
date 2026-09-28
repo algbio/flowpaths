@@ -13,7 +13,7 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"external_solver"` (str): External solver to use. Defaults to `"highs"`.
 - `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`.
 - `"gurobi_params"` (dict): Extra Gurobi parameters passed to `gurobipy.Env.setParam(...)` when `"external_solver"` is `"gurobi"`.
-- `"objective_cutoff"` (float): For minimization models with integer variables, discard the solutions of objective value larger than this value (HiGHS option `objective_bound`, Gurobi parameter `Cutoff`); if there is none, the model status is `"kInfeasible"`. Defaults to `None` (no cutoff). Used by [Sparsest Least Squares](sparsest-least-squares.md).
+- `"objective_cutoff"` (float): For minimization models with integer variables, discard the solutions of objective value larger than this value (with HiGHS, the constraint objective (HiGHS option `objective_bound`, Gurobi parameter `Cutoff`); if there is nonele; cutoff is added to the model, for linear objectives: the HiGHS option `objective_bound` is not reliable for this; with Gurobi, the parameter `Cutoff`); if there is none, the model status is `"kInfeasible"`. Defaults to `None` (no cutoff). Used by [Sparsest Least Squares](sparsest-least-squares.md).
 - `"objective_target"` (float): For minimization models with integer variables, stop as soon as a solution of objective value at most this value is found (HiGHS option `objective_target`, Gurobi parameter `BestObjStop`). The model status is then `"kObjectiveTarget"`, and the model counts as solved (with a feasible, not necessarily optimal, solution). Defaults to `None`.
 
 !!! warning "Time limit"

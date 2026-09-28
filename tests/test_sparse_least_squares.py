@@ -403,6 +403,23 @@ def test_sparsest_vs_brute_force(solver, tiny_brute_force, request):
         assert first.get_objective_value() <= budget + 1e-6
 
 
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_sparsest_highs_pwl_respects_the_budget_on_the_approximation(seed):
+    # With the default (geometric) breakpoints, the budget applies to the piecewise-linear objective of every k tried
+    G = random_dag(seed, n=7, max_flow=30)
+    lower = fp.MinErrorFlow(G, flow_attr="flow", error_norm="l2")
+    lower.solve()
+    budget = 1.2 * lower.get_objective_value() + 20
+    model = fp.SparsestLeastSquares(G, flow_attr="flow", weight_type=int, objective_budget=budget)
+    model.solve()
+    assert model.is_solved()
+    assert model.model.solve_statistics["pwl_objective_value"] <= budget * (1 + 1e-6)
+    for k in range(1, model.solve_statistics["num_paths"]):
+        smaller = fp.kLeastSquares(G, flow_attr="flow", k=k, weight_type=int)
+        smaller.solve()
+        assert smaller.solve_statistics["pwl_objective_value"] > budget * (1 - 1e-6)
+
+
 @pytest.mark.parametrize("solver", ["highs", "gurobi"])
 def test_sparsest_default_budget_is_integer_optimum(solver, request):
     if solver == "gurobi":

@@ -75,10 +75,13 @@ class SolverWrapper:
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
             through via ``Env.setParam`` before model creation.
         - ``objective_cutoff`` (float): for minimization, discard every solution
-            whose objective value is larger than this value (HiGHS option
-            ``objective_bound``, Gurobi parameter ``Cutoff``; for mixed-integer
-            models). If no solution is within the cutoff, the model status is
-            ``kInfeasible`` (Gurobi's ``CUTOFF`` status is mapped to it). Default
+            whose objective value is larger than this value (with HiGHS, the
+            constraint objective <= cutoff is added to the model before solving,
+            for a linear objective; with Gurobi, the parameter ``Cutoff``, for
+            mixed-integer models). If no solution is within the cutoff, the model
+            status is ``kInfeasible`` (Gurobi's ``CUTOFF`` status is mapped to it).
+            HiGHS' own option ``objective_bound`` is not used: with highspy 1.15.1,
+            its MIP solver returned solutions above it as optimal. Default
             ``None`` (no cutoff). With the piecewise-linear least-squares models,
             the cutoff applies to the objective of the model that is solved.
         - ``objective_target`` (float): for minimization, stop as soon as a
@@ -188,6 +191,9 @@ class SolverWrapper:
         self.objective_is_quadratic = False
         # Set to True by `set_sum_of_squares_objective` when a Hessian was passed to HiGHS
         self._highs_has_hessian = False
+        # The linear objective of HiGHS (for objective_cutoff), and the objective for which the cutoff row was added
+        self._highs_linear_objective = None
+        self._highs_cutoff_applied_to = None
 
         if self.external_solver == "highs":
             self.solver = HighsCustom()
@@ -202,8 +208,6 @@ class SolverWrapper:
             self.solver.setOptionValue("mip_abs_gap", self.tolerance)
             self.solver.setOptionValue("mip_rel_gap", self.tolerance)
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
-            if self.objective_cutoff is not None:
-                self.solver.setOptionValue("objective_bound", self.objective_cutoff)
             if self.objective_target is not None:
                 self.solver.setOptionValue("objective_target", self.objective_target)
         elif self.external_solver == "gurobi":
@@ -729,6 +733,7 @@ class SolverWrapper:
         if self.external_solver == "highs":
             self._clear_highs_hessian()
             self.solver.set_objective_without_solving(expr, sense=sense)
+            self._highs_linear_objective = expr
         elif self.external_solver == "gurobi":
             import gurobipy
 
@@ -863,6 +868,7 @@ class SolverWrapper:
         self._apply_pending_bound_updates()
 
         if self.external_solver == "highs":
+            self._apply_highs_objective_cutoff()
             self._apply_pending_start_values()
             self._prepare_highs_scheduler()
 
@@ -872,6 +878,18 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
     
+    def _apply_highs_objective_cutoff(self):
+        # objective_cutoff with HiGHS: the row objective <= cutoff, added once per objective expression
+        if self.objective_cutoff is None or self._highs_linear_objective is None:
+            return
+        if self._highs_has_hessian:
+            utils.logger.error(f"{__name__}: objective_cutoff is not supported with a quadratic objective and HiGHS")
+            raise ValueError("objective_cutoff is not supported with a quadratic objective and HiGHS")
+        if self._highs_cutoff_applied_to is self._highs_linear_objective:
+            return
+        self.solver.addConstr(self._highs_linear_objective <= self.objective_cutoff, name="objective_cutoff")
+        self._highs_cutoff_applied_to = self._highs_linear_objective
+
     def _prepare_highs_scheduler(self):
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 

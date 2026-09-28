@@ -33,7 +33,7 @@ budget itself, `objective_budget`.
 $k$ = `min_num_paths`, `min_num_paths` + 1, ..., stopping at the first $k$ within the budget. Every k-Least Squares model
 gets:
 
-- the solver option `objective_cutoff` $= B$ (HiGHS `objective_bound`, Gurobi `Cutoff`): the model is infeasible if its
+- the solver option `objective_cutoff` $= B$ (a constraint on the objective with HiGHS, the parameter `Cutoff` with Gurobi): the model is infeasible if its
   optimum is larger than $B$;
 - `objective_upper_bound` $= B$, which enables its exact reductions (the edges with $c_e w(e)^2 > B$ must be covered by a
   path, and every residual is at most $\sqrt{B / c_e}$ in absolute value); they keep all solutions of objective at most $B$.
