@@ -232,6 +232,10 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.create_solver_and_paths()
         self._encode_inexact_flow_decomposition()
 
+    def _finalize_product_flow_conservation(self):
+        # the rows of all scenarios are added by _encode_inexact_flow_decomposition() (the core knows only scenario 0)
+        return
+
     # ------------------------------------------------------------------ the model
     def _model_edge_bounds(self, edge, s):
         """The interval of the model edge in scenario s: the intersection of those of its terms (None if it has none)."""

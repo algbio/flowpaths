@@ -112,6 +112,10 @@ OPTIMIZATION_OPTIONS = {
     "refit_heuristic_weights",
     "use_prechecks",
     "use_solution_pool",
+    # AbstractPathModelDAG and kInexactFlowDecomp (research/robust-fd)
+    "optimize_with_product_flow_conservation",
+    "optimize_with_inexact_flow_safe_paths",
+    "optimize_with_weight_sum_lowerbound",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
