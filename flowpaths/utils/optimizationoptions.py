@@ -67,6 +67,10 @@ OPTIMIZATION_OPTIONS = {
     # models declaring exact flow edges
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
+    # AbstractPathModelDAG, research prototype (flowpaths/research/flowsafesequences.py)
+    "optimize_with_flow_safe_sequences",
+    "flow_safe_sequences_seeds",
+    "flow_safe_sequences_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

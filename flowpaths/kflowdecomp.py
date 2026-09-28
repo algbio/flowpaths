@@ -243,6 +243,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             self.optimization_options["allow_empty_paths"] = True
             self.optimization_options["optimize_with_safe_paths"] = False
             self.optimization_options["optimize_with_flow_safe_paths"] = False
+            self.optimization_options["optimize_with_flow_safe_sequences"] = False
             self.optimization_options["optimize_with_safe_sequences"] = False
             self.optimization_options["optimize_with_safe_zero_edges"] = False
 
