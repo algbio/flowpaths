@@ -93,6 +93,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # _exact_flow_edges() (kFlowDecomp)
     optimize_with_flow_safe_paths = True
     optimize_with_flowtigs = flowtigs.optimize_with_flowtigs
+    # Flow-safe sequences (research prototype, see flowpaths/research/flowsafesequences.py): the safe lists of the pool
+    # extended to maximal flow-safe (gapped) sequences, for the child classes declaring _exact_flow_edges(), on DAGs
+    optimize_with_flow_safe_sequences = False
+    flow_safe_sequences_seeds = "antichain"
+    flow_safe_sequences_time_limit = 30.0
 
     def __init__(
         self,
@@ -314,6 +319,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # Flow-safe paths and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
         self.optimize_with_flow_safe_paths = optimization_options.get("optimize_with_flow_safe_paths", type(self).optimize_with_flow_safe_paths)
         self._init_flowtigs_options(optimization_options)
+        self.optimize_with_flow_safe_sequences = optimization_options.get("optimize_with_flow_safe_sequences", type(self).optimize_with_flow_safe_sequences)
+        self.flow_safe_sequences_seeds = optimization_options.get("flow_safe_sequences_seeds", type(self).flow_safe_sequences_seeds)
+        if self.flow_safe_sequences_seeds not in ("antichain", "all"):
+            raise ValueError(f"flow_safe_sequences_seeds must be 'antichain' or 'all', not {self.flow_safe_sequences_seeds!r}")
+        self.flow_safe_sequences_time_limit = optimization_options.get("flow_safe_sequences_time_limit", type(self).flow_safe_sequences_time_limit)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -823,6 +833,15 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 )
                 self.solve_statistics["optimizations_applied"].add("optimize_with_subpath_constraints_as_safe_sequences")
 
+        # Flow-safe sequences: the lists of the pool extended to maximal flow-safe sequences (research prototype, see
+        # flowpaths/research/flowsafesequences.py); sound for the models declaring exact flow edges
+        if self.optimize_with_flow_safe_sequences:
+            from flowpaths.research import flowsafesequences
+            extended = flowsafesequences.flow_safe_sequence_lists(self, safe_lists)
+            safe_lists += extended
+            if len(extended) > 0:
+                self.solve_statistics["optimizations_applied"].add("optimize_with_flow_safe_sequences")
+
         return safe_lists
 
     def _get_input_subpath_constraints_model(self) -> list:
@@ -835,7 +854,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # The safe lists, and the optimizations that _get_safe_lists() records in the statistics
         applied_before = set(self.solve_statistics["optimizations_applied"])
         safe_lists = self._get_safe_lists()
-        return safe_lists, self.solve_statistics["optimizations_applied"] - applied_before
+        # the statistics of the flow-safe sequences, replayed with the cache of a loop over k
+        extra_stats = {key: value for key, value in self.solve_statistics.items() if key.startswith("flow_safe_sequences_")}
+        return safe_lists, self.solve_statistics["optimizations_applied"] - applied_before, extra_stats
 
     def _safety_cache_key(self):
         # The options on which the safety optimizations depend (the same for all models of a loop over k)
@@ -858,6 +879,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self._given_weights_safety_key,
             self.optimize_with_flow_safe_paths,
             self.optimize_with_flowtigs,
+            self.optimize_with_flow_safe_sequences,
+            self.flow_safe_sequences_seeds,
+            self.flow_safe_sequences_time_limit,
         )
 
     def _compute_safe_lists(self):
@@ -883,8 +907,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             return
 
         # The safe lists do not depend on k: with the cache of a loop over k, they are computed only once
-        safe_lists, optimizations_applied = preprocessingcache.cached(
+        safe_lists, optimizations_applied, extra_stats = preprocessingcache.cached(
             self._preprocessing_cache, ("safe_lists", self._safety_cache_key()), self._get_safe_lists_and_optimizations, anchor=self.G)
+        self.solve_statistics.update(extra_stats)
         self.safe_lists = list(safe_lists)
         self.solve_statistics["optimizations_applied"] |= optimizations_applied
 
@@ -1113,27 +1138,36 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self._preprocessing_cache, ("paths_to_fix", self._safety_cache_key()), self._compute_paths_to_fix_from_safe_lists, anchor=self.G))
 
     def _compute_paths_to_fix_from_safe_lists(self) -> list:
+        # Returns the paths to fix based on the safe lists (see _select_safe_lists_by_antichain)
+        paths_to_fix = self._select_safe_lists_by_antichain(self.safe_lists)
+        if self.optimize_with_safety_from_largest_antichain and self.safe_lists:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
+        utils.logger.debug(f"{__name__}: paths_to_fix from safe lists SIZE: {len(paths_to_fix)}")
+        return paths_to_fix
+
+    def _select_safe_lists_by_antichain(self, safe_lists: list) -> list:
         
-        # Returns the paths to fix based on the safe lists.
-        # The method finds the longest safe list for each edge and returns the paths to fix based on the longest safe list.
+        # Returns the safe lists to fix to distinct layers, chosen from `safe_lists`.
+        # The method finds the longest safe list for each edge and returns the longest safe lists through the edges
+        # of a maximum-weight edge antichain.
 
         # If we have no safe lists, we return an empty list
-        if self.safe_lists is None or len(self.safe_lists) == 0:
+        if safe_lists is None or len(safe_lists) == 0:
             return []
 
         # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
         # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
         if self.contraction.is_identity:
-            safe_list_lengths = [len(safe_list) for safe_list in self.safe_lists]
+            safe_list_lengths = [len(safe_list) for safe_list in safe_lists]
         else:
-            safe_list_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
+            safe_list_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in safe_lists]
 
         large_constant = 0
         if self.optimize_with_safety_from_largest_antichain:
             large_constant = self.G.number_of_edges() * self.G.number_of_edges()
 
         longest_safe_list = dict()
-        for i, safe_list in enumerate(self.safe_lists):
+        for i, safe_list in enumerate(safe_lists):
             for edge in safe_list:
                 if edge not in longest_safe_list:
                     longest_safe_list[edge] = i
@@ -1150,18 +1184,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         _, edge_antichain = self.G_model.compute_max_edge_antichain(
             get_antichain=True, weight_function=len_of_longest_safe_list
         )
-        if self.optimize_with_safety_from_largest_antichain:
-            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
         utils.logger.debug(f"{__name__}: edge_antichain from safe lists SIZE: {len(edge_antichain)}")
         # utils.logger.debug(f"{__name__}: edge_antichain from safe lists: {len(edge_antichain)}")
 
         paths_to_fix = []
         for edge in edge_antichain:
-            # utils.logger.debug(f"{__name__}: edge {edge} in edge_antichain, longest safe list idx: {longest_safe_list[edge]}, safe list: {self.safe_lists[longest_safe_list[edge]]}")
-            paths_to_fix.append(self.safe_lists[longest_safe_list[edge]])
-
-        utils.logger.debug(f"{__name__}: paths_to_fix from safe lists SIZE: {len(paths_to_fix)}")
-        utils.logger.debug(f"{__name__}: paths_to_fix from safe lists: {paths_to_fix}")
+            # utils.logger.debug(f"{__name__}: edge {edge} in edge_antichain, longest safe list idx: {longest_safe_list[edge]}, safe list: {safe_lists[longest_safe_list[edge]]}")
+            paths_to_fix.append(safe_lists[longest_safe_list[edge]])
 
         return paths_to_fix
     

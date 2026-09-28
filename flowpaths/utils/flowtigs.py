@@ -72,8 +72,11 @@ fixed, e.g. MinFlowDecomp at k = the number of fixed layers.
 
 **Not complete with cycles.** Decompositions into closed walks may contain free cycles, which $s$-$t$ walk decompositions
 cannot. In $s \\to a \\to b \\to a \\to t$ (flow 1), $W = (a, b)(b, a)(a, t)$ has excess 0, yet every $s$-$t$ walk
-decomposition contains it. On DAGs, every cycle of $G'$ uses the back arc, and the flowtigs of $G'$ are exactly the walks
-safe for $s$-$t$ path decompositions (`notes/papers/P19.md`).
+decomposition contains it. On DAGs, (a) is complete (the flow-safe paths of Khan et al.), but (b) is not: a closed-walk
+decomposition of $G'$ may join two $s$-$t$ paths into one closed walk. With the two paths $a \to b$ and $c \to d$ (flow 1),
+every $s$-$t$ decomposition has a path starting at $a$ and ending at $b$, but $(b, t)(t, s)(s, a)$ has excess 0 (the closed
+walk $s\,a\,b\,t\,s\,c\,d\,t\,s$ avoids it). The exact test for "some path starts with $B$ and ends with $A$" is the
+sequence excess of $B \cdot A$ (`flowpaths/research/flowsafesequences.py`), of which the flowtig excess is a lower bound.
 """
 
 import time
