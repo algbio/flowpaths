@@ -364,6 +364,68 @@ def component_split_statistics(statistics_list: list, num_components: int, num_s
     return statistics
 
 
+def solve_flow_decomposition_on_components(model, plan: dict, make_component_model, component_optimization_options: dict,
+                                           sequences_key: str, time_statistic_key: str) -> bool:
+    """
+    Solves a minimum flow decomposition model (`MinFlowDecomp` or `MinFlowDecompCycles`, the `model`) on every weakly
+    connected component of `plan` (see `plan_flow_decomposition_split`), within the remaining time budget of the model,
+    and merges their solutions (the decomposition is additive over the components). Shared by the DAG and the cyclic
+    versions.
+
+    - `make_component_model(component, optimization_options, solver_options)` builds the model of a component (a model
+      of the same class, with all its optimizations and lower bounds);
+    - `sequences_key` is `"paths"` or `"walks"`;
+    - `time_statistic_key` is the key of `solve_statistics` receiving the total solve time.
+
+    The model must have `solver_options`, `time_limit`, `solve_time_elapsed`, `optimization_options`,
+    `flow_attr_origin`, `weight_type` and (for node-weighted graphs) `G_internal`.
+    """
+    model._component_models = []
+    component_solutions = []
+
+    for index, component in enumerate(plan["components"]):
+        component_solver_options = copy.deepcopy(model.solver_options)
+        # (With no time limit, this is float("inf"), the default of the solver)
+        component_solver_options["time_limit"] = model.time_limit - model.solve_time_elapsed
+        # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+        if component_solver_options["time_limit"] <= 0:
+            utils.logger.info(f"{__name__}: time limit reached before solving component {index}")
+            set_flow_decomposition_split_statistics(model, plan, time_statistic_key)
+            return False
+        component_model = make_component_model(component, component_optimization_options, component_solver_options)
+        component_model.solve()
+        model._component_models.append(component_model)
+        if not component_model.is_solved():
+            utils.logger.info(f"{__name__}: component {index} of graph id = {utils.fpid(model.G)} was not solved")
+            set_flow_decomposition_split_statistics(model, plan, time_statistic_key)
+            return False
+        component_solutions.append(component_model.get_solution())
+
+    # The solutions of the components are in the node names of the internal graph
+    model._solution = {
+        sequences_key: [sequence for solution in component_solutions for sequence in solution[sequences_key]],
+        "weights": [as_weight_type(weight, model.weight_type) for solution in component_solutions for weight in solution["weights"]],
+    }
+    if model.flow_attr_origin == "node":
+        model._solution[f"_{sequences_key}_internal"] = model._solution[sequences_key]
+        model._solution[sequences_key] = model.G_internal.get_condensed_paths(model._solution[sequences_key])
+    model.set_solved()
+    set_flow_decomposition_split_statistics(model, plan, time_statistic_key)
+    model.fd_model = None
+    return True
+
+
+def set_flow_decomposition_split_statistics(model, plan: dict, time_statistic_key: str):
+    """The `solve_statistics` of a minimum flow decomposition model solved on its components (see above)."""
+    model.solve_statistics = component_split_statistics(
+        statistics_list=[component_model.solve_statistics for component_model in model._component_models],
+        num_components=plan["num_components"],
+        num_solved=sum(1 for component_model in model._component_models if component_model.is_solved()),
+    )
+    automode.record_report(model)
+    model.solve_statistics[time_statistic_key] = model.solve_time_elapsed
+
+
 # ----------------------------------------------------------------------------------------------------------------------
 # Models with a fixed number k of paths (walks): kMinPathError, kLeastAbsErrors, and their versions with cycles
 # ----------------------------------------------------------------------------------------------------------------------
@@ -381,8 +443,12 @@ def component_split_statistics(statistics_list: list, num_components: int, num_s
 #   larger j are obtained by padding with paths of weight 0.
 
 
-class _FixedKModelAdapter:
-    """What the component split needs to know about one model class with a fixed number of paths (walks)."""
+class FixedKModelAdapter:
+    """
+    What the component split needs to know about one model class with a fixed number of paths (walks). A model opts in
+    by returning an instance of a subclass from its hook `_component_split_adapter()` (see `_get_fixed_k_adapter`).
+    The subclass implements `model_class()` and `submodel_kwargs(model, component)`, and sets the class attributes below.
+    """
 
     cyclic = False
     zero_paths_allowed = False      # whether a component can receive no path (kLeastAbsErrors)
@@ -463,7 +529,7 @@ class _FixedKModelAdapter:
         raise NotImplementedError
 
 
-class _kMinPathErrorAdapter(_FixedKModelAdapter):
+class kMinPathErrorAdapter(FixedKModelAdapter):
     per_path_zero_keys = ("slacks", "scaled_slacks")
 
     def model_class(self):
@@ -480,7 +546,7 @@ class _kMinPathErrorAdapter(_FixedKModelAdapter):
         return kwargs
 
 
-class _kLeastAbsErrorsAdapter(_FixedKModelAdapter):
+class kLeastAbsErrorsAdapter(FixedKModelAdapter):
     zero_paths_allowed = True
     has_edge_errors = True
 
@@ -500,7 +566,7 @@ class _kLeastAbsErrorsAdapter(_FixedKModelAdapter):
         return kwargs
 
 
-class _kMinPathErrorCyclesAdapter(_FixedKModelAdapter):
+class kMinPathErrorCyclesAdapter(FixedKModelAdapter):
     cyclic = True
     per_path_zero_keys = ("slacks",)
 
@@ -517,7 +583,7 @@ class _kMinPathErrorCyclesAdapter(_FixedKModelAdapter):
         return self.common_kwargs(model, component)
 
 
-class _kLeastAbsErrorsCyclesAdapter(_FixedKModelAdapter):
+class kLeastAbsErrorsCyclesAdapter(FixedKModelAdapter):
     cyclic = True
     zero_paths_allowed = True
     has_edge_errors = True
@@ -534,11 +600,17 @@ class _kLeastAbsErrorsCyclesAdapter(_FixedKModelAdapter):
 
 
 def _get_fixed_k_adapter(model):
+    """
+    The adapter of a model with a fixed number of paths (walks), from its hook `_component_split_adapter()` (the models
+    opt in to the component split by returning a `FixedKModelAdapter` there, and calling `setup_component_split(self)`
+    at the end of their constructor), or `None`.
+    """
+    hook = getattr(model, "_component_split_adapter", None)
+    adapter = hook() if callable(hook) else None
     # Only the exact classes: a subclass may have a different constructor
-    for adapter in (_kMinPathErrorAdapter(), _kLeastAbsErrorsAdapter(), _kMinPathErrorCyclesAdapter(), _kLeastAbsErrorsCyclesAdapter()):
-        if type(model) is adapter.model_class():
-            return adapter
-    return None
+    if adapter is None or type(model) is not adapter.model_class():
+        return None
+    return adapter
 
 
 class _Component:

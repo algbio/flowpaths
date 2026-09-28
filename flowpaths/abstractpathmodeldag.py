@@ -1,20 +1,18 @@
 import flowpaths.stdag as stdag
+import flowpaths.abstractsourcesinkmodel as abstractsourcesinkmodel
 from flowpaths.utils import safetypathcovers
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
-from flowpaths.utils import safetycuts
-from flowpaths.utils import safetyrestarts
 from flowpaths.utils import flowtigs
 import flowpaths.utils as utils
 import time
 import copy
 import math
-from abc import ABC, abstractmethod
 
-class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, flowtigs.FlowtigsMixin, ABC):
+class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
     following principles:
@@ -259,6 +257,9 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
+        # The products weight * edge_vars encoded with the core helper _encode_weight_product(), and their weights
+        self._core_weight_products = {}
+        self._core_path_weights = {}
         self.subpaths_vars = {}
         self.encode_edge_position = encode_edge_position
         self.encode_path_length = encode_path_length
@@ -306,6 +307,9 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         # Excess-flow cuts, weight-determining cuts (see flowpaths/utils/safetycuts.py) and safety restarts (see
         # flowpaths/utils/safetyrestarts.py), for the child classes declaring the needed hooks
         self._init_safety_cuts_options(optimization_options)
+        # Path polishing of numerically invalid solutions (see AbstractSourceSinkModel._polish_invalid_solution())
+        self.path_polishing = optimization_options.get("path_polishing", type(self).path_polishing)
+        self.path_polishing_resolve = optimization_options.get("path_polishing_resolve", type(self).path_polishing_resolve)
         self._init_safety_restarts_options(optimization_options)
         # Flow-safe paths and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
         self.optimize_with_flow_safe_paths = optimization_options.get("optimize_with_flow_safe_paths", type(self).optimize_with_flow_safe_paths)
@@ -362,6 +366,8 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         self._apply_symmetry_breaking_lexicographic_paths()
 
         self.solve_statistics["graph_width"] = self.G.get_width()
+        # How k = None was set, if the child class computed the constrained width (see stDAG.get_width, E27)
+        self.solve_statistics.update(getattr(self.G, "constrained_width_statistics", None) or {})
         self.solve_statistics["edge_number"] = self.G.number_of_edges()
         self.solve_statistics["node_number"] = self.G.number_of_nodes()
 
@@ -1357,48 +1363,28 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
                     utils.logger.error(f"{__name__}: subpath {subpath} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subpath {subpath} contains the edge {e} which is not in the graph.")
 
-    def solve(self) -> bool:
-        """
-        Solves the optimization model for the current instance.
+    def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                                          product_ub=None, integer_ub=None, is_path_weight: bool = True):
+        # edge_vars are binary: a McCormick product, linear if the weight of path i is fixed by the weight-determining
+        # cuts (see flowpaths/utils/safetycuts.py)
+        if is_path_weight:
+            self._encode_path_weight_product(
+                i, binary_var=self.edge_vars[(u, v, i)], weight_var=weight_var, product_var=product_var,
+                lb=0, ub=weight_ub, name=name, product_ub=product_ub)
+        else:
+            self.solver.add_binary_continuous_product_constraint(
+                binary_var=self.edge_vars[(u, v, i)], continuous_var=weight_var, product_var=product_var,
+                lb=0, ub=weight_ub, name=name, product_ub=product_ub)
 
-        Returns
-        ----------
-        - True if the model is solved successfully, False otherwise.
+    # The edge values of the incumbent are rounded to 0/1 (see AbstractSourceSinkModel._store_incumbent_solution)
+    _incumbent_edge_values_are_binary = True
 
-        The method first checks if an external solution is already provided. If so, it sets the
-        solved attribute to True and returns True.
+    # solve(), _solve_once() and the solved / incumbent state are in the common core, AbstractSourceSinkModel
+    # (flowpaths/abstractsourcesinkmodel.py); these are its hooks
+    def _has_external_solution(self) -> bool:
+        return self.external_solution_paths is not None
 
-        If not, it optimizes the model using the solver, and records the solve time and solver status
-        in the solve_statistics dictionary. If the solver status indicates an optimal solution
-        (either 'kOptimal' (highs) or status code 2 (gurobi)), it sets the solved attribute to True and returns True.
-        Otherwise, it sets the solved attribute to False and returns False.
-        """
-        utils.logger.info(f"{__name__}: solving...")
-
-        # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
-        if getattr(self, "_component_split", None) is not None:
-            return self._component_split.solve()
-
-        # If we already received an external solution, we don't need to solve the model
-        if self.external_solution_paths is not None:
-            utils.logger.info(f"{__name__}: no need to solve, we have an external solution.")
-            self._is_solved = True
-            return True
-
-        # The rows of the excess-flow and weight-determining cuts that need the variables of the child class
-        # (see flowpaths/utils/safetycuts.py)
-        self._finalize_safety_cuts()
-
-        # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
-        if self._safety_restarts_apply():
-            return self._solve_with_safety_restarts()
-        return self._solve_once()
-
-    def _solve_once(self) -> bool:
-        """Solves the (M)ILP once, within the time limit of the solver (see `solve()`)."""
-        # self.write_model(f"model-{self.id}.lp")
-        start_time = time.perf_counter()
-        self.solver.optimize()
+    def _record_solve_once_statistics(self, start_time: float):
         self.solve_statistics[f"milp_solve_time_for_num_paths_{self.k}"] = (
             time.perf_counter() - start_time
         )
@@ -1406,74 +1392,6 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
         self.solve_statistics[f"milp_solver_status_for_num_paths_{self.k}"] = (
             self.solver.get_model_status()
         )
-
-        self._has_incumbent_solution = False
-        self._incumbent_objective_value = None
-        self._incumbent_edge_vars_sol = None
-
-        solver_status = self.solver.get_model_status()
-        if solver_status == "kOptimal" or solver_status == 2:
-            self._is_solved = True
-            utils.logger.info(f"{__name__}: solved successfully. Objective value: {self.get_objective_value()}")
-            return True
-
-        # Store best incumbent on timeout (without marking solved).
-        if solver_status == "kTimeLimit" and self.solver.has_feasible_solution():
-            self._store_incumbent_solution()
-            self._is_solved = False
-            utils.logger.warning(
-                f"{__name__}: solver reached time limit; stored best feasible incumbent. Objective value: {self._incumbent_objective_value}",
-            )
-            return False
-
-        self._is_solved = False
-        return False
-
-    def _store_incumbent_solution(self):
-        """Capture the current solver incumbent into dedicated instance variables."""
-        self._incumbent_edge_vars_sol = self.solver.get_values(self.edge_vars, binary_values=True)
-        self._has_incumbent_solution = True
-        try:
-            self._incumbent_objective_value = self.solver.get_objective_value()
-        except Exception:
-            self._incumbent_objective_value = None
-
-    def check_is_solved(self):
-        if not self.is_solved():
-            utils.logger.error(f"{__name__}: Model not solved. If you want to solve it, call the `solve` method first.")
-            raise Exception(
-                "Model not solved. If you want to solve it, call the `solve` method first. \
-                  If you already ran the `solve` method, then the model is infeasible, or you need to increase parameter time_limit.")
-        
-    def is_solved(self):
-        return self._is_solved
-
-    def has_incumbent_solution(self) -> bool:
-        return self._has_incumbent_solution
-
-    def get_incumbent_objective_value(self):
-        if not self.has_incumbent_solution():
-            raise Exception("No incumbent solution stored.")
-        return self._incumbent_objective_value
-    
-    def set_solved(self):
-        self._is_solved = True
-
-    @abstractmethod
-    def get_solution(self):
-        """
-        Implement this class in the child class to return the full solution of the model.
-        The solution paths are obtained with the get_solution_paths method.
-        """
-        pass
-
-    @abstractmethod
-    def get_lowerbound_k(self):
-        """
-        Implement this class in the child class to return a lower bound on the number of solution paths to the model.
-        If you have no lower bound, you should implement this method to return 1.
-        """
-        pass
 
     def get_solution_paths(self) -> list:
         """
@@ -1541,15 +1459,6 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
 
         return paths
 
-    @abstractmethod
-    def is_valid_solution(self) -> bool:
-        """
-        Implement this class in the child class to perform a basic check whether the solution is valid.
-        
-        If you cannot perform such a check, provide an implementation that always returns True.
-        """
-        pass
-
     def verify_edge_position(self):
         
         if not self.encode_edge_position:
@@ -1597,15 +1506,3 @@ class AbstractPathModelDAG(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRest
     
     
         return True
-
-    @abstractmethod
-    def get_objective_value(self):
-        """
-        Implement this class in the child class to return the objective value of the model. This is needed to be able to
-        compute the safe paths (i.e. those appearing any optimum solution) for any child class.
-
-        A basic objective value is `k` (when we're trying to minimize the number of paths). If your model has a different
-        objective, you should implement this method to return the objective value of the model. If your model has no objective value,
-        you should implement this method to return None.
-        """
-        pass

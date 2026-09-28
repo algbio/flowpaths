@@ -13,7 +13,7 @@ import math
 import numpy as np
 import time
 
-class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walkmodel.AbstractWalkModelDiGraph):
+class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
@@ -294,6 +294,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
@@ -435,26 +438,13 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds_model[(u, v)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.path_weights_ub,
-                        name=f"u={u}_v={v}_i={i}_10",
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
+                    name=f"u={u}_v={v}_i={i}_10",
+                )
 
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the walks that go through it (pi variables)
@@ -538,6 +528,10 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
         solution_copy["walks"] = non_empty_walks
         solution_copy["weights"] = non_empty_weights
         return solution_copy
+
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kLeastAbsErrorsCyclesAdapter()
 
     def get_solution(self, remove_empty_walks=True):
         """
@@ -698,19 +692,6 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin
 
-    def _objective_bound_trusted_edges_are_used(self) -> bool:
-        return (
-            self.optimize_with_safe_sequences
-            or self.optimize_with_safety_as_subset_constraints
-            or self.optimize_with_max_safe_antichain_as_subset_constraints
-        )
-
-    def _objective_bound_allow_empty_walks(self) -> bool:
-        return self.allow_empty_walks
-
-    def _objective_bound_edge_upper_bound(self, edge) -> int:
-        return self.edge_upper_bounds[edge]
-
     # The bounds of the variables, as in _encode_leastabserrors_decomposition()
     def _objective_bound_weight_ub(self) -> float:
         return self._get_walk_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
@@ -721,28 +702,6 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundTrustedEdgesMixin, walk
     def _objective_bound_error_ub(self, edge) -> float:
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self.edge_upper_bounds[edge] * self._objective_bound_weight_ub() - flow_value)
-
-    def _objective_bound_cycle_edges(self) -> set:
-        return {
-            (u, v) for (u, v) in self.G.edges()
-            if u != self.G.source and v != self.G.sink and self.G.is_scc_edge(u, v) and (u, v) not in self.additional_edges
-        }
-
-    def _objective_bound_min_weight(self) -> float:
-        return self._get_subset_constraints_min_weight(self.weight_type)
-
-    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
-        return objectivebound.covering_walks_of_subset_constraints(self, walks_edge_counts)
-
-    def _objective_bound_remove_empty_keyword(self) -> str:
-        return "remove_empty_walks"
-
-    def _objective_bound_reachable(self, node) -> set:
-        return self.G.nodes_reachable(node)
-
-    def _objective_bound_constraint_sequences(self) -> list:
-        # A subset constraint is a set of edges: we keep every edge once, in the order of its first occurrence
-        return objectivebound.subset_constraint_sequences(self)
 
     def _objective_bound_solution_walks_and_weights(self):
         self.get_solution(remove_empty_walks=False)

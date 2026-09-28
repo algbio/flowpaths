@@ -700,6 +700,8 @@ class SolverWrapper:
         """
         # Resetting the timeout flag
         self.did_timeout = False
+        # A new solve replaces the values of a re-fit copy (see solve_copy_with_fixed_variables)
+        self._value_override = None
 
         # For both solvers, we have the same function to call
         # If the time limit is infinite, we call the optimize function directly
@@ -804,6 +806,8 @@ class SolverWrapper:
 
     def get_all_variable_values(self):
         """Return values for all variables in solver insertion order."""
+        if getattr(self, "_value_override", None) is not None:
+            return list(self._value_override["values"])
         if self.external_solver == "highs":
             return self.solver.allVariableValues()
         elif self.external_solver == "gurobi":
@@ -1047,6 +1051,8 @@ class SolverWrapper:
         float
             Objective value according to the configured optimization sense.
         """
+        if getattr(self, "_value_override", None) is not None:
+            return self._value_override["objective"]
         if self.external_solver == "highs":
             return self.solver.getObjectiveValue()
         elif self.external_solver == "gurobi":
@@ -1087,6 +1093,11 @@ class SolverWrapper:
                 if idx is None:
                     raise Exception("HiGHS variable object missing 'index' attribute.")
                 return all_vals[idx]
+        elif self.external_solver == "gurobi" and getattr(self, "_value_override", None) is not None:
+            all_vals = self._value_override["values"]
+
+            def _val_of(v):
+                return all_vals[v.index]
         elif self.external_solver == "gurobi":
             def _val_of(v):
                 return v.X
@@ -1272,6 +1283,61 @@ class SolverWrapper:
             except Exception as e:
                 utils.logger.error(f"{__name__}: Could not fix highs variable: {e}")
                 raise
+
+    def solve_copy_with_fixed_variables(self, variables: list, values: list, time_limit: float, tolerance: float = None):
+        """
+        Solves a **copy** of the model, with the given variables fixed to the given values (and optionally another
+        tolerance), within `time_limit` seconds. The model of this wrapper, and its solution, are not changed.
+        Returns `(status, values of all variables in insertion order, objective value)`, with `None` values if the copy
+        has no solution. Use `set_value_override()` to read these values through this wrapper.
+        """
+        tolerance = self.tolerance if tolerance is None else tolerance
+        time_limit = max(float(time_limit), 1e-3)
+        if self.external_solver == "highs":
+            copy_solver = highspy.Highs()
+            copy_solver.setOptionValue("output_flag", False)
+            copy_solver.passModel(self.solver.getModel())
+            copy_solver.setOptionValue("threads", self.threads)
+            copy_solver.setOptionValue("presolve", "on")
+            copy_solver.setOptionValue("time_limit", time_limit)
+            copy_solver.setOptionValue("mip_rel_gap", tolerance)
+            copy_solver.setOptionValue("mip_abs_gap", tolerance)
+            copy_solver.setOptionValue("mip_feasibility_tolerance", tolerance)
+            copy_solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
+            if len(variables) > 0:
+                idxs = np.array([var.index for var in variables], dtype=np.int32)
+                vals = np.array(values, dtype=np.float64)
+                copy_solver.changeColsBounds(len(idxs), idxs, vals, vals)
+            self._prepare_highs_scheduler()
+            copy_solver.run()
+            status = copy_solver.modelStatusToString(copy_solver.getModelStatus())
+            status = {"Optimal": "kOptimal", "Infeasible": "kInfeasible", "Time limit reached": "kTimeLimit"}.get(status, status)
+            has_solution = copy_solver.getInfo().primal_solution_status == 2
+            if status != "kOptimal" or not has_solution:
+                return status, None, None
+            return status, list(copy_solver.getSolution().col_value), copy_solver.getInfo().objective_function_value
+        elif self.external_solver == "gurobi":
+            self.solver.update()
+            copy_solver = self.solver.copy()
+            copy_vars = copy_solver.getVars()
+            for var, value in zip(variables, values):
+                copy_vars[var.index].LB = value
+                copy_vars[var.index].UB = value
+            copy_solver.Params.TimeLimit = time_limit
+            copy_solver.Params.MIPGap = tolerance
+            copy_solver.Params.IntFeasTol = tolerance
+            copy_solver.Params.FeasibilityTol = tolerance
+            copy_solver.optimize()
+            status = SolverWrapper.gurobi_status_to_highs.get(copy_solver.Status, copy_solver.Status)
+            if status != "kOptimal":
+                return status, None, None
+            return status, [var.X for var in copy_vars], copy_solver.ObjVal
+
+    def set_value_override(self, values: list = None, objective=None):
+        """The values of all variables (and the objective value) returned by the getters of this wrapper, instead of
+        those of the last solve (e.g. those of `solve_copy_with_fixed_variables()`); `None` restores the latter. The
+        next `optimize()` clears it."""
+        self._value_override = None if values is None else {"values": list(values), "objective": objective}
 
     def _run_with_timeout(self, timeout, func):
         """Execute ``func`` with an additional coarse timeout.

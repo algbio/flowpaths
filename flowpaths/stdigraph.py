@@ -291,6 +291,7 @@ class stDiGraph(AbstractSourceSinkGraph):
         subset_constraints: list = None,
         subset_constraints_coverage: float = 1.0,
         solver_options: dict = None,
+        on_timeout: str = "raise",
     ) -> int:
         """
         Returns the width of the graph, which we define as the minimum number of $s$-$t$ walks needed to cover all edges.
@@ -314,6 +315,16 @@ class stDiGraph(AbstractSourceSinkGraph):
                 then we remove the edge `(u,v)` from (a copy of) the member edges of the SCC in the condensation. 
                 If an SCC `v` has no more member edges left, we can also add the condensation edge `(v, v_expanded)` to
                 the list of edges to ignore when computing the width of the condensation.
+
+        With `subset_constraints`, the width is the minimum number of walks covering the edges and satisfying the constraints
+        (computed with [`MinPathCoverCycles`](minimum-path-cover-cycles.md) within the time limit of `solver_options`).
+        If this does not finish within the time limit:
+
+        - with `on_timeout="raise"` (the default), a `ValueError` is raised;
+        - with `on_timeout="fallback"` (used by the models when `k=None`), the number of walks of the best cover found
+          (the incumbent of the solver, an upper bound on the constrained width) is returned, or, if there is none, the
+          width without the constraints (a lower bound: then a model with this k may be infeasible), with a warning.
+          How the value was obtained is stored in `self.constrained_width_statistics`.
         """
 
         if subset_constraints is not None:
@@ -338,8 +349,27 @@ class stDiGraph(AbstractSourceSinkGraph):
             )
             mpc_cycles_model.solve()
             if not mpc_cycles_model.is_solved():
-                utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCoverCycles.")
-                raise ValueError("Could not compute constrained width with MinPathCoverCycles.")
+                if on_timeout != "fallback":
+                    utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCoverCycles.")
+                    raise ValueError("Could not compute constrained width with MinPathCoverCycles.")
+                # E27: the best cover found, or the width without the constraints
+                incumbent_k = mpc_cycles_model.get_incumbent_k()
+                width = self.get_width(edges_to_ignore=edges_to_ignore)
+                if incumbent_k is not None:
+                    # The width without the constraints is a lower bound: if the cover found has this size, it is optimal
+                    status = "optimal" if incumbent_k <= width else "incumbent"
+                    if status == "incumbent":
+                        utils.logger.warning(
+                            f"{__name__}: MinPathCoverCycles did not finish within the time limit; using the number of walks of the best "
+                            f"cover found, {incumbent_k} (an upper bound on the constrained width).")
+                    self.constrained_width_statistics = {"constrained_width_status": status, "constrained_width_value": incumbent_k}
+                    return incumbent_k
+                utils.logger.warning(
+                    f"{__name__}: MinPathCoverCycles did not find the constrained width (time limit reached, or infeasible constraints), and found no cover; using the width "
+                    f"without the constraints, {width} (a lower bound: the model may be infeasible with this number of walks).")
+                self.constrained_width_statistics = {"constrained_width_status": "unconstrained_fallback", "constrained_width_value": width}
+                return width
+            self.constrained_width_statistics = {"constrained_width_status": "optimal", "constrained_width_value": mpc_cycles_model.get_objective_value()}
             return mpc_cycles_model.get_objective_value()
 
         if self.condensation_width is not None and (edges_to_ignore is None or len(edges_to_ignore) == 0):

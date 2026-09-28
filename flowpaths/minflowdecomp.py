@@ -2,6 +2,7 @@ import time
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.kflowdecomp as kflowdecomp
+import flowpaths.kpathcover as kpathcover
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
@@ -37,6 +38,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_mfdw = False
     mfdw_time_limit = 10
     optimize_with_component_split = True
+    optimize_with_constrained_cover_skip = False
 
     def __init__(
         self,
@@ -294,6 +296,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
                     return False
+                # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
+                if self._constrained_cover_is_infeasible(i, fd_solver_options):
+                    continue
                 fd_model = kflowdecomp.kFlowDecomp(
                     G=self.G,
                     flow_attr=self.flow_attr,
@@ -332,6 +337,44 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         return False
 
+    def _constrained_cover_is_infeasible(self, k: int, solver_options: dict) -> bool:
+        """
+        With the option `optimize_with_constrained_cover_skip` (default `False`) and subpath constraints: whether no
+        k s-t paths cover the edges with positive flow (not ignored) and contain every subpath constraint (with its
+        coverage). The positive-weight paths of a flow decomposition with at most k paths are such a cover, so if the
+        0/1 model `kPathCover` with k paths is infeasible, then so is `kFlowDecomp` with k paths, and k is skipped.
+        This is the relaxation "R_structural(k) infeasible" of `research/cover-safety` (notes/08, final pass), a
+        lower bound checked with a cheaper model than kFlowDecomp. If the check does not finish (time limit), k is
+        not skipped. The skipped values of k are in `solve_statistics["constrained_cover_skipped_k"]`.
+        """
+        if len(self.subpath_constraints) == 0 or not self.optimization_options.get(
+                "optimize_with_constrained_cover_skip", MinFlowDecomp.optimize_with_constrained_cover_skip):
+            return False
+        start_time = time.perf_counter()
+        zero_flow_edges = [(u, v) for u, v, data in self.G.edges(data=True) if data.get(self.flow_attr, None) == 0]
+        cover_model = kpathcover.kPathCover(
+            G=self.G,
+            k=k,
+            cover_type="edge",
+            subpath_constraints=self.subpath_constraints,
+            subpath_constraints_coverage=self.subpath_constraints_coverage,
+            subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            length_attr=self.length_attr,
+            elements_to_ignore=list(set(self.edges_to_ignore) | set(zero_flow_edges)),
+            solver_options=solver_options,
+        )
+        cover_model.solve()
+        infeasible = (not cover_model.is_solved()) and cover_model.solver.get_model_status() == sw.SolverWrapper.infeasible_status
+        statistics = self._bounds_statistics
+        statistics["constrained_cover_time"] = statistics.get("constrained_cover_time", 0) + time.perf_counter() - start_time
+        # The time of the check is taken from the budget of the kFlowDecomp model with k paths
+        if "time_limit" in solver_options:
+            solver_options["time_limit"] = max(self.time_limit - self.solve_time_elapsed, 1e-3)
+        if infeasible:
+            statistics.setdefault("constrained_cover_skipped_k", []).append(k)
+            utils.logger.info(f"{__name__}: no {k} paths cover the edges and the subpath constraints; skipping k = {k}")
+        return infeasible
+
     def _get_optimization_options_with_cache(self) -> dict:
         # The optimization options of the kFlowDecomp models of the loop over k, with the cache they share
         if self._preprocessing_cache is None:
@@ -363,23 +406,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _solve_with_component_split(self, plan: dict) -> bool:
         """
         Solves a `MinFlowDecomp` model (with all the optimizations and lower bounds) on every weakly connected
-        component needing paths, within the remaining time budget, and merges their solutions.
+        component needing paths, within the remaining time budget, and merges their solutions
+        (see `componentsplit.solve_flow_decomposition_on_components`, shared with `MinFlowDecompCycles`).
         """
-        self._component_models = []
-        component_solutions = []
-        # Without the options referring to the whole graph (e.g. the lower bound "lowerbound_k")
-        component_optimization_options = componentsplit.component_optimization_options(self.optimization_options)
-
-        for index, component in enumerate(plan["components"]):
-            component_solver_options = copy.deepcopy(self.solver_options)
-            if "time_limit" in component_solver_options:
-                component_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
-                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
-                if component_solver_options["time_limit"] <= 0:
-                    utils.logger.info(f"{__name__}: time limit reached before solving component {index}")
-                    self._set_component_split_statistics(plan)
-                    return False
-            component_model = MinFlowDecomp(
+        def make_component_model(component, optimization_options, solver_options):
+            return MinFlowDecomp(
                 G=component["graph"],
                 flow_attr=self.flow_attr,
                 flow_attr_origin="edge",
@@ -390,38 +421,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                 length_attr=self.length_attr,
                 elements_to_ignore=component["edges_to_ignore"],
-                optimization_options=component_optimization_options,
-                solver_options=component_solver_options,
+                optimization_options=optimization_options,
+                solver_options=solver_options,
             )
-            component_model.solve()
-            self._component_models.append(component_model)
-            if not component_model.is_solved():
-                utils.logger.info(f"{__name__}: component {index} of graph id = {utils.fpid(self.G)} was not solved")
-                self._set_component_split_statistics(plan)
-                return False
-            component_solutions.append(component_model.get_solution())
 
-        # The solutions of the components are in the node names of the internal graph
-        self._solution = {
-            "paths": [path for solution in component_solutions for path in solution["paths"]],
-            "weights": [componentsplit.as_weight_type(weight, self.weight_type) for solution in component_solutions for weight in solution["weights"]],
-        }
-        if self.flow_attr_origin == "node":
-            self._solution["_paths_internal"] = self._solution["paths"]
-            self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
-        self.set_solved()
-        self._set_component_split_statistics(plan)
-        self.fd_model = None
-        return True
-
-    def _set_component_split_statistics(self, plan: dict):
-        self.solve_statistics = componentsplit.component_split_statistics(
-            statistics_list=[model.solve_statistics for model in self._component_models],
-            num_components=plan["num_components"],
-            num_solved=sum(1 for model in self._component_models if model.is_solved()),
-        )
-        automode.record_report(self)
-        self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+        # Without the options referring to the whole graph (e.g. the lower bound "lowerbound_k")
+        return componentsplit.solve_flow_decomposition_on_components(
+            self, plan, make_component_model,
+            component_optimization_options=componentsplit.component_optimization_options(self.optimization_options),
+            sequences_key="paths", time_statistic_key="mfd_solve_time")
 
     def _solve_with_given_weights(self) -> bool:
 

@@ -281,6 +281,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (edge width of the graph)")
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
@@ -448,53 +451,25 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                    continue
-
-                if (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                    continue
-
-                self.solver.add_integer_continuous_product_constraint(
-                    integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds_model[(u, v)],
-                    continuous_var=self.path_weights_vars[(i)],
+                self._encode_weight_product(
+                    u, v, i,
                     product_var=self.pi_vars[(u, v, i)],
-                    lb=0,
-                    ub=self.path_weights_ub,
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
                 )
 
             # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.gamma_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.gamma_vars[(u, v, i)] == self.path_slacks_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds_model[(u, v)],
-                        continuous_var=self.path_slacks_vars[i],
-                        product_var=self.gamma_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.w_max,
-                        name=f"12_u={u}_v={v}_i={i}",
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.gamma_vars[(u, v, i)],
+                    weight_var=self.path_slacks_vars[i],
+                    weight_ub=self.w_max,
+                    name=f"12_u={u}_v={v}_i={i}",
+                    is_path_weight=False,
+                )
 
             # We encode that 
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
@@ -585,6 +560,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         solution_copy["weights"] = non_empty_weights
         solution_copy["slacks"] = non_empty_slacks
         return solution_copy
+
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kMinPathErrorCyclesAdapter()
 
     def get_solution(self, remove_empty_walks=True):
         """

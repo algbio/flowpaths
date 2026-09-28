@@ -11,7 +11,7 @@ from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.AbstractPathModelDAG):
+class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
@@ -315,6 +315,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
                 length_attr=length_attr,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (graph width)")
 
@@ -474,25 +477,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_binary_continuous_product_constraint(
-                        binary_var=self.edge_vars[(u, v, i)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.path_weights_ub,
-                        name=f"10_u={u}_v={v}_i={i}",
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
+                    name=f"10_u={u}_v={v}_i={i}",
+                )
 
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
@@ -671,6 +662,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
         solution_copy["paths"] = non_empty_paths
         solution_copy["weights"] = non_empty_weights
         return solution_copy
+
+    def _component_split_adapter(self):
+        # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
+        return componentsplit.kLeastAbsErrorsAdapter()
 
     def get_solution(self, remove_empty_paths=True):
         """
@@ -856,24 +851,6 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin
 
-    def _objective_bound_is_supported(self) -> bool:
-        # With given weights, the trusted edges are not used (no safe list is fixed to a path with a given weight)
-        return self.solution_weights_superset is None
-
-    def _objective_bound_trusted_edges_are_used(self) -> bool:
-        # The given-weights safety also uses the upper bound
-        return self.given_weights is None and (self.optimize_with_safe_sequences or self.optimize_with_safe_paths
-                                               or self.optimize_with_given_weights_safety)
-
-    def _objective_bound_cover_every_edge(self) -> bool:
-        return self.cover_every_edge
-
-    def _objective_bound_allow_empty_walks(self) -> bool:
-        return self.allow_empty_paths
-
-    def _objective_bound_min_weight(self) -> float:
-        return self._get_subpath_constraints_min_weight(self.weight_type)
-
     # The bounds of the variables, as in _encode_leastabserrors_decomposition()
     def _objective_bound_weight_ub(self) -> float:
         return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
@@ -886,16 +863,6 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundTrustedEdgesMixin, pathmodel.
             return self.w_max
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self._objective_bound_weight_ub() - flow_value)
-
-    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
-        return objectivebound.covering_walks_of_subpath_constraints(self, walks_edge_counts)
-
-    def _objective_bound_constraint_sequences(self) -> list:
-        return self.subpath_constraints[:self.num_input_subpath_constraints]
-
-    def _objective_bound_required_sequences(self) -> list:
-        # The external safe paths are fixed to paths, or added as subpath constraints, so they are constraints of the model
-        return list(self.external_safe_paths or [])
 
     def _objective_bound_solution_walks_and_weights(self):
         self.get_solution(remove_empty_paths=False)

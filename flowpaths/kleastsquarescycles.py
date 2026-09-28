@@ -10,7 +10,7 @@ import copy
 import numpy as np
 import time
 
-class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, walkmodel.AbstractWalkModelDiGraph):
+class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     def __init__(
         self,
         G: nx.DiGraph,
@@ -317,6 +317,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
+                # If the constrained width is not found within the time limit: the best cover found, or the width
+                # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
+                on_timeout="fallback",
             ))
         # We copy the dict, since we add entries to it below
         self.optimization_options = dict(optimization_options or {})
@@ -462,26 +465,14 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.w_max,
-                        name=f"u={u}_v={v}_i={i}_10",
-                        integer_ub=self.edge_upper_bounds[(u, v)],
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.w_max,
+                    name=f"u={u}_v={v}_i={i}_10",
+                    integer_ub=self.edge_upper_bounds[(u, v)],
+                )
 
         # Encoding the residual on the edge (u, v) as the difference between
         # the flow value of the edge and the sum of the weights of the walks that go through it (pi variables)
@@ -820,40 +811,6 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         return 1
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin (see utils/objectivebound.py)
-
-    def _objective_bound_trusted_edges_are_used(self) -> bool:
-        return (
-            self.optimize_with_safe_sequences
-            or self.optimize_with_safety_as_subset_constraints
-            or self.optimize_with_max_safe_antichain_as_subset_constraints
-        )
-
-    def _objective_bound_allow_empty_walks(self) -> bool:
-        return self.allow_empty_walks
-
-    def _objective_bound_edge_upper_bound(self, edge) -> int:
-        return self.edge_upper_bounds[edge]
-
-    def _objective_bound_cycle_edges(self) -> set:
-        return {
-            (u, v) for (u, v) in self.G.edges()
-            if u != self.G.source and v != self.G.sink and self.G.is_scc_edge(u, v) and (u, v) not in self.additional_edges
-        }
-
-    def _objective_bound_min_weight(self) -> float:
-        return self._get_subset_constraints_min_weight(self.weight_type)
-
-    def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
-        return objectivebound.covering_walks_of_subset_constraints(self, walks_edge_counts)
-
-    def _objective_bound_remove_empty_keyword(self) -> str:
-        return "remove_empty_walks"
-
-    def _objective_bound_reachable(self, node) -> set:
-        return self.G.nodes_reachable(node)
-
-    def _objective_bound_constraint_sequences(self) -> list:
-        return objectivebound.subset_constraint_sequences(self)
 
     def _objective_bound_solution_walks_and_weights(self):
         solution = self.get_solution(remove_empty_walks=False)
