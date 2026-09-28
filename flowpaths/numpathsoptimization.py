@@ -225,6 +225,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self._incumbent_objective_value = None
         # Upper bound on the optimum for the next k (see _model_accepts_objective_upper_bound)
         objective_upper_bound_for_next_k = None
+        # One entry per k tried: k, the model status, whether it was solved, and the time (construction + solve)
+        k_history = []
 
         # The models for the different k share the preprocessing that does not depend on k (see utils/preprocessingcache.py)
         model_optimization_options = self.kwargs.get("optimization_options", None) or {}
@@ -266,6 +268,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
+            k_start_time = time.perf_counter()
             model = self.model_type(**model_kwargs, k=k)
             if use_mip_start_from_previous_k and previous_feasible_model is not None:
                 warmstart.set_mip_start_from_previous_model(previous_feasible_model, model)
@@ -276,6 +279,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 model_status = model.solver.get_model_status()
             elif hasattr(model, "solve_statistics") and isinstance(model.solve_statistics, dict):
                 model_status = model.solve_statistics.get("model_status")
+
+            k_history.append({"k": k, "model_status": model_status, "solved": bool(model.is_solved()),
+                              "time": time.perf_counter() - k_start_time})
 
             if model.is_solved():
                 found_feasible = True
@@ -360,6 +366,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self.solve_statistics = {
                 "solve_status": solve_status,
                 "solve_time": self.solve_time_elapsed,
+                "k_history": k_history,
             }
 
         if solve_status == NumPathsOptimization.solved_status_name:

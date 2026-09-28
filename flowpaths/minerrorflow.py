@@ -5,8 +5,12 @@ import flowpaths.nodeexpandeddigraph as nedg
 import networkx as nx
 from copy import deepcopy
 import time
+import math
 
 class MinErrorFlow():
+    # The supported error norms (see the `error_norm` parameter)
+    error_norms = ("l1", "l2", "l2_normalized")
+
     def __init__(
             self, 
             G: nx.DiGraph,
@@ -20,6 +24,7 @@ class MinErrorFlow():
             additional_starts: list = [],
             additional_ends: list = [],
             solver_options: dict = {},
+            error_norm: str = "l1",
             ):
         """
         This class implements a method to optimally correct the weights of a directed acyclic graph, so that:
@@ -88,6 +93,29 @@ class MinErrorFlow():
         - `solver_options: dict`, optional
 
             A dictionary containing the options for the solver. The options are passed to the solver wrapper. Default is `{}`. See [solver options documentation](solver-options-optimizations.md).
+
+        - `error_norm: str`, optional
+
+            The norm of the error vector that is minimized. Default is `"l1"`. Options:
+
+            - `"l1"`: the sum of the (scaled) absolute errors $\\sum_e c_e |f(e) - w(e)|$ (an LP, or a MILP with `weight_type=int`).
+            - `"l2"`: the sum of the (scaled) squared errors $\\sum_e c_e (f(e) - w(e))^2$, i.e. the (weighted) Euclidean projection
+              of the weights onto the cone of flows. With `weight_type=float` this is a convex QP, solved by HiGHS or Gurobi, whose optimum
+              is unique (on the edges with $c_e > 0$). With `weight_type=int`, the model first solves the continuous QP (optimum $f^*$), then, with both solvers,
+              a MILP in which the flow value of every edge is restricted to the integers of a window $[f^*(e) - W, f^*(e) + W]$ and its
+              squared error is the maximum of the tangents of the square at these integers (exact on them). This is a convex piecewise-linear
+              cost flow with integer breakpoints, whose linear relaxation has an integral optimum. The window starts at $W = 2$ and is multiplied
+              by 4 while the optimum has a flow value at an end of its window (which is not 0 or the upper bound); if no flow value is at an end,
+              the optimum is optimal also without the window (by convexity). $W$ never exceeds $m$, the number of edges with an error term,
+              which is always enough by the proximity theorem of Hochbaum and Shanthikumar (J. ACM 1990): for a totally unimodular matrix,
+              some integer optimum is within distance $m$ (in the max norm) of every continuous optimum. `few_flow_values_epsilon` is not supported with `"l2"`.
+            - `"l2_normalized"`: the relaxation of Besançon (*Efficient Sparse Flow Decomposition Methods for RNA Multi-Assembly*, ECAI 2025),
+              whose optimum is the point to which his Frank-Wolfe algorithms converge: $\\min \\sum_e c_e (x(e) - \\tau w(e))^2$ over the flows $x$
+              of value 1 (i.e. the convex hull of the source-to-sink paths) and $\\tau \\geq 0$; equivalently, the flow $y = x / \\tau$ minimizes
+              $\\sum_e c_e (y(e) - w(e))^2 / |y|^2$, where $|y|$ is the flow value. The returned flow is $f = \\alpha x$, with the best scaling
+              $\\alpha = \\sum_e c_e x(e) w(e) / \\sum_e c_e x(e)^2$ (as in his code). This is a convex QP, on acyclic graphs only,
+              with `weight_type=float` and `sparsity_lambda=0`. Its squared error is at least that of `"l2"`, and is larger in general:
+              `"l2"` is the projection onto the cone of flows, which is the lower bound of [k-Least Squares](k-least-squares.md) for every k.
         """
 
         # Handling node-weighted graphs
@@ -129,6 +157,17 @@ class MinErrorFlow():
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
+        if error_norm not in MinErrorFlow.error_norms:
+            utils.logger.error(f"{__name__}: error_norm must be one of {MinErrorFlow.error_norms}, not {error_norm!r}")
+            raise ValueError(f"error_norm must be one of {MinErrorFlow.error_norms}, not {error_norm!r}")
+        if error_norm == "l2" and few_flow_values_epsilon not in (None, 0):
+            utils.logger.error(f"{__name__}: few_flow_values_epsilon is not supported with error_norm='l2'")
+            raise ValueError("few_flow_values_epsilon is not supported with error_norm='l2'")
+        if error_norm == "l2_normalized" and (weight_type != float or sparsity_lambda != 0):
+            utils.logger.error(f"{__name__}: error_norm='l2_normalized' requires weight_type=float and sparsity_lambda=0")
+            raise ValueError("error_norm='l2_normalized' requires weight_type=float and sparsity_lambda=0")
+        self.error_norm = error_norm
+
         self.original_graph_copy = deepcopy(self.G_internal)
         self.sparsity_lambda = sparsity_lambda
         
@@ -140,6 +179,9 @@ class MinErrorFlow():
             self.G = self.G_internal
             self.is_acyclic = False
             self.edges_to_ignore = set(edges_to_ignore_internal)
+            if error_norm == "l2_normalized":
+                utils.logger.error(f"{__name__}: error_norm='l2_normalized' is supported only for acyclic graphs")
+                raise ValueError("error_norm='l2_normalized' is supported only for acyclic graphs")
             if self.sparsity_lambda != 0:
                 utils.logger.error(f"{__name__}: You cannot set sparsity_lambda != 0 for a graph with cycles.")
                 raise ValueError(f"You cannot set sparsity_lambda != 0 for a graph with cycles.")
@@ -195,7 +237,12 @@ class MinErrorFlow():
 
         self._encode_flow()
 
-        self._encode_min_sum_errors_objective()  
+        if self.error_norm == "l1":
+            self._encode_min_sum_errors_objective()
+        elif self.error_norm == "l2":
+            self._encode_min_sum_squared_errors_objective()
+        else:
+            self._encode_normalized_squared_errors_objective()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")  
 
@@ -214,13 +261,21 @@ class MinErrorFlow():
             ub=self.ub, 
             var_type="integer" if self.weight_type == int else "continuous",
         )
-        self.edge_error_vars = self.solver.add_variables(
-            self.edge_indexes, 
-            name_prefix="edge_error_vars", 
-            lb=0, 
-            ub=self.ub, 
-            var_type="integer" if self.weight_type == int else "continuous",
-        )
+        if self.error_norm in ("l2", "l2_normalized"):
+            # The squared errors are in the objective (see _encode_min_sum_squared_errors_objective)
+            self.edge_error_vars = {}
+            for u, v, data in self.G.edges(data=True):
+                if (u, v) not in self.edges_to_ignore and self.flow_attr not in data:
+                    utils.logger.error(f"{__name__}: Flow attribute '{self.flow_attr}' not found in edge data for edge {str((u, v))}, and this edge is not in the edges_to_ignore list.")
+                    raise ValueError(f"Flow attribute '{self.flow_attr}' not found in edge data for edge {str((u, v))}, and this edge is not in the edges_to_ignore list.")
+        else:
+            self.edge_error_vars = self.solver.add_variables(
+                self.edge_indexes,
+                name_prefix="edge_error_vars",
+                lb=0,
+                ub=self.ub,
+                var_type="integer" if self.weight_type == int else "continuous",
+            )
 
         # Adding flow conservation constraints
         for node in self.G.nodes():
@@ -241,7 +296,7 @@ class MinErrorFlow():
             )
         
         # Encoding the edge error variables
-        for u, v, data in self.G.edges(data=True):
+        for u, v, data in (self.G.edges(data=True) if self.error_norm == "l1" else []):
             if (u, v) in self.edges_to_ignore:
                 # Making sure the error of the edges to ignore gets set to 0
                 self.solver.add_constraint(
@@ -286,6 +341,124 @@ class MinErrorFlow():
             ),
             sense="minimize",
         )
+
+    def _squared_error_terms(self):
+        # The pairs (edge, c_e) of the edges with a squared error term in the "l2" objective
+        return [((u, v), self.edge_error_scaling.get((u, v), 1)) for (u, v) in self.G.edges()
+                if (u, v) not in self.edges_to_ignore and self.edge_error_scaling.get((u, v), 1) > 0]
+
+    def _sparsity_expression(self):
+        if self.sparsity_lambda > 0:
+            return self.sparsity_lambda * self.solver.quicksum(
+                self.edge_vars[(u, v)] for (u, v) in self.G.out_edges(self.G.source))
+        return None
+
+    # Initial half-width of the window of integer flow values around the continuous optimum (int weights, "l2")
+    l2_initial_window = 2
+
+    def _encode_min_sum_squared_errors_objective(self):
+        """
+        The "l2" objective: minimize sum_e c_e (x_e - f_e)^2 (+ the sparsity term), as a convex QP for continuous weights,
+        and for integer weights as the exact piecewise-linear MILP over a window around the continuous optimum described
+        in the documentation of `error_norm` (see also `solve`, which enlarges the window when needed).
+        """
+        terms = self._squared_error_terms()
+        flow = {e: self.G.edges[e][self.flow_attr] for e, _ in terms}
+        if self.weight_type == float:
+            self.solver.set_sum_of_squares_objective(
+                [(c, self.edge_vars[e], flow[e]) for e, c in terms],
+                linear_expr=self._sparsity_expression(),
+            )
+            return
+
+        # Integer weights: first, the continuous QP, in a separate solver
+        integer_solver, integer_edge_vars = self.solver, self.edge_vars
+        self.weight_type = float
+        self._create_solver()
+        self._encode_flow()
+        self.solver.set_sum_of_squares_objective(
+            [(c, self.edge_vars[e], flow[e]) for e, c in terms], linear_expr=self._sparsity_expression())
+        self.solver.optimize()
+        status = self.solver.get_model_status()
+        if status != "kOptimal":
+            utils.logger.error(f"{__name__}: the continuous L2 relaxation was not solved (status {status})")
+            raise ValueError(f"MinErrorFlow: the continuous L2 relaxation (a convex QP) was not solved (status {status}).")
+        self._l2_x_star = self.solver.get_values(self.edge_vars)
+        self.solve_statistics["l2_continuous_objective_value"] = self.solver.get_objective_value()
+        self.weight_type = int
+        self.solver, self.edge_vars = integer_solver, integer_edge_vars
+        # By the proximity theorem, a window of half-width m (the number of error terms) is always enough
+        self._l2_max_window = max(1, len(terms))
+        self._l2_window = min(max(1, MinErrorFlow.l2_initial_window), self._l2_max_window)
+        self.solve_statistics["l2_windows"] = []
+        self._encode_l2_integer_window()
+
+    def _l2_window_bounds(self, e):
+        lo = max(0, math.floor(self._l2_x_star[e]) - self._l2_window)
+        hi = min(math.floor(self.ub), math.ceil(self._l2_x_star[e]) + self._l2_window)
+        return lo, hi
+
+    def _encode_l2_integer_window(self):
+        """
+        Integer weights, "l2": the flow value of every edge is restricted to the integers of [lo_e, hi_e], a window of half-width
+        `self._l2_window` around the continuous optimum x*, and the square of the error of every edge is replaced by the maximum
+        of its tangents at the integers of the window, which is exact on these integers. The constraint matrix is a network
+        matrix plus the tangent rows of separable terms, so the linear relaxation has an integral optimum (a convex
+        piecewise-linear cost flow with integer breakpoints), and the MILP is solved at the root in practice.
+        """
+        terms = self._squared_error_terms()
+        flow = {e: self.G.edges[e][self.flow_attr] for e, _ in terms}
+        self.solve_statistics["l2_windows"].append(self._l2_window)
+        for e in self.edge_indexes:
+            lo, hi = self._l2_window_bounds(e)
+            self.solver.add_constraint(self.edge_vars[e] >= lo, name=f"l2_window_lb_{e[0]}_{e[1]}")
+            self.solver.add_constraint(self.edge_vars[e] <= hi, name=f"l2_window_ub_{e[0]}_{e[1]}")
+        self.squared_error_vars = self.solver.add_variables(
+            [e for e, _ in terms], name_prefix="squared_error_vars", lb=0, ub=float("inf"), var_type="continuous")
+        num_tangents = 0
+        for e, c in terms:
+            lo, hi = self._l2_window_bounds(e)
+            # Tangent of d^2 at every residual a = f_e - x, for integer x in [lo, hi]: t_e >= 2 a d - a^2, d = f_e - x_e
+            for x in range(lo, hi + 1):
+                a = flow[e] - x
+                self.solver.add_constraint(
+                    self.squared_error_vars[e] >= 2 * a * (flow[e] - self.edge_vars[e]) - a * a,
+                    name=f"l2_tangent_{e[0]}_{e[1]}_{x}",
+                )
+                num_tangents += 1
+        self.solve_statistics["l2_num_tangents"] = num_tangents
+        sparsity = self._sparsity_expression()
+        objective = self.solver.quicksum(c * self.squared_error_vars[e] for e, c in terms)
+        self.solver.set_objective(objective + sparsity if sparsity is not None else objective, sense="minimize")
+
+    def _l2_window_is_binding(self) -> bool:
+        """
+        Whether the optimum of the window model has some flow value at an end of its window that is not a bound of the
+        full problem (0, or the upper bound). If not, the optimum is a local, hence (by convexity of the piecewise-linear
+        interpolation of the objective) global, optimum of the problem without the window.
+        """
+        if self._l2_window >= self._l2_max_window:
+            return False
+        values = self.solver.get_values(self.edge_vars)
+        for e in self.edge_indexes:
+            lo, hi = self._l2_window_bounds(e)
+            x = round(values[e])
+            if (x <= lo and lo > 0) or (x >= hi and hi < math.floor(self.ub)):
+                return True
+        return False
+
+    def _encode_normalized_squared_errors_objective(self):
+        """
+        The "l2_normalized" objective (Besançon's relaxation): min sum_e c_e (x_e - tau f_e)^2 over the flows x of value 1 and tau >= 0.
+        """
+        terms = self._squared_error_terms()
+        self.tau_var = self.solver.add_variables(["tau"], name_prefix="tau_var", lb=0, ub=float("inf"), var_type="continuous")["tau"]
+        self.solver.add_constraint(
+            self.solver.quicksum(self.edge_vars[e] for e in self.G.out_edges(self.G.source)) == 1,
+            name="unit_flow_value",
+        )
+        self.solver.set_sum_of_squares_objective(
+            [(c, [(1, self.edge_vars[e]), (-self.G.edges[e][self.flow_attr], self.tau_var)], 0) for e, c in terms])
 
     def _encode_different_flow_values_and_objective(
             self, 
@@ -376,6 +549,15 @@ class MinErrorFlow():
         utils.logger.info(f"{__name__}: solving with graph id = {utils.fpid(self.G)}")
         start_time = time.perf_counter()
         self.solver.optimize()
+        if self.error_norm == "l2" and self.weight_type == int:
+            # Enlarge the window of integer flow values until it is not binding (at most the proximity bound)
+            while self.solver.get_model_status() == "kOptimal" and self._l2_window_is_binding():
+                self._l2_window = min(self._l2_max_window, 4 * self._l2_window)
+                utils.logger.info(f"{__name__}: the window is binding, enlarging it to {self._l2_window}")
+                self._create_solver()
+                self._encode_flow()
+                self._encode_l2_integer_window()
+                self.solver.optimize()
         self.solve_statistics[f"milp_solve_time"] = (time.perf_counter() - start_time)
 
         self.solve_statistics[f"milp_solver_status"] = self.solver.get_model_status()
@@ -450,8 +632,9 @@ class MinErrorFlow():
         Returns the solution to the problem, if the model was solved, as a dictionary containing the following keys:
 
         - `graph`: the corrected graph, as a networkx DiGraph.
-        - `error`: the error of the solution, i.e. the sum of the absolute differences between the original weights and the corrected weights.
-        - `objective_value`: the value of the objective function.
+        - `error`: the error of the solution: with `error_norm="l1"`, the sum of the absolute differences between the original weights and the corrected weights;
+          with `"l2"` and `"l2_normalized"`, the sum of their squared differences (in both cases over the non-ignored edges, and without error scaling).
+        - `objective_value`: the value of the objective function (with `"l2_normalized"`, that of the relaxation over the flows of value 1, before the rescaling).
         
         !!! warning "Warning"
             Call the `solve` method first.
@@ -469,8 +652,20 @@ class MinErrorFlow():
                 else float(edge_sol_dict[edge])
             )
 
-        edge_error_sol_dict = self.solver.get_values(self.edge_error_vars)
-        error = sum(edge_error_sol_dict.values())
+        if self.error_norm == "l2_normalized":
+            # The best scaling of the unit flow (see the documentation of error_norm)
+            terms = self._squared_error_terms()
+            numerator = sum(c * self.edge_sol[e] * self.G.edges[e][self.flow_attr] for e, c in terms)
+            denominator = sum(c * self.edge_sol[e] ** 2 for e, c in terms)
+            alpha = numerator / denominator if denominator > 0 else 0.0
+            self.solve_statistics["l2_normalized_alpha"] = alpha
+            for e in self.edge_sol:
+                self.edge_sol[e] = alpha * self.edge_sol[e]
+        if self.error_norm in ("l2", "l2_normalized"):
+            error = sum((self.edge_sol[e] - self.G.edges[e][self.flow_attr]) ** 2 for e, _ in self._squared_error_terms())
+        else:
+            edge_error_sol_dict = self.solver.get_values(self.edge_error_vars)
+            error = sum(edge_error_sol_dict.values())
 
         corrected_graph = deepcopy(self.original_graph_copy)
         for u, v in corrected_graph.edges():
@@ -505,7 +700,7 @@ class MinErrorFlow():
 
     def get_objective_value(self):
         """
-        Returns the sum of the errors of the optimum solution.
+        Returns the error of the optimum solution (the `error` of `get_solution`).
         
         !!! warning "Warning"
             Call the `solve` method first.

@@ -13,6 +13,8 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"external_solver"` (str): External solver to use. Defaults to `"highs"`.
 - `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`.
 - `"gurobi_params"` (dict): Extra Gurobi parameters passed to `gurobipy.Env.setParam(...)` when `"external_solver"` is `"gurobi"`.
+- `"objective_cutoff"` (float): For minimization models with integer variables, discard the solutions of objective value larger than this value (with HiGHS, the constraint objective (HiGHS option `objective_bound`, Gurobi parameter `Cutoff`); if there is nonele; cutoff is added to the model, for linear objectives: the HiGHS option `objective_bound` is not reliable for this; with Gurobi, the parameter `Cutoff`); if there is none, the model status is `"kInfeasible"`. Defaults to `None` (no cutoff). Used by [Sparsest Least Squares](sparsest-least-squares.md).
+- `"objective_target"` (float): For minimization models with integer variables, stop as soon as a solution of objective value at most this value is found (HiGHS option `objective_target`, Gurobi parameter `BestObjStop`). The model status is then `"kObjectiveTarget"`, and the model counts as solved (with a feasible, not necessarily optimal, solution). Defaults to `None`.
 
 !!! warning "Time limit"
     Large or complex graphs may take a long time to solve. If you set a `"time_limit"` and it is reached, then `your_model.is_solved()` will be `False`. For the models with a fixed number of paths, you can also check the model status with `your_model.solver.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
