@@ -146,6 +146,16 @@ def min_flow_value(stG, lower: dict = None, upper: dict = None):
     It solves one minimum-cost flow problem with `networkx.network_simplex`, after the standard transformation removing
     the lower bounds, and with a zero-cost bypass edge from `s` to `t` absorbing the unused supply of `s`.
     """
+    result = min_flow(stG, lower, upper)
+    return None if result is None else result[0]
+
+
+def min_flow(stG, lower: dict = None, upper: dict = None):
+    """
+    As `min_flow_value()`, but returns the pair `(value, g)`, where `g` is a minimum flow as a dict `{edge: value}` over
+    the edges of `stG`, or `None` if there is no such flow. (Used by `flowpaths/utils/antichains.py`, which reads the
+    maximum antichains off the residual graph of `g`.)
+    """
     lower = lower or dict()
     upper = upper or dict()
     source, sink = stG.source, stG.sink
@@ -180,11 +190,12 @@ def min_flow_value(stG, lower: dict = None, upper: dict = None):
     network.add_edge(bypass, sink, weight=0)
 
     try:
-        cost, _ = nx.network_simplex(network)
+        cost, flow_dict = nx.network_simplex(network)
     except nx.NetworkXUnfeasible:
         return None
 
-    return int(round(cost)) + source_lower
+    flow = {(u, v): flow_dict[u][v] + lower.get((u, v), 0) for u, v in stG.edges()}
+    return int(round(cost)) + source_lower, flow
 
 
 def _ceil_ratio(numerator, denominator, exact: bool, relative_tolerance: float) -> int:
