@@ -309,6 +309,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self._init_safety_cuts_options(optimization_options)
         # Path polishing of numerically invalid solutions (see AbstractSourceSinkModel._polish_invalid_solution())
         self.path_polishing = optimization_options.get("path_polishing", type(self).path_polishing)
+        self.path_polishing_resolve = optimization_options.get("path_polishing_resolve", type(self).path_polishing_resolve)
         self._init_safety_restarts_options(optimization_options)
         # Flow-safe paths and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
         self.optimize_with_flow_safe_paths = optimization_options.get("optimize_with_flow_safe_paths", type(self).optimize_with_flow_safe_paths)

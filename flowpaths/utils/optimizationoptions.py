@@ -37,6 +37,7 @@ OPTIMIZATION_OPTIONS = {
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (all models): re-fit the weights of a numerically invalid solution
     # (see AbstractSourceSinkModel._polish_invalid_solution())
     "path_polishing",
+    "path_polishing_resolve",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models declaring the hooks of flowpaths/utils/safetycuts.py
     # (exact flow edges, path weights: kFlowDecomp, kFlowDecompCycles, thus MinFlowDecomp and MinFlowDecompCycles)
     "optimize_with_safety_excess_cuts",

@@ -69,25 +69,53 @@ def test_refit_walks(seed):
         assert model.get_objective_value() == pytest.approx(reference.get_objective_value(), abs=1e-6)
 
 
-def test_resolve_at_small_tolerance_when_the_refit_is_still_invalid():
+def test_invalid_refit_keeps_the_original_solution_unchanged():
     G, paths, weights = random_graph(1)
     k = len(paths)
+    options = {"optimize_with_greedy": False, "path_polishing": False}
+    reference = fp.kFlowDecomp(G, flow_attr="flow", k=k, optimization_options=options, solver_options=SOLVER_OPTIONS)
+    reference.solve()
     options = {"optimize_with_greedy": False}
     model = failing(fp.kFlowDecomp, 2)(G, flow_attr="flow", k=k, optimization_options=options, solver_options=SOLVER_OPTIONS)
     model.solve()
     assert model.is_solved()
+    assert model.solve_statistics["path_polishing"] == "invalid_kept"
+    assert model.solver._value_override is None
+    assert model.get_solution() == reference.get_solution()
+
+
+def test_opt_in_resolve_at_small_tolerance():
+    G, paths, weights = random_graph(1)
+    options = {"optimize_with_greedy": False, "path_polishing_resolve": True}
+    model = failing(fp.kFlowDecomp, 2)(G, flow_attr="flow", k=len(paths), optimization_options=options, solver_options=SOLVER_OPTIONS)
+    model.solve()
+    assert model.is_solved()
     assert model.solve_statistics["path_polishing"] == "resolved_tolerance"
-    assert model.solver.tolerance == pytest.approx(1e-6)  # restored after the re-solve
+    assert model.solver.tolerance == pytest.approx(1e-6)  # the model itself is not changed
     assert model.is_valid_solution()
 
 
 def test_failed_polishing_keeps_the_solution_solved_and_is_reported():
     G, paths, weights = random_graph(2)
-    model = failing(fp.kFlowDecomp, 10)(G, flow_attr="flow", k=len(paths), optimization_options={"optimize_with_greedy": False},
-                                         solver_options=SOLVER_OPTIONS)
+    options = {"optimize_with_greedy": False, "path_polishing_resolve": True}
+    model = failing(fp.kFlowDecomp, 10)(G, flow_attr="flow", k=len(paths), optimization_options=options, solver_options=SOLVER_OPTIONS)
     model.solve()
     assert model.is_solved()
-    assert model.solve_statistics["path_polishing"] == "failed"
+    assert model.solve_statistics["path_polishing"] == "invalid_kept"
+
+
+def test_refit_with_gurobi():
+    pytest.importorskip("gurobipy")
+    G, paths, weights = random_graph(3)
+    options = {"optimize_with_greedy": False}
+    try:
+        model = failing(fp.kFlowDecomp, 1)(G, flow_attr="flow", k=len(paths), optimization_options=options,
+                                            solver_options={"external_solver": "gurobi", "threads": 1})
+    except Exception as e:  # no license
+        pytest.skip(str(e))
+    model.solve()
+    assert model.solve_statistics["path_polishing"] == "refit"
+    assert model.is_valid_solution()
 
 
 def test_polishing_can_be_turned_off():
@@ -112,28 +140,3 @@ def test_min_flow_decomp_gets_polished_k_models():
         kfd.kFlowDecomp = original
     assert mfd.is_solved() and mfd.is_valid_solution()
     assert mfd.solve_statistics.get("path_polishing") == "refit"
-
-
-def test_a_wrong_infeasibility_at_small_tolerance_restores_the_first_solution():
-    # Simulates E1 (HiGHS at tolerance 1e-9 wrongly reports infeasible): the model is made infeasible while the
-    # tolerance is 1e-9. The first solution must be restored, so that no loop over k concludes infeasibility.
-    G, paths, weights = random_graph(1)
-    k = len(paths)
-    model = failing(fp.kFlowDecomp, 10)(G, flow_attr="flow", k=k, optimization_options={"optimize_with_greedy": False},
-                                         solver_options=SOLVER_OPTIONS)
-    solver = model.solver
-    original_set_tolerance = solver.set_tolerance
-    weight = model.path_weights_vars[0]
-    lb, ub = solver.get_variable_bounds([weight])
-
-    def set_tolerance(tolerance):
-        original_set_tolerance(tolerance)
-        big = model.w_max + 1
-        if tolerance < 1e-6:
-            solver.set_variable_bounds([weight], [big], [big])
-        else:
-            solver.set_variable_bounds([weight], lb, ub)
-    solver.set_tolerance = set_tolerance
-    model.solve()
-    assert model.is_solved()
-    assert model.solve_statistics["path_polishing"] == "failed_restored"

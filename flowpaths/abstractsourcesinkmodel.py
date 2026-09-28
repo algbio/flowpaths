@@ -38,6 +38,7 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
     # Path polishing (see _polish_invalid_solution()): the default of the optimization option "path_polishing", and
     # the tolerance of the second step
     path_polishing = True
+    path_polishing_resolve = False
     path_polishing_tolerance = 1e-9
 
     # ------------------------------------------------------------------ hooks of the child abstract classes
@@ -157,6 +158,8 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         Otherwise, it sets the solved attribute to False and returns False.
         """
         utils.logger.info(f"{__name__}: solving...")
+        # (the remaining time budget of the path polishing is measured from here)
+        self._polishing_solve_start = time.perf_counter()
 
         # The model is solved on the weakly connected components of its graph (see utils/componentsplit.py)
         if getattr(self, "_component_split", None) is not None:
@@ -179,7 +182,7 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
             solved = self._solve_once()
         if solved:
             # If the solution of the solver is numerically invalid, re-fit its weights (see _polish_invalid_solution())
-            solved = self._polish_invalid_solution()
+            self._polish_invalid_solution()
         return solved
 
     def _solve_once(self) -> bool:
@@ -231,22 +234,21 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         """
         **Path polishing** (called by `solve()` after an optimal solve). The solvers accept integrality violations
         within their tolerance; a violation on an edge variable is amplified by the big-M constants of the weight
-        products, and the solution can then fail `is_valid_solution()`, although the paths (walks) are right (E29 in
-        the notes). If the solution is valid (the usual case), nothing is done. Otherwise:
+        products, and the solution can then fail `is_valid_solution()` (E29 in the notes). If the solution is valid
+        (the usual case), nothing is done. Otherwise:
 
-        1. the paths (walks) of the solver are kept: the edge variables are fixed to their rounded values, and the
-           model is solved again from scratch (the solver's presolve removes the fixed variables, so the products
-           become exact), which re-fits only the weights and the other variables (errors, slacks), a small problem;
-        2. if this is not optimal, or still invalid, the bounds are restored, and the model is solved once more with
-           tolerance `path_polishing_tolerance` (1e-9);
-        3. if this is not solved (a solver can wrongly report infeasibility at a small tolerance: E1 in the notes;
-           or it can reach the time limit), the first solution is restored (MIP start at the original tolerance), so
-           that no caller concludes infeasibility: the result is then the same as without polishing.
+        1. **re-fit**: a *copy* of the model is solved with the edge variables fixed to the rounded values of the
+           solver (its paths or walks), so only the weights and the error / slack variables are free (presolve removes
+           the fixed columns; for kFlowDecomp this is an LP, or a small ILP with int weights). The model and its
+           solution are not changed. If the re-fit is optimal and valid, its values become the solution (`"refit"`).
+        2. otherwise the original solution is kept unchanged (`"invalid_kept"`, with a warning): callers such as the
+           loops over k behave exactly as without polishing.
+        3. only with the optimization option `"path_polishing_resolve": True` (default `False`): a copy of the model
+           (paths free) is solved at tolerance `path_polishing_tolerance` (1e-9) within the *remaining* time budget;
+           if it is optimal and valid, its values are used (`"resolved_tolerance"`), otherwise the original is kept.
 
-        `solve_statistics["path_polishing"]` records the outcome (`"refit"`, `"resolved_tolerance"`, `"failed_restored"` (the invalid
-        solution is kept) or `"failed"`), and
-        `solve_statistics["path_polishing_time"]` its time. With the optimization option `"path_polishing": False`,
-        nothing is done. Returns whether the model is solved.
+        `solve_statistics["path_polishing"]` records the outcome, and `"path_polishing_time"` its time. With the
+        optimization option `"path_polishing": False`, nothing is done. Returns `True` (the model stays solved).
         """
         if not getattr(self, "path_polishing", AbstractSourceSinkModel.path_polishing):
             return True
@@ -256,52 +258,41 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
             return True
 
         start_time = time.perf_counter()
-        statistics_before = dict(self.solve_statistics)
         utils.logger.warning(f"{__name__}: the solution of the solver is not valid; re-fitting its weights with its paths fixed (path polishing)")
-        original_values = list(self.solver.get_all_variable_values())
         keys = list(self.edge_vars.keys())
-        variables = [self.edge_vars[key] for key in keys]
         values = self.solver.get_values(self.edge_vars)
-        lbs, ubs = self.solver.get_variable_bounds(variables)
-        rounded = [min(max(float(round(values[key])), lb), ub) for key, lb, ub in zip(keys, lbs, ubs)]
+        variables = [self.edge_vars[key] for key in keys]
+        rounded = [float(round(values[key])) for key in keys]
+        time_limit = float(getattr(self.solver, "time_limit", float("inf")))
+        remaining = time_limit - (time.perf_counter() - getattr(self, "_polishing_solve_start", start_time))
 
-        # 1. The paths fixed, the weights re-fitted
-        self.solver.set_variable_bounds(variables, rounded, rounded)
-        # (from scratch: the previous solution satisfies the fixed bounds within the tolerance, so the solver could
-        # return it unchanged)
-        self.solver.clear_solution()
-        solved = self._solve_once()
-        self._reset_solution_cache()
-        if solved and self._solution_validity():
-            outcome = "refit"
-        else:
-            # 2. The model solved again, with a smaller tolerance
-            self.solver.set_variable_bounds(variables, lbs, ubs)
-            tolerance = self.solver.tolerance
-            self.solver.set_tolerance(self.path_polishing_tolerance)
-            self.solver.clear_solution()
-            solved = self._solve_once()
-            self.solver.set_tolerance(tolerance)
+        def use_if_valid(status, all_values, objective) -> bool:
+            if status != "kOptimal" or all_values is None:
+                return False
+            self.solver.set_value_override(all_values, objective)
             self._reset_solution_cache()
-            outcome = "resolved_tolerance" if solved and self._solution_validity() else "failed"
-            if not solved:
-                # 3. With a small tolerance, a solver can wrongly report infeasibility (E1 in the notes: HiGHS at 1e-9),
-                #    or not finish in time. The model is feasible within the tolerance: its first solution is restored
-                #    (as a MIP start, at the original tolerance), so that no caller concludes infeasibility (e.g. the
-                #    loops over k), and the result is the same as without polishing (with "failed_restored")
-                self.solver.set_start_from_all_values(original_values)
-                solved = self._solve_once()
-                self._reset_solution_cache()
-                outcome = "failed_restored" if solved else "failed"
-        if solved:
-            # The statistics of the first solve (the time of the polishing is recorded separately)
-            self.solve_statistics.clear()
-            self.solve_statistics.update(statistics_before)
+            if self._solution_validity():
+                return True
+            self.solver.set_value_override(None)
+            self._reset_solution_cache()
+            return False
+
+        # 1. The re-fit, with the paths (walks) fixed, in a copy of the model (a small problem: a short time limit)
+        outcome = "invalid_kept"
+        if use_if_valid(*self.solver.solve_copy_with_fixed_variables(variables, rounded, time_limit=max(1.0, min(remaining, 60.0)))):
+            outcome = "refit"
+        # 3. (opt-in) The model solved again at a smaller tolerance, in a copy, within the remaining time
+        elif getattr(self, "path_polishing_resolve", AbstractSourceSinkModel.path_polishing_resolve) and remaining > 0:
+            remaining = time_limit - (time.perf_counter() - getattr(self, "_polishing_solve_start", start_time))
+            if remaining > 0 and use_if_valid(*self.solver.solve_copy_with_fixed_variables(
+                    [], [], time_limit=remaining, tolerance=self.path_polishing_tolerance)):
+                outcome = "resolved_tolerance"
+        if outcome == "invalid_kept":
+            # 2. The original solution, unchanged
+            utils.logger.warning(f"{__name__}: path polishing could not make the solution valid; the solution of the solver is kept")
         self.solve_statistics["path_polishing"] = outcome
         self.solve_statistics["path_polishing_time"] = time.perf_counter() - start_time
-        if outcome == "failed":
-            utils.logger.warning(f"{__name__}: path polishing failed (solved = {solved})")
-        return solved
+        return True
 
     def _store_incumbent_solution(self):
         """Capture the current solver incumbent into dedicated instance variables."""

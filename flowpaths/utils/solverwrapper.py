@@ -700,6 +700,8 @@ class SolverWrapper:
         """
         # Resetting the timeout flag
         self.did_timeout = False
+        # A new solve replaces the values of a re-fit copy (see solve_copy_with_fixed_variables)
+        self._value_override = None
 
         # For both solvers, we have the same function to call
         # If the time limit is infinite, we call the optimize function directly
@@ -804,6 +806,8 @@ class SolverWrapper:
 
     def get_all_variable_values(self):
         """Return values for all variables in solver insertion order."""
+        if getattr(self, "_value_override", None) is not None:
+            return list(self._value_override["values"])
         if self.external_solver == "highs":
             return self.solver.allVariableValues()
         elif self.external_solver == "gurobi":
@@ -1047,6 +1051,8 @@ class SolverWrapper:
         float
             Objective value according to the configured optimization sense.
         """
+        if getattr(self, "_value_override", None) is not None:
+            return self._value_override["objective"]
         if self.external_solver == "highs":
             return self.solver.getObjectiveValue()
         elif self.external_solver == "gurobi":
@@ -1087,6 +1093,11 @@ class SolverWrapper:
                 if idx is None:
                     raise Exception("HiGHS variable object missing 'index' attribute.")
                 return all_vals[idx]
+        elif self.external_solver == "gurobi" and getattr(self, "_value_override", None) is not None:
+            all_vals = self._value_override["values"]
+
+            def _val_of(v):
+                return all_vals[v.index]
         elif self.external_solver == "gurobi":
             def _val_of(v):
                 return v.X
@@ -1273,62 +1284,60 @@ class SolverWrapper:
                 utils.logger.error(f"{__name__}: Could not fix highs variable: {e}")
                 raise
 
-    def get_variable_bounds(self, variables: list) -> tuple:
-        """Returns the lists `(lower bounds, upper bounds)` of the given backend variables (see `set_variable_bounds`)."""
-        self._apply_pending_bound_updates()
-        if self.external_solver == "gurobi":
-            return [var.LB for var in variables], [var.UB for var in variables]
-        if len(variables) == 0:
-            return [], []
-        idxs = np.array([var.index for var in variables], dtype=np.int32)
-        _, _, _, lowers, uppers, _ = self.solver.getCols(len(idxs), idxs)
-        return list(lowers), list(uppers)
-
-    def set_variable_bounds(self, variables: list, lbs: list, ubs: list):
-        """Sets the bounds of the given backend variables (for example, to fix them, and later restore their bounds)."""
-        if len(variables) == 0:
-            return
-        if self.external_solver == "gurobi":
-            for var, lb, ub in zip(variables, lbs, ubs):
-                var.LB = lb
-                var.UB = ub
+    def solve_copy_with_fixed_variables(self, variables: list, values: list, time_limit: float, tolerance: float = None):
+        """
+        Solves a **copy** of the model, with the given variables fixed to the given values (and optionally another
+        tolerance), within `time_limit` seconds. The model of this wrapper, and its solution, are not changed.
+        Returns `(status, values of all variables in insertion order, objective value)`, with `None` values if the copy
+        has no solution. Use `set_value_override()` to read these values through this wrapper.
+        """
+        tolerance = self.tolerance if tolerance is None else tolerance
+        time_limit = max(float(time_limit), 1e-3)
+        if self.external_solver == "highs":
+            copy_solver = highspy.Highs()
+            copy_solver.setOptionValue("output_flag", False)
+            copy_solver.passModel(self.solver.getModel())
+            copy_solver.setOptionValue("threads", self.threads)
+            copy_solver.setOptionValue("presolve", "on")
+            copy_solver.setOptionValue("time_limit", time_limit)
+            copy_solver.setOptionValue("mip_rel_gap", tolerance)
+            copy_solver.setOptionValue("mip_abs_gap", tolerance)
+            copy_solver.setOptionValue("mip_feasibility_tolerance", tolerance)
+            copy_solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
+            if len(variables) > 0:
+                idxs = np.array([var.index for var in variables], dtype=np.int32)
+                vals = np.array(values, dtype=np.float64)
+                copy_solver.changeColsBounds(len(idxs), idxs, vals, vals)
+            self._prepare_highs_scheduler()
+            copy_solver.run()
+            status = copy_solver.modelStatusToString(copy_solver.getModelStatus())
+            status = {"Optimal": "kOptimal", "Infeasible": "kInfeasible", "Time limit reached": "kTimeLimit"}.get(status, status)
+            has_solution = copy_solver.getInfo().primal_solution_status == 2
+            if status != "kOptimal" or not has_solution:
+                return status, None, None
+            return status, list(copy_solver.getSolution().col_value), copy_solver.getInfo().objective_function_value
+        elif self.external_solver == "gurobi":
             self.solver.update()
-        elif self.external_solver == "highs":
-            idxs = np.array([var.index for var in variables], dtype=np.int32)
-            self.solver.changeColsBounds(len(idxs), idxs, np.array(lbs, dtype=np.float64), np.array(ubs, dtype=np.float64))
+            copy_solver = self.solver.copy()
+            copy_vars = copy_solver.getVars()
+            for var, value in zip(variables, values):
+                copy_vars[var.index].LB = value
+                copy_vars[var.index].UB = value
+            copy_solver.Params.TimeLimit = time_limit
+            copy_solver.Params.MIPGap = tolerance
+            copy_solver.Params.IntFeasTol = tolerance
+            copy_solver.Params.FeasibilityTol = tolerance
+            copy_solver.optimize()
+            status = SolverWrapper.gurobi_status_to_highs.get(copy_solver.Status, copy_solver.Status)
+            if status != "kOptimal":
+                return status, None, None
+            return status, [var.X for var in copy_vars], copy_solver.ObjVal
 
-    def clear_solution(self):
-        """Forgets the current solution (and basis), so that the next `optimize()` solves the model from scratch: after
-        changing bounds, a solver may otherwise return its previous solution if it is feasible within the tolerance."""
-        if self.external_solver == "highs":
-            self.solver.clearSolver()
-        elif self.external_solver == "gurobi":
-            self.solver.reset()
-
-    def set_start_from_all_values(self, values: list):
-        """MIP start from the values of all variables, in insertion order (as returned by `get_all_variable_values()`)."""
-        if self.external_solver == "highs":
-            self._pending_start_values = {index: float(value) for index, value in enumerate(values)}
-        elif self.external_solver == "gurobi":
-            import gurobipy as gp
-            self.solver.setAttr(gp.GRB.Attr.Start, self.solver.getVars(), [float(value) for value in values])
-            self.solver.update()
-
-    def set_tolerance(self, tolerance: float):
-        """Sets the tolerance of the solver (gaps and feasibility tolerances), as the solver option `"tolerance"` does."""
-        if tolerance < 1e-9:
-            utils.logger.error(f"{__name__}: The tolerance value must be >=1e-9.")
-            raise ValueError("The tolerance value must be >=1e-9.")
-        self.tolerance = tolerance
-        if self.external_solver == "highs":
-            self.solver.setOptionValue("mip_rel_gap", tolerance)
-            self.solver.setOptionValue("mip_feasibility_tolerance", tolerance)
-            self.solver.setOptionValue("mip_abs_gap", tolerance)
-            self.solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
-        elif self.external_solver == "gurobi":
-            self.solver.setParam("MIPGap", tolerance)
-            self.solver.setParam("IntFeasTol", tolerance)
-            self.solver.setParam("FeasibilityTol", tolerance)
+    def set_value_override(self, values: list = None, objective=None):
+        """The values of all variables (and the objective value) returned by the getters of this wrapper, instead of
+        those of the last solve (e.g. those of `solve_copy_with_fixed_variables()`); `None` restores the latter. The
+        next `optimize()` clears it."""
+        self._value_override = None if values is None else {"values": list(values), "objective": objective}
 
     def _run_with_timeout(self, timeout, func):
         """Execute ``func`` with an additional coarse timeout.
