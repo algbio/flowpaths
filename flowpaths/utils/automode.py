@@ -419,7 +419,9 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
     # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain.
     return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}),
                     mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
-                              "every such solution contains.", decide=decide)
+                              "every such solution contains.", decide=decide,
+                    evidence="kLAE on DAGs (40 graphs, 60 s): HiGHS 21 -> 29 solved, 1.20x; Gurobi 32 -> 36 solved; "
+                             "kMPE and discordant nodes 2.5-3.6x slower (not enabled there)")
 
 
 # --------------------------------------------------------------------------------------------------------------------
