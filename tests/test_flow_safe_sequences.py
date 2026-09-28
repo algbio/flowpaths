@@ -255,3 +255,47 @@ def test_maximal_enumeration_matches_bruteforce(seed):
         assert complete
         found.update(s for s in sequences if F.is_maximal(s))
     assert found == brute
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_flowtig_pairs_are_flow_safe_sequences(seed):
+    # a back-arc flowtig A (t,s) B (B from s, A to t) gives the flow-safe sequence B.A, and its excess is a lower
+    # bound on exc(B.A) (the flowtig counts as leakage at s all the flow not starting with B)
+    G, _, _ = random_graph(seed)
+    stG, flows = st_flows(G)
+    F = fss.FlowSafeSequences(stG, flows)
+    result = flowtigs.maximal_flowtigs(stG, {e: G.edges[e]["flow"] for e in G.edges()}, back_arc=True)
+    checked = 0
+    for A, B, excess in result["pairs"]:
+        if set(A) & set(B):
+            continue
+        B = ((stG.source, B[0][0]),) + tuple(B) if B[0][0] != stG.source else tuple(B)
+        A = tuple(A) + ((A[-1][1], stG.sink),) if A[-1][1] != stG.sink else tuple(A)
+        assert excess > 0 and F.excess(list(B) + list(A)) >= excess - 1e-6 * max(1, excess)
+        checked += 1
+
+
+def test_flow_safe_sequence_missed_by_flowtigs():
+    # two disjoint paths a -> b and c -> d (flow 1): "the path starting at a ends at b" is flow-safe (exc = 1), but the
+    # flowtig (b, t)(t, s)(s, a) has excess 1 - (f_out(s) - f(s, a)) = 0: a closed walk can join b -> t to s -> c
+    G = nx.DiGraph()
+    G.add_edge("a", "b", flow=1)
+    G.add_edge("c", "d", flow=1)
+    stG, flows = st_flows(G)
+    F = fss.FlowSafeSequences(stG, flows)
+    seq = [(stG.source, "a"), ("b", stG.sink)]
+    assert abs(F.excess(seq) - 1) < 1e-12
+    result = flowtigs.maximal_flowtigs(stG, {e: G.edges[e]["flow"] for e in G.edges()}, back_arc=True)
+    assert all(not (A[-1] == ("b", stG.sink) and B[0] == (stG.source, "a")) for A, B, _ in result["pairs"])
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_dominator_sequences_have_zero_leakage(seed):
+    # the dominator sequence of x has exc = f(x) = the minimum flow of its edges (pivot form, zero leakage)
+    from flowpaths.utils import safetypathcoverscycles
+    G, _, _ = random_graph(seed)
+    stG, flows = st_flows(G)
+    F = fss.FlowSafeSequences(stG, flows)
+    for s in safetypathcoverscycles.maximal_safe_sequences_via_dominators(G=stG, X={e for e, v in flows.items() if v > 0}):
+        s = [tuple(e) for e in s]
+        assert abs(F.excess(s) - min(flows[e] for e in s)) < 1e-7
