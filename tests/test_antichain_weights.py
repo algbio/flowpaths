@@ -267,3 +267,31 @@ def test_option_is_registered():
     from flowpaths.utils import optimizationoptions
     known = optimizationoptions.get_known_optimization_options()
     assert {"optimize_with_antichain_weights", "antichain_weights_pairing"} <= known
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_value_assignment_same_feasibility(seed, monkeypatch):
+    # The assignment of values to the layers (used when the antichain edges cannot be assigned to the fixed layers),
+    # forced on every instance: the same feasibility at k = width and k = width + 1
+    from flowpaths.utils import safetycuts
+    count = Counter()
+    for name, G, kwargs in cases(seed):
+        ignored = set(kwargs.get("elements_to_ignore", []))
+        stG = fp.stDAG(G)
+        exact = {e: G.edges[e]["flow"] for e in G.edges() if e not in ignored}
+        width = antichains.compute_antichain_structure(stG, exact, 0.0, 1e-9).width
+        for k in [width, width + 1]:
+            results = dict()
+            for config, force in [("off", False), ("ac", False), ("ac_values", True)]:
+                monkeypatch.setattr(safetycuts.SafetyCutsMixin, "_antichain_force_value_assignment", force)
+                options = {} if config == "off" else AC
+                model = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, optimization_options={**NO_GREEDY, **options},
+                                       solver_options=SOLVER_OPTIONS, **kwargs)
+                count[model.solve_statistics.get("antichain_weights")] += 1
+                model.solve()
+                results[config] = model.is_solved()
+                if model.is_solved():
+                    assert model.is_valid_solution()
+            assert len(set(results.values())) == 1, (name, k, results)
+    monkeypatch.setattr(safetycuts.SafetyCutsMixin, "_antichain_force_value_assignment", False)
+    assert count["given_values"] + count["infeasible"] + count[None] > 0

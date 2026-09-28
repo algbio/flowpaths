@@ -104,7 +104,10 @@ positive exact edges for every maximum antichain (proof and the structure of all
 `flowpaths/utils/antichains.py`). `_apply_antichain_weights()` then calls `_apply_determined_weights()` with the candidate
 maximum antichains (one meeting the fixed safe lists, the leftmost, the rightmost, the level cuts with $k$ positive
 edges), fixes to 0 the edges compatible with no edge of the chosen antichain, and adds the pairing constraints
-(`antichain_weights_pairing`). If two maximum antichains have different values, $k$ = width is infeasible (MinFlowDecomp
+(`antichain_weights_pairing`). If no candidate assigns an antichain edge to every fixed layer, the weights may still
+be assigned as values (`"given_values"`, `_antichain_value_assignment()`): a fixed layer containing an edge $e$ of some
+maximum antichain has weight $f(e)$ (or the common value of its compatible antichain edges), and the free layers get the
+remaining values in increasing order (valid by permuting the free layers, as above). If two maximum antichains have different values, $k$ = width is infeasible (MinFlowDecomp
 then starts from width + 1).
 
 With cycles, an $s$-$t$ walk can cross an $s$-$t$ cut several times, and no cut is crossed exactly once by every walk
@@ -281,6 +284,9 @@ class SafetyCutsMixin:
     The excess-flow cuts and the weight-determining cuts (see the module documentation), inherited by
     `AbstractPathModelDAG` and `AbstractWalkModelDiGraph`. The child classes only implement the hooks below.
     """
+
+    # For the tests only: skip the assignment of the antichain edges to the layers, to exercise the assignment of values
+    _antichain_force_value_assignment = False
 
     # ------------------------------------------------------------------ hooks implemented by the models
     def _exact_flow_edges(self):
@@ -464,7 +470,7 @@ class SafetyCutsMixin:
                 compat.append([c for c in positive if c not in zero])
             if all(len(options) == 1 for options in compat) and len({options[0] for options in compat}) == n_fixed:
                 chosen, chosen_index = (cut, positive), index
-                if interchangeable:
+                if interchangeable and not (antichain is not None and self._antichain_force_value_assignment):
                     rest = sorted((c for c in positive if c not in {options[0] for options in compat}), key=lambda c: exact[c])
                     assignment = [options[0] for options in compat] + rest
                 break
@@ -487,23 +493,38 @@ class SafetyCutsMixin:
                 for j in range(self.k):
                     self._fix_edge_var(u, v, j, 0, prefix + "none")
             stats["antichain_weights_unused_edges"] = len(unused)
-        if assignment is not None:
-            for j, c in enumerate(assignment):
-                self._core_fixed_path_weights[j] = exact[c]
-                for d in positive:
-                    self._fix_edge_var(d[0], d[1], j, 1 if d == c else 0, prefix)
-            forced = {j: [c] for j, c in enumerate(assignment)}
+        value_weights = None
+        if assignment is None and antichain is not None and interchangeable:
+            # The weights of the fixed layers may still be known (from their edges in maximum antichains)
+            value_weights = self._antichain_value_assignment(positive, exact, fixed_layers, antichain)
+        if assignment is not None or value_weights is not None:
+            if assignment is not None:
+                for j, c in enumerate(assignment):
+                    self._core_fixed_path_weights[j] = exact[c]
+                    for d in positive:
+                        self._fix_edge_var(d[0], d[1], j, 1 if d == c else 0, prefix)
+                forced = {j: [c] for j, c in enumerate(assignment)}
+            else:
+                for j, weight in enumerate(value_weights):
+                    self._core_fixed_path_weights[j] = weight
+                forced = {j: [] for j in range(self.k)}
+                # Every path contains exactly one edge of the antichain, of its weight
+                for j in range(self.k):
+                    self.solver.add_constraint(
+                        self.solver.quicksum(self.edge_vars[(c[0], c[1], j)] for c in positive) == 1,
+                        name=f"{prefix}_one_i={j}")
+                self._apply_antichain_pairing_given(antichain, exact, set(), forced, edges=positive)
             if antichain is not None and self.antichain_weights_pairing:
                 self._apply_antichain_pairing_given(antichain, exact, positive_set, forced)
-            for j, c in enumerate(assignment):
-                # Layer j contains c (and the edges paired with it): the edges incompatible with them are fixed to 0
-                # (as for a safe list)
-                if j < n_fixed and len(forced[j]) == 1:
+            for j in range(self.k):
+                # Layer j contains the edges forced[j]: the edges incompatible with them are fixed to 0 (as for a safe
+                # list; the safe list of a fixed layer already did it for its own edges)
+                if not forced[j] or (j < n_fixed and assignment is not None and len(forced[j]) == 1):
                     continue
-                edges = forced[j] + ([e for e in fixed_layers[j] if self.G_model.has_edge(*e)] if j < n_fixed else [])
-                if len(forced[j]) == 1 and c in incompatible:
-                    zero_edges = incompatible[c]
+                if assignment is not None and len(forced[j]) == 1 and forced[j][0] in incompatible:
+                    zero_edges = incompatible[forced[j][0]]
                 else:
+                    edges = forced[j] + ([e for e in fixed_layers[j] if self.G_model.has_edge(*e)] if j < n_fixed else [])
                     edges = antichains.sort_along_path(self.G_model, edges)
                     if not antichains.is_chain(self.G_model, edges):
                         # The layer cannot contain all of them: the model is infeasible (fixed to 1 above)
@@ -511,7 +532,7 @@ class SafetyCutsMixin:
                     zero_edges = self._get_edges_to_fix_to_zero(edges)
                 for (u, v) in zero_edges:
                     self._fix_edge_var(u, v, j, 0, prefix + "reach")
-            stats[key] = "given"
+            stats[key] = "given" if assignment is not None else "given_values"
         else:
             for c in positive:
                 self.solver.add_constraint(
@@ -525,6 +546,8 @@ class SafetyCutsMixin:
                         name=f"{prefix}_one_i={j}")
                 if self.antichain_weights_pairing and allow_assignment:
                     self._apply_antichain_pairing_determined(antichain, exact, positive)
+                if allow_assignment:
+                    self._apply_antichain_known_fixed_weights(positive, exact, fixed_layers, antichain)
             # w_j = sum_c f(c) x_{c,j}, added in _finalize_safety_cuts()
             self._exact_cut_weight_rows = [(j, [(c, exact[c]) for c in positive]) for j in range(self.k)]
             stats[key] = "determined"
@@ -609,12 +632,70 @@ class SafetyCutsMixin:
         self._apply_determined_weights(unique, exact, tolerance, antichain=structure)
         return True
 
-    def _apply_antichain_pairing_given(self, structure, exact: dict, antichain_edges: set, forced: dict):
-        """Pairing with assigned weights (see `flowpaths/utils/antichains.py` §4); `forced[j]` gets the edges fixed to 1."""
+    def _antichain_known_fixed_weight(self, i: int, path, positive: list, exact: dict, structure):
+        """The weight of fixed layer `i` (safe list `path`) if it is known (see `_antichain_value_assignment()`), else `None`."""
+        value_tolerance = self._antichain_value_tolerance_used
+        values = [exact[e] for e in path if e in structure.antichain_edges]
+        if not values:
+            zero = set(self._fixed_layer_zero_edges(i, path)) if path else set()
+            values = [exact[c] for c in positive if c not in zero]
+        if not values or max(values) - min(values) > value_tolerance:
+            return None
+        return values[0]
+
+    def _apply_antichain_known_fixed_weights(self, positive: list, exact: dict, fixed_layers: list, structure):
+        """
+        With determined (not assigned) weights: the fixed layers whose weight is known get it as a constant (linear
+        products), and cannot use the edges of maximum antichains with another value. (Valid for each layer on its own,
+        without any symmetry argument.)
+        """
+        value_tolerance = self._antichain_value_tolerance_used
+        edges = sorted(set(structure.antichain_edges) | set(positive), key=str)
+        num_known = 0
+        for i, path in enumerate(fixed_layers):
+            value = self._antichain_known_fixed_weight(i, path, positive, exact, structure)
+            if value is None:
+                continue
+            num_known += 1
+            self._core_fixed_path_weights[i] = value
+            for e in edges:
+                if abs(exact[e] - value) > value_tolerance:
+                    self._fix_edge_var(e[0], e[1], i, 0, "xacknown0")
+        self.solve_statistics["antichain_weights_known_layers"] = num_known
+
+    def _antichain_value_assignment(self, positive: list, exact: dict, fixed_layers: list, structure):
+        """
+        The weights of the layers when they are known but the edges of the antichain `positive` cannot be assigned to
+        the fixed layers: fixed layer $i$ (safe list $S_i$) has weight $f(e)$ for every edge $e \\in S_i$ lying in some
+        maximum antichain (by the claim), or the common value of the edges of `positive` compatible with $S_i$; the
+        free layers (interchangeable) get the remaining values in increasing order. Returns the list of the $k$ weights,
+        or `None` if some fixed layer has no known weight (or the values do not fit, then the model is infeasible).
+        """
+        value_tolerance = self._antichain_value_tolerance_used
+        known = []
+        for i, path in enumerate(fixed_layers):
+            value = self._antichain_known_fixed_weight(i, path, positive, exact, structure)
+            if value is None:
+                return None
+            known.append(value)
+        remaining = sorted(exact[c] for c in positive)
+        for value in known:
+            index = next((t for t, x in enumerate(remaining) if abs(x - value) <= value_tolerance), None)
+            if index is None:
+                return None
+            remaining.pop(index)
+        return known + remaining
+
+    def _apply_antichain_pairing_given(self, structure, exact: dict, skip_edges: set, forced: dict, edges=None):
+        """
+        Pairing with assigned weights (see `flowpaths/utils/antichains.py` §4) for the edges `edges` (default: those in
+        some maximum antichain) not in `skip_edges`; `forced[j]` gets the edges fixed to 1 in layer `j`.
+        """
         value_tolerance = self._antichain_value_tolerance_used
         weights = self._core_fixed_path_weights
         num_fixings, num_rows, num_ones = 0, 0, 0
-        for e in sorted(structure.antichain_edges, key=str):
+        antichain_edges = skip_edges
+        for e in sorted(structure.antichain_edges if edges is None else edges, key=str):
             if e in antichain_edges:
                 continue
             layers = [j for j in range(self.k) if abs(weights[j] - exact[e]) <= value_tolerance]
@@ -633,9 +714,10 @@ class SafetyCutsMixin:
                     self.solver.quicksum(self.edge_vars[(e[0], e[1], j)] for j in layers) == 1,
                     name=f"xacpair_u={e[0]}_v={e[1]}")
                 num_rows += 1
-        self.solve_statistics["antichain_pairing_zero_fixings"] = num_fixings
-        self.solve_statistics["antichain_pairing_one_fixings"] = num_ones
-        self.solve_statistics["antichain_pairing_rows"] = num_rows
+        stats = self.solve_statistics
+        stats["antichain_pairing_zero_fixings"] = stats.get("antichain_pairing_zero_fixings", 0) + num_fixings
+        stats["antichain_pairing_one_fixings"] = stats.get("antichain_pairing_one_fixings", 0) + num_ones
+        stats["antichain_pairing_rows"] = stats.get("antichain_pairing_rows", 0) + num_rows
 
     def _apply_antichain_pairing_determined(self, structure, exact: dict, antichain: list):
         """Pairing with determined (not assigned) weights (see `flowpaths/utils/antichains.py` §4)."""
