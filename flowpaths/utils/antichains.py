@@ -92,7 +92,8 @@ every layer $j$:
 
 When the weights are only determined (not assigned: $w_j = \\sum_{a \\in A} f(a) x_{a,j}$), every $e \\in E_A$ gives
 $\\sum_j x_{e,j} = 1$ and $x_{e,j} \\le \\sum_{a \\in A,\\, f(a) = f(e)} x_{a,j}$. All of these follow from the claim for an
-antichain $A(S) \\ni e$ (option `antichain_weights_pairing`, on by default).
+antichain $A(S) \\ni e$ (option `antichain_weights_pairing`, off by default: it did not help in the feeling run,
+`results/feeling/antichain_weights/summary.md`).
 
 References: J.-C. Picard and M. Queyranne, "On the structure of all minimum cuts in a network and applications",
 Mathematical Programming Study 13 (1980) 8-16; R. P. Dilworth, "Some combinatorial problems on partially ordered sets",

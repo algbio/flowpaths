@@ -25,6 +25,7 @@ from test_contraction import random_graph, random_subpaths
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 AC = {"optimize_with_antichain_weights": True}
 AC_NO_PAIRING = {"optimize_with_antichain_weights": True, "antichain_weights_pairing": False}
+AC_PAIRING = {"optimize_with_antichain_weights": True, "antichain_weights_pairing": True}
 AC_CUTS = {"optimize_with_antichain_weights": True, "optimize_with_exact_cut_weights": True}
 NO_GREEDY = {"optimize_with_greedy": False}
 
@@ -168,7 +169,7 @@ def cases(seed: int):
 def test_min_flow_decomp_same_optimum(seed, extra):
     for name, G, kwargs in cases(seed):
         objectives = {}
-        for config, options in [("off", {}), ("ac", AC), ("ac_no_pairing", AC_NO_PAIRING), ("ac_cuts", AC_CUTS)]:
+        for config, options in [("off", {}), ("ac", AC), ("ac_pairing", AC_PAIRING), ("ac_cuts", AC_CUTS)]:
             model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={**NO_GREEDY, **extra, **options},
                                      solver_options=SOLVER_OPTIONS, **kwargs)
             model.solve()
@@ -188,8 +189,8 @@ def test_kflowdecomp_same_feasibility_at_width(seed):
         width = antichains.compute_antichain_structure(stG, exact, 0.0, 1e-9).width
         for k in [width, width + 1]:
             results = dict()
-            for config, options in [("off", {}), ("ac", AC), ("ac_no_pairing", AC_NO_PAIRING),
-                                    ("ac_lex", {**AC, "optimize_with_symmetry_breaking_lexicographic_paths": True})]:
+            for config, options in [("off", {}), ("ac", AC), ("ac_pairing", AC_PAIRING),
+                                    ("ac_lex", {**AC_PAIRING, "optimize_with_symmetry_breaking_lexicographic_paths": True})]:
                 model = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, optimization_options={**NO_GREEDY, **options},
                                        solver_options=SOLVER_OPTIONS, **kwargs)
                 model.solve()
@@ -251,7 +252,7 @@ def test_given_weights_and_pairing_statistics():
                     ("e", "t", 1), ("g", "t", 3)]:
         G.add_edge(u, v, flow=f)
     model = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int,
-                           optimization_options={**NO_GREEDY, **AC, "optimize_with_safe_sequences": False,
+                           optimization_options={**NO_GREEDY, **AC_PAIRING, "optimize_with_safe_sequences": False,
                                                  "optimize_with_flow_safe_paths": False},
                            solver_options=SOLVER_OPTIONS)
     stats = model.solve_statistics
@@ -284,7 +285,7 @@ def test_value_assignment_same_feasibility(seed, monkeypatch):
             results = dict()
             for config, force in [("off", False), ("ac", False), ("ac_values", True)]:
                 monkeypatch.setattr(safetycuts.SafetyCutsMixin, "_antichain_force_value_assignment", force)
-                options = {} if config == "off" else AC
+                options = {} if config == "off" else AC_PAIRING
                 model = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, optimization_options={**NO_GREEDY, **options},
                                        solver_options=SOLVER_OPTIONS, **kwargs)
                 count[model.solve_statistics.get("antichain_weights")] += 1

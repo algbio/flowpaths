@@ -132,7 +132,7 @@ safety_excess_cuts_max_paths = 20000
 optimize_with_exact_cut_weights = False
 exact_cut_weights_max_cuts = 5
 optimize_with_antichain_weights = False
-antichain_weights_pairing = True
+antichain_weights_pairing = False
 
 SAFETY_EXCESS_CUTS_MODES = ("general", "linear")
 
