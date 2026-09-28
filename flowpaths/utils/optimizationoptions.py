@@ -51,6 +51,9 @@ OPTIMIZATION_OPTIONS = {
     # AbstractPathModelDAG (as above, on DAGs only)
     "optimize_with_exact_cut_weights",
     "exact_cut_weights_max_cuts",
+    # AbstractPathModelDAG (as above, on DAGs only; see flowpaths/utils/antichains.py), and the lower bound of MinFlowDecomp
+    "optimize_with_antichain_weights",
+    "antichain_weights_pairing",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models declaring the hooks of flowpaths/utils/safetyrestarts.py
     # (the models with objective-bound trusted edges: kLeastAbsErrors, kLeastSquares and their versions with cycles)
     "optimize_with_safety_restarts",

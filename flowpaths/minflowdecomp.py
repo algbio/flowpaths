@@ -14,6 +14,8 @@ from flowpaths.utils import mfdbounds
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import antichains
+from flowpaths.utils import safetycuts
 import copy
 import math
 
@@ -856,8 +858,56 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subgraph_scanning_lowerbound = self._get_lowerbound_with_subgraph_scanning()
             if subgraph_scanning_lowerbound is not None:
                 self._lowerbound_k = max(self._lowerbound_k, subgraph_scanning_lowerbound)
+
+        if self.optimization_options.get("optimize_with_antichain_weights", safetycuts.optimize_with_antichain_weights):
+            self._apply_antichain_weights_certificate(stG)
         
         return self._lowerbound_k
+
+    def _apply_antichain_weights_certificate(self, stG):
+        """
+        The certificate of `flowpaths/utils/antichains.py` §3: with k = w (the width of the positive, non-ignored
+        edges), the weights of every solution are the values of every maximum antichain. If two maximum antichains
+        have different multisets of values (or a value occurring once is on two incomparable edges of maximum
+        antichains), no decomposition into w paths exists, and the lower bound becomes w + 1 (without an ILP). The
+        width is itself a lower bound. The statistics (`antichain_*`) are added to `solve_statistics`.
+        """
+        start_time = time.perf_counter()
+        flows = mfdbounds.get_constrained_flows(stG, self.flow_attr, self.edges_to_ignore)
+        if len(flows) == 0 or any(f < 0 for f in flows.values()):
+            return
+        scale = max(1.0, max(abs(f) for f in flows.values()))
+        tolerance = safetycuts.EXCESS_RELATIVE_TOLERANCE * scale
+        value_tolerance = max(tolerance, 10 * self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
+        structure = antichains.compute_antichain_structure(stG, flows, tolerance, value_tolerance)
+        if structure is None:
+            return
+        stats = self._bounds_statistics
+        stats["antichain_width"] = structure.width
+        stats["antichain_lowerbound_before"] = self._lowerbound_k
+        stats["antichain_consistent"] = structure.consistent
+        stats["antichain_consistent_multisets"] = structure.consistent_multisets
+        stats["antichain_left_right_differ"] = structure.left_right_differ
+        stats["antichain_unique_values_on_chains"] = structure.unique_values_on_chains
+        stats["antichain_middle_components"] = structure.num_middle_components
+        stats["antichain_inconsistent_components"] = structure.num_inconsistent_components
+        # Level cuts with w positive edges are maximum antichains too (their values are compared for the statistics)
+        level_differ = False
+        for cut in stG.get_level_cuts():
+            positive = [e for e in cut if flows.get(e, 0) > tolerance]
+            if len(positive) == structure.width and not antichains.same_multiset(
+                    [flows[e] for e in positive], structure.values, value_tolerance):
+                level_differ = True
+        stats["antichain_level_cut_differ"] = level_differ
+        self._lowerbound_k = max(self._lowerbound_k, structure.width)
+        raised = self._lowerbound_k == structure.width and not structure.consistent
+        if raised:
+            self._lowerbound_k = structure.width + 1
+            utils.logger.info(f"{__name__}: the maximum antichains have different values: no decomposition into "
+                              f"{structure.width} paths; lower bound {self._lowerbound_k}")
+        stats["antichain_lowerbound_raised"] = raised
+        stats["antichain_lowerbound"] = self._lowerbound_k
+        stats["antichain_certificate_time"] = time.perf_counter() - start_time
 
     @staticmethod
     def _get_num_distinct_values(values: list, tolerance: float) -> int:
