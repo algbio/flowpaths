@@ -43,14 +43,18 @@ MODEL_KINDS_BY_CLASS = {
     "MinFlowDecomp": "mfd",
     "kFlowDecomp": "kfd",
     "kLeastAbsErrors": "klae",
+    "kLeastSquares": "kls",
     "kMinPathError": "kmpe",
     "MinFlowDecompCycles": "mfd_cycles",
     "kFlowDecompCycles": "kfd_cycles",
     "kLeastAbsErrorsCycles": "klae_cycles",
+    "kLeastSquaresCycles": "kls_cycles",
     "kMinPathErrorCycles": "kmpe_cycles",
 }
 ERROR_MODELS = {"klae", "kmpe", "klae_cycles", "kmpe_cycles"}
 MFD_MODELS = {"mfd", "mfd_cycles"}
+# The least-squares models: objective sum_e c_e (f_e - phi_e)^2 (plus the penalty of the used additional edges)
+LS_MODELS = {"kls", "kls_cycles"}
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -237,6 +241,27 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         if model in ("klae", "klae_cycles"):
             trusted = sum(1 for e, f in flows.items() if error_scaling.get(e, 1) * f > u)
             feats["trusted_by_u_fraction"] = trusted / feats["m"]
+        return
+
+    if model in LS_MODELS:
+        # As for the error models, with the least-squares objective: U = sum_e c_e (f_e - explained_e)^2 of the greedy
+        # decomposition into the k heaviest paths (walks), and T(U) = {e : c_e f_e^2 > U} (utils/objectivebound.py).
+        # LB = 0.
+        k = feats["k"]
+        capacity = {e: f for e, f in flows.items() if f > 0}
+        walks = objectivebound.widest_walks_greedy(stG, capacity, max_walks=k)
+        explained = {}
+        for walk, bottleneck in walks:
+            for e in zip(walk[:-1], walk[1:]):
+                explained[e] = explained.get(e, 0) + bottleneck
+        total = sum(error_scaling.get(e, 1) * f * f for e, f in flows.items())
+        u = sum(error_scaling.get(e, 1) * (f - explained.get(e, 0)) ** 2 for e, f in flows.items())
+        feats["lb"] = 0
+        feats["ub"] = u
+        feats["gap"] = u
+        feats["u_relative"] = u / total if total > 0 else 0.0
+        trusted = sum(1 for e, f in flows.items() if error_scaling.get(e, 1) * f * f > u)
+        feats["trusted_by_u_fraction"] = trusted / feats["m"]
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -285,8 +310,16 @@ COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the 
 
 ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
 # The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
-PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles"})
-WEIGHTED_MODELS = ALL_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
+PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls_cycles"})
+# The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
+# by F (see its constructor), kLeastSquaresCycles by k*F
+WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
+# The models of the least-squares rules (results/feeling/auto_kls/summary.md): kLeastSquares supports the component
+# split and the unitig contraction, kLeastSquaresCycles does not
+LS_COMPONENT_MODELS = frozenset({"kls"})
+LS_CONTRACTION_MODELS = frozenset({"kls"})
+LS_OBJECTIVE_BOUND_TRUST_MODELS = frozenset({"kls", "kls_cycles"})
+LS_GIVEN_WEIGHTS_SAFETY_MODELS = frozenset({"kls"})
 
 
 def _fmt(value):
@@ -304,7 +337,7 @@ def _decide_component_dp(f):
     c, k, w = f["components"], f["k"], f["width"]
     # kMinPathError must cover every edge, so a component c needs at least width(c) paths: with k = width the
     # allocation is forced, and the DP has nothing to choose. kLeastAbsErrors components can get 0 paths.
-    free = f["model"] in ("klae", "klae_cycles") or (k is not None and w is not None and k > w)
+    free = f["model"] in ("klae", "klae_cycles", "kls") or (k is not None and w is not None and k > w)
     if c >= COMPONENT_DP_MIN_COMPONENTS and free and not f["given_weights"]:
         return ({"optimize_with_component_dp": True},
                 f"components = {c} >= {COMPONENT_DP_MIN_COMPONENTS} and the allocation of k = {k} paths is not forced", True)
@@ -344,13 +377,13 @@ def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
         name="component_split", keys=("optimize_with_component_split",),
-        models=frozenset({"mfd", "mfd_cycles", "klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
+        models=frozenset({"mfd", "mfd_cycles", "klae", "kmpe", "klae_cycles", "kmpe_cycles"}) | LS_COMPONENT_MODELS,
         mechanism="Every path lies in one weakly connected component, so several small models replace one large one.",
         decide=_decide_component_split,
         evidence="components >= 2: MFD 1.32x (30 graphs), kMPE 1.26x (28); kLAE 1.00x (its allocation is never forced, see component_dp)"))
     register_auto_rule(AutoRule(
         name="component_dp", keys=("optimize_with_component_dp",),
-        models=frozenset({"klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
+        models=frozenset({"klae", "kmpe", "klae_cycles", "kmpe_cycles"}) | LS_COMPONENT_MODELS,
         mechanism="When the allocation of the k paths to the components is not forced, a min-sum DP over small "
                   "per-component models replaces the model of the whole graph.",
         decide=_decide_component_dp,
@@ -358,7 +391,7 @@ def _define_rules():
                  "kMPE with k = width: forced, 1.00x"))
     register_auto_rule(AutoRule(
         name="unitig_contraction", keys=("optimize_with_unitig_contraction",),
-        models=ALL_MODELS,
+        models=(ALL_MODELS - LS_MODELS) | LS_CONTRACTION_MODELS,
         mechanism="A path uses all edges of a unitig or none, so one variable per unitig replaces one per edge.",
         decide=_decide_unitig_contraction,
         evidence="speed-up grows as the kept fraction falls: <= 0.48: MFD 1.29x, kLAE 1.40x, kMPE 1.93x; "
@@ -398,7 +431,7 @@ def _define_rules():
         evidence="MFD 1.04x overall, 1.54x on the graphs where it closes the gap to the greedy; cyclic 1.00x"))
     register_auto_rule(AutoRule(
         name="objective_bound_trust", keys=("optimize_with_objective_bound_trusted_edges",),
-        models=frozenset({"klae", "klae_cycles"}),
+        models=frozenset({"klae", "klae_cycles"}) | LS_OBJECTIVE_BOUND_TRUST_MODELS,
         mechanism="An edge whose error alone exceeds an upper bound U is in every optimal solution, so it is trusted "
                   "for safety (|T(U)|/m of the edges).",
         decide=_always("optimize_with_objective_bound_trusted_edges", "always (the heuristics for U are cheap)"),
@@ -442,7 +475,7 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
                            f"{max_trusted_fraction})", on)
     # Evidence (results/feeling/rag_models, notes/09): R_agg helped only kLAE on DAGs (HiGHS 21 -> 29 solved, 1.20x);
     # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain.
-    return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}),
+    return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}) | LS_GIVEN_WEIGHTS_SAFETY_MODELS,
                     mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
                               "every such solution contains.", decide=decide,
                     evidence="kLAE on DAGs (40 graphs, 60 s): HiGHS 21 -> 29 solved, 1.20x; Gurobi 32 -> 36 solved; "

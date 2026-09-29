@@ -183,7 +183,8 @@ def test_given_weights_safety_rule_is_registered_for_klae_only():
     # The R_agg rule is registered (results/feeling/rag_models: it helps kLAE on DAGs only)
     rules = [r for r in automode.AUTO_RULES if r.name == "given_weights_safety"]
     assert len(rules) == 1
-    assert rules[0].models == frozenset({"klae"})
+    # (and for kLeastSquares if its feeling run passed the bar, results/feeling/auto_kls; LS_GIVEN_WEIGHTS_SAFETY_MODELS)
+    assert rules[0].models == frozenset({"klae"}) | automode.LS_GIVEN_WEIGHTS_SAFETY_MODELS
     assert rules[0].keys == ("optimize_with_given_weights_safety",)
 
 

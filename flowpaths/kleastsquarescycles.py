@@ -6,6 +6,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import objectivebound
+from flowpaths.utils import automode
 import copy
 import numpy as np
 import time
@@ -321,8 +322,12 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
                 on_timeout="fallback",
             ))
-        # We copy the dict, since we add entries to it below
-        self.optimization_options = dict(optimization_options or {})
+        # A copy of the options (we add entries to it below). With the auto mode (optimization_options={"mode": "auto"},
+        # see utils/automode.py), the options that the user did not set are chosen from features of the graph
+        self.optimization_options = automode.apply_auto_mode(
+            self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
+            constraints=self.subset_constraints,
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None)
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
@@ -351,6 +356,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self.solve_statistics = {}
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = "miqp" if self.exact else "pwl"
+        automode.record_report(self)
         self.solve_time_start = time.perf_counter()
 
         # The edges contributing to the objective
