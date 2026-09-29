@@ -192,13 +192,14 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type == int:
             self.w_max = [int(x) for x in self.w_max]
 
-        options = dict(optimization_options or {})
+        optimization_options = dict(optimization_options or {})
+        options = optimization_options
         options["trusted_edges_for_safety"] = {e for s in range(self.S) for e in self.lb[s] if self.lb[s][e] > 0}
-        self.optimize_with_inexact_flow_safe_paths = options.get(
+        self.optimize_with_inexact_flow_safe_paths = optimization_options.get(
             "optimize_with_inexact_flow_safe_paths", kInexactFlowDecomp.optimize_with_inexact_flow_safe_paths)
-        self.optimize_with_weight_sum_lowerbound = options.get(
+        self.optimize_with_weight_sum_lowerbound = optimization_options.get(
             "optimize_with_weight_sum_lowerbound", kInexactFlowDecomp.optimize_with_weight_sum_lowerbound)
-        self.optimize_with_product_flow_conservation = options.get(
+        self.optimize_with_product_flow_conservation = optimization_options.get(
             "optimize_with_product_flow_conservation", kInexactFlowDecomp.optimize_with_product_flow_conservation)
         # Given weights are not supported; flow-safe paths of the core need exact edges (none here)
         options["optimize_with_flow_safe_paths"] = False
