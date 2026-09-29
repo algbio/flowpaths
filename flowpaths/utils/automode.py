@@ -314,12 +314,15 @@ PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
-# The models of the least-squares rules (results/feeling/auto_kls/summary.md): kLeastSquares supports the component
-# split and the unitig contraction, kLeastSquaresCycles does not
-LS_COMPONENT_MODELS = frozenset({"kls"})
+# The least-squares models of the rules (results/feeling/auto_kls/summary.md). kLeastSquares supports the unitig
+# contraction (kLeastSquaresCycles does not), but it gains only on contractible graphs: its own threshold. It supports
+# the component split and DP too, but with the DP it lost graphs (it solves every component for every j <= k), so the
+# component rules do not apply to it (its static defaults: split only when the allocation is forced). The given-weights
+# safety R_agg did not pass the bar for kLeastSquares (see the evidence of the rule).
 LS_CONTRACTION_MODELS = frozenset({"kls"})
+LS_UNITIG_KEPT_FRACTION_MAX = 0.6
 LS_OBJECTIVE_BOUND_TRUST_MODELS = frozenset({"kls", "kls_cycles"})
-LS_GIVEN_WEIGHTS_SAFETY_MODELS = frozenset({"kls"})
+LS_GIVEN_WEIGHTS_SAFETY_MODELS = frozenset()
 
 
 def _fmt(value):
@@ -337,7 +340,7 @@ def _decide_component_dp(f):
     c, k, w = f["components"], f["k"], f["width"]
     # kMinPathError must cover every edge, so a component c needs at least width(c) paths: with k = width the
     # allocation is forced, and the DP has nothing to choose. kLeastAbsErrors components can get 0 paths.
-    free = f["model"] in ("klae", "klae_cycles", "kls") or (k is not None and w is not None and k > w)
+    free = f["model"] in ("klae", "klae_cycles") or (k is not None and w is not None and k > w)
     if c >= COMPONENT_DP_MIN_COMPONENTS and free and not f["given_weights"]:
         return ({"optimize_with_component_dp": True},
                 f"components = {c} >= {COMPONENT_DP_MIN_COMPONENTS} and the allocation of k = {k} paths is not forced", True)
@@ -348,11 +351,13 @@ def _decide_component_dp(f):
 
 def _decide_unitig_contraction(f):
     kept = f["unitig_kept_fraction"]
-    if kept is not None and kept <= UNITIG_KEPT_FRACTION_MAX:
+    threshold = LS_UNITIG_KEPT_FRACTION_MAX if f["model"] in LS_MODELS else UNITIG_KEPT_FRACTION_MAX
+    if kept is not None and kept <= threshold:
         return ({"optimize_with_unitig_contraction": True},
-                f"unitig kept-edge fraction = {_fmt(kept)} <= {UNITIG_KEPT_FRACTION_MAX}: fewer variables and rows", True)
+                f"unitig kept-edge fraction = {_fmt(kept)} <= {threshold}: fewer variables and rows", True)
     return ({"optimize_with_unitig_contraction": False},
-            f"unitig kept-edge fraction = {_fmt(kept)} > {UNITIG_KEPT_FRACTION_MAX}: nothing to contract", False)
+            f"unitig kept-edge fraction = {_fmt(kept)} > {threshold}: "
+            + ("too little to contract" if threshold < UNITIG_KEPT_FRACTION_MAX else "nothing to contract"), False)
 
 
 def _decide_mfdw(f):
@@ -377,25 +382,31 @@ def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
         name="component_split", keys=("optimize_with_component_split",),
-        models=frozenset({"mfd", "mfd_cycles", "klae", "kmpe", "klae_cycles", "kmpe_cycles"}) | LS_COMPONENT_MODELS,
+        models=frozenset({"mfd", "mfd_cycles", "klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
         mechanism="Every path lies in one weakly connected component, so several small models replace one large one.",
         decide=_decide_component_split,
-        evidence="components >= 2: MFD 1.32x (30 graphs), kMPE 1.26x (28); kLAE 1.00x (its allocation is never forced, see component_dp)"))
+        evidence="components >= 2: MFD 1.32x (30 graphs), kMPE 1.26x (28); kLAE 1.00x (its allocation is never forced, see component_dp); "
+                 "not for kLeastSquares (see component_dp; without the DP its split is forced only by constraints or "
+                 "cover_every_edge, and then the static default splits)"))
     register_auto_rule(AutoRule(
         name="component_dp", keys=("optimize_with_component_dp",),
-        models=frozenset({"klae", "kmpe", "klae_cycles", "kmpe_cycles"}) | LS_COMPONENT_MODELS,
+        models=frozenset({"klae", "kmpe", "klae_cycles", "kmpe_cycles"}),
         mechanism="When the allocation of the k paths to the components is not forced, a min-sum DP over small "
                   "per-component models replaces the model of the whole graph.",
         decide=_decide_component_dp,
         evidence="kLAE, components >= 2: 1.13x, 3 -> 4 solved of 28; kMPE with k = width + 2: 1.45x, 8 -> 12 solved; "
-                 "kMPE with k = width: forced, 1.00x"))
+                 "kMPE with k = width: forced, 1.00x. Not for kLeastSquares: on IsoQuant raw human/mouse (k = width, 60 s) "
+                 "the DP lost graphs, HiGHS 88 -> 74, Gurobi 91 -> 76 solved of 128 (it solves every component for "
+                 "every j <= k; results/feeling/auto_kls)"))
     register_auto_rule(AutoRule(
         name="unitig_contraction", keys=("optimize_with_unitig_contraction",),
         models=(ALL_MODELS - LS_MODELS) | LS_CONTRACTION_MODELS,
         mechanism="A path uses all edges of a unitig or none, so one variable per unitig replaces one per edge.",
         decide=_decide_unitig_contraction,
         evidence="speed-up grows as the kept fraction falls: <= 0.48: MFD 1.29x, kLAE 1.40x, kMPE 1.93x; "
-                 "> 0.76: 1.00-1.11x; kept = 1 (most cyclic graphs): 0.93-1.02x"))
+                 "> 0.76: 1.00-1.11x; kept = 1 (most cyclic graphs): 0.93-1.02x. kLeastSquares (threshold 0.6; 348 "
+                 "IsoQuant raw and TCBB24 noisy DAGs, 60 s): kept <= 0.6: HiGHS 161 -> 165 solved, 1.11-1.28x, Gurobi "
+                 "166 -> 167, 1.05-1.27x; kept > 0.6: 0.92-1.09x; kLeastSquaresCycles has no contraction"))
     register_auto_rule(AutoRule(
         name="mfdw", keys=("optimize_with_mfdw",), models=frozenset({"mfd"}),
         mechanism="The linear MFDW model (weights from a fixed set) gives an upper bound U, so the search over k "
@@ -435,7 +446,10 @@ def _define_rules():
         mechanism="An edge whose error alone exceeds an upper bound U is in every optimal solution, so it is trusted "
                   "for safety (|T(U)|/m of the edges).",
         decide=_always("optimize_with_objective_bound_trusted_edges", "always (the heuristics for U are cheap)"),
-        evidence="kLAE 1.03x; 1.08-1.09x when |T(U)|/m > 0, 1.01x otherwise"))
+        evidence="kLAE 1.03x; 1.08-1.09x when |T(U)|/m > 0, 1.01x otherwise. kLeastSquares (T(U) = {e : c_e f_e^2 > U}, "
+                 "348 DAGs, 60 s): HiGHS 216 -> 229, Gurobi 230 -> 238 solved, time sums -5% / -9%, geo-mean 0.97x / "
+                 "0.73x (the heuristics cost ~0.05 s on graphs solved in milliseconds); kLeastSquaresCycles (180 "
+                 "RECOMB26 imperfect graphs): HiGHS 19 -> 28, Gurobi 21 -> 32 solved (3.0x, 2.5x)"))
     register_auto_rule(AutoRule(
         name="tight_weight_bounds", keys=("optimize_with_tight_weight_bounds",), models=WEIGHTED_MODELS,
         mechanism="Bounding the path weights by the largest flow value F instead of k*F tightens the big-M "
@@ -453,7 +467,9 @@ def _define_rules():
                  "Gurobi 31 -> 43 and 55 -> 63 (1.6-1.9x); kLAE with cycles (RECOMB26 imperfect, 180 graphs): HiGHS "
                  "7 -> 33, Gurobi 23 -> 58 solved. Not enabled: kMPE (Gurobi loses solved graphs on 2 of 3 sets, "
                  "0.9-1.8x), kMPE with cycles (0.92-1.04x, HiGHS 127 -> 121 solved), MFD with cycles (0.90-0.95x); "
-                 "kLeastSquares gains too (HiGHS 21 -> 37, Gurobi 26 -> 38) but has no auto mode yet"))
+                 "kLeastSquares (348 IsoQuant raw and TCBB24 noisy DAGs, 60 s, on top of the other auto rules): HiGHS "
+                 "200 -> 238, Gurobi 214 -> 244 solved (1.24x, 1.08x); kLeastSquaresCycles (RECOMB26 imperfect, 180 "
+                 "graphs, k = width): HiGHS 10 -> 28, Gurobi 16 -> 32 solved (4.9x, 4.5x)"))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
@@ -474,12 +490,16 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
         return ({key: on}, f"gap = {_fmt(f.get('gap'))}, |T(U)|/m = {_fmt(t)} (on iff gap > 0 and |T(U)|/m <= "
                            f"{max_trusted_fraction})", on)
     # Evidence (results/feeling/rag_models, notes/09): R_agg helped only kLAE on DAGs (HiGHS 21 -> 29 solved, 1.20x);
-    # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain.
+    # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain. kLeastSquares
+    # (results/feeling/auto_kls, 348 DAGs, 60 s, on top of the other auto rules): HiGHS 229 -> 238, Gurobi 238 -> 244
+    # solved, but geo-mean 0.78x / 0.77x and the Gurobi time sum +1%: below the bar, not enabled
+    # (LS_GIVEN_WEIGHTS_SAFETY_MODELS).
     return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}) | LS_GIVEN_WEIGHTS_SAFETY_MODELS,
                     mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
                               "every such solution contains.", decide=decide,
                     evidence="kLAE on DAGs (40 graphs, 60 s): HiGHS 21 -> 29 solved, 1.20x; Gurobi 32 -> 36 solved; "
-                             "kMPE and discordant nodes 2.5-3.6x slower (not enabled there)")
+                             "kMPE and discordant nodes 2.5-3.6x slower (not enabled there); kLeastSquares: +9 / +6 "
+                             "solved of 348 but 0.78x / 0.77x (not enabled)")
 
 
 # --------------------------------------------------------------------------------------------------------------------

@@ -247,39 +247,94 @@ def _rules(model):
     return {r["rule"]: r for r in model.solve_statistics["auto_mode"]["rules"]}
 
 
+def _chain_graph():
+    # Two components, each a bubble whose branches are long chains: the unitig contraction keeps few edges
+    G = nx.DiGraph()
+    for c, (f1, f2) in enumerate([(7, 3), (5, 4)]):
+        for branch, f in (("x", f1), ("y", f2)):
+            chain = [f"c{c}s"] + [f"c{c}{branch}{j}" for j in range(4)] + [f"c{c}t"]
+            for j, (u, v) in enumerate(zip(chain[:-1], chain[1:])):
+                G.add_edge(u, v, flow=f + (1 if j == 2 else 0))
+    return G
+
+
+def _synthetic_decisions(model, **features):
+    f = automode.compute_features(tiny_dag(), model, "flow", int, k=2)
+    f.update(features)
+    options, report = automode.resolve_options(model, f, {"mode": "auto"})
+    return options, {r["rule"]: r for r in report["rules"]}
+
+
+def test_auto_rules_kls_synthetic():
+    options, rules = _synthetic_decisions("kls", unitig_kept_fraction=0.5, components=3)
+    assert options["optimize_with_unitig_contraction"] is True and rules["unitig_contraction"]["fired"]
+    assert options["optimize_with_product_flow_conservation"] is True
+    assert options["optimize_with_objective_bound_trusted_edges"] is True
+    # not for kLeastSquares: the component rules (the DP lost graphs), R_agg (below the bar), tight weight bounds
+    # (not read by the model)
+    for name in ("component_split", "component_dp", "given_weights_safety", "tight_weight_bounds", "mfdw"):
+        assert name not in rules
+    # the least-squares threshold of the contraction, and the other models' one
+    options, rules = _synthetic_decisions("kls", unitig_kept_fraction=0.7)
+    assert options["optimize_with_unitig_contraction"] is False and "too little" in rules["unitig_contraction"]["reason"]
+    options, _ = _synthetic_decisions("klae", unitig_kept_fraction=0.7)
+    assert options["optimize_with_unitig_contraction"] is True
+    # kLeastSquaresCycles: no contraction, no components, no tight weight bounds
+    options, rules = _synthetic_decisions("kls_cycles", unitig_kept_fraction=0.5, components=3)
+    assert set(rules) == {"objective_bound_trust", "product_flow_conservation"}
+
+
 def test_auto_mode_kls_rules_and_report():
-    G, k, _ = _two_components(2)
-    m = fp.kLeastSquares(G, flow_attr="flow", k=k, weight_type=int, optimization_options={"mode": "auto"}, solver_options=HIGHS)
+    G = _chain_graph()
+    m = fp.kLeastSquares(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"mode": "auto"}, solver_options=HIGHS)
     m.solve()
     assert m.is_solved()
     report = m.solve_statistics["auto_mode"]
     assert report["model"] == "kls" and report["features"]["components"] == 2
+    assert report["features"]["unitig_kept_fraction"] <= automode.LS_UNITIG_KEPT_FRACTION_MAX
     rules = _rules(m)
-    expected = {"component_split", "component_dp", "unitig_contraction", "objective_bound_trust",
-                "product_flow_conservation"}
-    assert expected <= set(rules)
-    assert "tight_weight_bounds" not in rules and "mfdw" not in rules
-    assert rules["component_dp"]["fired"] and m.solve_statistics["component_split_mode"] == "dp"
-    # The models of the components reuse the decisions: no "mode", no report of their own
+    assert rules["unitig_contraction"]["fired"] and rules["product_flow_conservation"]["fired"]
+    assert rules["objective_bound_trust"]["fired"]
+    for name in ("component_split", "component_dp", "tight_weight_bounds", "given_weights_safety"):
+        assert name not in rules
+    applied = m.solve_statistics["optimizations_applied"]
+    assert "optimize_with_unitig_contraction" in applied and "optimize_with_product_flow_conservation" in applied
+    assert m.solve_statistics.get("component_split_mode") is None
+
+
+def test_auto_mode_kls_components_reuse_the_decisions():
+    # With cover_every_edge and k = width the allocation is forced, so the static default splits the graph: the
+    # models of the components receive the resolved options (no "mode", no report of their own)
+    G = _chain_graph()
+    width = fp.stDAG(G).get_width()
+    m = fp.kLeastSquares(G, flow_attr="flow", k=width, weight_type=int, cover_every_edge=True,
+                         optimization_options={"mode": "auto"}, solver_options=HIGHS)
+    m.solve()
+    assert m.is_solved() and m.solve_statistics["component_split_mode"] == "forced"
+    assert m.solve_statistics["auto_mode"]["model"] == "kls"
+    assert len(m._component_split.submodels) == 2
     for submodel in m._component_split.submodels.values():
         assert "mode" not in submodel.optimization_options
         assert submodel._auto_mode_report is None
-        assert submodel.optimization_options.get("optimize_with_product_flow_conservation") == \
-            m.optimization_options.get("optimize_with_product_flow_conservation")
+        assert submodel.optimization_options.get("optimize_with_product_flow_conservation") is True
+        assert submodel.optimization_options.get("optimize_with_unitig_contraction") is True
+    base = _solve_ls(G, dict(k=width, cover_every_edge=True), {"optimize_with_component_split": False}, HIGHS)
+    assert _close(_optimum(base), _optimum(m))
 
 
 def test_auto_mode_kls_user_options_win():
-    G, k, _ = _two_components(0)
-    options = {"mode": "auto", "optimize_with_component_dp": False, "optimize_with_unitig_contraction": False,
-               "optimize_with_product_flow_conservation": False}
-    m = fp.kLeastSquares(G, flow_attr="flow", k=k, weight_type=int, optimization_options=options, solver_options=HIGHS)
+    G = _chain_graph()
+    options = {"mode": "auto", "optimize_with_unitig_contraction": False,
+               "optimize_with_product_flow_conservation": False, "optimize_with_objective_bound_trusted_edges": False}
+    m = fp.kLeastSquares(G, flow_attr="flow", k=3, weight_type=int, optimization_options=options, solver_options=HIGHS)
     m.solve()
     rules = _rules(m)
-    for name in ("component_dp", "unitig_contraction", "product_flow_conservation"):
-        assert "overridden" in rules[name]["reason"]
-    assert m.solve_statistics.get("component_split_mode") is None
-    assert "optimize_with_unitig_contraction" not in m.solve_statistics["optimizations_applied"]
-    assert "optimize_with_product_flow_conservation" not in m.solve_statistics["optimizations_applied"]
+    for name in ("unitig_contraction", "product_flow_conservation", "objective_bound_trust"):
+        assert "overridden" in rules[name]["reason"] and not rules[name]["fired"]
+    applied = m.solve_statistics["optimizations_applied"]
+    assert "optimize_with_unitig_contraction" not in applied
+    assert "optimize_with_product_flow_conservation" not in applied
+    assert m.solve_statistics["objective_upper_bound"] is None
 
 
 @pytest.mark.parametrize("seed", range(3))
