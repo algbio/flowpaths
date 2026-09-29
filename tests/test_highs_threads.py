@@ -32,7 +32,7 @@ def test_changing_highs_threads_in_one_process(thread_sequence):
 
 
 def test_direct_highspy_use_before_the_first_model():
-    # E37f: a direct use of highspy (default threads) before the first flowpaths model made that model return kNotset
+    # E37: a direct use of highspy (default threads) before the first flowpaths model made that model return kNotset
     import subprocess, sys, textwrap
     code = textwrap.dedent("""
         import highspy, networkx as nx, flowpaths as fp

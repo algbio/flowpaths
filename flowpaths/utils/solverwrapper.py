@@ -901,7 +901,7 @@ class SolverWrapper:
         """
         previous = SolverWrapper._highs_scheduler_threads
         # previous is None: no flowpaths run yet in this process, but other code may have created the scheduler with
-        # another thread count (e.g. a direct use of highspy), so it is reset too (E37f)
+        # another thread count (e.g. a direct use of highspy), so it is reset too (E37)
         if previous is None or previous != self.threads:
             utils.logger.debug(f"{__name__}: resetting the HiGHS scheduler ({previous} -> {self.threads} threads)")
             highspy.Highs.resetGlobalScheduler(True)
