@@ -148,6 +148,60 @@ This class implements a more general version, as follows:
     \sum_{(u,v) \in E'}\lambda_{(u,v)} \cdot \Big|f(u,v) - w(u,v)\Big| + \lambda \sum_{(s,v) \in E} f(s,v).
     $$
 
+5. The correction can also **add edges absent from the input graph** (e.g. missed splice junctions), given as candidate edges
+   (parameter `candidate_edges`), each with a cost per unit of flow and a fixed cost. See [Candidate edges](#candidate-edges) below.
+
+### Candidate edges
+
+Pass a set $C$ of pairs of nodes that are **not** edges of $G$ as `candidate_edges`: the corrected flow may then use them. Every
+$e \in C$ has a flow $y_e \geq 0$, which takes part in the flow conservation constraints, a cost $c_e \geq 0$ per unit of flow and a
+fixed cost $F_e \geq 0$, paid if the edge is used (a binary $z_e$ with $y_e \leq M_e z_e$). The objective becomes
+$$
+\sum_{(u,v) \in E'}\lambda_{(u,v)} \cdot \Big|f(u,v) - w(u,v)\Big| + \lambda \sum_{(s,v)} f(s,v) + \sum_{e \in C} \big(c_e\, y_e + F_e\, z_e\big).
+$$
+
+- `candidate_edges` is a list of pairs `(u, v)`, or a dict `{(u, v): {"unit_cost": c, "fixed_cost": F}}`; the missing costs are
+  `candidate_edge_unit_cost` (default `1`: with the L1 error and no fixed cost, an absent edge then costs exactly as an edge observed
+  with weight 0) and `candidate_edge_fixed_cost` (default `0`, and then no binary variables are created).
+- The sources and sinks (where flow may start and end) are those of $G$ (plus `additional_starts` / `additional_ends`): a candidate edge
+  entering a source does not turn it into a node where flow may end, and a candidate edge leaving a sink does not turn it into a node
+  where flow may start.
+- The sparsity term $\lambda \sum_{(s,v)} f(s,v)$ is the flow value, i.e. the total weight of any decomposition into source-to-sink paths:
+  it already counts the flow on the candidate edges (once). To penalize the number of added edges, use the fixed costs.
+- If $G$ is acyclic but $G$ plus the candidate edges is not, a `ValueError` is raised, unless `allow_candidate_cycles=True` (the
+  model is then solved as for graphs with cycles: `sparsity_lambda` must be 0, and the corrected flow may contain a circulation).
+- With flows on nodes (`flow_attr_origin="node"`), a candidate edge joins two nodes and has no weight of its own: its flow counts in the corrected
+  values of its two endpoints.
+- The candidate edges with positive corrected flow are added to the corrected graph, and are listed (with their flow) in
+  `get_solution()["added_edges"]` (and in `get_corrected_graph().graph["added_edges"]`).
+- With `error_norm="l2"`, the costs of the candidate edges stay linear; positive fixed costs make the model a mixed-integer QP, which
+  requires Gurobi. Candidate edges are not supported with `error_norm="l2_normalized"`.
+
+For example, in the graph below the junction $(a, c)$ was missed: $a$ receives 10 but sends 5, and $c$ sends 5 but receives 0.
+Without candidate edges, the minimum error is 10; with the candidate $(a, c)$ it is 0, at a cost of $5 \cdot 1 + 2 = 7$.
+
+```python
+graph = nx.DiGraph()
+graph.add_edge("s", "a", flow=10)
+graph.add_edge("a", "b", flow=5)
+graph.add_edge("b", "t", flow=5)
+graph.add_edge("s", "c", flow=0)
+graph.add_edge("c", "t", flow=5)
+
+correction_model = fp.MinErrorFlow(
+    graph,
+    flow_attr="flow",
+    candidate_edges={("a", "c"): {"unit_cost": 1, "fixed_cost": 2}, ("b", "c"): {}},
+)
+correction_model.solve()
+solution = correction_model.get_solution()
+print(solution["added_edges"])     # {('a', 'c'): 5.0}
+print(solution["objective_value"]) # 7.0 (error 0, plus the cost of the added edge)
+corrected_graph = solution["graph"]  # includes the edge (a, c), with flow 5.0
+```
+
+See also the example [min_error_flow_candidate_edges.py](https://github.com/algbio/flowpaths/blob/main/examples/min_error_flow_candidate_edges.py).
+
 ## 4. Squared errors (L2)
 
 With `error_norm="l2"`, the objective is the sum of the (scaled) squared errors

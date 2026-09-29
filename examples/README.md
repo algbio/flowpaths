@@ -84,6 +84,7 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 
 - [**least_abs_errors.py**](least_abs_errors.py) - Basic usage of $k$-Least Absolute Errors solver to minimize sum of absolute errors
 - [**min_error_flow.py**](min_error_flow.py) - Minimum Error Flow solver for finding minimal flow corrections
+- [**min_error_flow_candidate_edges.py**](min_error_flow_candidate_edges.py) - Minimum Error Flow that may also add absent (candidate) edges, e.g. missed splice junctions
 - [**min_path_cover.py**](min_path_cover.py) - Minimum Path Cover solver to cover all edges with minimum paths
 - [**min_set_cover.py**](min_set_cover.py) - Minimum Set Cover problem (selects minimum-weight subsets to cover universe)
 - [**min_gen_set.py**](min_gen_set.py) - Minimum Generating Set solver with partition constraints
