@@ -265,6 +265,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._component_models = None
         # The kFlowDecomp models for the different k share the preprocessing not depending on k
         self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
+        self._reuse_auto_mode_st_graph()
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
@@ -353,6 +354,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _reuse_auto_mode_st_graph(self):
+        # With the auto mode, the features were computed on an stDAG of self.G (with its width, and the greedy
+        # decomposition when the flow is conserved); the loop over k reuses it (the same construction as its own)
+        st_graph = getattr(self, "_auto_mode_st_graph", None)
+        if self._preprocessing_cache is None or not isinstance(st_graph, stdag.stDAG) or st_graph.base_graph is not self.G:
+            return
+        self._preprocessing_cache.get_st_graph("stdag", lambda: st_graph)
+        greedy = st_graph.__dict__.get("_auto_mode_greedy")
+        if greedy is not None and greedy[0] == self.flow_attr:
+            self._preprocessing_cache.get("greedy_decomposition", lambda: ([list(p) for p in greedy[1]], list(greedy[2])),
+                                          anchor=st_graph)
 
     def _new_kflowdecomp_model(self, k: int, optimization_options: dict, solver_options: dict):
         # The kFlowDecomp model with k paths of the loop over k

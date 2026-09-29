@@ -216,7 +216,9 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
             feats["antichain_width_matches_k"] = antichain_width is not None and target == antichain_width
         # UB: the greedy (maximum-bottleneck) decomposition, when the flow is conserved (DAGs only)
         if not model.endswith("_cycles") and len(edges_to_ignore) == 0 and _conserves_flow(stG, flow_attr):
-            paths, _ = stG.decompose_using_max_bottleneck(flow_attr)
+            paths, weights = stG.decompose_using_max_bottleneck(flow_attr)
+            # (reused by MinFlowDecomp, see apply_auto_mode)
+            stG.__dict__["_auto_mode_greedy"] = (flow_attr, [list(p) for p in paths], list(weights))
             feats["ub"] = len(paths)
             feats["gap"] = len(paths) - lb
         return
@@ -609,7 +611,11 @@ def apply_auto_mode(model_object, G, optimization_options: dict, **feature_kwarg
         model_object._auto_mode_report = {"mode": "auto", "model": type(model_object).__name__, "features": None,
                                           "rules": [], "note": "no rules for this model: the static defaults are used"}
         return optimization_options
-    features = compute_features(G, model, **feature_kwargs)
+    # The st-graph of the features is kept: MinFlowDecomp reuses it (with its width and greedy decomposition) in the
+    # cache of its loop over k, instead of recomputing them
+    st_graph = _st_graph(G, model.endswith("_cycles"))
+    model_object._auto_mode_st_graph = st_graph
+    features = compute_features(st_graph, model, **feature_kwargs)
     options, report = resolve_options(model, features, optimization_options)
     model_object._auto_mode_report = report
     logger.info(f"{__name__}: auto mode for {model}: " + "; ".join(
