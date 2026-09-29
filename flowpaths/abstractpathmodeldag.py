@@ -1229,6 +1229,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         safe_lists = getattr(self, "safe_lists", None)
         if not safe_lists:
             return 0
+        # With the selections maximizing the number of lists first, the fixed lists are already such a set
+        fixed = getattr(self, "paths_to_fix", None)
+        if self.safe_lists_selection in (safeselection.INCOMPATIBLE_COUNT, safeselection.INCOMPATIBLE_LEX) and fixed \
+                and self._given_weights_safety_certificate is None and not self.optimize_with_safety_as_subpath_constraints:
+            return len(fixed)
 
         def compute():
             initial = self._select_safe_list_indices_by_antichain(safe_lists, largest=True)
