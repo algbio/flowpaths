@@ -281,12 +281,19 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # the loop starts at it; otherwise, it is computed from the first kFlowDecomp model of the loop.
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
         safe_lists_lowerbound = None
-        if use_safe_lists_lowerbound and self.optimization_options.get(
-                "safe_lists_lowerbound_first", MinFlowDecomp.safe_lists_lowerbound_first):
+        mfdw_lowerbound = None
+        first = self.optimization_options.get("safe_lists_lowerbound_first", MinFlowDecomp.safe_lists_lowerbound_first)
+        if first not in (True, False, "keep_mfdw_bound"):
+            raise ValueError(f"safe_lists_lowerbound_first must be True, False or 'keep_mfdw_bound', not {first!r}")
+        if use_safe_lists_lowerbound and first:
+            if first == "keep_mfdw_bound":
+                # MFDW keeps the lower bound of get_lowerbound_k() as its constraint (it is skipped if the greedy meets
+                # the safe-lists lower bound)
+                mfdw_lowerbound = self.get_lowerbound_k()
             safe_lists_lowerbound = self._safe_lists_lowerbound_from_pool()
 
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
-            self._solve_with_mfdw()
+            self._solve_with_mfdw(mfdw_lowerbound)
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
@@ -589,7 +596,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         else:
             utils.logger.info(f"{__name__}: did NOT found an MFD solution with given weights")
 
-    def _solve_with_mfdw(self):
+    def _solve_with_mfdw(self, constraint_lowerbound: int = None):
         # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
         # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
         # used as a MIP start, since the search over k solves kFlowDecomp models only for k < U, where a solution with
@@ -613,6 +620,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
                 return
             upperbound = greedy - 1
+        # (safe_lists_lowerbound_first = "keep_mfdw_bound": the weaker bound as the constraint of MFDW)
+        if constraint_lowerbound is not None:
+            lowerbound = min(lowerbound, constraint_lowerbound)
 
         mfdw_solver_options = copy.deepcopy(self.solver_options)
         mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)

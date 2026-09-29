@@ -460,7 +460,7 @@ def test_lower_bound_first_same_optimum(seed, so):
     for extra in [{}, {"optimize_with_greedy": False}, {"optimize_with_mfdw": True},
                   {"optimize_with_flow_safe_sequences": True, "optimize_with_unitig_contraction": True},
                   {"safe_lists_selection": "antichain"}, {"optimize_with_cache_across_k": False},
-                  {"mode": "auto"}]:
+                  {"mode": "auto"}, {"optimize_with_mfdw": True, "safe_lists_lowerbound_first": "keep_mfdw_bound"}]:
         value, m = mfd_value(G, {**FIRST, **extra}, so, **kw)
         assert value == base, extra
         assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= base
@@ -497,3 +497,12 @@ def test_min_path_cover_lower_bound_same_optimum(seed, so):
             value, m = mpc_value(G, {"use_safe_lists_lowerbound": True, **extra}, so, **kw)
             assert value == base
             assert m.solve_statistics.get("safe_lists_lowerbound", 0) <= base
+
+
+def test_lower_bound_first_keep_mfdw_bound():
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_mfdw": True, "safe_lists_lowerbound_first": "keep_mfdw_bound"}, HIGHS)
+    assert value == 4 and m._bounds_statistics["safe_lists_lowerbound_greedy_certified"] == 1
+    assert "mfdw_status" not in m._bounds_statistics
+    with pytest.raises(ValueError):
+        fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={**FIRST, "safe_lists_lowerbound_first": "x"}).solve()
