@@ -1008,7 +1008,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # If the heuristic of the given-weights safety improved the objective upper bound U of the objective-bound
         # trusted edges (see utils/objectivebound.py), the edges trusted by the new U give more safe sequences
         extra_lists = []
-        if st.get("U_source") == "restricted_master" and hasattr(self, "_objective_bound_trusted_edges_for") \
+        if st.get("U_source") in gws.HEURISTIC_U_SOURCES and hasattr(self, "_objective_bound_trusted_edges_for") \
                 and self.optimize_with_safe_sequences:
             trusted = set(self.trusted_edges_for_safety or set()) | self._objective_bound_trusted_edges_for(engine.U)
             if trusted != set(self.trusted_edges_for_safety or set()):

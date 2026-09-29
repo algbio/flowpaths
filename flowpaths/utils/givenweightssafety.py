@@ -250,6 +250,12 @@ class _ModelRelaxation(_ClassFlowRelaxation):
         return status, bound, sol, elapsed
 
 
+# The values of `stats["U_source"]` for which U is the cost of a solution found by the heuristic (the restricted
+# master, possibly with the unit paths of R_agg as extra candidates), so that U >= OPT and U is below the U given to
+# the engine: the model then recomputes its objective-bound trusted edges T(U) with this U
+HEURISTIC_U_SOURCES = ("restricted_master", "restricted_master+R_agg")
+
+
 class ModelGivenWeightsSafety:
     """
     Given-weights safety on the model graph of a model (see the module documentation). The model builds the instance
