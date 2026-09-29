@@ -51,6 +51,9 @@ INCOMPATIBLE_LEX = "incompatible_lex"
 SELECTION_METHODS = (ANTICHAIN, LARGEST_ANTICHAIN, INCOMPATIBLE_COUNT, INCOMPATIBLE_WEIGHT, INCOMPATIBLE_LEX)
 EXACT_METHODS = (INCOMPATIBLE_COUNT, INCOMPATIBLE_WEIGHT, INCOMPATIBLE_LEX)
 
+# The fraction of the time limit given to the branch and bound (the rest goes to the MIP, if needed)
+BRANCH_AND_BOUND_TIME_FRACTION = 0.3
+
 # Defaults of the options (class attributes of the models)
 safe_lists_selection = ANTICHAIN
 safe_lists_selection_time_limit = 5.0
@@ -93,6 +96,7 @@ class ListCompatibility:
         if nx.is_directed_acyclic_graph(G):
             order = getattr(G, "topological_order", None) or list(nx.topological_sort(G))
             self.component = {v: v for v in G.nodes()}
+            self.position = {v: p for p, v in enumerate(order)}
             succ = {v: list(G.successors(v)) for v in G.nodes()}
             pred = {v: list(G.predecessors(v)) for v in G.nodes()}
             self.is_dag = True
@@ -100,6 +104,8 @@ class ListCompatibility:
             C = nx.condensation(G)
             self.component = C.graph["mapping"]
             order = list(nx.topological_sort(C))
+            component_position = {c: p for p, c in enumerate(order)}
+            self.position = {v: component_position[c] for v, c in self.component.items()}
             succ = {c: list(C.successors(c)) for c in C.nodes()}
             pred = {c: list(C.predecessors(c)) for c in C.nodes()}
             self.is_dag = False
@@ -289,6 +295,98 @@ def max_weight_clique(adj: list, weights: list, initial: list = None, deadline: 
     return best[0], optimal
 
 
+def _clique_cover_of_compatibility(adj: list) -> list:
+    """
+    Cliques of the complement of the graph `adj` (the compatibility graph: sets of lists on one path) covering all its
+    edges, greedily: every clique starts from an uncovered pair and is extended with common neighbours, preferring the
+    ones with uncovered pairs to the clique.
+    """
+    n = len(adj)
+    full = (1 << n) - 1
+    compat = [(full & ~adj[i]) & ~(1 << i) for i in range(n)]
+    uncovered = list(compat)
+    cliques = []
+    for i in range(n):
+        while uncovered[i]:
+            low = uncovered[i] & -uncovered[i]
+            j = low.bit_length() - 1
+            members = [i, j]
+            member_mask = (1 << i) | (1 << j)
+            cand = compat[i] & compat[j]
+            while cand:
+                # prefer a candidate with an uncovered pair to a member
+                preferred = 0
+                for v in members:
+                    preferred |= uncovered[v]
+                preferred &= cand
+                pick = preferred if preferred else cand
+                low_v = pick & -pick
+                v = low_v.bit_length() - 1
+                members.append(v)
+                member_mask |= low_v
+                cand &= compat[v]
+            for v in members:
+                uncovered[v] &= ~member_mask
+            cliques.append(members)
+    return cliques
+
+
+def max_weight_clique_ilp(adj: list, weights: list, initial: list = None, deadline: float = None,
+                          fixed_count: int = None) -> tuple:
+    """
+    Maximum-weight clique of the graph `adj` (a maximum-weight independent set of the compatibility graph) with a
+    HiGHS MIP (1 thread): one binary per vertex, and one row `sum x <= 1` per clique of a greedy clique cover of the
+    compatibility graph (its cliques are sets of lists on one path, so the LP bound is close to the chain-cover bound).
+    With `fixed_count`, the number of vertices is fixed. Returns `(clique, optimal)`; stopped by the deadline, the best
+    solution found (at least `initial`, if feasible) is returned.
+    """
+    import highspy
+    import numpy as np
+    n = len(adj)
+    if n == 0:
+        return [], True
+    cliques = _clique_cover_of_compatibility(adj)
+    h = highspy.Highs()
+    h.setOptionValue("output_flag", False)
+    h.setOptionValue("threads", 1)
+    h.setOptionValue("random_seed", 0)
+    h.setOptionValue("mip_rel_gap", 0.0)
+    h.setOptionValue("mip_abs_gap", 0.5)
+    # the presolve of HiGHS spends most of its time on the many clique rows
+    h.setOptionValue("presolve", "off")
+    if deadline is not None:
+        h.setOptionValue("time_limit", max(0.01, deadline - time.perf_counter()))
+    inf = highspy.kHighsInf
+    h.addCols(n, np.array(weights, dtype=np.float64), np.zeros(n), np.ones(n), 0, np.array([], dtype=np.int32),
+              np.array([], dtype=np.int32), np.array([], dtype=np.float64))
+    h.changeColsIntegrality(n, np.arange(n, dtype=np.int32), np.array([highspy.HighsVarType.kInteger] * n))
+    h.changeObjectiveSense(highspy.ObjSense.kMaximize)
+    if cliques:
+        starts, index = [], []
+        for q in cliques:
+            starts.append(len(index))
+            index.extend(q)
+        h.addRows(len(cliques), np.full(len(cliques), -inf), np.ones(len(cliques)), len(index),
+                  np.array(starts, dtype=np.int32), np.array(index, dtype=np.int32), np.ones(len(index)))
+    if fixed_count is not None:
+        h.addRow(fixed_count, fixed_count, n, np.arange(n, dtype=np.int32), np.ones(n))
+    if initial:
+        values = np.zeros(n)
+        values[list(initial)] = 1.0
+        h.setSolution(n, np.arange(n, dtype=np.int32), values)
+    h.run()
+    status = h.getModelStatus()
+    info = h.getInfo()
+    optimal = status == highspy.HighsModelStatus.kOptimal
+    if info.primal_solution_status == 2:  # feasible
+        values = h.getSolution().col_value
+        clique = [i for i in range(n) if values[i] > 0.5]
+        # the rows cover every compatible pair, so this is a clique; check anyway
+        if all(adj[a] >> b & 1 for x, a in enumerate(clique) for b in clique[x + 1:]):
+            return clique, optimal
+    return list(initial or []), False
+
+
 def _max_weight_antichain_poset(cp: ListCompatibility, nodes: list, weights: list) -> list:
     """
     Maximum-weight antichain of the order "list i enters a path before list j" on contiguous paths of a DAG (SEA 2024,
@@ -369,13 +467,26 @@ def select(cp: ListCompatibility, method: str, lengths: list, with_zeros: bool, 
             candidate = _max_weight_antichain_poset(cp, kept, weights)
         else:
             stats["safe_lists_selection_algorithm"] = "clique"
-            adj = _incompatibility_adjacency(cp, kept, deadline)
-            pos = {i: a for a, i in enumerate(kept)}
-            local_weights = [weights[i] for i in kept]
-            clique, optimal = max_weight_clique(adj, local_weights, [pos[i] for i in initial_rep], deadline)
+            # in the (topological) order of the lists, the greedy coloring of the branch and bound is a first-fit
+            # partition into chains of lists, which gives a good bound
+            nodes = sorted(kept, key=lambda i: (cp.position[cp.lists[i][0][0]], cp.position[cp.lists[i][-1][1]], i))
+            adj = _incompatibility_adjacency(cp, nodes, deadline)
+            pos = {i: a for a, i in enumerate(nodes)}
+            local_weights = [weights[i] for i in nodes]
+            # first the branch and bound, with a part of the time, then (if it did not prove optimality) the MIP
+            now = time.perf_counter()
+            bb_deadline = None if deadline is None else now + BRANCH_AND_BOUND_TIME_FRACTION * max(0.0, deadline - now)
+            clique, optimal = max_weight_clique(adj, local_weights, [pos[i] for i in initial_rep], bb_deadline)
+            stats["safe_lists_selection_engine"] = "branch_and_bound"
+            if not optimal and (deadline is None or deadline - time.perf_counter() > 0.05):
+                ilp_clique, ilp_optimal = max_weight_clique_ilp(adj, local_weights, clique, deadline)
+                stats["safe_lists_selection_engine"] = "mip"
+                if sum(local_weights[a] for a in ilp_clique) >= sum(local_weights[a] for a in clique):
+                    clique = ilp_clique
+                optimal = ilp_optimal
             if not optimal:
                 status = "time limit"
-            candidate = [kept[a] for a in clique]
+            candidate = [nodes[a] for a in clique]
         if sum(weights[i] for i in candidate) > sum(weights[i] for i in result):
             result = candidate
     except TimeoutError:
