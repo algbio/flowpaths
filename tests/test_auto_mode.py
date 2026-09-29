@@ -336,3 +336,66 @@ def test_auto_mode_flow_safe_sequences_same_optimum():
             assert m.is_solved() and m.is_valid_solution()
             sizes.append(len(m.get_solution()["paths"]))
         assert len(set(sizes)) == 1
+
+
+def test_rule_safe_lists_selection():
+    # incompatible_lex for the models on DAGs (results/feeling/auto_selection); the walk models keep the default
+    # antichain selection
+    expected = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
+                "kmpe": "incompatible_lex"}
+    assert automode.SAFE_LISTS_SELECTION_BY_MODEL == expected
+    for model in sorted(automode.ALL_MODELS):
+        options, rules = _decisions(model)
+        if model in expected:
+            assert options["safe_lists_selection"] == expected[model] and rules["safe_lists_selection"]["fired"]
+        else:
+            assert "safe_lists_selection" not in options and "safe_lists_selection" not in rules
+    # explicit options win, also the older key optimize_with_safety_from_largest_antichain
+    for user in ({"safe_lists_selection": "antichain"}, {"optimize_with_safety_from_largest_antichain": True}):
+        options, report = automode.resolve_options("mfd", _features(model="mfd"), {"mode": "auto", **user})
+        assert options.get("safe_lists_selection") == user.get("safe_lists_selection")
+        assert any(r["rule"] == "safe_lists_selection" and "overridden" in r["reason"] for r in report["rules"])
+
+
+def test_rule_safe_lists_lowerbound():
+    options, rules = _decisions("mfd")
+    assert options["use_safe_lists_lowerbound"] is True and rules["safe_lists_lowerbound"]["fired"]
+    for model in sorted(automode.ALL_MODELS - {"mfd"}):
+        options, rules = _decisions(model)
+        assert "use_safe_lists_lowerbound" not in options and "safe_lists_lowerbound" not in rules
+    options, _ = automode.resolve_options("mfd", _features(model="mfd"), {"mode": "auto", "use_safe_lists_lowerbound": False})
+    assert options["use_safe_lists_lowerbound"] is False
+
+
+def test_auto_mode_safe_lists_selection_same_optimum():
+    # the auto mode (with the exact selection and the lower bound) gives the same optimum as the static defaults and
+    # as the auto mode with the antichain selection
+    from test_contraction import random_graph
+    for seed in range(8):
+        G, _, _ = random_graph(seed)
+        sizes = []
+        for options in ({"mode": "auto"}, {"mode": "auto", "safe_lists_selection": "antichain",
+                                           "use_safe_lists_lowerbound": False}, {}):
+            m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=options,
+                                 solver_options=SOLVER_OPTIONS)
+            m.solve()
+            assert m.is_solved() and m.is_valid_solution()
+            sizes.append(len(m.get_solution()["paths"]))
+            if options == {"mode": "auto"}:
+                assert m.optimization_options["safe_lists_selection"] == "incompatible_lex"
+                assert m.optimization_options["use_safe_lists_lowerbound"] is True
+        assert len(set(sizes)) == 1
+    for cls, method in ((fp.kLeastAbsErrors, "incompatible_lex"), (fp.kMinPathError, "incompatible_lex")):
+        for seed in range(4):
+            # (one component: the static defaults of kLeastAbsErrors take > 20 s on two of these components)
+            G = noisy(random_dag(300 + seed, 1, num_paths=3, n=6), seed)
+            objs = []
+            for options in ({"mode": "auto"}, {"mode": "auto", "safe_lists_selection": "antichain"}, {}):
+                m = cls(G, flow_attr="flow", k=None, weight_type=int, optimization_options=options,
+                        solver_options=SOLVER_OPTIONS)
+                m.solve()
+                assert m.is_solved() and m.is_valid_solution()
+                objs.append(m.get_objective_value())
+                if options == {"mode": "auto"}:
+                    assert m.optimization_options["safe_lists_selection"] == method
+            assert max(objs) - min(objs) <= 1e-6 * max(1, abs(max(objs))), (cls.__name__, objs)
