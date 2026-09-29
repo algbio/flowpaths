@@ -917,8 +917,15 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.safe_lists = list(safe_lists)
         self.solve_statistics["optimizations_applied"] |= optimizations_applied
 
-        # The R_agg safe paths join the pool of safe lists, before the antichain selection and the fixings
+        # The R_agg safe paths join the pool of safe lists, before the antichain selection and the fixings. R_agg runs
+        # within the model's time limit: the time it takes is subtracted from the time limit of the solver.
+        given_weights_safety_start = time.perf_counter()
         self.safe_lists += self._compute_given_weights_safety(self.safe_lists)
+        if self.optimize_with_given_weights_safety:
+            model_time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
+            if model_time_limit != float("inf"):
+                elapsed = time.perf_counter() - given_weights_safety_start
+                self.solver.set_time_limit(max(0.1, model_time_limit - elapsed))
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
@@ -931,6 +938,14 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         `known_safe_lists`, `solver_options` and `time_limit`), or a string with the reason why it does not apply.
         """
         return "not supported by this model"
+
+    def _given_weights_safety_budget(self) -> float:
+        """The time budget of the given-weights safety: `given_weights_safety_time_limit`, but at most a quarter of the
+        model's time limit (the rest is left to the solver)."""
+        model_time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
+        if model_time_limit == float("inf"):
+            return self.given_weights_safety_time_limit
+        return min(self.given_weights_safety_time_limit, 0.25 * model_time_limit)
 
     def _compute_given_weights_safety(self, known_safe_lists: list) -> list:
         """
@@ -963,7 +978,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         from flowpaths.utils import givenweightssafety as gws
         engine = gws.ModelGivenWeightsSafety(
             D=self.G_model, k=self.k, known_safe_lists=known_safe_lists,
-            solver_options=self.solver_options, time_limit=self.given_weights_safety_time_limit, **instance)
+            solver_options=self.solver_options, time_limit=self._given_weights_safety_budget(), **instance)
         safe_paths = engine.compute()
         st = engine.stats
         # If the heuristic of the given-weights safety improved the objective upper bound U of the objective-bound
