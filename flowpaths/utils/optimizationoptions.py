@@ -84,7 +84,7 @@ OPTIMIZATION_OPTIONS = {
     "use_min_gen_set_lowerbound",
     "use_flow_width_lowerbound",
     "use_weighted_cut_lowerbound",
-    # MinFlowDecomp: pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py)
+    # MinFlowDecomp, MinPathCover: pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py)
     "use_safe_lists_lowerbound",
     # MinFlowDecomp: with use_safe_lists_lowerbound, compute it from the pool alone, before MFDW and the loop over k
     "safe_lists_lowerbound_first",

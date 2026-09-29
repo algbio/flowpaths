@@ -464,3 +464,36 @@ def test_lower_bound_first_same_optimum(seed, so):
         value, m = mfd_value(G, {**FIRST, **extra}, so, **kw)
         assert value == base, extra
         assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= base
+
+
+# ------------------------------------------------------- the safe-lists lower bound of MinPathCover (research/integration2)
+def mpc_value(G, opts, so, **kw):
+    m = fp.MinPathCover(G, optimization_options=opts, solver_options=so, **kw)
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    return len(m.get_solution()["paths"]), m
+
+
+def test_min_path_cover_lower_bound_subpath_constraints():
+    # width 2; the four constraints a_i u v b_j are pairwise incompatible, so every cover has >= 4 paths
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    base, m0 = mpc_value(G, {}, HIGHS, subpath_constraints=constraints)
+    value, m = mpc_value(G, {"use_safe_lists_lowerbound": True}, HIGHS, subpath_constraints=constraints)
+    assert base == value == 4 and m0.get_lowerbound_k() == 2
+    assert m.solve_statistics["safe_lists_lowerbound"] == 4 and m.solve_statistics["safe_lists_lowerbound_improved"] == 1
+
+
+@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_min_path_cover_lower_bound_same_optimum(seed, so):
+    G, paths, _ = random_graph(seed, n=rnd_n(seed))
+    constraints = random_subpaths(paths, seed, num=4)
+    for kw in [{}, {"subpath_constraints": constraints}]:
+        base, _ = mpc_value(G, {}, so, **kw)
+        for extra in [{}, {"safe_lists_selection": "incompatible_lex"}]:
+            value, m = mpc_value(G, {"use_safe_lists_lowerbound": True, **extra}, so, **kw)
+            assert value == base
+            assert m.solve_statistics.get("safe_lists_lowerbound", 0) <= base
