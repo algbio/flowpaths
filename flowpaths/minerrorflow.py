@@ -25,6 +25,10 @@ class MinErrorFlow():
             additional_ends: list = [],
             solver_options: dict = {},
             error_norm: str = "l1",
+            candidate_edges = None,
+            candidate_edge_unit_cost: float = 1,
+            candidate_edge_fixed_cost: float = 0,
+            allow_candidate_cycles: bool = False,
             ):
         """
         This class implements a method to optimally correct the weights of a directed acyclic graph, so that:
@@ -58,7 +62,7 @@ class MinErrorFlow():
 
             The sparsity parameter, used to control the trade-off between the sparsity of the solution and the closeness to the original weights. Default is `0`.
             If `sparsity_lambda` is set to `0`, then the solution will be as close as possible to the original weights. If `sparsity_lambda` is set to a positive value, then the solution will be sparser, i.e. it will have less flow going out of the source.
-            The higher the value of `sparsity_lambda`, the sparser the solution will be. **You can use a value different than `0` only for acyclic graphs.** If you set it to a value different than `0` for a cyclic graph, the class will raise an error.
+            The higher the value of `sparsity_lambda`, the sparser the solution will be. **You can use a value different than `0` only for acyclic graphs** (also with the candidate edges, see `candidate_edges`). If you set it to a value different than `0` for a cyclic graph, the class will raise an error.
 
         - `few_flow_values_epsilon: float`, optional
             
@@ -116,6 +120,54 @@ class MinErrorFlow():
               $\\alpha = \\sum_e c_e x(e) w(e) / \\sum_e c_e x(e)^2$ (as in his code). This is a convex QP, on acyclic graphs only,
               with `weight_type=float` and `sparsity_lambda=0`. Its squared error is at least that of `"l2"`, and is larger in general:
               `"l2"` is the projection onto the cone of flows, which is the lower bound of [k-Least Squares](k-least-squares.md) for every k.
+
+        - `candidate_edges: list | dict`, optional
+
+            Edges **absent from `G`** that the correction may add (e.g. missed splice junctions). Default is `None` (no candidate edges).
+            Either a list of pairs `(u, v)`, or a dict `{(u, v): {"unit_cost": c, "fixed_cost": F}}` (both keys optional; a missing key,
+            or a value `None` instead of the inner dict, takes the defaults below). `u` and `v` must be distinct nodes of `G`, and `(u, v)`
+            must not be an edge of `G`. Every candidate edge `e` gets a flow variable $y_e \\geq 0$ (integer with `weight_type=int`), which
+            takes part in flow conservation at `u` and `v` like any edge, and adds $c_e y_e + F_e z_e$ to the objective, where the binary $z_e$
+            ("the edge is added") satisfies $y_e \\leq M_e z_e$. Binaries are created only for the candidates with $F_e > 0$ (with $F_e = 0$ for all
+            candidates, an LP stays an LP). Candidate edges have no weight, hence no error term, and they cannot be in `elements_to_ignore` or `error_scaling`.
+
+            - The sources and sinks, i.e. where flow may start and end, are those of `G` (plus `additional_starts` / `additional_ends`):
+              a candidate edge never changes them. E.g. a candidate edge entering a source `v` of `G` lets flow reach `v` also from `u`,
+              and `v` may still start flow, but it does not become a node where flow can end.
+            - With `flow_attr_origin="node"`, a candidate `(u, v)` is an edge between the nodes `u` and `v`, without a weight of its own:
+              its flow goes out of `u` and into `v`, so it counts in the corrected flow values of `u` and `v` (internally, it is the edge
+              `(u.1, v.0)` of the [node-expanded graph](node-expanded-digraph.md)).
+            - The bound $M_e$ is $\\min(U, (B - F_e) / c_e)$ (or $U$ if $c_e = 0$, and $0$ if $F_e > B$), where $U$ is the upper bound of the flow
+              variables of the input edges, and $B$ is the objective value of the zero flow (which is feasible): all terms of the objective are non-negative,
+              so every optimum has $c_e y_e + F_e \\leq B$ if $y_e > 0$. Hence the bound removes no optimal solution, and a candidate with $F_e > B$ is never used.
+            - `sparsity_lambda` penalizes the flow value (the flow going out of the global source), which equals the total weight of any decomposition of
+              the corrected flow into source-to-sink paths. In an acyclic graph, all flow on a candidate edge lies on such paths, so it is already counted
+              (once) in this term: there is no separate sparsity term for the candidate edges (use `candidate_edge_fixed_cost` to penalize the number of added edges).
+            - Not supported with `error_norm="l2_normalized"` (whose flow of value 1 is rescaled at the end, so a cost per unit of flow is not defined).
+              With `error_norm="l2"`, positive fixed costs make the model a mixed-integer QP, which requires `external_solver="gurobi"`
+              (with `weight_type=int` and positive fixed costs, Gurobi then solves the integer QP directly, instead of the window method above,
+              which relies on the total unimodularity of the flow constraints).
+            - With `few_flow_values_epsilon`, the added candidate edges count in the number of distinct flow values (the others have no flow),
+              and their costs count in the objective that must stay within $(1+\\varepsilon)$ of the optimum.
+
+            The candidate edges with positive corrected flow are added to the corrected graph (see `get_solution`).
+
+        - `candidate_edge_unit_cost: float`, optional
+
+            The default cost $c_e \\geq 0$ per unit of flow on a candidate edge. Default is `1`: with `error_norm="l1"` and no fixed cost,
+            a candidate edge then costs exactly as an input edge of weight 0 (with error scale factor 1) whose corrected flow is $y_e$,
+            i.e. an absent edge is treated as an edge observed with weight 0.
+
+        - `candidate_edge_fixed_cost: float`, optional
+
+            The default cost $F_e \\geq 0$ of adding a candidate edge (paid if its flow is positive). Default is `0` (no binary variables).
+
+        - `allow_candidate_cycles: bool`, optional
+
+            If `G` is acyclic but `G` plus the candidate edges has a cycle, a `ValueError` is raised, unless this is `True` (default `False`).
+            If `True`, the model is solved as for a graph with cycles: the corrected flow may then contain a circulation through candidate edges,
+            the corrected graph may have cycles, and `sparsity_lambda` must be `0` and `error_norm` must not be `"l2_normalized"`
+            (as for graphs with cycles). `additional_starts` / `additional_ends` still apply in this case.
         """
 
         # Handling node-weighted graphs
@@ -160,9 +212,9 @@ class MinErrorFlow():
         if error_norm not in MinErrorFlow.error_norms:
             utils.logger.error(f"{__name__}: error_norm must be one of {MinErrorFlow.error_norms}, not {error_norm!r}")
             raise ValueError(f"error_norm must be one of {MinErrorFlow.error_norms}, not {error_norm!r}")
-        if error_norm == "l2" and few_flow_values_epsilon not in (None, 0):
-            utils.logger.error(f"{__name__}: few_flow_values_epsilon is not supported with error_norm='l2'")
-            raise ValueError("few_flow_values_epsilon is not supported with error_norm='l2'")
+        if error_norm in ("l2", "l2_normalized") and few_flow_values_epsilon not in (None, 0):
+            utils.logger.error(f"{__name__}: few_flow_values_epsilon is not supported with error_norm={error_norm!r}")
+            raise ValueError(f"few_flow_values_epsilon is not supported with error_norm={error_norm!r}")
         if error_norm == "l2_normalized" and (weight_type != float or sparsity_lambda != 0):
             utils.logger.error(f"{__name__}: error_norm='l2_normalized' requires weight_type=float and sparsity_lambda=0")
             raise ValueError("error_norm='l2_normalized' requires weight_type=float and sparsity_lambda=0")
@@ -170,11 +222,35 @@ class MinErrorFlow():
 
         self.original_graph_copy = deepcopy(self.G_internal)
         self.sparsity_lambda = sparsity_lambda
-        
+
+        self._set_candidate_edges(
+            G, candidate_edges, candidate_edge_unit_cost, candidate_edge_fixed_cost,
+            elements_to_ignore, error_scaling, solver_options)
+
         if nx.is_directed_acyclic_graph(self.G_internal):
             self.is_acyclic = True
+            # The sources and sinks are those of the input graph: the candidate edges are not in self.G, they are only
+            # added to the flow conservation constraints (see _encode_flow)
             self.G = stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
             self.edges_to_ignore = set(edges_to_ignore_internal).union(self.G.source_sink_edges)
+            if self.candidate_indexes:
+                union = nx.DiGraph(self.G_internal.edges())
+                union.add_edges_from(self.candidate_indexes)
+                if not nx.is_directed_acyclic_graph(union):
+                    cycle = [u for (u, v, *_) in nx.find_cycle(union)]
+                    if self.flow_attr_origin == "node":
+                        cycle = [u[:-2] for u in cycle if u.endswith(".0")]
+                    if not allow_candidate_cycles:
+                        utils.logger.error(f"{__name__}: the candidate edges create a cycle in the acyclic input graph: {cycle}")
+                        raise ValueError(
+                            f"The candidate edges create a cycle in the acyclic input graph (e.g. through the nodes {cycle}). "
+                            "Remove such candidate edges, or set allow_candidate_cycles=True (the model is then solved as for a graph with cycles).")
+                    self.is_acyclic = False
+                    if error_norm == "l2_normalized" or self.sparsity_lambda != 0:
+                        utils.logger.error(f"{__name__}: the candidate edges create a cycle: sparsity_lambda must be 0 and error_norm not 'l2_normalized'")
+                        raise ValueError(
+                            "The candidate edges create a cycle in the input graph (allow_candidate_cycles=True): as for graphs with cycles, "
+                            "sparsity_lambda must be 0 and error_norm must not be 'l2_normalized'.")
         else:
             self.G = self.G_internal
             self.is_acyclic = False
@@ -200,6 +276,7 @@ class MinErrorFlow():
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
         self.weight_type = weight_type
+        self._integer_flows = weight_type == int
         self.solver_options = solver_options
 
         # Checking that every entry in self.edge_error_scaling is between 0 and 1
@@ -219,6 +296,7 @@ class MinErrorFlow():
 
         self._solution = None
         self._is_solved = None
+        self._few_flow_values_solved = False
         self.solve_statistics = dict()
 
         self.edge_vars = {}
@@ -232,6 +310,10 @@ class MinErrorFlow():
             ]
         )
         self.ub = self.w_max * self.G.number_of_edges()
+        # The objective value of the zero flow, an upper bound on the optimum (see _candidate_upper_bounds)
+        self._candidate_objective_bound = self._zero_flow_objective() if self.candidate_indexes else None
+        # The candidate edges get a "used" binary only if they have a positive fixed cost (see _encode_flow)
+        self._candidate_indicators_for_all = False
 
         self._create_solver()
 
@@ -246,8 +328,144 @@ class MinErrorFlow():
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")  
 
+    def _set_candidate_edges(self, G, candidate_edges, default_unit_cost, default_fixed_cost,
+                             elements_to_ignore, error_scaling, solver_options):
+        """
+        Validates the candidate edges and stores them: `self.candidate_indexes` (the candidate edges of the internal graph),
+        `self._candidate_original` (internal edge -> edge of `G`), `self.candidate_unit_cost` and `self.candidate_fixed_cost`
+        (internal edge -> cost).
+        """
+        self.candidate_indexes = []
+        self._candidate_original = {}
+        self.candidate_unit_cost = {}
+        self.candidate_fixed_cost = {}
+        self.candidate_vars = {}
+        self.candidate_used_vars = {}
+
+        def check_cost(value, what):
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value < 0:
+                utils.logger.error(f"{__name__}: {what} must be a finite number >= 0, not {value!r}")
+                raise ValueError(f"{what} must be a finite number >= 0, not {value!r}")
+            return value
+
+        check_cost(default_unit_cost, "candidate_edge_unit_cost")
+        check_cost(default_fixed_cost, "candidate_edge_fixed_cost")
+        if candidate_edges is None:
+            return
+        if isinstance(candidate_edges, dict):
+            items = list(candidate_edges.items())
+        elif isinstance(candidate_edges, (list, tuple, set)):
+            items = [(tuple(edge) if isinstance(edge, list) else edge, None) for edge in candidate_edges]
+        else:
+            utils.logger.error(f"{__name__}: candidate_edges must be a list of edges or a dict, not {type(candidate_edges)}")
+            raise ValueError(f"candidate_edges must be a list of edges (u, v) or a dict {{(u, v): {{'unit_cost': c, 'fixed_cost': F}}}}, not {type(candidate_edges)}")
+        if not items:
+            return
+
+        if self.error_norm == "l2_normalized":
+            utils.logger.error(f"{__name__}: candidate_edges are not supported with error_norm='l2_normalized'")
+            raise ValueError("candidate_edges are not supported with error_norm='l2_normalized' (its unit flow is rescaled at the end, "
+                             "so a cost per unit of flow on a candidate edge is not defined).")
+
+        ignored = set(elements_to_ignore) if self.flow_attr_origin == "edge" else set()
+        scaled = set(error_scaling) if self.flow_attr_origin == "edge" else set()
+        for edge, costs in items:
+            if not (isinstance(edge, tuple) and len(edge) == 2):
+                utils.logger.error(f"{__name__}: every candidate edge must be a pair (u, v), not {edge!r}")
+                raise ValueError(f"Every candidate edge must be a pair (u, v) of nodes, not {edge!r}")
+            u, v = edge
+            if u not in G.nodes() or v not in G.nodes():
+                utils.logger.error(f"{__name__}: the candidate edge {edge} has an endpoint not in the graph")
+                raise ValueError(f"The candidate edge {edge} has an endpoint that is not a node of the graph (candidate edges must join nodes of the graph).")
+            if u == v:
+                utils.logger.error(f"{__name__}: the candidate edge {edge} is a self-loop")
+                raise ValueError(f"The candidate edge {edge} is a self-loop, which is not supported.")
+            if G.has_edge(u, v):
+                utils.logger.error(f"{__name__}: the candidate edge {edge} is already an edge of the graph")
+                raise ValueError(f"The candidate edge {edge} is already an edge of the graph (candidate edges must be absent from the graph).")
+            if edge in ignored or edge in scaled:
+                utils.logger.error(f"{__name__}: the candidate edge {edge} is in elements_to_ignore or error_scaling")
+                raise ValueError(f"The candidate edge {edge} is in elements_to_ignore or error_scaling: candidate edges have no weight, "
+                                 "set their cost with candidate_edge_unit_cost / candidate_edge_fixed_cost or in the candidate_edges dict.")
+            if costs is None:
+                costs = {}
+            if not isinstance(costs, dict) or not set(costs).issubset({"unit_cost", "fixed_cost"}):
+                utils.logger.error(f"{__name__}: invalid costs {costs!r} for the candidate edge {edge}")
+                raise ValueError(f"The costs of the candidate edge {edge} must be a dict with keys among 'unit_cost' and 'fixed_cost', not {costs!r}")
+            internal = (u + ".1", v + ".0") if self.flow_attr_origin == "node" else (u, v)
+            if internal in self._candidate_original:
+                utils.logger.error(f"{__name__}: the candidate edge {edge} is given twice")
+                raise ValueError(f"The candidate edge {edge} is given twice.")
+            self.candidate_indexes.append(internal)
+            self._candidate_original[internal] = (u, v)
+            self.candidate_unit_cost[internal] = check_cost(costs.get("unit_cost", default_unit_cost), f"The unit cost of the candidate edge {edge}")
+            self.candidate_fixed_cost[internal] = check_cost(costs.get("fixed_cost", default_fixed_cost), f"The fixed cost of the candidate edge {edge}")
+
+        if (self.error_norm == "l2" and any(F > 0 for F in self.candidate_fixed_cost.values())
+                and solver_options.get("external_solver", sw.SolverWrapper.external_solver) != "gurobi"):
+            utils.logger.error(f"{__name__}: error_norm='l2' with positive candidate fixed costs requires external_solver='gurobi'")
+            raise ValueError("error_norm='l2' with positive candidate edge fixed costs is a mixed-integer QP, which HiGHS cannot solve: "
+                             "use external_solver='gurobi', or fixed costs 0.")
+
+    def _zero_flow_objective(self) -> float:
+        # The objective value of the zero flow (feasible for "l1" and "l2"): the sum of the (scaled) errors of the weights
+        total = 0.0
+        for (u, v, data) in self.G.edges(data=True):
+            if (u, v) in self.edges_to_ignore:
+                continue
+            c = self.edge_error_scaling.get((u, v), 1)
+            w = data.get(self.flow_attr, 0)
+            total += c * (w * w if self.error_norm == "l2" else abs(w))
+        return total
+
+    def _candidate_upper_bounds(self, objective_bound: float) -> dict:
+        """
+        The upper bound M_e of the flow of every candidate edge e, given an upper bound B on the objective value of some
+        optimum of the model (all objective terms are non-negative, so an optimum with y_e > 0 has c_e y_e + F_e <= B):
+        M_e = min(U, (B - F_e) / c_e), or U if c_e = 0, or 0 if F_e > B, where U = self.ub is the bound of the other flow variables.
+        A small relative margin guards against rounding.
+        """
+        B = objective_bound * (1 + 1e-6) + 1e-6
+        bounds = {}
+        for e in self.candidate_indexes:
+            slack = B - self.candidate_fixed_cost[e]
+            c = self.candidate_unit_cost[e]
+            if slack < 0:
+                M = 0
+            elif c > 0:
+                M = min(self.ub, slack / c)
+            else:
+                M = self.ub
+            # (also floored for the continuous QP of the "l2" window method with integer weights, so that it has the same constraints)
+            bounds[e] = math.floor(M + 1e-9) if self._integer_flows else M
+        return bounds
+
+    def _candidate_cost_expression(self):
+        # sum_e c_e y_e + sum_e F_e z_e over the candidate edges (None if there are no candidate edges)
+        if not self.candidate_indexes:
+            return None
+        return self.solver.quicksum(
+            [self.candidate_unit_cost[e] * self.candidate_vars[e] for e in self.candidate_indexes if self.candidate_unit_cost[e] > 0]
+            + [self.candidate_fixed_cost[e] * self.candidate_used_vars[e] for e in self.candidate_used_vars if self.candidate_fixed_cost[e] > 0])
+
+    def _extra_linear_objective(self):
+        # The linear terms added to the error terms: the sparsity term and the costs of the candidate edges (None if none)
+        terms = [t for t in (self._sparsity_expression(), self._candidate_cost_expression()) if t is not None]
+        if not terms:
+            return None
+        return terms[0] if len(terms) == 1 else terms[0] + terms[1]
+
+    def _all_flow_vars(self) -> dict:
+        # The flow variables of the edges of self.G and of the candidate edges
+        all_vars = dict(self.edge_vars.items())
+        all_vars.update(self.candidate_vars.items())
+        return all_vars
+
+    def _flow_var_ub(self, e) -> float:
+        return self._candidate_ub[e] if e in self.candidate_vars else self.ub
+
     def _create_solver(self):
-        
+
         self.solver = sw.SolverWrapper(**self.solver_options)
 
     def _encode_flow(self):
@@ -261,6 +479,35 @@ class MinErrorFlow():
             ub=self.ub, 
             var_type="integer" if self.weight_type == int else "continuous",
         )
+        # The candidate edges: flow y_e in [0, M_e], and, if needed, a binary z_e with y_e <= M_e z_e
+        self.candidate_vars = {}
+        self.candidate_used_vars = {}
+        self._candidate_ub = {}
+        if self.candidate_indexes:
+            self._candidate_ub = self._candidate_upper_bounds(self._candidate_objective_bound)
+            self.candidate_vars = self.solver.add_variables(
+                self.candidate_indexes,
+                name_prefix="candidate_edge_vars",
+                lb=0,
+                ub=self._candidate_ub,
+                var_type="integer" if self.weight_type == int else "continuous",
+            )
+            used_indexes = [e for e in self.candidate_indexes if self._candidate_ub[e] > 0
+                            and (self.candidate_fixed_cost[e] > 0 or self._candidate_indicators_for_all)]
+            if used_indexes:
+                self.candidate_used_vars = self.solver.add_variables(
+                    used_indexes, name_prefix="candidate_edge_used_vars", lb=0, ub=1, var_type="binary")
+                for e in used_indexes:
+                    self.solver.add_constraint(
+                        self.candidate_vars[e] <= self._candidate_ub[e] * self.candidate_used_vars[e],
+                        name=f"candidate_edge_used_u={e[0]}_v={e[1]}",
+                    )
+        candidate_in = {}
+        candidate_out = {}
+        for (u, v) in self.candidate_indexes:
+            candidate_out.setdefault(u, []).append((u, v))
+            candidate_in.setdefault(v, []).append((u, v))
+
         if self.error_norm in ("l2", "l2_normalized"):
             # The squared errors are in the objective (see _encode_min_sum_squared_errors_objective)
             self.edge_error_vars = {}
@@ -279,17 +526,30 @@ class MinErrorFlow():
 
         # Adding flow conservation constraints
         for node in self.G.nodes():
-            if self.G.in_degree(node) == 0 or self.G.out_degree(node) == 0:
+            in_degree, out_degree = self.G.in_degree(node), self.G.out_degree(node)
+            cand_in, cand_out = candidate_in.get(node, []), candidate_out.get(node, [])
+            if in_degree == 0 or out_degree == 0:
+                # A source (or sink) of self.G, where flow may start (or end); this happens only for graphs with cycles,
+                # since in an stDAG only the global source and sink are such nodes. With candidate edges, a source can
+                # still only start flow (in <= out), and a sink can only end flow (in >= out).
+                if (in_degree == 0 and out_degree == 0) or (in_degree == 0 and not cand_in) or (out_degree == 0 and not cand_out):
+                    continue
+                balance = (self.solver.quicksum([self.edge_vars[e] for e in self.G.in_edges(node)] + [self.candidate_vars[e] for e in cand_in])
+                           - self.solver.quicksum([self.edge_vars[e] for e in self.G.out_edges(node)] + [self.candidate_vars[e] for e in cand_out]))
+                self.solver.add_constraint(
+                    balance <= 0 if in_degree == 0 else balance >= 0,
+                    name=f"flow_conservation_{node}",
+                )
                 continue
             # Flow conservation constraint
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v)]
-                    for (u, v) in self.G.in_edges(node)
+                    [self.edge_vars[(u, v)] for (u, v) in self.G.in_edges(node)]
+                    + [self.candidate_vars[e] for e in cand_in]
                 )
                 - self.solver.quicksum(
-                    self.edge_vars[(u, v)]
-                    for (u, v) in self.G.out_edges(node)
+                    [self.edge_vars[(u, v)] for (u, v) in self.G.out_edges(node)]
+                    + [self.candidate_vars[e] for e in cand_out]
                 )
                 == 0,
                 name=f"flow_conservation_{node}",
@@ -330,17 +590,20 @@ class MinErrorFlow():
         
         # Objective function: minimize the sum of the edge error variables
         # plus the sparsity of the solution (i.e. sparsity_lambda * sum of the corrected flow going out of the source)
-        self.solver.set_objective(
-            self.solver.quicksum(
+        # plus the costs of the candidate edges
+        self.solver.set_objective(self._l1_objective_expression(), sense="minimize")
+
+    def _l1_objective_expression(self):
+        expression = self.solver.quicksum(
                 self.edge_error_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1)
                 for (u, v) in self.G.edges()
                 if (u, v) not in self.edges_to_ignore
             ) + (self.sparsity_lambda * self.solver.quicksum(
                 self.edge_vars[(u, v)]
                 for (u, v) in self.G.out_edges(self.G.source)) if self.sparsity_lambda > 0 else 0
-            ),
-            sense="minimize",
-        )
+            )
+        candidate_cost = self._candidate_cost_expression()
+        return expression if candidate_cost is None else expression + candidate_cost
 
     def _squared_error_terms(self):
         # The pairs (edge, c_e) of the edges with a squared error term in the "l2" objective
@@ -364,38 +627,46 @@ class MinErrorFlow():
         """
         terms = self._squared_error_terms()
         flow = {e: self.G.edges[e][self.flow_attr] for e, _ in terms}
-        if self.weight_type == float:
+        if self.weight_type == float or self._l2_direct_miqp():
+            # A convex QP; with positive candidate fixed costs (binaries) or with integer weights and positive fixed costs,
+            # a convex MIQP, solved exactly by Gurobi (HiGHS is rejected in __init__)
             self.solver.set_sum_of_squares_objective(
                 [(c, self.edge_vars[e], flow[e]) for e, c in terms],
-                linear_expr=self._sparsity_expression(),
+                linear_expr=self._extra_linear_objective(),
             )
             return
 
         # Integer weights: first, the continuous QP, in a separate solver
-        integer_solver, integer_edge_vars = self.solver, self.edge_vars
+        integer_state = (self.solver, self.edge_vars, self.candidate_vars, self.candidate_used_vars, self._candidate_ub)
         self.weight_type = float
         self._create_solver()
         self._encode_flow()
         self.solver.set_sum_of_squares_objective(
-            [(c, self.edge_vars[e], flow[e]) for e, c in terms], linear_expr=self._sparsity_expression())
+            [(c, self.edge_vars[e], flow[e]) for e, c in terms], linear_expr=self._extra_linear_objective())
         self.solver.optimize()
         status = self.solver.get_model_status()
         if status != "kOptimal":
             utils.logger.error(f"{__name__}: the continuous L2 relaxation was not solved (status {status})")
             raise ValueError(f"MinErrorFlow: the continuous L2 relaxation (a convex QP) was not solved (status {status}).")
-        self._l2_x_star = self.solver.get_values(self.edge_vars)
+        self._l2_x_star = self.solver.get_values(self._all_flow_vars())
         self.solve_statistics["l2_continuous_objective_value"] = self.solver.get_objective_value()
         self.weight_type = int
-        self.solver, self.edge_vars = integer_solver, integer_edge_vars
-        # By the proximity theorem, a window of half-width m (the number of error terms) is always enough
-        self._l2_max_window = max(1, len(terms))
+        self.solver, self.edge_vars, self.candidate_vars, self.candidate_used_vars, self._candidate_ub = integer_state
+        # By the proximity theorem, a window of half-width m (the number of error terms, plus the number of candidate edges,
+        # whose linear costs are separable convex terms) is always enough
+        self._l2_max_window = max(1, len(terms) + len(self.candidate_indexes))
         self._l2_window = min(max(1, MinErrorFlow.l2_initial_window), self._l2_max_window)
         self.solve_statistics["l2_windows"] = []
         self._encode_l2_integer_window()
 
+    def _l2_direct_miqp(self) -> bool:
+        # Integer weights, "l2" and positive candidate fixed costs: the window method relies on total unimodularity,
+        # which the fixed-charge binaries break, so the integer QP is solved directly (by Gurobi)
+        return self.weight_type == int and self.error_norm == "l2" and any(F > 0 for F in self.candidate_fixed_cost.values())
+
     def _l2_window_bounds(self, e):
         lo = max(0, math.floor(self._l2_x_star[e]) - self._l2_window)
-        hi = min(math.floor(self.ub), math.ceil(self._l2_x_star[e]) + self._l2_window)
+        hi = min(math.floor(self._flow_var_ub(e)), math.ceil(self._l2_x_star[e]) + self._l2_window)
         return lo, hi
 
     def _encode_l2_integer_window(self):
@@ -409,10 +680,11 @@ class MinErrorFlow():
         terms = self._squared_error_terms()
         flow = {e: self.G.edges[e][self.flow_attr] for e, _ in terms}
         self.solve_statistics["l2_windows"].append(self._l2_window)
-        for e in self.edge_indexes:
+        all_flow_vars = self._all_flow_vars()
+        for e in self.edge_indexes + self.candidate_indexes:
             lo, hi = self._l2_window_bounds(e)
-            self.solver.add_constraint(self.edge_vars[e] >= lo, name=f"l2_window_lb_{e[0]}_{e[1]}")
-            self.solver.add_constraint(self.edge_vars[e] <= hi, name=f"l2_window_ub_{e[0]}_{e[1]}")
+            self.solver.add_constraint(all_flow_vars[e] >= lo, name=f"l2_window_lb_{e[0]}_{e[1]}")
+            self.solver.add_constraint(all_flow_vars[e] <= hi, name=f"l2_window_ub_{e[0]}_{e[1]}")
         self.squared_error_vars = self.solver.add_variables(
             [e for e, _ in terms], name_prefix="squared_error_vars", lb=0, ub=float("inf"), var_type="continuous")
         num_tangents = 0
@@ -427,9 +699,9 @@ class MinErrorFlow():
                 )
                 num_tangents += 1
         self.solve_statistics["l2_num_tangents"] = num_tangents
-        sparsity = self._sparsity_expression()
+        extra = self._extra_linear_objective()
         objective = self.solver.quicksum(c * self.squared_error_vars[e] for e, c in terms)
-        self.solver.set_objective(objective + sparsity if sparsity is not None else objective, sense="minimize")
+        self.solver.set_objective(objective + extra if extra is not None else objective, sense="minimize")
 
     def _l2_window_is_binding(self) -> bool:
         """
@@ -439,11 +711,11 @@ class MinErrorFlow():
         """
         if self._l2_window >= self._l2_max_window:
             return False
-        values = self.solver.get_values(self.edge_vars)
-        for e in self.edge_indexes:
+        values = self.solver.get_values(self._all_flow_vars())
+        for e in self.edge_indexes + self.candidate_indexes:
             lo, hi = self._l2_window_bounds(e)
             x = round(values[e])
-            if (x <= lo and lo > 0) or (x >= hi and hi < math.floor(self.ub)):
+            if (x <= lo and lo > 0) or (x >= hi and hi < math.floor(self._flow_var_ub(e))):
                 return True
         return False
 
@@ -495,6 +767,32 @@ class MinErrorFlow():
             var_type="binary",
         )
         
+        # The candidate edges that may be used: each has one of the flow values if it is used (z_e = 1), and flow 0 otherwise
+        candidate_subset = [e for e in self.candidate_indexes if e in self.candidate_used_vars]
+        if candidate_subset:
+            candidate_map_indexes = [(u, v, i) for (u, v) in candidate_subset for i in range(ub_different_flow_values)]
+            candidate_map_vars = self.solver.add_variables(
+                candidate_map_indexes, name_prefix="candidate_flow_values_map_vars", lb=0, ub=1, var_type="binary")
+        for (u, v) in candidate_subset:
+            self.solver.add_constraint(
+                self.solver.quicksum(candidate_map_vars[(u, v, i)] for i in self.all_flow_values_indexes)
+                == self.candidate_used_vars[(u, v)],
+                name=f"candidate_flow_value_map_sum_{u}_{v}",
+            )
+            for i in self.all_flow_values_indexes:
+                self.solver.add_constraint(
+                    self.candidate_vars[(u, v)] <= self.all_flow_values_vars[i] + self.ub * (1 - candidate_map_vars[(u, v, i)]),
+                    name=f"candidate_flow_value_product_sum_{u}_{v}_{i}_a",
+                )
+                self.solver.add_constraint(
+                    self.candidate_vars[(u, v)] >= self.all_flow_values_vars[i] - self.ub * (1 - candidate_map_vars[(u, v, i)]),
+                    name=f"candidate_flow_value_product_sum_{u}_{v}_{i}_b",
+                )
+                self.solver.add_constraint(
+                    self.all_flow_values_used_indicator_vars[i] >= candidate_map_vars[(u, v, i)],
+                    name=f"candidate_all_flow_values_used_indicator_{u}_{v}_{i}",
+                )
+
         for (u, v) in edge_subset:
             # flow_value_map_vars[(u, v, i)] is 1 for exactly one i, for all (u, v) in G.edges()
             self.solver.add_constraint(
@@ -521,16 +819,9 @@ class MinErrorFlow():
                 )
 
         utils.logger.debug(f"{__name__}: adding epsilon constraint, with bound = {(1 + self.different_flow_values_epsilon) * objective_value}")
-        # The sum of errors is at most 1+epsilon times the objective value
+        # The sum of errors (plus the sparsity term and the costs of the candidate edges) is at most 1+epsilon times the objective value
         self.solver.add_constraint(
-            self.solver.quicksum(
-                self.edge_error_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1)
-                for (u, v) in self.G.edges()
-                if (u, v) not in self.edges_to_ignore
-            ) + (self.sparsity_lambda * self.solver.quicksum(
-                self.edge_vars[(u, v)]
-                for (u, v) in self.G.out_edges(self.G.source)) if self.sparsity_lambda > 0 else 0
-            ) <= (1 + self.different_flow_values_epsilon) * objective_value,
+            self._l1_objective_expression() <= (1 + self.different_flow_values_epsilon) * objective_value,
             name="epsilon_constraint",
         )
 
@@ -549,7 +840,7 @@ class MinErrorFlow():
         utils.logger.info(f"{__name__}: solving with graph id = {utils.fpid(self.G)}")
         start_time = time.perf_counter()
         self.solver.optimize()
-        if self.error_norm == "l2" and self.weight_type == int:
+        if self.error_norm == "l2" and self.weight_type == int and not self._l2_direct_miqp():
             # Enlarge the window of integer flow values until it is not binding (at most the proximity bound)
             while self.solver.get_model_status() == "kOptimal" and self._l2_window_is_binding():
                 self._l2_window = min(self._l2_max_window, 4 * self._l2_window)
@@ -578,22 +869,32 @@ class MinErrorFlow():
                     utils.logger.info(f"{__name__}: model solved with objective value = {objective_value}. We could not find change the flow values because the objective function was 0.")
                     return True
 
-                self._is_solved = True # START hack to get the corrected graph                
-                corrected_graph = self.get_corrected_graph()
-                self._is_solved = False # END hack to get the corrected graph
+                self._is_solved = True # START hack to get the corrected flow values
+                first_solution = self.get_solution()
+                first_edge_sol = dict(self.edge_sol)
+                # The solution of the first model must not be returned by get_solution after the second model is solved
+                self._solution = None
+                self.edge_sol = {}
+                self._is_solved = False # END hack to get the corrected flow values
 
                 # Pick 30 random edges of G.edges()
                 edge_subset = [e for e in self.original_graph_copy.edges()]
                 # edge_subset = edge_subset[:30]        
 
-                # Getting all the different 'flow_attr' values in the corrected graph
+                # Getting all the different flow values in the corrected flow (of the edges in edge_subset and of the
+                # added candidate edges): the first solution is feasible for the second model with this many values
                 ub_different_flow_values = len(set(
-                    corrected_graph[u][v].get(self.flow_attr, 0)
-                    for (u, v) in edge_subset
+                    [first_edge_sol[(u, v)] for (u, v) in edge_subset]
+                    + list(first_solution["added_edges"].values())
                 ))
 
                 utils.logger.info(f"{__name__}: re-solving now by minimizing the number of different flow values within 1 + epsilon tolerance to the objective value, i.e. <=(1+{self.different_flow_values_epsilon})*{objective_value}")
                 self._create_solver()
+                if self.candidate_indexes:
+                    # Every candidate edge gets a "used" binary (a used edge has one of the flow values), and the objective
+                    # of the second model is at most (1 + epsilon) * objective_value
+                    self._candidate_indicators_for_all = True
+                    self._candidate_objective_bound = (1 + self.different_flow_values_epsilon) * objective_value
                 self._encode_flow()
                 self._encode_different_flow_values_and_objective(
                     edge_subset=edge_subset,
@@ -606,6 +907,7 @@ class MinErrorFlow():
                 
                 if self.solver.get_model_status() == "kOptimal":
                     self._is_solved = True
+                    self._few_flow_values_solved = True
                     utils.logger.info(f"{__name__}: model solved with objective value = {objective_value}")
                     return True
                 else:
@@ -634,7 +936,16 @@ class MinErrorFlow():
         - `graph`: the corrected graph, as a networkx DiGraph.
         - `error`: the error of the solution: with `error_norm="l1"`, the sum of the absolute differences between the original weights and the corrected weights;
           with `"l2"` and `"l2_normalized"`, the sum of their squared differences (in both cases over the non-ignored edges, and without error scaling).
-        - `objective_value`: the value of the objective function (with `"l2_normalized"`, that of the relaxation over the flows of value 1, before the rescaling).
+        - `objective_value`: the value of the objective function (with `"l2_normalized"`, that of the relaxation over the flows of value 1, before the rescaling),
+          including the sparsity term and the costs of the candidate edges. With `few_flow_values_epsilon`, it is the value of this objective
+          for the returned solution (at most $(1+\\varepsilon)$ times the optimum), and the number of distinct flow values of the second model
+          is in `solve_statistics["few_flow_values_number"]`.
+        - `added_edges`: a dict `{(u, v): flow}` of the candidate edges (see `candidate_edges`) with positive corrected flow
+          (greater than the solver tolerance, with `weight_type=float`), which are the edges added to `graph`. Empty if there are no candidate edges.
+          If there are candidate edges, the list of the added edges is also stored in `graph.graph["added_edges"]`.
+          With `flow_attr_origin="edge"`, an added edge has its flow as attribute `flow_attr`; with `flow_attr_origin="node"`, an added edge
+          has no attributes (as the other edges of a node-weighted graph), and its flow is the value in this dict.
+        - `candidate_edges_cost`: the total cost $\\sum_e (c_e y_e + F_e)$ of the added edges.
         
         !!! warning "Warning"
             Call the `solve` method first.
@@ -672,24 +983,63 @@ class MinErrorFlow():
             if self.flow_attr in corrected_graph[u][v]:
                 corrected_graph[u][v][self.flow_attr] = self.edge_sol[(u, v)]
 
-        if self.flow_attr_origin == "edge":
-            self._solution = {
-                "graph": corrected_graph,
-                "error": error,
-                "objective_value": self.solver.get_objective_value(),
-            }
-        elif self.flow_attr_origin == "node":
-            self._solution = {
-                "graph": corrected_graph.get_condensed_graph(),
-                "error": error,
-                "objective_value": self.solver.get_objective_value(),
-            }
+        # The candidate edges with positive flow
+        added_edges = {}
+        candidate_edges_cost = 0
+        if self.candidate_vars:
+            candidate_sol = self.solver.get_values(self.candidate_vars)
+            for e in self.candidate_indexes:
+                value = round(candidate_sol[e]) if self.weight_type == int else float(candidate_sol[e])
+                if value > (0 if self.weight_type == int else self.solver.tolerance):
+                    added_edges[self._candidate_original[e]] = value
+                    candidate_edges_cost += self.candidate_unit_cost[e] * value + self.candidate_fixed_cost[e]
+
+        if self.flow_attr_origin == "node":
+            corrected_graph = corrected_graph.get_condensed_graph()
+        for (u, v), value in added_edges.items():
+            if self.flow_attr_origin == "edge":
+                corrected_graph.add_edge(u, v, **{self.flow_attr: value})
+            else:
+                corrected_graph.add_edge(u, v)
+        if self.candidate_indexes:
+            corrected_graph.graph["added_edges"] = list(added_edges)
+
+        objective_value = self.solver.get_objective_value()
+        if self._few_flow_values_solved:
+            # The objective of the second model is the number of flow values: report the value of the correction objective
+            self.solve_statistics["few_flow_values_number"] = objective_value
+            objective_value = self._l1_objective_value()
+
+        self._solution = {
+            "graph": corrected_graph,
+            "error": error,
+            "objective_value": objective_value,
+            "added_edges": added_edges,
+            "candidate_edges_cost": candidate_edges_cost,
+        }
         
         return self._solution  
     
+    def _l1_objective_value(self) -> float:
+        # The value of _l1_objective_expression at the current solution of the solver
+        errors = self.solver.get_values(self.edge_error_vars)
+        flows = self.solver.get_values(self.edge_vars)
+        value = sum(errors[(u, v)] * self.edge_error_scaling.get((u, v), 1)
+                    for (u, v) in self.G.edges() if (u, v) not in self.edges_to_ignore)
+        if self.sparsity_lambda > 0:
+            value += self.sparsity_lambda * sum(flows[e] for e in self.G.out_edges(self.G.source))
+        if self.candidate_vars:
+            y = self.solver.get_values(self.candidate_vars)
+            value += sum(self.candidate_unit_cost[e] * y[e] for e in self.candidate_indexes)
+        if self.candidate_used_vars:
+            z = self.solver.get_values(self.candidate_used_vars)
+            value += sum(self.candidate_fixed_cost[e] * z[e] for e in self.candidate_used_vars)
+        return value
+
     def get_corrected_graph(self):
         """
-        Returns the corrected graph, as a networkx DiGraph. This is a deep copy of the original graph, but having the corrected weights.
+        Returns the corrected graph, as a networkx DiGraph. This is a deep copy of the original graph, but having the corrected weights,
+        plus the candidate edges with positive corrected flow (see `candidate_edges` and `get_solution`).
         
         !!! warning "Warning"
             Call the `solve` method first.
