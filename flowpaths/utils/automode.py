@@ -286,6 +286,22 @@ COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the 
 ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
 # The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
 PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles"})
+# The safe-list selection of the auto mode, per model (flowpaths/utils/safeselection.py, notes/05 §O11;
+# results/feeling/auto_selection/summary.md); the other models keep the default "antichain"
+SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
+                                 "kmpe": "incompatible_lex"}
+# The models for which the safe-lists lower bound on the number of paths is on in the auto mode
+SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd"})
+SAFE_LISTS_SELECTION_EVIDENCE = (
+    "vs the auto mode with the antichain selection, 1 thread, 60 s: MFD (with the flow-safe sequences and the lower "
+    "bound below), 208 hard DAGs: HiGHS 103 -> 116 solved (1.46x), Gurobi 121 -> 132 (1.35x); 40 with subpath "
+    "constraints: HiGHS 26 -> 29 (3.55x), Gurobi 28 -> 30 (2.02x); kMPE (k = width), 149 graphs: HiGHS 76 -> 91 "
+    "(1.05x), Gurobi 131 -> 133 (1.37x); kLAE (k = width), 163 graphs: HiGHS 70 -> 74 (1.09x; 1.33x where the "
+    "fixings differ), Gurobi 95 -> 103 (1.02x); largest_antichain: close on kMPE (89 / 132 solved), weaker on MFD and "
+    "kLAE; walk models not evaluated")
+SAFE_LISTS_LOWERBOUND_EVIDENCE = (
+    "on top of incompatible_lex, 248 MFD instances: HiGHS 145 -> 145 solved (1.04x), Gurobi 159 -> 162 (1.00x); k "
+    "raised on 29; never above the optimum on 2,252 dev instances with a known optimum")
 WEIGHTED_MODELS = ALL_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
 
 
@@ -340,6 +356,13 @@ def _always(key, reason):
     return lambda f: ({key: True}, reason, True)
 
 
+def _decide_safe_lists_selection(f):
+    method = SAFE_LISTS_SELECTION_BY_MODEL[f["model"]]
+    return ({"safe_lists_selection": method},
+            f"{f['model']} on a DAG: {method} (exact search started from the antichain selection, so never fewer "
+            "lists; milliseconds)", True)
+
+
 def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
@@ -390,6 +413,22 @@ def _define_rules():
                  "seeds: HiGHS 87 -> 101 solved (geo-mean 0.98x, 1.06x on > 1 s), Gurobi 112 -> 117 (1.18x, 1.39x); "
                  "preprocessing median < 1 ms, max 0.8 s; e.g. Salmon k = 29: 21 -> 29 fixed layers, infeasibility "
                  "proved in presolve"))
+    register_auto_rule(AutoRule(
+        name="safe_lists_selection", keys=("safe_lists_selection", "optimize_with_safety_from_largest_antichain"),
+        models=frozenset(SAFE_LISTS_SELECTION_BY_MODEL),
+        mechanism="Pairwise-incompatible safe lists (no s-t path contains two of them) lie in different paths of every "
+                  "solution, so each fixes one layer; choosing the largest such set (then the one fixing the most "
+                  "variables) instead of the lists through a maximum-weight edge antichain fixes more layers.",
+        decide=_decide_safe_lists_selection,
+        evidence=SAFE_LISTS_SELECTION_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="safe_lists_lowerbound", keys=("use_safe_lists_lowerbound",), models=SAFE_LISTS_LOWERBOUND_MODELS,
+        mechanism="Every list of the pool of kFlowDecomp lies in a path of every feasible solution, so c pairwise-"
+                  "incompatible safe lists prove k >= c (can exceed the width with flow-safe lists and subpath "
+                  "constraints); the loop over k skips the values below c. With incompatible_lex, c is the number of "
+                  "fixed lists (no extra computation).",
+        decide=_always("use_safe_lists_lowerbound", "always (MFD; free with safe_lists_selection = incompatible_lex)"),
+        evidence=SAFE_LISTS_LOWERBOUND_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
