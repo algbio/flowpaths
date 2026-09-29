@@ -265,6 +265,9 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # Flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring _exact_flow_edges()
         self._init_flowtigs_options(optimization_options)
         self._init_safety_restarts_options(optimization_options)
+        # Product flow conservation (see flowpaths/utils/productflowconservation.py): for every walk i and product family
+        # (the weights, and e.g. the slacks of kMinPathErrorCycles), the products c_i * x(e, i) form a flow of value c_i
+        self._init_product_flow_conservation_options(optimization_options)
 
         self._is_solved = False
         self._has_incumbent_solution = False

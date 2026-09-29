@@ -89,7 +89,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
-    # Product flow conservation (research/robust-fd): for every path i, the products w_i * x(e, i) form a flow of value w_i
+    # Product flow conservation (see flowpaths/utils/productflowconservation.py): for every path i and product family
+    # (the weights, and e.g. the slacks of kMinPathError), the products c_i * x(e, i) form a flow of value c_i
     optimize_with_product_flow_conservation = False
     # Flow-safe paths (Khan et al.) and flowtigs (see flowpaths/utils/flowtigs.py), for the child classes declaring
     # _exact_flow_edges() (kFlowDecomp)
@@ -307,8 +308,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
-        self.optimize_with_product_flow_conservation = optimization_options.get("optimize_with_product_flow_conservation", AbstractPathModelDAG.optimize_with_product_flow_conservation)
-        self._product_flow_conservation_done = False
+        # Product flow conservation (see flowpaths/utils/productflowconservation.py)
+        self._init_product_flow_conservation_options(optimization_options)
         # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
@@ -1423,46 +1424,6 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.solver.add_binary_continuous_product_constraint(
                 binary_var=self.edge_vars[(u, v, i)], continuous_var=weight_var, product_var=product_var,
                 lb=0, ub=weight_ub, name=name, product_ub=product_ub)
-
-    def _finalize_product_flow_conservation(self):
-        """
-        Option `optimize_with_product_flow_conservation` (exact; research/robust-fd). In every integer solution, the
-        products `pi(e, i) = w_i * x(e, i)` of path i are a flow of value w_i along path i. So, for every path i, the
-        products are conserved at every internal node of the model graph, and those of the edges out of the source sum
-        up to w_i. These rows are implied by the integer model, not by its linear relaxation (the McCormick products of
-        a fractional path need not be conserved). The products are those encoded with `_encode_weight_product()`
-        (`is_path_weight=True`); on the edges without such a product (e.g. the edges from the global source and to the
-        global sink, the ignored edges), an auxiliary product is added. Called by `solve()` before solving.
-        """
-        if not self.optimize_with_product_flow_conservation or self._product_flow_conservation_done:
-            return
-        self._product_flow_conservation_done = True
-        products = getattr(self, "_core_weight_products", {})
-        weights = getattr(self, "_core_path_weights", {})
-        weight_ubs = getattr(self, "_core_path_weight_ubs", {})
-        if len(weights) != self.k or len(products) == 0 or self.given_weights is not None:
-            return
-        G = self.G_model
-        missing = [(u, v, i) for (u, v) in G.edges() for i in range(self.k) if (u, v, i) not in products]
-        aux = {}
-        if len(missing) > 0:
-            aux = self.solver.add_variables(missing, name_prefix="pfc_aux", lb=0, ub={key: weight_ubs[key[2]] for key in missing},
-                                            var_type="continuous")
-            for (u, v, i) in missing:
-                self._encode_weight_product(u, v, i, product_var=aux[(u, v, i)], weight_var=weights[i], weight_ub=weight_ubs[i],
-                                            name=f"pfc_aux_u={u}_v={v}_i={i}", is_path_weight=False)
-        def prod(u, v, i):
-            return products[(u, v, i)] if (u, v, i) in products else aux[(u, v, i)]
-        for i in range(self.k):
-            for v in G.nodes():
-                if v == G.source or v == G.sink:
-                    continue
-                self.solver.add_constraint(
-                    self.solver.quicksum(prod(u, v, i) for u in G.predecessors(v))
-                    == self.solver.quicksum(prod(v, w, i) for w in G.successors(v)), name=f"pfc_v={v}_i={i}")
-            self.solver.add_constraint(
-                self.solver.quicksum(prod(G.source, v, i) for v in G.successors(G.source)) == weights[i], name=f"pfc_src_i={i}")
-        self.solve_statistics["optimizations_applied"].add("optimize_with_product_flow_conservation")
 
     # The edge values of the incumbent are rounded to 0/1 (see AbstractSourceSinkModel._store_incumbent_solution)
     _incumbent_edge_values_are_binary = True

@@ -469,6 +469,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_ub=self.w_max,
                     name=f"12_u={u}_v={v}_i={i}",
                     is_path_weight=False,
+                    # gamma = slack_i * x(e, i) exactly: the slacks of walk/path i are a flow of value slack_i (see
+                    # flowpaths/utils/productflowconservation.py)
+                    product_family="slacks",
                 )
 
             # We encode that 

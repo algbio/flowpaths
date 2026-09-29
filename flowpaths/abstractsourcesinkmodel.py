@@ -8,8 +8,8 @@ Both abstract classes derive from `AbstractSourceSinkModel`, which holds what do
   of the child class, the iterated safety restarts, one solver call, the incumbent on a timeout;
 - the solved / incumbent state and its accessors (`is_solved()`, `has_incumbent_solution()`, ...);
 - the core optimizations inherited through mixins: the excess-flow and weight-determining cuts
-  (`flowpaths/utils/safetycuts.py`), the safety restarts (`flowpaths/utils/safetyrestarts.py`) and the flowtigs
-  (`flowpaths/utils/flowtigs.py`);
+  (`flowpaths/utils/safetycuts.py`), the safety restarts (`flowpaths/utils/safetyrestarts.py`), the flowtigs
+  (`flowpaths/utils/flowtigs.py`) and the product flow conservation (`flowpaths/utils/productflowconservation.py`);
 - the abstract methods every model implements (`get_solution()`, `get_objective_value()`, `is_valid_solution()`,
   `get_lowerbound_k()`).
 
@@ -23,9 +23,11 @@ import flowpaths.utils as utils
 from flowpaths.utils import safetycuts
 from flowpaths.utils import safetyrestarts
 from flowpaths.utils import flowtigs
+from flowpaths.utils import productflowconservation
 
 
-class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, flowtigs.FlowtigsMixin, ABC):
+class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyRestartsMixin, flowtigs.FlowtigsMixin,
+                              productflowconservation.ProductFlowConservationMixin, ABC):
     """
     The common base class of [`AbstractPathModelDAG`](abstract-path-model.md) and
     [`AbstractWalkModelDiGraph`](abstract-walk-model.md). A new model derives from one of these two classes, not from
@@ -61,7 +63,7 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
 
     # ------------------------------------------------------------------ weight products (core helper for all models)
     def _encode_weight_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
-                               product_ub=None, integer_ub=None, is_path_weight: bool = True):
+                               product_ub=None, integer_ub=None, is_path_weight: bool = True, product_family: str = None):
         """
         Encodes `product_var == weight_var * edge_vars[(u, v, i)]` on the edge `(u, v)` of the model graph `self.G_model`,
         for path/walk `i`. Every model with path/walk weights encodes its products with this method, and so inherits:
@@ -75,7 +77,12 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
           (see `_get_weight_product_ub()`, which gives the tight bounds of the models declaring `_exact_flow_edges()`);
         - if `is_path_weight` (the default; pass `False` for other multipliers, e.g. the slacks of kMinPathError),
           the product is recorded, so the core knows `{(u, v, i): product_var}` and the weights `{i: weight_var}`
-          (the default hooks `_edge_weight_product_vars()` and `_path_weight_terms()` of the safety cuts).
+          (the default hooks `_edge_weight_product_vars()` and `_path_weight_terms()` of the safety cuts), and the
+          product is in the family `"weights"` of the product flow conservation;
+        - if `product_family` is given (with `is_path_weight=False`), the product is declared as a member of this family
+          of the product flow conservation, with value `weight_var` (see `flowpaths/utils/productflowconservation.py`).
+          Pass it only if `product_var == weight_var * edge_vars[(u, v, i)]` in every feasible solution, with the same
+          `weight_var` on all edges of layer `i` (e.g. the slacks of kMinPathError: `product_family="slacks"`).
 
         `weight_ub` is an upper bound on `weight_var`, and `name` the name of the product constraints.
         """
@@ -85,6 +92,8 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
             if not hasattr(self, "_core_path_weight_ubs"):
                 self._core_path_weight_ubs = {}
             self._core_path_weight_ubs[i] = max(self._core_path_weight_ubs.get(i, 0), weight_ub)
+        elif product_family is not None:
+            self._record_product_family_member(product_family, u, v, i, product_var, weight_var, weight_ub)
         if (u, v, i) in self.edges_set_to_zero:
             self.solver.add_constraint(product_var == 0, name=f"i={i}_u={u}_v={v}_10b")
         elif (u, v, i) in self.edges_set_to_one:
@@ -177,8 +186,8 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         # The rows of the excess-flow and weight-determining cuts that need the variables of the child class
         # (see flowpaths/utils/safetycuts.py)
         self._finalize_safety_cuts()
-        # Product flow conservation (DAG models, see AbstractPathModelDAG._finalize_product_flow_conservation())
-        getattr(self, "_finalize_product_flow_conservation", lambda: None)()
+        # Product flow conservation of the declared product families (see flowpaths/utils/productflowconservation.py)
+        self._finalize_product_flow_conservation()
 
         # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
         if self._safety_restarts_apply():

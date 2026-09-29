@@ -532,6 +532,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     weight_ub=self.w_max,
                     name=f"12_u={u}_v={v}_i={i}",
                     is_path_weight=False,
+                    # gamma = slack_i * x(e, i) exactly: the slacks of walk/path i are a flow of value slack_i (see
+                    # flowpaths/utils/productflowconservation.py)
+                    product_family="slacks",
                 )
 
             # We encode that 
@@ -688,6 +691,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     ub=self.w_max,
                     name=f"12_u={u}_v={v}_i={i}",
                 )
+                # (the slacks of path i are a flow of value slack_i, see flowpaths/utils/productflowconservation.py)
+                self._record_product_family_member("slacks", u, v, i, self.gamma_vars[(u, v, i)], slack_var, self.w_max)
 
             # We encode that 
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
