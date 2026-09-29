@@ -318,11 +318,11 @@ WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS h
 # contraction (kLeastSquaresCycles does not), but it gains only on contractible graphs: its own threshold. It supports
 # the component split and DP too, but with the DP it lost graphs (it solves every component for every j <= k), so the
 # component rules do not apply to it (its static defaults: split only when the allocation is forced). The given-weights
-# safety R_agg did not pass the bar for kLeastSquares (see the evidence of the rule).
+# safety R_agg applies to kLeastSquares on DAGs (see the evidence of the rule).
 LS_CONTRACTION_MODELS = frozenset({"kls"})
 LS_UNITIG_KEPT_FRACTION_MAX = 0.6
 LS_OBJECTIVE_BOUND_TRUST_MODELS = frozenset({"kls", "kls_cycles"})
-LS_GIVEN_WEIGHTS_SAFETY_MODELS = frozenset()
+LS_GIVEN_WEIGHTS_SAFETY_MODELS = frozenset({"kls"})
 
 
 def _fmt(value):
@@ -492,14 +492,14 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
     # Evidence (results/feeling/rag_models, notes/09): R_agg helped only kLAE on DAGs (HiGHS 21 -> 29 solved, 1.20x);
     # on kMPE and discordant nodes it was 2.5-3.6x slower, and the cyclic version gave no gain. kLeastSquares
     # (results/feeling/auto_kls, 348 DAGs, 60 s, on top of the other auto rules): HiGHS 229 -> 238, Gurobi 238 -> 244
-    # solved, but geo-mean 0.78x / 0.77x and the Gurobi time sum +1%: below the bar, not enabled
-    # (LS_GIVEN_WEIGHTS_SAFETY_MODELS).
+    # solved, more or equal on each of the 6 dev files with both solvers; geo-mean 0.78x / 0.77x (its budget, up to 25%
+    # of the time limit, on graphs solved in < 1 s), time sums -4% / +1%: enabled (LS_GIVEN_WEIGHTS_SAFETY_MODELS).
     return AutoRule(name="given_weights_safety", keys=(key,), models=frozenset({"klae"}) | LS_GIVEN_WEIGHTS_SAFETY_MODELS,
                     mechanism="The class-flow relaxation R_agg of a solution of objective <= U fixes the paths that "
                               "every such solution contains.", decide=decide,
                     evidence="kLAE on DAGs (40 graphs, 60 s): HiGHS 21 -> 29 solved, 1.20x; Gurobi 32 -> 36 solved; "
-                             "kMPE and discordant nodes 2.5-3.6x slower (not enabled there); kLeastSquares: +9 / +6 "
-                             "solved of 348 but 0.78x / 0.77x (not enabled)")
+                             "kMPE and discordant nodes 2.5-3.6x slower (not enabled there); kLeastSquares (348 DAGs): "
+                             "HiGHS 229 -> 238, Gurobi 238 -> 244 solved (no loss on any dev file), geo-mean 0.78x / 0.77x")
 
 
 # --------------------------------------------------------------------------------------------------------------------

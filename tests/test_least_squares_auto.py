@@ -270,9 +270,11 @@ def test_auto_rules_kls_synthetic():
     assert options["optimize_with_unitig_contraction"] is True and rules["unitig_contraction"]["fired"]
     assert options["optimize_with_product_flow_conservation"] is True
     assert options["optimize_with_objective_bound_trusted_edges"] is True
-    # not for kLeastSquares: the component rules (the DP lost graphs), R_agg (below the bar), tight weight bounds
-    # (not read by the model)
-    for name in ("component_split", "component_dp", "given_weights_safety", "tight_weight_bounds", "mfdw"):
+    # R_agg with an upper bound above the lower bound 0 (and |T(U)|/m <= 0.5)
+    options, rules = _synthetic_decisions("kls", ub=10.0, gap=10.0, trusted_by_u_fraction=0.2)
+    assert options["optimize_with_given_weights_safety"] is True and rules["given_weights_safety"]["fired"]
+    # not for kLeastSquares: the component rules (the DP lost graphs), tight weight bounds (not read by the model)
+    for name in ("component_split", "component_dp", "tight_weight_bounds", "mfdw"):
         assert name not in rules
     # the least-squares threshold of the contraction, and the other models' one
     options, rules = _synthetic_decisions("kls", unitig_kept_fraction=0.7)
@@ -295,7 +297,8 @@ def test_auto_mode_kls_rules_and_report():
     rules = _rules(m)
     assert rules["unitig_contraction"]["fired"] and rules["product_flow_conservation"]["fired"]
     assert rules["objective_bound_trust"]["fired"]
-    for name in ("component_split", "component_dp", "tight_weight_bounds", "given_weights_safety"):
+    assert "given_weights_safety" in rules
+    for name in ("component_split", "component_dp", "tight_weight_bounds"):
         assert name not in rules
     applied = m.solve_statistics["optimizations_applied"]
     assert "optimize_with_unitig_contraction" in applied and "optimize_with_product_flow_conservation" in applied

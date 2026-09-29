@@ -226,7 +226,7 @@ These options are read by `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSqu
 ### 2.7 Auto mode: optimizations chosen from features of the input
 
 With `optimization_options={"mode": "auto"}`, the models `MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`,
-`kMinPathError` and their versions with cycles choose the optimizations below from cheap features of the input
+`kMinPathError`, `kLeastSquares` and their versions with cycles choose the optimizations below from cheap features of the input
 (milliseconds; one min-flow, one greedy decomposition, one unitig pass). The principle is: *an optimization is applied
 when a feature says that its mechanism has something to work on*. All these optimizations are exact, so the auto
 mode changes the running time, never the optimal objective value.
@@ -241,33 +241,35 @@ mode changes the running time, never the optimal objective value.
 | Rule | Keys set | Feature test | Mechanism |
 |---|---|---|---|
 | component split | `optimize_with_component_split` | components &ge; 2 (on otherwise too: a no-op) | a path lies in one weakly connected component, so several small models replace one large one |
-| component DP | `optimize_with_component_dp` | error model, components &ge; 2, and the allocation of k is not forced (`kLeastAbsErrors`, or k > width) | a min-sum DP over small per-component models replaces the model of the whole graph |
-| unitig contraction | `optimize_with_unitig_contraction` | fraction of edges kept by the contraction &le; 0.99 | a path uses all edges of a unitig or none, so one variable per unitig replaces one per edge |
+| component DP | `optimize_with_component_dp` | error model, components &ge; 2, and the allocation of k is not forced (`kLeastAbsErrors`, or k > width); not `kLeastSquares`, where the DP lost graphs (the component rules do not apply to it: its static defaults split only when the allocation is forced) | a min-sum DP over small per-component models replaces the model of the whole graph |
+| unitig contraction | `optimize_with_unitig_contraction` | fraction of edges kept by the contraction &le; 0.99 (`kLeastSquares`: &le; 0.6, where it gains; not `kLeastSquaresCycles`, which has no contraction) | a path uses all edges of a unitig or none, so one variable per unitig replaces one per edge |
 | MFDW | `optimize_with_mfdw` | `MinFlowDecomp`, integer weights, no subpath constraints, and greedy &minus; lower bound &ge; 1 | the MFDW upper bound U stops the search over k at U; if the greedy meets the lower bound, it is already optimal |
 | antichain weights | `optimize_with_antichain_weights` | `MinFlowDecomp` or `kFlowDecomp` on a DAG, and k = the width of the positive, non-ignored edges (k of `kFlowDecomp`; for MFD the lower bound, the first k tried) | every path contains exactly one edge of a maximum antichain, so the path weights are its flow values, and the model becomes the linear given-weights model; for MFD, maximum antichains with different values raise the lower bound (see [2.9](#29-safety-beyond-fixing-excess-flow-cuts-weight-determining-cuts-restarts)); this replaces the former trigger "a level cut with k positive edges" of `optimize_with_exact_cut_weights` |
 | flow-safe sequences | `optimize_with_flow_safe_sequences` | always (`MinFlowDecomp`, `kFlowDecomp` on DAGs) | a sequence with positive sequence excess lies in a path of every decomposition; the safe lists extended to maximal such sequences are longer and more often pairwise incompatible, so more layers are fixed (see [Flow-safe sequences](#flow-safe-sequences-models-with-exact-flows-on-dags)) |
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
-| objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
-| tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
-| product flow conservation | `optimize_with_product_flow_conservation` | always (`kLeastAbsErrors`, also with cycles; not `kMinPathError`, MFD) | the products w_i·x(e, i) of a path are a flow of value w_i, so the explained flow of the LP relaxation is a flow, and the LP bound is at least the distance from f to the nearest flow (see [2.11](#211-product-flow-conservation)) |
-| given-weights safety (R_agg) | `optimize_with_given_weights_safety` | `kLeastAbsErrors` (DAG), UB &minus; LB &gt; 0 and &#124;T(U)&#124;/m &le; 0.5 | the class-flow relaxation of the solutions of objective &le; U proves more safe paths |
+| objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`, `kLeastSquares`, also with cycles; for the least-squares models T(U) = {e : &lambda;<sub>e</sub> f(e)<sup>2</sup> &gt; U}) | an edge whose error alone exceeds U is covered in every optimal solution |
+| tight weight bounds | `optimize_with_tight_weight_bounds` | always (not the least-squares models, which do not read it: `kLeastSquares` always bounds the weights by F) | big-M constants F instead of k&middot;F |
+| product flow conservation | `optimize_with_product_flow_conservation` | always (`kLeastAbsErrors`, `kLeastSquares`, also with cycles; not `kMinPathError`, MFD) | the products w_i·x(e, i) of a path are a flow of value w_i, so the explained flow of the LP relaxation is a flow, and the LP bound is at least the distance from f to the nearest flow (see [2.11](#211-product-flow-conservation)) |
+| given-weights safety (R_agg) | `optimize_with_given_weights_safety` | `kLeastAbsErrors`, `kLeastSquares` (DAGs), UB &minus; LB &gt; 0 and &#124;T(U)&#124;/m &le; 0.5 | the class-flow relaxation of the solutions of objective &le; U proves more safe paths |
 
 The thresholds were derived on half of a development set of 380 instances (MFD, kLAE, kMPE, MFD and kMPE with cycles;
-HiGHS, 1 thread, 60 s) and validated on the other half. Further rules can be added with
+HiGHS, 1 thread, 60 s) and validated on the other half; the rules of the least-squares models on 348 DAGs (IsoQuant raw,
+TCBB24 noisy) and 180 cyclic graphs (RECOMB26 imperfect), with HiGHS and Gurobi (`results/feeling/auto_kls`). Further
+rules can be added with
 `flowpaths.utils.automode.register_auto_rule()`.
 
 ``` mermaid
 flowchart TD
     IN(["model + graph + options"]) --> MODE{"optimization_options<br/>mode = 'auto'?"}
     MODE -- "no: static defaults" --> OUT
-    MODE -- "yes: features in ms" --> C{"components ≥ 2?"}
+    MODE -- "yes: features in ms" --> C{"components ≥ 2?<br/>(not kLS)"}
     C -- "yes: a path lies in one component,<br/>so several small models replace one" --> SPLIT["component split"]
     C -- "no: nothing to split" --> U
     SPLIT --> D{"error model and allocation<br/>not forced? (kLAE, or k > width)"}
     D -- "yes: min-sum DP over<br/>per-component models" --> DP["component DP"]
     D -- "no: every component needs<br/>its width (kMPE, k = width)" --> U
     DP --> U
-    U{"unitig kept-edge<br/>fraction ≤ 0.99?"} -- "yes: a path uses a whole unitig,<br/>one variable per unitig" --> CON["unitig contraction"]
+    U{"unitig kept-edge<br/>fraction ≤ 0.99?<br/>(kLS: ≤ 0.6)"} -- "yes: a path uses a whole unitig,<br/>one variable per unitig" --> CON["unitig contraction"]
     U -- "no: nothing to contract<br/>(most cyclic graphs)" --> M
     CON --> M
     M{"MFD on a DAG, int weights,<br/>no subpath constraints?"} -- "no" --> XC
@@ -278,8 +280,8 @@ flowchart TD
     XC{"MFD or kFD on a DAG:<br/>k = width of the positive edges?<br/>(k = the lower bound for MFD)"} -- "yes: every path contains one edge<br/>of a maximum antichain, so the weights<br/>are its flow values" --> XCW["antichain weights<br/>(linear, given-weights model;<br/>MFD: LB + 1 if two maximum<br/>antichains have different values)"]
     XC -- "no" --> ALW
     XCW --> ALW
-    ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted);<br/>product flow conservation (kLAE, DAG and cycles:<br/>the LP explains f by a flow)"]
-    ALW -- "kLAE, UB > LB, |T(U)|/m ≤ 0.5:<br/>class-flow relaxation proves more safe paths" --> RAGG["R_agg given-weights safety"]
+    ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F; not kLS);<br/>objective-bound trust (kLAE: λf(e) > U,<br/>kLS: λf(e)² > U ⇒ e trusted);<br/>product flow conservation (kLAE, kLS, DAG and cycles:<br/>the LP explains f by a flow)"]
+    ALW -- "kLAE, kLS (DAGs), UB > LB, |T(U)|/m ≤ 0.5:<br/>class-flow relaxation proves more safe paths" --> RAGG["R_agg given-weights safety"]
     ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
     RAGG --> OUT
 ```
