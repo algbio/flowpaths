@@ -313,6 +313,17 @@ def test_few_flow_values(solver):
     assert len(values) <= 2
     assert sol["objective_value"] <= (1 + 3) * 2 + TOL
     assert sol["objective_value"] == pytest.approx(sol["error"], abs=TOL)
+    # Node-weighted graphs (bug: KeyError); the error is that of the returned flow values (the error variables of the
+    # second model are only lower bounds): one flow value, 9, with error 1 + 2 + 4 + 0 = 7 = the optimum
+    H = nx.DiGraph()
+    for v, f in [("s", 10), ("a", 7), ("b", 5), ("t", 9)]:
+        H.add_node(v, flow=f)
+    H.add_edges_from([("s", "a"), ("a", "b"), ("b", "t")])
+    model, sol = solve(H, flow_attr_origin="node", few_flow_values_epsilon=0.5, solver_options=solver)
+    flows = dict(sol["graph"].nodes(data="flow"))
+    assert len(set(flows.values())) == 1
+    assert sol["error"] == pytest.approx(sum(abs(flows[v] - H.nodes[v]["flow"]) for v in H), abs=TOL)
+    assert sol["error"] <= 1.5 * 7 + TOL and sol["objective_value"] == pytest.approx(sol["error"], abs=TOL)
     # With candidate edges
     G = missing_edge_graph()
     model, sol = solve(G, weight_type=int, few_flow_values_epsilon=0.5, candidate_edges={("a", "c"): {"fixed_cost": 1}, ("b", "c"): {}},

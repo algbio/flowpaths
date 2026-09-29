@@ -974,6 +974,11 @@ class MinErrorFlow():
                 self.edge_sol[e] = alpha * self.edge_sol[e]
         if self.error_norm in ("l2", "l2_normalized"):
             error = sum((self.edge_sol[e] - self.G.edges[e][self.flow_attr]) ** 2 for e, _ in self._squared_error_terms())
+        elif self._few_flow_values_solved:
+            # The error variables of the second model are only lower bounds on the errors (its objective is the number of
+            # flow values), so the error is computed from the flow values
+            error = sum(abs(self.edge_sol[(u, v)] - data[self.flow_attr])
+                        for (u, v, data) in self.G.edges(data=True) if (u, v) not in self.edges_to_ignore)
         else:
             edge_error_sol_dict = self.solver.get_values(self.edge_error_vars)
             error = sum(edge_error_sol_dict.values())
@@ -1008,7 +1013,7 @@ class MinErrorFlow():
         if self._few_flow_values_solved:
             # The objective of the second model is the number of flow values: report the value of the correction objective
             self.solve_statistics["few_flow_values_number"] = objective_value
-            objective_value = self._l1_objective_value()
+            objective_value = self._l1_objective_value(candidate_edges_cost)
 
         self._solution = {
             "graph": corrected_graph,
@@ -1020,21 +1025,14 @@ class MinErrorFlow():
         
         return self._solution  
     
-    def _l1_objective_value(self) -> float:
-        # The value of _l1_objective_expression at the current solution of the solver
-        errors = self.solver.get_values(self.edge_error_vars)
-        flows = self.solver.get_values(self.edge_vars)
-        value = sum(errors[(u, v)] * self.edge_error_scaling.get((u, v), 1)
-                    for (u, v) in self.G.edges() if (u, v) not in self.edges_to_ignore)
+    def _l1_objective_value(self, candidate_edges_cost) -> float:
+        # The value of the "l1" objective (scaled errors, sparsity term, costs of the added candidate edges) for the flow
+        # values of the current solution (self.edge_sol)
+        value = sum(self.edge_error_scaling.get((u, v), 1) * abs(self.edge_sol[(u, v)] - data[self.flow_attr])
+                    for (u, v, data) in self.G.edges(data=True) if (u, v) not in self.edges_to_ignore)
         if self.sparsity_lambda > 0:
-            value += self.sparsity_lambda * sum(flows[e] for e in self.G.out_edges(self.G.source))
-        if self.candidate_vars:
-            y = self.solver.get_values(self.candidate_vars)
-            value += sum(self.candidate_unit_cost[e] * y[e] for e in self.candidate_indexes)
-        if self.candidate_used_vars:
-            z = self.solver.get_values(self.candidate_used_vars)
-            value += sum(self.candidate_fixed_cost[e] * z[e] for e in self.candidate_used_vars)
-        return value
+            value += self.sparsity_lambda * sum(self.edge_sol[e] for e in self.G.out_edges(self.G.source))
+        return value + candidate_edges_cost
 
     def get_corrected_graph(self):
         """
