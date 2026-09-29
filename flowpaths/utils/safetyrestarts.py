@@ -30,7 +30,8 @@ for its models):
 - `_safety_restarts_incumbent()`: `(value, paths, weights)` of the incumbent of the solver, if it is feasible for the full
   model (`None` otherwise);
 - `_safety_restarts_improves_safety(value)`: whether $U' = $ `value` gives new safety;
-- `_safety_restarts_rebuild(value)`: a new model of the same class, with $U' = $ `value`;
+- `_safety_restarts_rebuild(value, incumbent)`: a new model of the same class, with $U' = $ `value` (the objective value
+  of `incumbent = (value, paths, weights or None)`);
 - optionally `_safety_restarts_best_known()` (e.g. a heuristic solution) and `_safety_restarts_keep_incumbent(incumbent)`
   (to store the best solution found as the incumbent of the model, if it is not solved).
 """
@@ -60,7 +61,7 @@ class SafetyRestartsMixin:
     def _safety_restarts_improves_safety(self, value) -> bool:
         return False
 
-    def _safety_restarts_rebuild(self, value):
+    def _safety_restarts_rebuild(self, value, incumbent=None):
         raise NotImplementedError
 
     def _safety_restarts_best_known(self):
@@ -155,7 +156,7 @@ class SafetyRestartsMixin:
                 model._safety_restarts_set_start(best)
                 continue
             rebuild_start = time.perf_counter()
-            new_model = model._safety_restarts_rebuild(best[0])
+            new_model = model._safety_restarts_rebuild(best[0], best)
             new_model._safety_restarts_done = True
             new_model._finalize_safety_cuts()
             phase["rebuild_time"] = time.perf_counter() - rebuild_start

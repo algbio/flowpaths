@@ -99,7 +99,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # Flow-safe sequences (research prototype, see flowpaths/research/flowsafesequences.py): the safe lists of the pool
     # extended to maximal flow-safe (gapped) sequences, for the child classes declaring _exact_flow_edges(), on DAGs
     optimize_with_flow_safe_sequences = False
-    flow_safe_sequences_seeds = "antichain"
+    flow_safe_sequences_seeds = "all"
     flow_safe_sequences_time_limit = 30.0
 
     def __init__(
@@ -847,6 +847,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             if len(extended) > 0:
                 self.solve_statistics["optimizations_applied"].add("optimize_with_flow_safe_sequences")
 
+        # U-trusted sequences: the lists of the pool and the edges of T(U) extended to sequences that every solution of
+        # cost at most the objective upper bound U contains (kLeastAbsErrors; see flowpaths/utils/trustedsequences.py)
+        if getattr(self, "optimize_with_objective_bound_trusted_sequences", False):
+            safe_lists += self._objective_bound_trusted_sequence_lists(safe_lists)
+
         return safe_lists
 
     def _get_input_subpath_constraints_model(self) -> list:
@@ -860,7 +865,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         applied_before = set(self.solve_statistics["optimizations_applied"])
         safe_lists = self._get_safe_lists()
         # the statistics of the flow-safe sequences, replayed with the cache of a loop over k
-        extra_stats = {key: value for key, value in self.solve_statistics.items() if key.startswith("flow_safe_sequences_")}
+        extra_stats = {key: value for key, value in self.solve_statistics.items()
+                       if key.startswith(("flow_safe_sequences_", "objective_bound_trusted_sequences_"))}
         return safe_lists, self.solve_statistics["optimizations_applied"] - applied_before, extra_stats
 
     def _safety_cache_key(self):
@@ -887,6 +893,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.optimize_with_flow_safe_sequences,
             self.flow_safe_sequences_seeds,
             self.flow_safe_sequences_time_limit,
+            # the U-trusted sequences depend on U and on the solution along which they are extended
+            getattr(self, "_objective_bound_sequences_key", None),
         )
 
     def _compute_safe_lists(self):
@@ -992,6 +1000,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
                     G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
                 stats["given_weights_safety_new_trusted_edges"] = len(trusted - set(self.trusted_edges_for_safety or set()))
+            # The U-trusted sequences of the new U, extended along the heuristic solution of R_agg (of cost U)
+            if getattr(self, "optimize_with_objective_bound_trusted_sequences", False) and engine.heuristic is not None:
+                solution = self._given_weights_safety_solution_paths(engine.heuristic)
+                extra_lists += self._objective_bound_trusted_sequence_lists(
+                    list(known_safe_lists) + [list(p) for p in safe_paths] + [list(q) for q in extra_lists],
+                    upper_bound=engine.U, solution=solution,
+                    stats_prefix="given_weights_safety_trusted_sequences_")
         stats["given_weights_safety_status"] = st["status"]
         stats["given_weights_safety_time"] = time.perf_counter() - start_time
         stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)
@@ -1014,6 +1029,19 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             stats["optimizations_applied"].add("optimize_with_given_weights_safety")
         utils.logger.info(f"{__name__}: given-weights safety: {st['status']}, {len(safe_paths)} safe paths, U = {engine.U}, LB = {engine.lower_bound}")
         return [list(path) for path in safe_paths] + [list(seq) for seq in extra_lists]
+
+    def _given_weights_safety_solution_paths(self, heuristic) -> list:
+        """The paths (lists of nodes of the model graph, from its source to its sink) and weights of a solution of the
+        given-weights safety, as `(edges of self.G, weight)` of positive weight."""
+        paths, weights = heuristic
+        result = []
+        for path, weight in zip(paths, weights):
+            if not weight > 0:
+                continue
+            edges = [e for me in zip(path[:-1], path[1:]) for e in self.contraction.get_expansion(me)]
+            if len(edges) > 0:
+                result.append((edges, float(weight)))
+        return result
 
     def _apply_safety_optimizations(self):
 

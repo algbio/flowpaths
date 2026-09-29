@@ -380,6 +380,17 @@ def _define_rules():
         evidence="hard MFD DAGs: k = width at the first k on 37/52; 34 -> 36 solved, 1.41x (geo-mean) vs off; "
                  "vs the level cuts: same solved, 1.20x (sum), 1.07x (geo-mean)"))
     register_auto_rule(AutoRule(
+        name="flow_safe_sequences", keys=("optimize_with_flow_safe_sequences",), models=frozenset({"mfd", "kfd"}),
+        mechanism="A sequence of edges with positive sequence excess lies in a path of every decomposition of the flow; "
+                  "extending every safe list to a maximal such sequence gives longer lists, more pairwise-incompatible "
+                  "lists, thus more fixed layers and fixings (one local max flow per insertion).",
+        decide=_always("optimize_with_flow_safe_sequences", "always on DAGs with exact flows (milliseconds; skipped "
+                                                           "without known helper flows)"),
+        evidence="MFD, 183 hard DAGs (notes/14 set, RefSim, catfish-LP Salmon k+ >= 21 and sim v30), 60 s, with all "
+                 "seeds: HiGHS 87 -> 101 solved (geo-mean 0.98x, 1.06x on > 1 s), Gurobi 112 -> 117 (1.18x, 1.39x); "
+                 "preprocessing median < 1 ms, max 0.8 s; e.g. Salmon k = 29: 21 -> 29 fixed layers, infeasibility "
+                 "proved in presolve"))
+    register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
                   "decomposition when it meets the bound (milliseconds, one min-flow).",

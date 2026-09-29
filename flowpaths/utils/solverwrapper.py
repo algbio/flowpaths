@@ -896,10 +896,13 @@ class SolverWrapper:
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 
         Without this, a HiGHS run requesting a different number of threads than the first run in the
-        process returns without solving (model status ``kNotset``).
+        process returns without solving (model status ``kNotset``). The first flowpaths run in the process also
+        resets it, since the scheduler may have been created by a direct use of highspy.
         """
         previous = SolverWrapper._highs_scheduler_threads
-        if previous is not None and previous != self.threads:
+        # previous is None: no flowpaths run yet in this process, but other code may have created the scheduler with
+        # another thread count (e.g. a direct use of highspy), so it is reset too (E37f)
+        if previous is None or previous != self.threads:
             utils.logger.debug(f"{__name__}: resetting the HiGHS scheduler ({previous} -> {self.threads} threads)")
             highspy.Highs.resetGlobalScheduler(True)
         SolverWrapper._highs_scheduler_threads = self.threads
