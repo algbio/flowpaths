@@ -284,6 +284,8 @@ MFDW_MIN_GAP = 1                  # solve MFDW when the greedy decomposition is 
 COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the DP when there are >= 2 components
 
 ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
+# The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
+PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles"})
 WEIGHTED_MODELS = ALL_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
 
 
@@ -396,6 +398,18 @@ def _define_rules():
                   "constants of the products, and the LP relaxation.",
         decide=_always("optimize_with_tight_weight_bounds", "always (exact, no cost)"),
         evidence="MFD 1.08x, kLAE 1.01x, kMPE 1.03x, cyclic MFD 1.01x, cyclic kMPE 0.95x (not reproduced across the halves)"))
+    register_auto_rule(AutoRule(
+        name="product_flow_conservation", keys=("optimize_with_product_flow_conservation",),
+        models=PRODUCT_FLOW_CONSERVATION_MODELS,
+        mechanism="In every integer solution the products w_i * x(e, i) of a path are a flow of value w_i; adding these "
+                  "rows makes the explained flow of the LP relaxation a flow, so the LP bound of kLAE is at least the "
+                  "distance from f to the nearest flow.",
+        decide=_always("optimize_with_product_flow_conservation", "always (exact; k*|V| rows)"),
+        evidence="kLAE on DAGs (IsoQuant raw human/mouse, 60 s): HiGHS 22 -> 37 and 35 -> 50 solved (1.9-2.4x), "
+                 "Gurobi 31 -> 43 and 55 -> 63 (1.6-1.9x); kLAE with cycles (RECOMB26 imperfect, 180 graphs): HiGHS "
+                 "7 -> 33, Gurobi 23 -> 58 solved. Not enabled: kMPE (Gurobi loses solved graphs on 2 of 3 sets, "
+                 "0.9-1.8x), kMPE with cycles (0.92-1.04x, HiGHS 127 -> 121 solved), MFD with cycles (0.90-0.95x); "
+                 "kLeastSquares gains too (HiGHS 21 -> 37, Gurobi 26 -> 38) but has no auto mode yet"))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 

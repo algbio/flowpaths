@@ -226,6 +226,7 @@ mode changes the running time, never the optimal objective value.
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
+| product flow conservation | `optimize_with_product_flow_conservation` | always (`kLeastAbsErrors`, also with cycles; not `kMinPathError`, MFD) | the products w_i·x(e, i) of a path are a flow of value w_i, so the explained flow of the LP relaxation is a flow, and the LP bound is at least the distance from f to the nearest flow (see [2.11](#211-product-flow-conservation)) |
 | given-weights safety (R_agg) | `optimize_with_given_weights_safety` | `kLeastAbsErrors` (DAG), UB &minus; LB &gt; 0 and &#124;T(U)&#124;/m &le; 0.5 | the class-flow relaxation of the solutions of objective &le; U proves more safe paths |
 
 The thresholds were derived on half of a development set of 380 instances (MFD, kLAE, kMPE, MFD and kMPE with cycles;
@@ -254,7 +255,7 @@ flowchart TD
     XC{"MFD or kFD on a DAG:<br/>k = width of the positive edges?<br/>(k = the lower bound for MFD)"} -- "yes: every path contains one edge<br/>of a maximum antichain, so the weights<br/>are its flow values" --> XCW["antichain weights<br/>(linear, given-weights model;<br/>MFD: LB + 1 if two maximum<br/>antichains have different values)"]
     XC -- "no" --> ALW
     XCW --> ALW
-    ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted)"]
+    ALW["always on: weighted-cut LB (MFD: a higher LB skips k);<br/>tight weight bounds (big-M = F, not k·F);<br/>objective-bound trust (kLAE: λf(e) > U ⇒ e trusted);<br/>product flow conservation (kLAE, DAG and cycles:<br/>the LP explains f by a flow)"]
     ALW -- "kLAE, UB > LB, |T(U)|/m ≤ 0.5:<br/>class-flow relaxation proves more safe paths" --> RAGG["R_agg given-weights safety"]
     ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
     RAGG --> OUT
@@ -320,7 +321,35 @@ the antichain selection and the fixing to zero. Then, when every layer is fixed,
 | `"optimize_with_flowtigs"` | `False` | (a), (b), (c) and the unique-layer propagation, on DAGs and on graphs with cycles. The statistics are `"flowtigs_walks"`, `"flowtigs_pairs"`, `"flowtigs_recurring"`, `"flowtigs_back_arc"` (`"used"` or `"skipped: <reason>"`), `"flowtigs_propagated"`, `"flowtigs_new_bounds"`, `"flowtigs_time"`. | yes |
 | `"flowtigs_max_walks"` | `20000` | Maximum number of walks of each enumeration (stopping early is sound). | yes |
 
-### 2.11 Internal keys
+### 2.11 Product flow conservation
+
+Implemented once in the core ([`AbstractPathModelDAG`](abstract-path-model.md) and
+[`AbstractWalkModelDiGraph`](abstract-walk-model.md), module `flowpaths/utils/productflowconservation.py`, where the
+argument is). A *product family* is a set of products $\pi(e, i) = c_i \cdot x(e, i)$ of the edge variables $x(e, i)$
+of path (walk) $i$ with a per-layer value $c_i$: the path weights $w_i$ (all models with weights), the path slacks
+$\rho_i$ of `kMinPathError` and `kMinPathErrorCycles`, the weights $w_s(i)$ of every scenario of the interval model
+`kInexactFlowDecomp`. In every integer solution, $\pi(\cdot, i)$ is a flow of value $c_i$ along layer $i$ (for walks,
+since the in-multiplicity equals the out-multiplicity at every node other than $s, t$), but not in the linear
+relaxation, where a fractional path split over a bubble can count its value twice. The option adds, for every family
+and layer, the rows $\sum_{(u,v)} \pi(u,v,i) = \sum_{(v,w)} \pi(v,w,i)$ at every internal node $v$ of the model graph
+and $\sum_{(s,v)} \pi(s,v,i) = c_i$ ($\leq c_i$ if empty paths/walks are allowed), with auxiliary products on the edges
+without one. With it, the explained flow $\sum_i w_i x(\cdot, i)$ of the LP relaxation is a flow, so, e.g., the LP bound of
+`kLeastAbsErrors` is at least the distance from $f$ to the nearest flow.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_product_flow_conservation"` | `False` | Adds the rows above for every declared product family. `solve_statistics["product_flow_conservation_families"]` lists the families. | yes |
+| `"product_flow_conservation_families"` | `None` (all) | The kinds of families to conserve, e.g. `["weights"]` or `["weights", "slacks"]`. | yes |
+
+It is off by default, and on in the auto mode for `kLeastAbsErrors` and `kLeastAbsErrorsCycles` (§2.7). On
+development sets (60 s, 1 thread) it solved many more instances of kLAE (DAGs: 22 → 37 with HiGHS, 31 → 43 with
+Gurobi; with cycles: 7 → 33 and 23 → 58) and of kLeastSquares (21 → 37, 26 → 38); on kMinPathError(Cycles) and
+MinFlowDecompCycles it was neutral or slower.
+
+A new model declares a family by passing `product_family="<kind>"` to `_encode_weight_product()` (the weights are
+declared automatically), see [How to add a new model](adding-a-model.md).
+
+### 2.12 Internal keys
 
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

@@ -36,10 +36,12 @@ New options of this model (all exact):
 - `optimize_with_weight_sum_lowerbound` (True): `sum_i w_s(i) >= L_s`, where `L_s` is the minimum value of a flow
   within the intervals of scenario `s` (one min-cost flow; Lemma 11 of the paper): valid since the explained flow of
   any solution is such a flow, of value `sum_i w_s(i)`;
-- `optimize_with_product_flow_conservation` (False): for every path `i`, scenario `s` and internal node `v`, the
-  products are conserved: `sum_{(u,v)} pi_s(u,v,i) = sum_{(v,w)} pi_s(v,w,i)`, and `sum_{(src,v)} pi_s(src,v,i) =
-  w_s(i)` (in every integer solution `pi_s(., i) = w_s(i) * x(., i)` is a flow along path `i`); needs the products
-  on all edges, also those without terms.
+- `optimize_with_product_flow_conservation` (False; the core option of `flowpaths/utils/productflowconservation.py`):
+  for every path `i`, scenario `s` and internal node `v`, the products are conserved: `sum_{(u,v)} pi_s(u,v,i) =
+  sum_{(v,w)} pi_s(v,w,i)`, and `sum_{(src,v)} pi_s(src,v,i) = w_s(i)` (in every integer solution
+  `pi_s(., i) = w_s(i) * x(., i)` is a flow along path `i`). Every scenario is a product family of kind `"weights"`
+  (`"weights"` for scenario 0, `"weights:s<s>"` for the others); the core adds auxiliary products on the edges
+  without terms.
 """
 
 import time
@@ -233,10 +235,6 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.create_solver_and_paths()
         self._encode_inexact_flow_decomposition()
 
-    def _finalize_product_flow_conservation(self):
-        # the rows of all scenarios are added by _encode_inexact_flow_decomposition() (the core knows only scenario 0)
-        return
-
     # ------------------------------------------------------------------ the model
     def _model_edge_bounds(self, edge, s):
         """The interval of the model edge in scenario s: the intersection of those of its terms (None if it has none)."""
@@ -255,8 +253,9 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
             self.path_weights_vars[s] = self.solver.add_variables(
                 self.path_indexes, name_prefix=f"w_s{s}_", lb=0, ub=self.w_max[s], var_type=vtype)
             bounds = {edge: self._model_edge_bounds(edge, s) for edge in model_edges}
-            # the edges carrying products: those with terms, or all of them with the product flow conservation
-            edges_with_products = [edge for edge in model_edges if bounds[edge] is not None or self.optimize_with_product_flow_conservation]
+            # the edges carrying products: those with terms (with the product flow conservation, the core adds
+            # auxiliary products on the other edges, see flowpaths/utils/productflowconservation.py)
+            edges_with_products = [edge for edge in model_edges if bounds[edge] is not None]
             indexes = [(u, v, i) for (u, v) in edges_with_products for i in range(k)]
             product_ub = {}
             for (u, v) in edges_with_products:
@@ -272,7 +271,9 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
                         u, v, i, product_var=pi[(u, v, i)], weight_var=self.path_weights_vars[s][i],
                         weight_ub=self.w_max[s], name=f"pi_s{s}_u={u}_v={v}_i={i}",
                         product_ub=product_ub[(u, v)] if self.optimize_with_tight_weight_bounds else None,
-                        is_path_weight=(s == 0))
+                        # scenario 0: the path weights known to the core (family "weights"); the other scenarios: one
+                        # product family each, of kind "weights" (w_s(i) * x(e, i) is a flow of value w_s(i))
+                        is_path_weight=(s == 0), product_family=None if s == 0 else f"weights:s{s}")
                 b = bounds[(u, v)]
                 if b is None:
                     continue
@@ -282,20 +283,6 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
             if self.optimize_with_tight_weight_bounds:
                 self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
 
-            if self.optimize_with_product_flow_conservation:
-                G = self.G_model
-                for i in range(k):
-                    for v in G.nodes():
-                        if v in (G.source, G.sink):
-                            continue
-                        self.solver.add_constraint(
-                            self.solver.quicksum(pi[(u, v, i)] for u in G.predecessors(v))
-                            == self.solver.quicksum(pi[(v, w, i)] for w in G.successors(v)),
-                            name=f"pfc_s{s}_v={v}_i={i}")
-                    self.solver.add_constraint(
-                        self.solver.quicksum(pi[(G.source, v, i)] for v in G.successors(G.source))
-                        == self.path_weights_vars[s][i], name=f"pfc_src_s{s}_i={i}")
-                self.solve_statistics["optimizations_applied"].add("optimize_with_product_flow_conservation")
 
         # W >= the total weight of every scenario
         W_ub = sum(self.w_max) * k + 1

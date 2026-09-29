@@ -284,3 +284,27 @@ def test_rule_component_split_and_always_on_rules():
     options, _ = _decisions("klae")
     assert options["optimize_with_objective_bound_trusted_edges"] is True
     assert "optimize_with_mfdw" not in options
+
+
+def test_rule_product_flow_conservation():
+    # on for the models of automode.PRODUCT_FLOW_CONSERVATION_MODELS (kLAE, with and without cycles), absent for the others
+    options, rules = _decisions("klae")
+    assert options["optimize_with_product_flow_conservation"] is True and rules["product_flow_conservation"]["fired"]
+    for model in sorted(set(automode.ALL_MODELS) - automode.PRODUCT_FLOW_CONSERVATION_MODELS):
+        options, rules = _decisions(model)
+        assert "optimize_with_product_flow_conservation" not in options and "product_flow_conservation" not in rules
+    # explicit options win
+    options, report = automode.resolve_options("klae", _features(model="klae"),
+                                               {"mode": "auto", "optimize_with_product_flow_conservation": False})
+    assert options["optimize_with_product_flow_conservation"] is False
+    assert any(r["rule"] == "product_flow_conservation" and "overridden" in r["reason"] for r in report["rules"])
+
+
+def test_auto_mode_applies_product_flow_conservation_to_klae():
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 6), ("a", "b", 3), ("a", "c", 4), ("b", "t", 3), ("c", "t", 2)]:
+        G.add_edge(u, v, flow=f)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"mode": "auto"})
+    m.solve()
+    assert m.is_solved()
+    assert "optimize_with_product_flow_conservation" in m.solve_statistics["optimizations_applied"]
