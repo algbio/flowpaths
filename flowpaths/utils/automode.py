@@ -314,7 +314,7 @@ PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
-# The least-squares models of the rules (results/feeling/auto_kls/summary.md). kLeastSquares supports the unitig
+# The least-squares models of the rules (results/feeling/auto_kls/tables.md). kLeastSquares supports the unitig
 # contraction (kLeastSquaresCycles does not), but it gains only on contractible graphs: its own threshold. It supports
 # the component split and DP too, but with the DP it lost graphs (it solves every component for every j <= k), so the
 # component rules do not apply to it (its static defaults: split only when the allocation is forced). The given-weights
