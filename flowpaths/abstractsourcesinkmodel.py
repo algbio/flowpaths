@@ -82,6 +82,9 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         if is_path_weight:
             self._core_weight_products[(u, v, i)] = product_var
             self._core_path_weights[i] = weight_var
+            if not hasattr(self, "_core_path_weight_ubs"):
+                self._core_path_weight_ubs = {}
+            self._core_path_weight_ubs[i] = max(self._core_path_weight_ubs.get(i, 0), weight_ub)
         if (u, v, i) in self.edges_set_to_zero:
             self.solver.add_constraint(product_var == 0, name=f"i={i}_u={u}_v={v}_10b")
         elif (u, v, i) in self.edges_set_to_one:
@@ -174,6 +177,8 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         # The rows of the excess-flow and weight-determining cuts that need the variables of the child class
         # (see flowpaths/utils/safetycuts.py)
         self._finalize_safety_cuts()
+        # Product flow conservation (DAG models, see AbstractPathModelDAG._finalize_product_flow_conservation())
+        getattr(self, "_finalize_product_flow_conservation", lambda: None)()
 
         # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
         if self._safety_restarts_apply():
