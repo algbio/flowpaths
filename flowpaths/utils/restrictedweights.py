@@ -79,6 +79,8 @@ RESTRICTED_WEIGHT_ENGINES = ("auto", "mfdw", "layered")
 
 # Values within this relative tolerance (times the largest flow value) are the same value
 VALUE_RELATIVE_TOLERANCE = 1e-9
+# The largest value times the solver tolerance for which the counting constraints are added (E39r)
+MAX_Z_VALUE_ERROR = 0.1
 # The largest number of antichains whose counting constraints (F2) are added
 MAX_COUNT_ANTICHAINS = 4
 
@@ -362,6 +364,14 @@ def _layered_probe(mfd, k: int, weights: list, encoding: str, free_layers: int, 
 
 
 # ============================================================================================ forced weights (kFlowDecomp)
+def _values_too_large(model) -> bool:
+    """E39r: flow values so large that the MIP integrality tolerance of a binary, times the value, exceeds
+    MAX_Z_VALUE_ERROR; the forced weights are then not applied (with them, HiGHS returned invalid decompositions on a
+    btad640 RefSim graph with flows up to 6.1 million, where the plain model happened to be valid)."""
+    solver_tolerance = (getattr(model, "solver_options", None) or {}).get("tolerance", 1e-6)
+    return float(model.w_max) * solver_tolerance > MAX_Z_VALUE_ERROR
+
+
 def _positive_regime(model) -> bool:
     return bool(model.optimization_options.get("positive_path_weights", False))
 
@@ -391,6 +401,9 @@ def apply_before_encoding(model):
     if not exact:
         return
     stats = model.solve_statistics
+    if _values_too_large(model):
+        stats["forced_weights_skipped"] = "values too large for the integrality tolerance"
+        return
     positive = _positive_regime(model)
     num_layers, num_zero = 0, 0
     for i, path in enumerate(model._fixed_layers()):
@@ -471,6 +484,9 @@ def apply_after_encoding(model):
     counts = optimization_options.get("optimize_with_forced_weight_counts", optimize_with_forced_weight_counts)
     forced = optimization_options.get("optimize_with_forced_weights", optimize_with_forced_weights)
     if domain is None and not counts and not forced:
+        return
+    if domain is None and _values_too_large(model):
+        model.solve_statistics["forced_weights_skipped"] = "values too large for the integrality tolerance"
         return
     exact = model._model_exact_flows() or {}
     solver = model.solver
