@@ -63,6 +63,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_incumbent_time",
     "objective_bound_heuristics",
+    # kLeastAbsErrors (on DAGs): the U-trusted sequences (see flowpaths/utils/trustedsequences.py)
+    "optimize_with_objective_bound_trusted_sequences",
+    "objective_bound_trusted_sequences_seeds",
+    "objective_bound_trusted_sequences_time_limit",
     # kFlowDecomp (and thus MinFlowDecomp); "optimize_with_flow_safe_paths" is read by AbstractPathModelDAG, for the
     # models declaring exact flow edges
     "optimize_with_greedy",
@@ -138,6 +142,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "path_cover_mip_start_paths",
     "preprocessing_cache",
     "objective_upper_bound_source",
+    # the paths and weights of the solution whose objective value is the objective upper bound (safety restarts)
+    "objective_upper_bound_solution",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

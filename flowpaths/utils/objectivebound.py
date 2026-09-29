@@ -571,6 +571,10 @@ class ObjectiveBoundTrustedEdgesMixin:
     objective_bound_heuristics = HEURISTICS
     # Time limit of each (M)ILP solved by the heuristics
     objective_bound_heuristics_time_limit = 10
+    # The U-trusted sequences (see flowpaths/utils/trustedsequences.py; kLeastAbsErrors on DAGs)
+    optimize_with_objective_bound_trusted_sequences = False
+    objective_bound_trusted_sequences_seeds = "all"
+    objective_bound_trusted_sequences_time_limit = 10.0
 
     # ------------------------------------------------------------------ hooks implemented by the models
     def _objective_bound_is_supported(self) -> bool:
@@ -580,6 +584,10 @@ class ObjectiveBoundTrustedEdgesMixin:
     def _objective_bound_trusted_edges_are_used(self) -> bool:
         """Whether the safety optimizations enabled in the model use the trusted edges."""
         raise NotImplementedError
+
+    def _objective_bound_trusted_sequences_supported(self) -> bool:
+        """Whether the U-trusted sequences apply: an objective that is a sum of scaled absolute errors, on a DAG."""
+        return False
 
     def _objective_bound_cover_every_edge(self) -> bool:
         """Whether every edge that is not ignored, and not an additional edge, must be covered."""
@@ -692,6 +700,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             "objective_bound_heuristics", ObjectiveBoundTrustedEdgesMixin.objective_bound_heuristics)
         # Set by NumPathsOptimization, or when the model is rebuilt after the incumbent phase
         self._objective_upper_bound_source = self.optimization_options.get("objective_upper_bound_source", "user")
+        self._init_objective_bound_trusted_sequences_options()
 
         if isinstance(self.objective_bound_incumbent_time, bool) or not isinstance(self.objective_bound_incumbent_time, numbers.Real) \
                 or self.objective_bound_incumbent_time < 0:
@@ -753,6 +762,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             f"{__name__}: objective upper bound U = {upper_bound} (source: {source}) trusts {len(trusted_edges)} edges "
             f"({len(new_edges)} new ones)"
         )
+        self._objective_bound_prepare_trusted_sequences(upper_bound, source)
 
     # ------------------------------------------------------------------ feasibility and objective of a solution
     def _objective_bound_evaluate(self, walks: list, weights: list):
@@ -1157,8 +1167,10 @@ class ObjectiveBoundTrustedEdgesMixin:
     def _safety_restarts_improves_safety(self, value) -> bool:
         return not self._objective_bound_trusted_edges_for(value) <= self.trusted_edges_for_safety
 
-    def _safety_restarts_rebuild(self, value):
-        return self._objective_bound_rebuilt_model(value)
+    def _safety_restarts_rebuild(self, value, incumbent=None):
+        # The paths and weights of the solution of objective value U' (the candidates of the U'-trusted sequences)
+        solution = None if incumbent is None else (incumbent[1], incumbent[2])
+        return self._objective_bound_rebuilt_model(value, solution)
 
     def _safety_restarts_best_known(self):
         if self._objective_bound_heuristic_solution is None:
@@ -1169,8 +1181,11 @@ class ObjectiveBoundTrustedEdgesMixin:
     def _safety_restarts_keep_incumbent(self, incumbent):
         self._objective_bound_keep_better_incumbent((incumbent[0], incumbent[1]))
 
-    def _objective_bound_rebuilt_model(self, upper_bound: float):
-        """The model rebuilt with `objective_upper_bound` = `upper_bound` (the objective value of a feasible solution)."""
+    def _objective_bound_rebuilt_model(self, upper_bound: float, solution=None):
+        """
+        The model rebuilt with `objective_upper_bound` = `upper_bound` (the objective value of a feasible solution).
+        `solution` = (walks, weights or `None`) is that solution, if known (used by the U-trusted sequences).
+        """
         kwargs = dict(self._objective_bound_init_kwargs)
         # Do not compute the width again
         if kwargs.get("k") is None:
@@ -1178,6 +1193,10 @@ class ObjectiveBoundTrustedEdgesMixin:
         options = dict(kwargs.get("optimization_options") or {})
         options["objective_bound_incumbent_time"] = 0
         options["objective_upper_bound_source"] = "incumbent"
+        options.pop("objective_upper_bound_solution", None)
+        if solution is not None:
+            options["objective_upper_bound_solution"] = (
+                [list(walk) for walk in solution[0]], None if solution[1] is None else list(solution[1]))
         # The heuristics give larger upper bounds than the current one
         options["objective_bound_heuristics"] = []
         kwargs["optimization_options"] = options
@@ -1196,6 +1215,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         options = dict(kwargs.get("optimization_options") or {})
         options["objective_bound_incumbent_time"] = 0
         options["objective_upper_bound_source"] = "incumbent"
+        options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], None)
         # The heuristics give larger upper bounds than the current one
         options["objective_bound_heuristics"] = []
         kwargs["optimization_options"] = options
@@ -1238,6 +1258,165 @@ class ObjectiveBoundTrustedEdgesMixin:
             return None
         return self._objective_bound_incumbent_walks
 
+    # ------------------------------------------------------------------ U-trusted sequences
+    def _init_objective_bound_trusted_sequences_options(self):
+        cls = ObjectiveBoundTrustedEdgesMixin
+        self.optimize_with_objective_bound_trusted_sequences = bool(self.optimization_options.get(
+            "optimize_with_objective_bound_trusted_sequences", cls.optimize_with_objective_bound_trusted_sequences))
+        self.objective_bound_trusted_sequences_seeds = self.optimization_options.get(
+            "objective_bound_trusted_sequences_seeds", cls.objective_bound_trusted_sequences_seeds)
+        self.objective_bound_trusted_sequences_time_limit = self.optimization_options.get(
+            "objective_bound_trusted_sequences_time_limit", cls.objective_bound_trusted_sequences_time_limit)
+        if self.objective_bound_trusted_sequences_seeds not in ("antichain", "all"):
+            logger.error(f"{__name__}: objective_bound_trusted_sequences_seeds must be 'antichain' or 'all', not {self.objective_bound_trusted_sequences_seeds!r}")
+            raise ValueError(f"objective_bound_trusted_sequences_seeds must be 'antichain' or 'all', not {self.objective_bound_trusted_sequences_seeds!r}")
+        limit = self.objective_bound_trusted_sequences_time_limit
+        if isinstance(limit, bool) or not isinstance(limit, numbers.Real) or not limit > 0:
+            logger.error(f"{__name__}: objective_bound_trusted_sequences_time_limit must be a positive number, not {limit!r}")
+            raise ValueError(f"objective_bound_trusted_sequences_time_limit must be a positive number, not {limit!r}")
+        # The key of the U-trusted sequences in the cache of the safe lists (see AbstractPathModelDAG._safety_cache_key)
+        self._objective_bound_sequences_key = None
+        # The solution (list of (edges, weight)) of cost <= U along which the sequences are extended, or None
+        self._objective_bound_sequences_solution = None
+
+    def _objective_bound_solution_paths(self, walks, weights) -> list:
+        """The walks (lists of nodes of self.G, without its source and sink) as `(edges, weight)`, dropping those of
+        weight 0 (all are kept if the weights are unknown)."""
+        from .trustedsequences import path_edges
+        result = []
+        for position, walk in enumerate(walks):
+            weight = None if weights is None or position >= len(weights) else weights[position]
+            if weight is not None and not weight > 0:
+                continue
+            edges = path_edges(self.G, walk)
+            if len(edges) == 0 or not all(self.G.has_edge(*e) for e in edges):
+                continue
+            result.append((edges, float("inf") if weight is None else float(weight)))
+        return result
+
+    def _objective_bound_prepare_trusted_sequences(self, upper_bound: float, source: str):
+        """Records the solution of cost <= U along which the U-trusted sequences are extended, and their cache key."""
+        if not getattr(self, "optimize_with_objective_bound_trusted_sequences", False) \
+                or not self._objective_bound_trusted_sequences_supported():
+            return
+        solution = None
+        given = self.optimization_options.get("objective_upper_bound_solution")
+        threshold = objective_upper_bound_with_slack(upper_bound)
+        if source == "incumbent" and given is not None:
+            solution = self._objective_bound_solution_paths(given[0], given[1])
+        elif self._objective_bound_heuristic_solution is not None and self._objective_bound_heuristic_solution[0] <= threshold:
+            solution = self._objective_bound_solution_paths(
+                self._objective_bound_heuristic_solution[1], self._objective_bound_heuristic_weights or None)
+        self._objective_bound_sequences_solution = solution or None
+        self._objective_bound_sequences_key = (
+            "trusted_sequences", upper_bound, self.objective_bound_trusted_sequences_seeds,
+            self.objective_bound_trusted_sequences_time_limit,
+            None if solution is None else hash(tuple((tuple(p), w) for p, w in solution)))
+
+    def _objective_bound_trusted_sequence_lists(self, pool: list, upper_bound: float = None, solution: list = None,
+                                                stats_prefix: str = "objective_bound_trusted_sequences_") -> list:
+        """
+        The U-trusted sequences (see `flowpaths/utils/trustedsequences.py`), as lists of edges of the model graph, that
+        extend the seeds: the lists of the `pool` (lists of edges of the model graph; with the option
+        `objective_bound_trusted_sequences_seeds` = "antichain", only those selected by the antichain of the pool) and
+        the edges of T(U) not in any list of the pool. Only the lists that grew are returned.
+
+        `upper_bound` is U (default: the objective upper bound of the model), and `solution` (a list of `(edges of
+        self.G, weight)`) a solution of cost at most U, whose paths containing a seed are the candidates of its
+        extension (default: the recorded one); without it, the candidates are the widest path (by flow value) through
+        the seed, then the other edges of its corridor. The statistics are recorded with the keys `stats_prefix*`.
+        """
+        from . import trustedsequences as ts
+        from flowpaths.research.flowsafesequences import _strip_implied_helper_edges
+        stats = self.solve_statistics
+        start = time.perf_counter()
+        status_key = stats_prefix + "status"
+
+        def skip(reason):
+            stats[status_key] = "skipped: " + reason
+            stats[stats_prefix + "time"] = time.perf_counter() - start
+            return []
+
+        if not getattr(self, "optimize_with_objective_bound_trusted_sequences", False):
+            return []
+        if not self._objective_bound_trusted_sequences_supported():
+            return skip("not supported by this model")
+        if upper_bound is None:
+            upper_bound = stats.get("objective_upper_bound")
+            solution = self._objective_bound_sequences_solution
+        if upper_bound is None:
+            return skip("no objective upper bound")
+        if self._objective_bound_cover_every_edge():
+            return skip("cover_every_edge (all edges are trusted)")
+
+        scaling = self.edge_error_scaling
+        observed = [e for e in self._objective_bound_counted_edges() if scaling.get(e, 1) > 0]
+        if len(observed) == 0:
+            return skip("no observed edges")
+        flows = {e: self.G.edges[e][self.flow_attr] for e in observed}
+        c_min = min(min(scaling.get(e, 1) for e in observed), 1)
+        threshold = objective_upper_bound_with_slack(upper_bound) / c_min
+        bs = ts.BudgetedSequences(self.G, flows, threshold)
+        contraction = self.contraction
+        source, sink = self.G.source, self.G.sink
+
+        seed_model_lists = self._select_safe_lists_by_antichain(pool) \
+            if self.objective_bound_trusted_sequences_seeds == "antichain" else list(pool)
+        seeds = [[e for me in model_list for e in contraction.get_expansion(me)] for model_list in seed_model_lists]
+        in_pool = {e for model_list in pool for me in model_list for e in contraction.get_expansion(me)}
+        trusted_edges = self._objective_bound_trusted_edges_for(upper_bound)
+        seeds += [[e] for e in sorted(trusted_edges, key=bs.topological_key) if e not in in_pool]
+
+        deadline = start + float(self.objective_bound_trusted_sequences_time_limit)
+        known = {tuple(model_list) for model_list in pool}
+        result, num_trusted, num_grown, added, missing = [], 0, 0, 0, 0
+        stats[status_key] = None
+        for seed in seeds:
+            if time.perf_counter() > deadline:
+                stats[status_key] = "time limit"
+                break
+            if not bs.is_trusted(seed):
+                continue
+            num_trusted += 1
+            if solution is not None:
+                candidates = ts.candidates_from_solution(bs, seed, solution)
+                if candidates is None:
+                    # Impossible if the solution has cost <= U (up to rounding): fall back to the corridor
+                    missing += 1
+            if solution is None or candidates is None:
+                capacity = {e: flows.get(e, 0) for e in self.G.edges() if e[0] != source and e[1] != sink}
+                walk = complete_walk_through(self.G, capacity, seed)
+                first = ts.path_edges(self.G, walk) if walk is not None else []
+                in_first = set(first)
+                candidates = first + sorted((e for e in bs.corridor(seed) if e not in in_first), key=bs.topological_key)
+            extended, _ = bs.extend(seed, candidates, deadline=deadline)
+            if extended is None or len(extended) <= len(seed):
+                continue
+            extended = _strip_implied_helper_edges(extended, source, sink)
+            model_seq = list(contraction.map_edge_sequence(extended))
+            key = tuple(model_seq)
+            if len(model_seq) <= len(contraction.map_edge_sequence(seed)) or key in known:
+                continue
+            known.add(key)
+            num_grown += 1
+            added += len(extended) - len(seed)
+            result.append(model_seq)
+        if stats[status_key] is None:
+            stats[status_key] = "done"
+        stats[stats_prefix + "seeds"] = len(seeds)
+        stats[stats_prefix + "trusted_seeds"] = num_trusted
+        stats[stats_prefix + "extended"] = num_grown
+        stats[stats_prefix + "added_edges"] = added
+        stats[stats_prefix + "max_flows"] = bs.num_max_flows
+        stats[stats_prefix + "along_solution"] = solution is not None
+        stats[stats_prefix + "seeds_not_in_solution"] = missing
+        stats[stats_prefix + "time"] = time.perf_counter() - start
+        if len(result) > 0:
+            stats["optimizations_applied"].add("optimize_with_objective_bound_trusted_sequences")
+        logger.info(f"{__name__}: U-trusted sequences (U = {upper_bound}): {num_grown} lists grown from {num_trusted} "
+                    f"trusted seeds, {added} edges added")
+        return result
+
 
 class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixin):
     """
@@ -1257,6 +1436,10 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
 
     def _objective_bound_uncovered_edge_cost(self, edge, flow_value: float) -> float:
         return self.edge_error_scaling.get(edge, 1) * flow_value * flow_value
+
+    def _objective_bound_trusted_sequences_supported(self) -> bool:
+        # The budget argument bounds a sum of absolute errors; with squared errors it would need |D| * U (not done)
+        return False
 
     def _objective_bound_error_ub(self, edge) -> float:
         # The residual ranges of the model are implied by the bounds on the weights and the products, except the radius
@@ -1295,6 +1478,11 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
 
     def _objective_bound_cover_every_edge(self) -> bool:
         return self.cover_every_edge
+
+    def _objective_bound_trusted_sequences_supported(self) -> bool:
+        # On DAGs, with the objective of kLeastAbsErrors (kLeastSquares overrides this in its mixin); not with given
+        # weights (the safe lists are not fixed to layers)
+        return self._objective_bound_is_supported() and self.given_weights is None
 
     def _objective_bound_allow_empty_walks(self) -> bool:
         return self.allow_empty_paths
