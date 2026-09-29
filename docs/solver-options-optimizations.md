@@ -140,6 +140,21 @@ The *flow-width* and *weighted-cut* bounds below are computed together, as one m
 | `"optimize_with_component_split"` | `True` | Solves the problem on every weakly connected component of the graph separately (with all the other options, lower bounds and heuristics applied to the component), and returns the union of the solutions: a minimum flow decomposition is the union of minimum flow decompositions of the components. See [Section 2.5](#25-weakly-connected-components-and-loops-over-k). |
 | `"optimize_with_cache_across_k"` | `True` | The `kFlowDecomp` models for the different k share the preprocessing that does not depend on k. See [Section 2.5](#25-weakly-connected-components-and-loops-over-k). |
 
+#### Flow-safe sequences (models with exact flows on DAGs)
+
+For the models whose flow values are exact (`kFlowDecomp`, thus `MinFlowDecomp`), a sequence $S = (e_1, \dots, e_k)$
+of edges is *flow-safe* if every decomposition of the flow has a path containing $e_1, \dots, e_k$ in this order (not
+necessarily contiguously). This holds iff the *sequence excess* $\sum_i f(e_i) - \sum_j \kappa(v_j, u_{j+1})$ is
+positive, where $\kappa(v, u)$ is the minimum flow leaving a set of nodes between the head $v$ of $e_j$ and the tail $u$
+of $e_{j+1}$ (a local max flow); for contiguous sequences this is the excess of the flow-safe paths. See
+`flowpaths/research/flowsafesequences.py` and `notes/14_flow_safe_sequences.md`.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_flow_safe_sequences"` | `False` | Extends the safe lists (flow-safe paths, dominator sequences, ...) to maximal flow-safe sequences, which join the safe lists before the antichain selection and the fixings. Skipped without exact flow edges, with ignored edges or with additional start/end nodes (unknown helper flows), and with given weights. | yes |
+| `"flow_safe_sequences_seeds"` | `"all"` | `"all"`: extend every safe list (longer lists are more often pairwise incompatible, so more layers get fixed); `"antichain"`: only the lists selected by the maximum-weight antichain of the safe lists. | yes |
+| `"flow_safe_sequences_time_limit"` | `30` | Time limit in seconds of the extension (stopping early is sound). | yes |
+
 ### 2.3 Models on graphs with cycles
 
 These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so they apply to all models on graphs with cycles: `kFlowDecompCycles`, `MinFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kMinPathErrorCycles`, `kMinDiscordantNodesCycles`, `MinPathsMinDiscordantNodesCycles`, `kPathCoverCycles` and `MinPathCoverCycles`. Independently of these options, an edge not inside a strongly connected component can be used at most once by a walk.
@@ -200,6 +215,9 @@ These options are read by `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSqu
 | `"optimize_with_objective_bound_trusted_edges"` | `True` | Trusts the edges $e$ with $\lambda_e f(e) > U$, where $U$ is the smallest of `objective_upper_bound` and of the objective values of the heuristic solutions (below) that are feasible for the model, including its constraints. It has no effect if no such $U$ is available, with `cover_every_edge=True` (then all edges are already trusted), or with given path weights. | yes |
 | `"objective_bound_heuristics"` | `["greedy", "min_error_flow_greedy"]` | The heuristic solutions giving $U$: the greedy decomposition into the $k$ heaviest paths (walks, extended with cycles) of the flow values, or of a minimum-error flow, repaired to cover the subpath (subset) constraints, with their bottlenecks as weights, or with re-fitted weights (a small (M)ILP). Every heuristic solution is used only if it is feasible for the model. Pass `[]` to use only `objective_upper_bound`. | yes |
 | `"objective_bound_incumbent_time"` | `0` | If positive, the solver first runs for at most this number of seconds. If it does not find an optimal solution, and the objective value of its best solution trusts new edges, then the model is rebuilt with them, and solved within the remaining time limit. | yes |
+| `"optimize_with_objective_bound_trusted_sequences"` | `False` | `kLeastAbsErrors` only (on DAGs; not the least-squares models): extends the safe lists and the edges of $T(U)$ to *$U$-trusted sequences*. For a sequence $S$ of edges, a pivot edge $e_p$ of $S$ and every gap between consecutive edges of $S$, the *leakage* of the gap is a minimum cut (flow values as capacities, unobserved edges of infinite capacity) that the paths through $e_p$ must cross to avoid the next (previous) edge of $S$. If $f(e_p)$ minus the leakages exceeds $U / \min_e \lambda_e$, then every solution of objective at most $U$ has a path of positive weight containing $S$ (the error of the edges crossed is at most $U$). The candidates of the extension are the paths of the heuristic solution of value $U$ that contain the seed (every $U$-trusted sequence lies in one of them). Every $U$-trusted sequence contains an edge of $T(U)$, so the option has no effect when $T(U)$ is empty. See `flowpaths/utils/trustedsequences.py`. | yes |
+| `"objective_bound_trusted_sequences_seeds"` | `"all"` | The seeds of the $U$-trusted sequences: `"all"` (every safe list, and the edges of $T(U)$ in none of them) or `"antichain"` (the lists selected by the maximum-weight antichain). | yes |
+| `"objective_bound_trusted_sequences_time_limit"` | `10` | Time limit in seconds of the extension (stopping early is sound). | yes |
 
 ### 2.7 Auto mode: optimizations chosen from features of the input
 
@@ -223,6 +241,7 @@ mode changes the running time, never the optimal objective value.
 | unitig contraction | `optimize_with_unitig_contraction` | fraction of edges kept by the contraction &le; 0.99 | a path uses all edges of a unitig or none, so one variable per unitig replaces one per edge |
 | MFDW | `optimize_with_mfdw` | `MinFlowDecomp`, integer weights, no subpath constraints, and greedy &minus; lower bound &ge; 1 | the MFDW upper bound U stops the search over k at U; if the greedy meets the lower bound, it is already optimal |
 | antichain weights | `optimize_with_antichain_weights` | `MinFlowDecomp` or `kFlowDecomp` on a DAG, and k = the width of the positive, non-ignored edges (k of `kFlowDecomp`; for MFD the lower bound, the first k tried) | every path contains exactly one edge of a maximum antichain, so the path weights are its flow values, and the model becomes the linear given-weights model; for MFD, maximum antichains with different values raise the lower bound (see [2.9](#29-safety-beyond-fixing-excess-flow-cuts-weight-determining-cuts-restarts)); this replaces the former trigger "a level cut with k positive edges" of `optimize_with_exact_cut_weights` |
+| flow-safe sequences | `optimize_with_flow_safe_sequences` | always (`MinFlowDecomp`, `kFlowDecomp` on DAGs) | a sequence with positive sequence excess lies in a path of every decomposition; the safe lists extended to maximal such sequences are longer and more often pairwise incompatible, so more layers are fixed (see [Flow-safe sequences](#flow-safe-sequences-models-with-exact-flows-on-dags)) |
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`) | an edge whose error alone exceeds U is covered in every optimal solution |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always | big-M constants F instead of k&middot;F |
@@ -352,7 +371,7 @@ declared automatically), see [How to add a new model](adding-a-model.md).
 ### 2.12 Internal keys
 
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`) and `"objective_upper_bound_source"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`), `"objective_upper_bound_source"` and `"objective_upper_bound_solution"` (the paths and weights of the solution giving `objective_upper_bound`, passed to a model rebuilt by the safety restarts). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. Walks with float weights (graphs with cycles)
 

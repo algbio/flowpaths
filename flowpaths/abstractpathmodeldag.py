@@ -99,7 +99,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # Flow-safe sequences (research prototype, see flowpaths/research/flowsafesequences.py): the safe lists of the pool
     # extended to maximal flow-safe (gapped) sequences, for the child classes declaring _exact_flow_edges(), on DAGs
     optimize_with_flow_safe_sequences = False
-    flow_safe_sequences_seeds = "antichain"
+    flow_safe_sequences_seeds = "all"
     flow_safe_sequences_time_limit = 30.0
 
     def __init__(

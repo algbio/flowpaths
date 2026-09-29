@@ -308,3 +308,31 @@ def test_auto_mode_applies_product_flow_conservation_to_klae():
     m.solve()
     assert m.is_solved()
     assert "optimize_with_product_flow_conservation" in m.solve_statistics["optimizations_applied"]
+
+
+def test_rule_flow_safe_sequences():
+    # on for MinFlowDecomp and kFlowDecomp (DAGs with exact flows), absent for the other models
+    for model in ("mfd", "kfd"):
+        options, rules = _decisions(model)
+        assert options["optimize_with_flow_safe_sequences"] is True and rules["flow_safe_sequences"]["fired"]
+    for model in sorted(set(automode.ALL_MODELS) - {"mfd", "kfd"}):
+        options, rules = _decisions(model)
+        assert "optimize_with_flow_safe_sequences" not in options and "flow_safe_sequences" not in rules
+    options, report = automode.resolve_options("mfd", _features(model="mfd"),
+                                               {"mode": "auto", "optimize_with_flow_safe_sequences": False})
+    assert options["optimize_with_flow_safe_sequences"] is False
+    assert any(r["rule"] == "flow_safe_sequences" and "overridden" in r["reason"] for r in report["rules"])
+
+
+def test_auto_mode_flow_safe_sequences_same_optimum():
+    # the gapped example of notes/14: the auto mode (with the flow-safe sequences) gives the same optimum
+    from test_contraction import random_graph
+    for seed in range(8):
+        G, _, _ = random_graph(seed)
+        sizes = []
+        for options in ({"mode": "auto"}, {"mode": "auto", "optimize_with_flow_safe_sequences": False}, {}):
+            m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=options)
+            m.solve()
+            assert m.is_solved() and m.is_valid_solution()
+            sizes.append(len(m.get_solution()["paths"]))
+        assert len(set(sizes)) == 1

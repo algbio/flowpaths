@@ -553,7 +553,7 @@ def flow_safe_sequence_lists(model, pool: list) -> list:
     except ValueError as err:
         return skip(str(err))
     contraction = model.contraction
-    seeds_mode = getattr(model, "flow_safe_sequences_seeds", "antichain")
+    seeds_mode = getattr(model, "flow_safe_sequences_seeds", "all")
     if seeds_mode == "antichain":
         seed_lists = model._select_safe_lists_by_antichain(pool)
     else:
