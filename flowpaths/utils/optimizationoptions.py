@@ -122,6 +122,7 @@ OPTIMIZATION_OPTIONS = {
     # flowpaths/utils/givenweightssafety.py)
     "optimize_with_given_weights_safety",
     "given_weights_safety_time_limit",
+    "given_weights_safety_min_size",
     # flowpaths.research.GivenWeightsSafety (research prototype)
     "compute_lower_bound",
     "heuristics",

@@ -288,3 +288,22 @@ def test_rag_plain_vs_fixed_larger_random(kind):
                 pytest.skip("not solved within the time limit")
             values.append(m.get_objective_value() if kind != "ls" else m.solver.get_objective_value())
         assert values[0] == pytest.approx(values[1], abs=1e-5, rel=1e-5)
+
+
+@pytest.mark.parametrize("kind", ["lae", "mpe", "ls"])
+def test_rag_min_size_gate(kind):
+    """given_weights_safety_min_size: R_agg is skipped on the models with (model edges) x k below it; same optimum."""
+    rng = random.Random(7)
+    G, _ = random_st_dag(rng, 6, 0.35)
+    for (u, v) in G.edges():
+        G.edges[u, v]["flow"] = rng.randint(0, 10)
+    k = fp.stDAG(G).get_width() if kind == "mpe" else min(3, fp.stDAG(G).get_width())
+    values = []
+    for size in (0, 10 ** 6):
+        m = build(kind, G, k, {}, {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": size}, dict(SO))
+        status = m.solve_statistics["given_weights_safety_status"]
+        assert status.startswith("skipped: small model") == (size > 0), status
+        m.solve()
+        assert m.is_solved()
+        values.append(m.get_objective_value() if kind != "ls" else m.solver.get_objective_value())
+    assert values[0] == pytest.approx(values[1], abs=1e-5, rel=1e-5)

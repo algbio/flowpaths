@@ -95,6 +95,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
+    # R_agg is skipped on the models whose (model graph edges) x k is below this size (0: never skipped)
+    given_weights_safety_min_size = 0
     # Product flow conservation (see flowpaths/utils/productflowconservation.py): for every path i and product family
     # (the weights, and e.g. the slacks of kMinPathError), the products c_i * x(e, i) form a flow of value c_i
     optimize_with_product_flow_conservation = False
@@ -321,6 +323,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
+        self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", AbstractPathModelDAG.given_weights_safety_min_size)
         # Product flow conservation (see flowpaths/utils/productflowconservation.py)
         self._init_product_flow_conservation_options(optimization_options)
         # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
@@ -993,6 +996,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             instance = "requires integer weights (weight_type=int)"
         elif self.optimize_with_safety_as_subpath_constraints:
             instance = "not combined with optimize_with_safety_as_subpath_constraints"
+        elif self.G_model.number_of_edges() * self.k < self.given_weights_safety_min_size:
+            # (small models, e.g. the component models of the component DP: the plain ILP is solved in milliseconds)
+            instance = (f"small model: {self.G_model.number_of_edges()} edges x k = {self.k} < "
+                        f"given_weights_safety_min_size = {self.given_weights_safety_min_size}")
         else:
             instance = self._given_weights_safety_instance()
         if isinstance(instance, str):
