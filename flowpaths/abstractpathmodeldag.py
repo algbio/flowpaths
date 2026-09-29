@@ -7,6 +7,7 @@ from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import flowtigs
+from flowpaths.utils import safeselection
 import flowpaths.utils as utils
 import time
 import copy
@@ -64,6 +65,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     optimize_with_subpath_constraints_as_safe_sequences = True
     optimize_with_safety_as_subpath_constraints = False
     optimize_with_safety_from_largest_antichain = False
+    # How the safe lists fixed to distinct layers are chosen (see flowpaths/utils/safeselection.py): "antichain" (the
+    # default), "largest_antichain" (= optimize_with_safety_from_largest_antichain), or an exact choice of pairwise-
+    # incompatible lists, "incompatible_count", "incompatible_weight" or "incompatible_lex", within a time limit
+    safe_lists_selection = safeselection.safe_lists_selection
+    safe_lists_selection_time_limit = safeselection.safe_lists_selection_time_limit
     # Off by default: in our experiments, the lexicographic ordering of the paths did not speed up the solvers,
     # and often slowed them down (e.g., with Gurobi on kLeastAbsErrors and MinFlowDecomp).
     optimize_with_symmetry_breaking_lexicographic_paths = False
@@ -295,6 +301,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.allow_empty_paths = optimization_options.get("allow_empty_paths", False)
         self.optimize_with_safety_as_subpath_constraints = optimization_options.get("optimize_with_safety_as_subpath_constraints", AbstractPathModelDAG.optimize_with_safety_as_subpath_constraints)
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
+        # "largest_antichain" and optimize_with_safety_from_largest_antichain are the same selection
+        self.safe_lists_selection = safeselection.resolve_method(optimization_options, self.optimize_with_safety_from_largest_antichain)
+        if self.safe_lists_selection == safeselection.LARGEST_ANTICHAIN:
+            self.optimize_with_safety_from_largest_antichain = True
+        elif self.safe_lists_selection == safeselection.ANTICHAIN:
+            self.optimize_with_safety_from_largest_antichain = False
+        self.safe_lists_selection_time_limit = optimization_options.get("safe_lists_selection_time_limit", AbstractPathModelDAG.safe_lists_selection_time_limit)
         self.optimize_with_unitig_contraction = optimization_options.get("optimize_with_unitig_contraction", AbstractPathModelDAG.optimize_with_unitig_contraction)
         self.optimize_with_y_to_v_contraction = optimization_options.get("optimize_with_y_to_v_contraction", AbstractPathModelDAG.optimize_with_y_to_v_contraction)
 
@@ -876,6 +889,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.optimize_with_safe_sequences,
             self.optimize_with_subpath_constraints_as_safe_sequences,
             self.optimize_with_safety_from_largest_antichain,
+            self.safe_lists_selection,
+            self.safe_lists_selection_time_limit,
             self.optimize_with_safety_as_subpath_constraints,
             self.given_weights is None,
             len(self.external_safe_paths or []),
@@ -1182,36 +1197,103 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # The paths to fix do not depend on k: with the cache of a loop over k, they are computed only once
         if self.optimize_with_safety_from_largest_antichain and self.safe_lists:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
-        return list(preprocessingcache.cached(
-            self._preprocessing_cache, ("paths_to_fix", self._safety_cache_key()), self._compute_paths_to_fix_from_safe_lists, anchor=self.G))
+        paths_to_fix, selection_stats = preprocessingcache.cached(
+            self._preprocessing_cache, ("paths_to_fix", self._safety_cache_key()), self._compute_paths_to_fix_from_safe_lists, anchor=self.G)
+        self.solve_statistics.update(selection_stats)
+        if self.safe_lists_selection in safeselection.EXACT_METHODS and self.safe_lists:
+            self.solve_statistics["optimizations_applied"].add("safe_lists_selection_" + self.safe_lists_selection)
+        return list(paths_to_fix)
 
-    def _compute_paths_to_fix_from_safe_lists(self) -> list:
-        # Returns the paths to fix based on the safe lists (see _select_safe_lists_by_antichain)
-        paths_to_fix = self._select_safe_lists_by_antichain(self.safe_lists)
+    def _compute_paths_to_fix_from_safe_lists(self) -> tuple:
+        # Returns the paths to fix based on the safe lists (see _select_safe_lists), and the statistics of the selection
+        selection_stats = {}
+        paths_to_fix = self._select_safe_lists(self.safe_lists, selection_stats)
         if self.optimize_with_safety_from_largest_antichain and self.safe_lists:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
         utils.logger.debug(f"{__name__}: paths_to_fix from safe lists SIZE: {len(paths_to_fix)}")
-        return paths_to_fix
+        return paths_to_fix, selection_stats
+
+    def _safe_list_lengths(self, safe_lists: list) -> list:
+        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
+        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
+        if self.contraction.is_identity:
+            return [len(safe_list) for safe_list in safe_lists]
+        return [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in safe_lists]
+
+    def _select_safe_lists(self, safe_lists: list, stats: dict = None) -> list:
+        """
+        The safe lists to fix to distinct layers, chosen from `safe_lists` with the method `safe_lists_selection` (see
+        `flowpaths/utils/safeselection.py`): the antichain selection (`_select_safe_lists_by_antichain`), or an exact
+        choice of pairwise-incompatible lists, started from the antichain selection (and never worse than it).
+        """
+        if safe_lists is None or len(safe_lists) == 0:
+            return []
+        if self.safe_lists_selection not in safeselection.EXACT_METHODS:
+            return self._select_safe_lists_by_antichain(safe_lists)
+        stats = stats if stats is not None else {}
+        start = time.perf_counter()
+        # the antichain selection maximizing the number of lists first is the better start for the count, the
+        # default one for the weights (the exact search keeps the better one for its objective)
+        initial = self._select_safe_list_indices_by_antichain(
+            safe_lists, largest=self.safe_lists_selection != safeselection.INCOMPATIBLE_WEIGHT)
+        time_limit = self.safe_lists_selection_time_limit
+        remaining = None if time_limit is None else max(0.0, time_limit - (time.perf_counter() - start))
+        cp = safeselection.ListCompatibility(self.G_model, safe_lists)
+        selected = safeselection.select(
+            cp, self.safe_lists_selection, self._safe_list_lengths(safe_lists), bool(self.optimize_with_safe_zero_edges),
+            initial, time_limit=remaining, stats=stats)
+        stats["safe_lists_selection_time"] = time.perf_counter() - start
+        utils.logger.debug(f"{__name__}: {self.safe_lists_selection}: {len(selected)} safe lists (antichain: {len(initial)}), status {stats.get('safe_lists_selection_status')}")
+        return [safe_lists[i] for i in selected]
+
+    def get_safe_lists_lower_bound(self) -> int:
+        """
+        The size of a set of pairwise-incompatible safe lists of the pool `self.safe_lists`, as large as found within
+        `safe_lists_selection_time_limit` (at least the size of the antichain selection maximizing the number of
+        lists). Each of them lies in a different path of every solution, so if every safe list lies in some path of
+        *every* feasible solution (true for the pools of kFlowDecomp: flow-safe paths and sequences, safe sequences of
+        the trusted edges, subpath constraints), every feasible solution has at least this many paths of positive
+        weight (see flowpaths/utils/safeselection.py and notes/05 §O11). Returns 0 without safe lists.
+        """
+        safe_lists = getattr(self, "safe_lists", None)
+        if not safe_lists:
+            return 0
+        # With the selections maximizing the number of lists first, the fixed lists are already such a set
+        fixed = getattr(self, "paths_to_fix", None)
+        if self.safe_lists_selection in (safeselection.INCOMPATIBLE_COUNT, safeselection.INCOMPATIBLE_LEX) and fixed \
+                and self._given_weights_safety_certificate is None and not self.optimize_with_safety_as_subpath_constraints:
+            return len(fixed)
+
+        def compute():
+            initial = self._select_safe_list_indices_by_antichain(safe_lists, largest=True)
+            cp = safeselection.ListCompatibility(self.G_model, safe_lists)
+            return safeselection.incompatible_count_lower_bound(cp, initial, time_limit=self.safe_lists_selection_time_limit)
+
+        return preprocessingcache.cached(
+            self._preprocessing_cache, ("safe_lists_lower_bound", self._safety_cache_key()), compute, anchor=self.G)
 
     def _select_safe_lists_by_antichain(self, safe_lists: list) -> list:
+        # Returns the safe lists to fix to distinct layers, chosen from `safe_lists` (see _select_safe_list_indices_by_antichain)
+        if safe_lists is None or len(safe_lists) == 0:
+            return []
+        return [safe_lists[i] for i in self._select_safe_list_indices_by_antichain(
+            safe_lists, largest=self.optimize_with_safety_from_largest_antichain)]
+
+    def _select_safe_list_indices_by_antichain(self, safe_lists: list, largest: bool = False) -> list:
         
-        # Returns the safe lists to fix to distinct layers, chosen from `safe_lists`.
+        # Returns the indices of the safe lists to fix to distinct layers, chosen from `safe_lists`.
         # The method finds the longest safe list for each edge and returns the longest safe lists through the edges
-        # of a maximum-weight edge antichain.
+        # of a maximum-weight edge antichain (with `largest`, of an edge antichain with the most edges, and then of
+        # maximum weight).
 
         # If we have no safe lists, we return an empty list
         if safe_lists is None or len(safe_lists) == 0:
             return []
 
-        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
-        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
-        if self.contraction.is_identity:
-            safe_list_lengths = [len(safe_list) for safe_list in safe_lists]
-        else:
-            safe_list_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in safe_lists]
+        safe_list_lengths = self._safe_list_lengths(safe_lists)
 
         large_constant = 0
-        if self.optimize_with_safety_from_largest_antichain:
+        if largest:
             large_constant = self.G.number_of_edges() * self.G.number_of_edges()
 
         longest_safe_list = dict()
@@ -1238,7 +1320,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         paths_to_fix = []
         for edge in edge_antichain:
             # utils.logger.debug(f"{__name__}: edge {edge} in edge_antichain, longest safe list idx: {longest_safe_list[edge]}, safe list: {safe_lists[longest_safe_list[edge]]}")
-            paths_to_fix.append(safe_lists[longest_safe_list[edge]])
+            paths_to_fix.append(longest_safe_list[edge])
 
         return paths_to_fix
     

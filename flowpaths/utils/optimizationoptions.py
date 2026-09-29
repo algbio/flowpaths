@@ -26,6 +26,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_subpath_constraints_as_safe_sequences",
     "optimize_with_safety_as_subpath_constraints",
     "optimize_with_safety_from_largest_antichain",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph: the choice of the safe lists fixed to distinct layers
+    # (see flowpaths/utils/safeselection.py; "largest_antichain" = optimize_with_safety_from_largest_antichain)
+    "safe_lists_selection",
+    "safe_lists_selection_time_limit",
     "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_lp_tightening_constraints",
@@ -80,6 +84,8 @@ OPTIMIZATION_OPTIONS = {
     "use_min_gen_set_lowerbound",
     "use_flow_width_lowerbound",
     "use_weighted_cut_lowerbound",
+    # MinFlowDecomp: pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py)
+    "use_safe_lists_lowerbound",
     # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
     "optimize_with_component_split",
     # kMinPathError, kLeastAbsErrors (and their versions with cycles)

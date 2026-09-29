@@ -6,6 +6,7 @@ from flowpaths.utils import optimizationoptions
 from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import flowtigs
+from flowpaths.utils import safeselection
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -23,6 +24,9 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
     optimize_with_safety_as_subset_constraints = False
     optimize_with_max_safe_antichain_as_subset_constraints = False
     optimize_with_safety_from_largest_antichain = False
+    # How the safe lists fixed to distinct walks are chosen (see flowpaths/utils/safeselection.py and AbstractPathModelDAG)
+    safe_lists_selection = safeselection.safe_lists_selection
+    safe_lists_selection_time_limit = safeselection.safe_lists_selection_time_limit
     allow_empty_walks = False
     # For float walk weights, the default minimum weight of a walk covering a subset constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int walk weights it is 1
@@ -240,6 +244,13 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
             "optimize_with_safety_from_largest_antichain",
             AbstractWalkModelDiGraph.optimize_with_safety_from_largest_antichain,
         )
+        # "largest_antichain" and optimize_with_safety_from_largest_antichain are the same selection
+        self.safe_lists_selection = safeselection.resolve_method(optimization_options, self.optimize_with_safety_from_largest_antichain)
+        if self.safe_lists_selection == safeselection.LARGEST_ANTICHAIN:
+            self.optimize_with_safety_from_largest_antichain = True
+        elif self.safe_lists_selection == safeselection.ANTICHAIN:
+            self.optimize_with_safety_from_largest_antichain = False
+        self.safe_lists_selection_time_limit = optimization_options.get("safe_lists_selection_time_limit", AbstractWalkModelDiGraph.safe_lists_selection_time_limit)
         self.optimize_with_safe_sequences_allow_geq_constraints = optimization_options.get("optimize_with_safe_sequences_allow_geq_constraints", AbstractWalkModelDiGraph.optimize_with_safe_sequences_allow_geq_constraints)
         self.optimize_with_safe_sequences_fix_via_bounds = optimization_options.get("optimize_with_safe_sequences_fix_via_bounds", AbstractWalkModelDiGraph.optimize_with_safe_sequences_fix_via_bounds)
         self.optimize_with_safe_sequences_fix_zero_edges = optimization_options.get(
@@ -847,8 +858,10 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
             utils.logger.debug(f"{__name__}: No safe lists available; caching empty walks_to_fix.")
             return self.walks_to_fix
 
+        exact = self.safe_lists_selection in safeselection.EXACT_METHODS
         large_constant = 0
-        if self.optimize_with_safety_from_largest_antichain:
+        # the exact selections start from the antichain maximizing the number of lists first (except for the weights)
+        if self.optimize_with_safety_from_largest_antichain or (exact and self.safe_lists_selection != safeselection.INCOMPATIBLE_WEIGHT):
             large_constant = self.G.number_of_edges() * self.G.number_of_edges()
 
         # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph 
@@ -857,15 +870,37 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         if not self.contraction.is_identity:
             sequence_lengths = [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in self.safe_lists]
 
-        # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
-        walks_to_fix = list(preprocessingcache.cached(
-            self._preprocessing_cache, ("walks_to_fix", large_constant, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method, self.optimize_with_flowtigs),
-            lambda: self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
+        def compute():
+            antichain_walks = self.G_model.get_longest_incompatible_sequences_with_parallel_edges(
                 self.safe_lists,
                 large_constant=large_constant,
                 sequence_lengths=sequence_lengths,
-            ),
-            anchor=self.G))
+            )
+            if not exact:
+                return antichain_walks, {}
+            # An exact choice of pairwise-incompatible safe lists (on the condensation: see flowpaths/utils/safeselection.py)
+            stats = {}
+            start = time.perf_counter()
+            position = {id(safe_list): i for i, safe_list in enumerate(self.safe_lists)}
+            initial = [position[id(walk)] for walk in antichain_walks if id(walk) in position]
+            lengths = sequence_lengths if sequence_lengths is not None else [len(safe_list) for safe_list in self.safe_lists]
+            time_limit = self.safe_lists_selection_time_limit
+            remaining = None if time_limit is None else max(0.0, time_limit - (time.perf_counter() - start))
+            cp = safeselection.ListCompatibility(self.G_model, self.safe_lists)
+            selected = safeselection.select(
+                cp, self.safe_lists_selection, lengths, bool(self.optimize_with_safe_sequences_fix_zero_edges),
+                initial, time_limit=remaining, stats=stats)
+            stats["safe_lists_selection_time"] = time.perf_counter() - start
+            return [self.safe_lists[i] for i in selected], stats
+
+        # The walks to fix do not depend on k: with the cache of a loop over k, they are computed only once
+        walks_to_fix, selection_stats = preprocessingcache.cached(
+            self._preprocessing_cache, ("walks_to_fix", large_constant, self.safe_lists_selection, self.safe_lists_selection_time_limit, len(self.safe_lists), self._trusted_edges_cache_key(), self.contraction.method, self.optimize_with_flowtigs),
+            compute, anchor=self.G)
+        walks_to_fix = list(walks_to_fix)
+        self.solve_statistics.update(selection_stats)
+        if exact:
+            self.solve_statistics["optimizations_applied"].add("safe_lists_selection_" + self.safe_lists_selection)
         # Cache the result
         self.walks_to_fix = walks_to_fix
 

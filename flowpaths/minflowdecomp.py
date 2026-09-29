@@ -41,6 +41,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     mfdw_time_limit = 10
     optimize_with_component_split = True
     optimize_with_constrained_cover_skip = False
+    # Pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py, notes/05 §O11)
+    use_safe_lists_lowerbound = False
 
     def __init__(
         self,
@@ -273,9 +275,16 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
             self._solve_with_mfdw()
 
+        # With use_safe_lists_lowerbound, the loop skips the values of k below the safe-lists lower bound
+        # (computed from the safe lists of the first kFlowDecomp model, see _safe_lists_lowerbound_skips)
+        use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
+        safe_lists_lowerbound = None
+
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+            if safe_lists_lowerbound is not None and i < safe_lists_lowerbound:
+                continue
             utils.logger.info(f"{__name__}: iteration with k = {i}")
             fd_model = None
             # Checking if we have already found a solution with the same number of paths
@@ -315,6 +324,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     optimization_options=self._get_optimization_options_with_cache(),
                     solver_options=fd_solver_options,
                 )
+                if use_safe_lists_lowerbound and safe_lists_lowerbound is None:
+                    safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
+                    if safe_lists_lowerbound > i:
+                        continue
                 fd_model.solve()
 
             if fd_model.is_solved():
@@ -338,6 +351,27 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _safe_lists_lowerbound(self, fd_model, k: int) -> int:
+        """
+        The lower bound of `use_safe_lists_lowerbound`: the size of a set of pairwise-incompatible safe lists of the
+        kFlowDecomp model `fd_model` (built for k, not solved; see `AbstractPathModelDAG.get_safe_lists_lower_bound`).
+        Every list of its pool lies in some positive-weight path of every decomposition satisfying the subpath
+        constraints (flow-safe paths and sequences, safe sequences of the edges with positive flow, subpath constraints),
+        and pairwise-incompatible lists lie in different paths, so every solution has at least this many paths. If it
+        exceeds k, the lower bound `_lowerbound_k` is raised to it. The statistics are `safe_lists_lowerbound*`.
+        """
+        start_time = time.perf_counter()
+        bound = 0
+        if not fd_model.is_solved():
+            bound = fd_model.get_safe_lists_lower_bound()
+        self._bounds_statistics["safe_lists_lowerbound"] = bound
+        self._bounds_statistics["safe_lists_lowerbound_time"] = time.perf_counter() - start_time
+        if bound > k:
+            utils.logger.info(f"{__name__}: the safe-lists lower bound {bound} exceeds k = {k}, for graph id = {utils.fpid(self.G)}")
+            self._lowerbound_k = max(self._lowerbound_k or 0, bound)
+            self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
+        return bound
 
     def _constrained_cover_is_infeasible(self, k: int, solver_options: dict) -> bool:
         """
