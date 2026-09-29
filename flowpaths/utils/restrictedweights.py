@@ -64,9 +64,9 @@ from .logging import logger
 
 # Defaults of the optimization options
 optimize_with_restricted_weights_probe = False
-restricted_weights_set = "flows"
+restricted_weights_set = "flows,flows_diffs"
 restricted_weights_time_fraction = 0.25
-restricted_weights_time_limit = 60.0
+restricted_weights_time_limit = 10.0
 restricted_weights_encoding = "z"
 restricted_weights_free_layers = 0
 restricted_weights_engine = "auto"
@@ -322,7 +322,11 @@ def run_probe(mfd, fd_model, k: int):
         stats["restricted_weights_probe_time"] = stats.get("restricted_weights_probe_time", 0.0) + elapsed
         stats.setdefault("restricted_weights_probe_status", []).append(
             [k, name, "mfdw" if isinstance(probe, mfdbounds.MFDWModel) else "layered", status, round(elapsed, 4)])
-        if probe.is_solved() and len(probe.get_solution(remove_empty_paths=True)["paths"]) <= k:
+        if probe.is_solved() and not probe.is_valid_solution():
+            # (numerically invalid, e.g. weights of millions with the integrality tolerance: not used, E39r in the notes)
+            stats["restricted_weights_probe_status"][-1][3] = "invalid"
+            logger.warning(f"{__name__}: the restricted-weight probe returned an invalid solution at k = {k}; not used")
+        elif probe.is_solved() and len(probe.get_solution(remove_empty_paths=True)["paths"]) <= k:
             stats["restricted_weights_probe_certified"] = k
             stats["restricted_weights_probe_certified_set"] = name
             probe.solve_statistics["restricted_weights_probe_certified"] = k
