@@ -427,12 +427,12 @@ def set_flow_decomposition_split_statistics(model, plan: dict, time_statistic_ke
 
 
 # ----------------------------------------------------------------------------------------------------------------------
-# Models with a fixed number k of paths (walks): kMinPathError, kLeastAbsErrors, and their versions with cycles
+# Models with a fixed number k of paths (walks): kMinPathError, kLeastAbsErrors, their versions with cycles, and kLeastSquares
 # ----------------------------------------------------------------------------------------------------------------------
 #
 # If component c receives k_c paths, then the objective is the sum over the components of their optimal objective with
 # k_c paths, OPT_c(k_c). Every component c needs at least L_c paths (for kMinPathError, all edges with positive flow
-# must be covered, so L_c is the width of c; for kLeastAbsErrors, L_c is 0, unless c has constraints, or every edge
+# must be covered, so L_c is the width of c; for kLeastAbsErrors and kLeastSquares, L_c is 0, unless c has constraints, or every edge
 # must be covered).
 #
 # - If k = sum_c L_c (for example, kMinPathError with k = None, i.e. k = width), then the only feasible allocation is
@@ -528,6 +528,14 @@ class FixedKModelAdapter:
     def submodel_kwargs(self, model, component) -> dict:
         raise NotImplementedError
 
+    def uncovered_cost(self, factor: float, flow_value: float) -> float:
+        """The objective term of an edge with error scaling `factor` that no path covers (models with zero_paths_allowed)."""
+        return factor * flow_value
+
+    def objective(self, submodel) -> float:
+        """The objective value of a solved model of a component that the allocation DP minimizes."""
+        return submodel.get_objective_value()
+
 
 class kMinPathErrorAdapter(FixedKModelAdapter):
     per_path_zero_keys = ("slacks", "scaled_slacks")
@@ -564,6 +572,49 @@ class kLeastAbsErrorsAdapter(FixedKModelAdapter):
         kwargs = self.common_kwargs(model, component)
         kwargs.update(cover_every_edge=model.cover_every_edge, trusted_edges_for_safety=component.trusted_edges)
         return kwargs
+
+
+class kLeastSquaresAdapter(FixedKModelAdapter):
+    """
+    kLeastSquares: the objective is the sum over the components of their (scaled) squared residuals, plus the penalty of
+    their used additional edges. With the piecewise-linear approximation (HiGHS, or `exact=False`), the models of the
+    components receive the breakpoints of the model of the whole graph as `least_squares_breakpoints`, so that they
+    approximate every square in the same way, and the DP minimizes the sum of their piecewise-linear objective values:
+    the split then has the optimum of the approximation of the whole graph. An uncovered edge costs $c_e f_e^2$ in both
+    (the residual $f_e$ is a breakpoint).
+    """
+    zero_paths_allowed = True
+    has_edge_errors = True
+
+    def model_class(self):
+        from flowpaths.kleastsquares import kLeastSquares
+        return kLeastSquares
+
+    def can_split(self, model, hook_args):
+        # With given weights, every weight can be used by at most one path, which couples the components. With a given
+        # objective_upper_bound, the residual ranges (and thus the breakpoints) of the approximation depend on it, and it
+        # is not an upper bound for a single component
+        return model.solution_weights_superset is None and (model.exact or model.objective_upper_bound is None)
+
+    def must_cover_all_edges(self, model):
+        return model.cover_every_edge
+
+    def submodel_kwargs(self, model, component):
+        kwargs = self.common_kwargs(model, component)
+        kwargs.update(cover_every_edge=model.cover_every_edge, trusted_edges_for_safety=component.trusted_edges,
+                      exact=model.exact)
+        if not model.exact:
+            kwargs["least_squares_breakpoints"] = model.get_residual_breakpoints_of_edges(component.basic_edges)
+        return kwargs
+
+    def uncovered_cost(self, factor, flow_value):
+        return factor * flow_value * flow_value
+
+    def objective(self, submodel):
+        if submodel.exact:
+            return submodel.get_objective_value()
+        # The objective value of the piecewise-linear model (see kLeastSquares.solve())
+        return submodel.solve_statistics["pwl_objective_value"]
 
 
 class kMinPathErrorCyclesAdapter(FixedKModelAdapter):
@@ -711,7 +762,7 @@ class ComponentSplitModel:
             submodel.solver.set_time_limit(remaining)
         submodel.solve()
         if submodel.is_solved():
-            self.objectives[key] = submodel.get_objective_value()
+            self.objectives[key] = self.adapter.objective(submodel)
             return "optimal"
         status = submodel.solver.get_model_status()
         if status == "kInfeasible":
@@ -879,6 +930,13 @@ class ComponentSplitModel:
         self.model.check_is_solved()
         return self.objective_value
 
+    def get_adapter_objective_value(self):
+        """The sum of the objective values minimized by the allocation DP (see `FixedKModelAdapter.objective()`) of the
+        parts of the solution (for kLeastSquares with the piecewise-linear approximation, its objective value)."""
+        self.model.check_is_solved()
+        return sum(component.cost_without_paths if submodel is None else self.adapter.objective(submodel)
+                   for component, submodel, _ in self.parts)
+
     def is_valid_solution(self) -> bool:
         if not self.model.is_solved():
             return False
@@ -907,7 +965,7 @@ class _ComponentSplitSolverStatus:
 
 def setup_component_split(model, **hook_args) -> bool:
     """
-    Called by the constructors of `kMinPathError`, `kLeastAbsErrors`, `kMinPathErrorCycles` and
+    Called by the constructors of `kMinPathError`, `kLeastAbsErrors`, `kLeastSquares`, `kMinPathErrorCycles` and
     `kLeastAbsErrorsCycles` after processing their input, and before creating their solver. If the model can be
     solved on the weakly connected components of its internal graph (see the options `optimize_with_component_split`
     and `optimize_with_component_dp`), it sets `model._component_split` to a `ComponentSplitModel` and returns `True`;
@@ -1015,7 +1073,7 @@ def _plan_fixed_k_components(model, adapter):
         required = [(u, v) for (u, v) in component.basic_edges if is_required_edge(H_full.edges[u, v], flow_attr)]
         must_cover = component.basic_edges if cover_all else ([] if adapter.zero_paths_allowed else required)
         component.cost_without_paths = sum(
-            error_scaling.get((u, v), 1) * H_full.edges[u, v].get(flow_attr, 0) for (u, v) in component.basic_edges
+            adapter.uncovered_cost(error_scaling.get((u, v), 1), H_full.edges[u, v].get(flow_attr, 0)) for (u, v) in component.basic_edges
         ) if adapter.zero_paths_allowed else 0
         needs_paths = len(component.constraints) > 0 or len(must_cover) > 0
         if not needs_paths and component.cost_without_paths == 0:
