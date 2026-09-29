@@ -7,6 +7,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import restrictedweights
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
@@ -271,8 +272,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         # This method is called from the current class to encode the flow decomposition
         if self.solution_weights_superset is None:
+            # Forced weights and the weight domain of the restricted-weight probe (see flowpaths/utils/restrictedweights.py)
+            restrictedweights.apply_before_encoding(self)
             self._encode_flow_decomposition()
             self._apply_symmetry_breaking_weight_order(self.path_weights_vars)
+            restrictedweights.apply_after_encoding(self)
         else:
             self._encode_flow_decomposition_with_given_weights()
 
