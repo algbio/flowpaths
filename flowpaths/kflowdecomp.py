@@ -266,6 +266,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self.is_solved():
             return
 
+        # Internal (MinFlowDecomp, safe_lists_lowerbound_first): only the pool of safe lists and its selection, no ILP
+        if self.optimization_options.get("safe_lists_pool_only", False):
+            self._compute_safe_lists_pool_only()
+            return
+
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
 

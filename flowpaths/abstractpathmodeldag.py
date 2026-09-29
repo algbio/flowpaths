@@ -1246,6 +1246,22 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         utils.logger.debug(f"{__name__}: {self.safe_lists_selection}: {len(selected)} safe lists (antichain: {len(initial)}), status {stats.get('safe_lists_selection_status')}")
         return [safe_lists[i] for i in selected]
 
+    def _compute_safe_lists_pool_only(self):
+        """
+        Computes the model graph (the contraction), the pool of safe lists `self.safe_lists` and, with the selections
+        maximizing the number of lists first, the lists `self.paths_to_fix` fixed to distinct layers, as
+        `create_solver_and_paths()` would, but builds no (M)ILP: no solver, no variables. With the cache of a loop
+        over k, the results are stored in the cache and reused by the models of the loop. Used by the internal option
+        `safe_lists_pool_only` (MinFlowDecomp, to compute `get_safe_lists_lower_bound()` before building any model).
+        """
+        self.solver = None
+        self._contract_graph()
+        self._compute_safe_lists()
+        self.paths_to_fix = None
+        if (self.safe_lists_selection in (safeselection.INCOMPATIBLE_COUNT, safeselection.INCOMPATIBLE_LEX)
+                and not self.optimize_with_safety_as_subpath_constraints and getattr(self, "safe_lists", None)):
+            self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
+
     def get_safe_lists_lower_bound(self) -> int:
         """
         The size of a set of pairwise-incompatible safe lists of the pool `self.safe_lists`, as large as found within

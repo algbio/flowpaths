@@ -368,3 +368,99 @@ def test_lower_bound_is_sound(seed):
         v2, m = mfd_value(G, {"use_safe_lists_lowerbound": True, **extra}, HIGHS, **kw)
         assert v2 == value
         assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= value
+
+
+# ------------------------------------------------------- the lower bound first, from the pool alone (research/integration2)
+FIRST = {"use_safe_lists_lowerbound": True, "safe_lists_selection": "incompatible_lex", "safe_lists_lowerbound_first": True}
+
+
+def count_ilp_builds(monkeypatch):
+    """Counts the kFlowDecomp models that build an ILP (create_solver_and_paths) and those built for the pool only."""
+    counts = {"ilp": 0, "pool": 0}
+    build = fp.kFlowDecomp.create_solver_and_paths
+    pool = fp.kFlowDecomp._compute_safe_lists_pool_only
+
+    def counted_build(self):
+        counts["ilp"] += 1
+        return build(self)
+
+    def counted_pool(self):
+        counts["pool"] += 1
+        return pool(self)
+
+    monkeypatch.setattr(fp.kFlowDecomp, "create_solver_and_paths", counted_build)
+    monkeypatch.setattr(fp.kFlowDecomp, "_compute_safe_lists_pool_only", counted_pool)
+    return counts
+
+
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_certifies_greedy(so, monkeypatch):
+    # The greedy has 4 paths, the lower bound of get_lowerbound_k() is 3, the safe-lists lower bound is 4: the greedy
+    # is certified without MFDW and without any ILP (before: MFDW, then a model for k = 3 built and discarded)
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_mfdw": True}, so)
+    assert value == 4 and counts == {"ilp": 0, "pool": 1}
+    stats = m._bounds_statistics
+    assert stats["safe_lists_lowerbound"] == 4 and stats["safe_lists_lowerbound_greedy_certified"] == 1
+    assert "mfdw_status" not in stats and m.get_lowerbound_k() == 4
+    counts.update(ilp=0, pool=0)
+    value, m = mfd_value(G, {**FIRST, "safe_lists_lowerbound_first": False, "optimize_with_mfdw": True}, so)
+    assert value == 4 and counts == {"ilp": 1, "pool": 0} and "mfdw_status" in m._bounds_statistics
+
+
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_without_greedy(so, monkeypatch):
+    # Without the greedy, the loop starts at the safe-lists lower bound: one ILP (k = 4), none built and discarded
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_greedy": False}, so)
+    assert value == 4 and counts == {"ilp": 1, "pool": 1} and m.fd_model.k == 4
+
+
+def test_lower_bound_first_skipped_when_greedy_meets_lower_bound(monkeypatch):
+    # A single path: greedy = lower bound = 1, nothing is computed
+    G = graph_from({(0, 1): 3, (1, 2): 3})
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, FIRST, HIGHS)
+    assert value == 1 and counts == {"ilp": 0, "pool": 0}
+    assert m._bounds_statistics["safe_lists_lowerbound_first"].startswith("skipped")
+
+
+def test_lower_bound_first_subpath_constraints(monkeypatch):
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, FIRST, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m._bounds_statistics["safe_lists_lowerbound"] == 4 and counts["ilp"] <= 1
+
+
+def test_lower_bound_first_pool_is_cached():
+    # The pool and the selection of the pool-only model are reused by the models of the loop (cache hits), and they
+    # fix the same lists as without it
+    G, _, _ = random_graph(3, n=12, num_paths=5)
+    _, m1 = mfd_value(G, {**FIRST, "optimize_with_greedy": False}, HIGHS)
+    _, m0 = mfd_value(G, {**FIRST, "optimize_with_greedy": False, "safe_lists_lowerbound_first": False}, HIGHS)
+    def plain(model):  # without the global source and sink edges (their names depend on the stDAG)
+        return [[e for e in p if not str(e[0]).startswith("source_") and not str(e[1]).startswith("sink_")]
+                for p in model.fd_model.paths_to_fix]
+    assert plain(m1) == plain(m0) and len(plain(m1)) > 0
+    assert m1._preprocessing_cache.hits > 0
+
+
+@pytest.mark.parametrize("seed", range(25))
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_same_optimum(seed, so):
+    G, paths, _ = random_graph(seed, n=rnd_n(seed))
+    constraints = random_subpaths(paths, seed, num=3) if seed % 3 == 0 else []
+    kw = {"subpath_constraints": constraints} if constraints else {}
+    base, _ = mfd_value(G, {"optimize_with_greedy": False}, so, **kw)
+    for extra in [{}, {"optimize_with_greedy": False}, {"optimize_with_mfdw": True},
+                  {"optimize_with_flow_safe_sequences": True, "optimize_with_unitig_contraction": True},
+                  {"safe_lists_selection": "antichain"}, {"optimize_with_cache_across_k": False},
+                  {"mode": "auto"}]:
+        value, m = mfd_value(G, {**FIRST, **extra}, so, **kw)
+        assert value == base, extra
+        assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= base

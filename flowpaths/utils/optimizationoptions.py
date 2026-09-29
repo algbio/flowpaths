@@ -86,6 +86,8 @@ OPTIMIZATION_OPTIONS = {
     "use_weighted_cut_lowerbound",
     # MinFlowDecomp: pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py)
     "use_safe_lists_lowerbound",
+    # MinFlowDecomp: with use_safe_lists_lowerbound, compute it from the pool alone, before MFDW and the loop over k
+    "safe_lists_lowerbound_first",
     # MinFlowDecomp, MinFlowDecompCycles, kMinPathError, kLeastAbsErrors (and their versions with cycles)
     "optimize_with_component_split",
     # kMinPathError, kLeastAbsErrors (and their versions with cycles)
@@ -147,6 +149,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "lowerbound_k",
     "path_cover_mip_start_paths",
     "preprocessing_cache",
+    # kFlowDecomp: only the pool of safe lists and its selection, no ILP (MinFlowDecomp, safe_lists_lowerbound_first)
+    "safe_lists_pool_only",
     "objective_upper_bound_source",
     # the paths and weights of the solution whose objective value is the objective upper bound (safety restarts)
     "objective_upper_bound_solution",
