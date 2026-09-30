@@ -51,3 +51,28 @@ def test_shared_env_same_optimum(seed):
         e.solve()
         values.append((len(m.get_solution()["paths"]), e.get_objective_value()))
     assert values[0] == values[1]
+
+
+def test_shared_env_is_not_reused_in_a_forked_child():
+    # A Gurobi environment must not be used in a forked child process: the shared environments are keyed by process id
+    import multiprocessing as mp
+    import os
+    pytest.importorskip("gurobipy")
+    if "fork" not in mp.get_all_start_methods():
+        pytest.skip("fork not available")
+
+    parent = sw.SolverWrapper(external_solver="gurobi", time_limit=5, threads=1)
+    assert parent.env is sw.SolverWrapper._gurobi_shared_envs[(os.getpid(), False)] or \
+        any(key[0] == os.getpid() for key in sw.SolverWrapper._gurobi_shared_envs)
+
+    def child(queue):
+        wrapper = sw.SolverWrapper(external_solver="gurobi", time_limit=5, threads=1)
+        own = [env for key, env in sw.SolverWrapper._gurobi_shared_envs.items() if key[0] == os.getpid()]
+        queue.put(len(own) == 1 and wrapper.env is own[0] and wrapper.env is not parent.env)
+
+    context = mp.get_context("fork")
+    queue = context.Queue()
+    process = context.Process(target=child, args=(queue,))
+    process.start()
+    process.join(60)
+    assert queue.get(timeout=5)

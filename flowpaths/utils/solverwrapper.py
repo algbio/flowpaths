@@ -235,15 +235,17 @@ class SolverWrapper:
                 raise ValueError("`gurobi_params` must be a dict when using external_solver='gurobi'.")
 
             if kwargs.get("gurobi_share_env", SolverWrapper.gurobi_share_env) and len(gurobi_params) == 0:
-                # One started environment per process and logging choice; the parameters are set on the model
-                self.env = SolverWrapper._gurobi_shared_envs.get(log)
+                # One started environment per process and logging choice; the parameters are set on the model.
+                # The key includes the process id: a Gurobi environment must not be reused in a forked child process
+                shared_env_key = (os.getpid(), log)
+                self.env = SolverWrapper._gurobi_shared_envs.get(shared_env_key)
                 if self.env is None:
                     self.env = gurobipy.Env(empty=True)
                     self.env.setParam("OutputFlag", 0)
                     self.env.setParam("LogToConsole", log)
                     self.env.setParam("OutputFlag", log)
                     self.env.start()
-                    SolverWrapper._gurobi_shared_envs[log] = self.env
+                    SolverWrapper._gurobi_shared_envs[shared_env_key] = self.env
                 self.solver = gurobipy.Model(env=self.env)
                 for param_name, param_value in params:
                     self.solver.setParam(param_name, param_value)
