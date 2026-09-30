@@ -343,7 +343,7 @@ def test_rule_safe_lists_selection():
     # incompatible_lex for the models on DAGs (results/feeling/auto_selection); the walk models keep the default
     # antichain selection
     expected = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
-                "kmpe": "incompatible_lex"}
+                "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
     assert automode.SAFE_LISTS_SELECTION_BY_MODEL == expected
     for model in sorted(automode.ALL_MODELS):
         options, rules = _decisions(model)
@@ -400,3 +400,23 @@ def test_auto_mode_safe_lists_selection_same_optimum():
                 if options == {"mode": "auto"}:
                     assert m.optimization_options["safe_lists_selection"] == method
             assert max(objs) - min(objs) <= 1e-6 * max(1, abs(max(objs))), (cls.__name__, objs)
+
+
+def test_auto_mode_mfd_cycles_selection_same_optimum():
+    # research/integration2: MinFlowDecompCycles in the auto mode selects the safe walks with incompatible_lex; same
+    # optimum as with the antichain selection and as the static defaults, with HiGHS and Gurobi
+    from test_contraction import random_cyclic_graph, gurobi_available
+    solvers = [SOLVER_OPTIONS] + ([{**SOLVER_OPTIONS, "external_solver": "gurobi"}] if gurobi_available() else [])
+    for so in solvers:
+        for seed in range(8):
+            G = random_cyclic_graph(seed)[0]
+            sizes = []
+            for options in ({"mode": "auto"}, {"mode": "auto", "safe_lists_selection": "antichain"}, {}):
+                m = fp.MinFlowDecompCycles(G, flow_attr="flow", weight_type=int, optimization_options=options,
+                                           solver_options=so)
+                m.solve()
+                assert m.is_solved() and m.is_valid_solution()
+                sizes.append(len(m.get_solution()["walks"]))
+                if options == {"mode": "auto"}:
+                    assert m.optimization_options["safe_lists_selection"] == "incompatible_lex"
+            assert len(set(sizes)) == 1, (seed, sizes)

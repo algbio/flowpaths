@@ -316,7 +316,7 @@ PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls
 # The safe-list selection of the auto mode, per model (flowpaths/utils/safeselection.py, notes/05 §O11;
 # results/feeling/auto_selection/summary.md); the other models keep the default "antichain"
 SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
-                                 "kmpe": "incompatible_lex"}
+                                 "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
 # The models for which the safe-lists lower bound on the number of paths is on in the auto mode
 SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd"})
 SAFE_LISTS_SELECTION_EVIDENCE = (
@@ -325,7 +325,10 @@ SAFE_LISTS_SELECTION_EVIDENCE = (
     "constraints: HiGHS 26 -> 29 (3.55x), Gurobi 28 -> 30 (2.02x); kMPE (k = width), 149 graphs: HiGHS 76 -> 91 "
     "(1.05x), Gurobi 131 -> 133 (1.37x); kLAE (k = width), 163 graphs: HiGHS 70 -> 74 (1.09x; 1.33x where the "
     "fixings differ), Gurobi 95 -> 103 (1.02x); largest_antichain: close on kMPE (89 / 132 solved), weaker on MFD and "
-    "kLAE; walk models not evaluated")
+    "kLAE. Walk models and kLS (research/integration2, the 419 of 1,316 dev graphs where the fixings differ): MFD with "
+    "cycles (87 of 209 RECOMB26 / viral perfect): HiGHS 80 -> 83 solved (1.04x; 1.30x > 1 s), Gurobi 81 -> 83 (1.10x; "
+    "1.72x > 1 s), no graph lost: enabled; kMPE-cycles HiGHS 53 -> 52 (0.96x), Gurobi 67 -> 70 (1.14x); kLS DAGs HiGHS "
+    "56 -> 57 (1.08x, 4 lost), Gurobi 61 -> 65 (1.13x); kLS-cycles 2 -> 2 of 38: not enabled")
 SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "on top of incompatible_lex, 248 MFD instances: HiGHS 145 -> 145 solved (1.04x), Gurobi 159 -> 162 (1.00x); k "
     "raised on 29; never above the optimum on 2,252 dev instances with a known optimum")
@@ -398,8 +401,9 @@ def _always(key, reason):
 
 def _decide_safe_lists_selection(f):
     method = SAFE_LISTS_SELECTION_BY_MODEL[f["model"]]
+    where = "with cycles (compatibility on the condensation)" if f["model"].endswith("_cycles") else "on a DAG"
     return ({"safe_lists_selection": method},
-            f"{f['model']} on a DAG: {method} (exact search started from the antichain selection, so never fewer "
+            f"{f['model']} {where}: {method} (exact search started from the antichain selection, so never fewer "
             "lists; milliseconds)", True)
 
 
