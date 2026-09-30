@@ -291,9 +291,15 @@ def test_rule_product_flow_conservation():
     # on for the models of automode.PRODUCT_FLOW_CONSERVATION_MODELS (kLAE, with and without cycles), absent for the others
     options, rules = _decisions("klae")
     assert options["optimize_with_product_flow_conservation"] is True and rules["product_flow_conservation"]["fired"]
-    for model in sorted(set(automode.ALL_MODELS) - automode.PRODUCT_FLOW_CONSERVATION_MODELS):
+    for model in sorted(set(automode.ALL_MODELS) - automode.PRODUCT_FLOW_CONSERVATION_MODELS
+                        - automode.PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS):
         options, rules = _decisions(model)
         assert "optimize_with_product_flow_conservation" not in options and "product_flow_conservation" not in rules
+    # kMinPathError: only with k > width
+    options, rules = _decisions("kmpe", k=5, width=3)
+    assert options["optimize_with_product_flow_conservation"] is True and rules["product_flow_conservation"]["fired"]
+    options, rules = _decisions("kmpe", k=3, width=3)
+    assert options["optimize_with_product_flow_conservation"] is False and not rules["product_flow_conservation"]["fired"]
     # explicit options win
     options, report = automode.resolve_options("klae", _features(model="klae"),
                                                {"mode": "auto", "optimize_with_product_flow_conservation": False})
@@ -420,3 +426,21 @@ def test_auto_mode_mfd_cycles_selection_same_optimum():
                 if options == {"mode": "auto"}:
                     assert m.optimization_options["safe_lists_selection"] == "incompatible_lex"
             assert len(set(sizes)) == 1, (seed, sizes)
+
+
+def test_auto_mode_kmpe_kplus_product_flow_conservation_same_optimum():
+    # research/integration2: kMinPathError with k > width gets the product flow conservation in the auto mode; same
+    # optimum as without it and as the static defaults
+    for seed in range(5):
+        G = noisy(random_dag(500 + seed, 1, num_paths=3, n=6), seed)
+        k = fp.stDAG(G).get_width() + 1
+        objs = []
+        for options in ({"mode": "auto"}, {"mode": "auto", "optimize_with_product_flow_conservation": False}, {}):
+            m = fp.kMinPathError(G, flow_attr="flow", k=k, weight_type=int, optimization_options=options,
+                                 solver_options=SOLVER_OPTIONS)
+            m.solve()
+            assert m.is_solved() and m.is_valid_solution()
+            objs.append(m.get_objective_value())
+            if options == {"mode": "auto"}:
+                assert m.optimization_options["optimize_with_product_flow_conservation"] is True
+        assert max(objs) - min(objs) < 1e-6, objs

@@ -313,6 +313,8 @@ COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the 
 ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
 # The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
 PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls_cycles"})
+# ... and for kMinPathError on DAGs only when k > width (research/integration2, results/feeling/integration2)
+PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS = frozenset({"kmpe"})
 # The safe-list selection of the auto mode, per model (flowpaths/utils/safeselection.py, notes/05 §O11;
 # results/feeling/auto_selection/summary.md); the other models keep the default "antichain"
 SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
@@ -407,6 +409,16 @@ def _decide_safe_lists_selection(f):
     return ({"safe_lists_selection": method},
             f"{f['model']} {where}: {method} (exact search started from the antichain selection, so never fewer "
             "lists; milliseconds)", True)
+
+
+def _decide_product_flow_conservation(f):
+    if f["model"] in PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS:
+        k, w = f.get("k"), f.get("width")
+        on = k is not None and w is not None and k > w
+        return ({"optimize_with_product_flow_conservation": on},
+                f"k = {k} > width = {w}: the paths are not all forced, the pfc rows (weights and slacks) tighten the LP"
+                if on else f"k = {k} = width: off (no gain measured at k = width)", on)
+    return {"optimize_with_product_flow_conservation": True}, "always (exact; k*|V| rows)", True
 
 
 def _decide_safe_lists_lowerbound(f):
@@ -516,18 +528,21 @@ def _define_rules():
         evidence="MFD 1.08x, kLAE 1.01x, kMPE 1.03x, cyclic MFD 1.01x, cyclic kMPE 0.95x (not reproduced across the halves)"))
     register_auto_rule(AutoRule(
         name="product_flow_conservation", keys=("optimize_with_product_flow_conservation",),
-        models=PRODUCT_FLOW_CONSERVATION_MODELS,
+        models=PRODUCT_FLOW_CONSERVATION_MODELS | PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS,
         mechanism="In every integer solution the products w_i * x(e, i) of a path are a flow of value w_i; adding these "
                   "rows makes the explained flow of the LP relaxation a flow, so the LP bound of kLAE is at least the "
                   "distance from f to the nearest flow.",
-        decide=_always("optimize_with_product_flow_conservation", "always (exact; k*|V| rows)"),
+        decide=_decide_product_flow_conservation,
         evidence="kLAE on DAGs (IsoQuant raw human/mouse, 60 s): HiGHS 22 -> 37 and 35 -> 50 solved (1.9-2.4x), "
                  "Gurobi 31 -> 43 and 55 -> 63 (1.6-1.9x); kLAE with cycles (RECOMB26 imperfect, 180 graphs): HiGHS "
                  "7 -> 33, Gurobi 23 -> 58 solved. Not enabled: kMPE (Gurobi loses solved graphs on 2 of 3 sets, "
                  "0.9-1.8x), kMPE with cycles (0.92-1.04x, HiGHS 127 -> 121 solved), MFD with cycles (0.90-0.95x); "
                  "kLeastSquares (348 IsoQuant raw and TCBB24 noisy DAGs, 60 s, on top of the other auto rules): HiGHS "
                  "200 -> 238, Gurobi 214 -> 244 solved (1.24x, 1.08x); kLeastSquaresCycles (RECOMB26 imperfect, 180 "
-                 "graphs, k = width): HiGHS 10 -> 28, Gurobi 16 -> 32 solved (4.9x, 4.5x)"))
+                 "graphs, k = width): HiGHS 10 -> 28, Gurobi 16 -> 32 solved (4.9x, 4.5x). kMinPathError with k > width "
+                 "(research/integration2, 146 TCBB24 noisy + IsoQuant raw graphs, on top of the other auto rules): "
+                 "k = width + 1: HiGHS 67 -> 86, Gurobi 113 -> 117 solved (1.73x, 1.37x); k = width + 2: HiGHS 55 -> 90, "
+                 "Gurobi 100 -> 114 (2.07x, 1.68x); at k = width it stays off (the slack family then adds little)"))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
