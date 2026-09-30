@@ -399,6 +399,24 @@ def _decide_mfdw(f):
             + ": MFDW gives an upper bound that stops the search over k earlier", True)
 
 
+def _decide_restricted_weights_probe(f):
+    # The probe of flowpaths/utils/restrictedweights.py fires when its compact MFDW engine applies (no subpath
+    # constraints, integer weights); the layered engine (with subpath constraints) lost time in the feeling run
+    key = "optimize_with_restricted_weights_probe"
+    gap = f["gap"]
+    if f["has_constraints"]:
+        return {key: False}, "subpath constraints (the layered probe was 0.86-0.97x there, notes/17)", False
+    if f["weight_type"] != "int":
+        return {key: False}, f"weight_type = {f['weight_type']} (the compact MFDW probe needs integer weights)", False
+    if gap is not None and gap < MFDW_MIN_GAP:
+        return {key: False}, f"greedy = {f['ub']} = lower bound {f['lb']}: already certified optimal", False
+    return ({key: True},
+            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
+             else "no greedy certificate (ignored edges or flow not conserved)")
+            + ": at every k, MFDW with exactly k paths and weights in the edge flows (then also their node "
+              "differences) may find a decomposition, optimal since k - 1 is infeasible", True)
+
+
 def _always(key, reason):
     return lambda f: ({key: True}, reason, True)
 
@@ -467,6 +485,17 @@ def _define_rules():
                   "stops at U; it is useless when the greedy decomposition already meets the lower bound.",
         decide=_decide_mfdw,
         evidence="MFD without constraints: gap >= 2: 1.53-1.77x; gap = 0: 0.77x (overhead only)"))
+    register_auto_rule(AutoRule(
+        name="restricted_weights_probe", keys=("optimize_with_restricted_weights_probe",), models=frozenset({"mfd"}),
+        mechanism="When the search over k reaches k, no decomposition into fewer paths exists, so a decomposition into k "
+                  "paths whose weights are edge flows (or node differences of edge flows) is optimal; MFDW with exactly "
+                  "k paths finds it or proves there is none in well under a second on most graphs, where the full ILP "
+                  "can take minutes.",
+        decide=_decide_restricted_weights_probe,
+        evidence="vs auto, 1 thread (notes/17, results/feeling/restricted_weights): catfish-LP simulated time-outs, 300 s "
+                 "(57): HiGHS 14 -> 17 solved (1.08x shifted geo-mean), Gurobi 4 -> 6 (1.19x); 60 s, 50 of them: "
+                 "HiGHS 8 -> 8, Gurobi 0 -> 5 (1.07x, 1.13x); 40 catfish-LP Salmon time-outs: same solved, 0.98-0.99x; "
+                 "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints"))
     register_auto_rule(AutoRule(
         name="antichain_weights", keys=("optimize_with_antichain_weights",), models=frozenset({"mfd", "kfd"}),
         mechanism="If k = the width of the positive edges, every path contains exactly one edge of a maximum antichain, "

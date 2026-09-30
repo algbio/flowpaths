@@ -100,6 +100,17 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_mfdw",
     "optimize_with_constrained_cover_skip",
     "mfdw_time_limit",
+    # MinFlowDecomp: the restricted-weight probe before the kFlowDecomp ILP at every k (see flowpaths/utils/restrictedweights.py)
+    "optimize_with_restricted_weights_probe",
+    "restricted_weights_set",
+    "restricted_weights_time_fraction",
+    "restricted_weights_time_limit",
+    "restricted_weights_encoding",
+    "restricted_weights_free_layers",
+    "restricted_weights_engine",
+    # kFlowDecomp (and thus MinFlowDecomp): forced path weights (see flowpaths/utils/restrictedweights.py)
+    "optimize_with_forced_weights",
+    "optimize_with_forced_weight_counts",
     "use_min_gen_set_lowerbound_partition_constraints",
     "use_min_gen_set_lowerbound_partition_constraints_min_constraint_len",
     "use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints",
@@ -155,6 +166,10 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "objective_upper_bound_source",
     # the paths and weights of the solution whose objective value is the objective upper bound (safety restarts)
     "objective_upper_bound_solution",
+    # the weight domain of the restricted-weight probe, and "every path has positive weight" (the kFlowDecomp models of
+    # the loop over k of MinFlowDecomp), see flowpaths/utils/restrictedweights.py
+    "restricted_weights_domain",
+    "positive_path_weights",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

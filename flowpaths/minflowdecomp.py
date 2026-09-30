@@ -16,6 +16,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import antichains
 from flowpaths.utils import safetycuts
+from flowpaths.utils import restrictedweights
 import copy
 import math
 
@@ -331,7 +332,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
                     if safe_lists_lowerbound > i:
                         continue
-                fd_model.solve()
+                # The restricted-weight probe at k = i (see flowpaths/utils/restrictedweights.py)
+                fd_model = restrictedweights.run_probe(self, fd_model, i)
+                if not fd_model.is_solved():
+                    fd_model.solve()
 
             if fd_model.is_solved():
                 self._solution = self._remove_zero_weight_paths(fd_model.get_solution(remove_empty_paths=True))
@@ -499,10 +503,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         return infeasible
 
     def _get_optimization_options_with_cache(self) -> dict:
-        # The optimization options of the kFlowDecomp models of the loop over k, with the cache they share
+        # The optimization options of the kFlowDecomp models of the loop over k, with the cache they share. The loop
+        # reaches k only if no decomposition into fewer than k paths exists, so all paths of their solutions have
+        # positive weight ("positive_path_weights", read by the forced weights, see utils/restrictedweights.py)
+        options = {**self.optimization_options, "positive_path_weights": True}
         if self._preprocessing_cache is None:
-            return self.optimization_options
-        return {**self.optimization_options, "preprocessing_cache": self._preprocessing_cache}
+            return options
+        return {**options, "preprocessing_cache": self._preprocessing_cache}
 
     def _get_component_split_plan(self):
         """
