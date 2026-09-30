@@ -79,7 +79,7 @@ RESTRICTED_WEIGHT_ENGINES = ("auto", "mfdw", "layered")
 
 # Values within this relative tolerance (times the largest flow value) are the same value
 VALUE_RELATIVE_TOLERANCE = 1e-9
-# The largest value times the solver tolerance for which the counting constraints are added (E39r)
+# The largest value times the solver tolerance for which the counting constraints are added (E42)
 MAX_Z_VALUE_ERROR = 0.1
 # The largest number of antichains whose counting constraints (F2) are added
 MAX_COUNT_ANTICHAINS = 4
@@ -325,7 +325,7 @@ def run_probe(mfd, fd_model, k: int):
         stats.setdefault("restricted_weights_probe_status", []).append(
             [k, name, "mfdw" if isinstance(probe, mfdbounds.MFDWModel) else "layered", status, round(elapsed, 4)])
         if probe.is_solved() and not probe.is_valid_solution():
-            # (numerically invalid, e.g. weights of millions with the integrality tolerance: not used, E39r in the notes)
+            # (numerically invalid, e.g. weights of millions with the integrality tolerance: not used, E42 in the notes)
             stats["restricted_weights_probe_status"][-1][3] = "invalid"
             logger.warning(f"{__name__}: the restricted-weight probe returned an invalid solution at k = {k}; not used")
         elif probe.is_solved() and len(probe.get_solution(remove_empty_paths=True)["paths"]) <= k:
@@ -365,7 +365,7 @@ def _layered_probe(mfd, k: int, weights: list, encoding: str, free_layers: int, 
 
 # ============================================================================================ forced weights (kFlowDecomp)
 def _values_too_large(model) -> bool:
-    """E39r: flow values so large that the MIP integrality tolerance of a binary, times the value, exceeds
+    """E42: flow values so large that the MIP integrality tolerance of a binary, times the value, exceeds
     MAX_Z_VALUE_ERROR; the forced weights are then not applied (with them, HiGHS returned invalid decompositions on a
     btad640 RefSim graph with flows up to 6.1 million, where the plain model happened to be valid)."""
     solver_tolerance = (getattr(model, "solver_options", None) or {}).get("tolerance", 1e-6)

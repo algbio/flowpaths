@@ -1301,7 +1301,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             return []
         # With the flow-safe sequences, the antichain maximizes the number of lists first: the longer extended lists
         # would otherwise pull the maximum-weight antichain to fewer lists, i.e. fewer fixed layers than without them
-        # (E39i: 11 instead of 14 layers on catfish-LP Salmon SRR020734 #16726 at k = OPT - 1). The pool with them
+        # (E40: 11 instead of 14 layers on catfish-LP Salmon SRR020734 #16726 at k = OPT - 1). The pool with them
         # contains the pool without them, so the count-first antichain never fixes fewer layers than without them.
         largest = self.optimize_with_safety_from_largest_antichain or bool(self.optimize_with_flow_safe_sequences)
         return [safe_lists[i] for i in self._select_safe_list_indices_by_antichain(safe_lists, largest=largest)]

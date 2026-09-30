@@ -303,7 +303,7 @@ def test_dominator_sequences_have_zero_leakage(seed):
 
 @pytest.mark.parametrize("seed", range(30))
 def test_antichain_selection_with_fss_never_fixes_fewer_layers(seed):
-    """E39i (research/integration2): with the flow-safe sequences, the antichain selection counts the lists first, so
+    """E40 (research/integration2): with the flow-safe sequences, the antichain selection counts the lists first, so
     it never fixes fewer layers than without them (the pool with them contains the pool without them)."""
     from test_contraction import random_graph
     G, _, _ = random_graph(seed, n=12, num_paths=6)
