@@ -95,6 +95,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # supporting it implement _given_weights_safety_instance()
     optimize_with_given_weights_safety = False
     given_weights_safety_time_limit = 30.0
+    # R_agg is skipped on the models whose (model graph edges) x k is below this size (0: never skipped)
+    given_weights_safety_min_size = 0
     # Product flow conservation (see flowpaths/utils/productflowconservation.py): for every path i and product family
     # (the weights, and e.g. the slacks of kMinPathError), the products c_i * x(e, i) form a flow of value c_i
     optimize_with_product_flow_conservation = False
@@ -321,6 +323,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
+        self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", AbstractPathModelDAG.given_weights_safety_min_size)
         # Product flow conservation (see flowpaths/utils/productflowconservation.py)
         self._init_product_flow_conservation_options(optimization_options)
         # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
@@ -993,6 +996,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             instance = "requires integer weights (weight_type=int)"
         elif self.optimize_with_safety_as_subpath_constraints:
             instance = "not combined with optimize_with_safety_as_subpath_constraints"
+        elif self.G_model.number_of_edges() * self.k < self.given_weights_safety_min_size:
+            # (small models, e.g. the component models of the component DP: the plain ILP is solved in milliseconds)
+            instance = (f"small model: {self.G_model.number_of_edges()} edges x k = {self.k} < "
+                        f"given_weights_safety_min_size = {self.given_weights_safety_min_size}")
         else:
             instance = self._given_weights_safety_instance()
         if isinstance(instance, str):
@@ -1246,6 +1253,22 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         utils.logger.debug(f"{__name__}: {self.safe_lists_selection}: {len(selected)} safe lists (antichain: {len(initial)}), status {stats.get('safe_lists_selection_status')}")
         return [safe_lists[i] for i in selected]
 
+    def _compute_safe_lists_pool_only(self):
+        """
+        Computes the model graph (the contraction), the pool of safe lists `self.safe_lists` and, with the selections
+        maximizing the number of lists first, the lists `self.paths_to_fix` fixed to distinct layers, as
+        `create_solver_and_paths()` would, but builds no (M)ILP: no solver, no variables. With the cache of a loop
+        over k, the results are stored in the cache and reused by the models of the loop. Used by the internal option
+        `safe_lists_pool_only` (MinFlowDecomp, to compute `get_safe_lists_lower_bound()` before building any model).
+        """
+        self.solver = None
+        self._contract_graph()
+        self._compute_safe_lists()
+        self.paths_to_fix = None
+        if (self.safe_lists_selection in (safeselection.INCOMPATIBLE_COUNT, safeselection.INCOMPATIBLE_LEX)
+                and not self.optimize_with_safety_as_subpath_constraints and getattr(self, "safe_lists", None)):
+            self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
+
     def get_safe_lists_lower_bound(self) -> int:
         """
         The size of a set of pairwise-incompatible safe lists of the pool `self.safe_lists`, as large as found within
@@ -1276,8 +1299,12 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # Returns the safe lists to fix to distinct layers, chosen from `safe_lists` (see _select_safe_list_indices_by_antichain)
         if safe_lists is None or len(safe_lists) == 0:
             return []
-        return [safe_lists[i] for i in self._select_safe_list_indices_by_antichain(
-            safe_lists, largest=self.optimize_with_safety_from_largest_antichain)]
+        # With the flow-safe sequences, the antichain maximizes the number of lists first: the longer extended lists
+        # would otherwise pull the maximum-weight antichain to fewer lists, i.e. fewer fixed layers than without them
+        # (E39i: 11 instead of 14 layers on catfish-LP Salmon SRR020734 #16726 at k = OPT - 1). The pool with them
+        # contains the pool without them, so the count-first antichain never fixes fewer layers than without them.
+        largest = self.optimize_with_safety_from_largest_antichain or bool(self.optimize_with_flow_safe_sequences)
+        return [safe_lists[i] for i in self._select_safe_list_indices_by_antichain(safe_lists, largest=largest)]
 
     def _select_safe_list_indices_by_antichain(self, safe_lists: list, largest: bool = False) -> list:
         

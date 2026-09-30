@@ -8,8 +8,12 @@ import flowpaths.stdag as stdag
 import flowpaths.kpathcover as kpathcover
 import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
+from flowpaths.utils import automode
 
 class MinPathCover(pathmodel.AbstractPathModelDAG):
+    # Pairwise-incompatible safe lists of the first kPathCover model as a lower bound on k (see solve())
+    use_safe_lists_lowerbound = False
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -156,6 +160,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         
         self.solve_statistics = {}
         self.optimization_options = dict(optimization_options or {})
+        # The auto mode (see utils/automode.py): the rules for "mpc" read only the constraint features
+        self._auto_mode_report = None
+        if automode.get_mode(self.optimization_options) == "auto":
+            features = {"model": "mpc", "has_constraints": len(subpath_constraints) > 0,
+                        "num_constraints": len(subpath_constraints),
+                        "full_coverage": subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)}
+            self.optimization_options, self._auto_mode_report = automode.resolve_options("mpc", features, self.optimization_options)
+        automode.record_report(self)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -167,7 +179,15 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.solve_time_start = time.perf_counter()
         self._incumbent_k = None
         
+        # With use_safe_lists_lowerbound, the loop skips the values of k below the number of pairwise-incompatible safe
+        # lists of the first kPathCover model: every list of its pool (safe sequences of the edges to cover, subpath
+        # constraints with full coverage) lies in a path of every cover satisfying the constraints, so every cover has
+        # at least this many paths; it can exceed the width only through the subpath constraints.
+        use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinPathCover.use_safe_lists_lowerbound)
+        safe_lists_lowerbound = None
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
+            if safe_lists_lowerbound is not None and i < safe_lists_lowerbound:
+                continue
             utils.logger.info(f"{__name__}: iteration with k = {i}")
 
             i_solver_options = copy.deepcopy(self.solver_options)
@@ -192,12 +212,24 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                         optimization_options=self.optimization_options,
                         solver_options=i_solver_options,
                     )
+            if use_safe_lists_lowerbound and safe_lists_lowerbound is None and not model.is_solved():
+                start_time = time.perf_counter()
+                safe_lists_lowerbound = model.get_safe_lists_lower_bound()
+                self._bounds_statistics = {"safe_lists_lowerbound": safe_lists_lowerbound,
+                                           "safe_lists_lowerbound_time": time.perf_counter() - start_time}
+                if safe_lists_lowerbound > i:
+                    utils.logger.info(f"{__name__}: the safe-lists lower bound {safe_lists_lowerbound} exceeds k = {i}")
+                    self._lowerbound_k = safe_lists_lowerbound
+                    self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
+                    continue
             model.solve()
 
             if model.is_solved():
                 self._solution = model.get_solution()
                 self.set_solved()
                 self.solve_statistics = model.solve_statistics
+                self.solve_statistics.update(getattr(self, "_bounds_statistics", None) or {})
+                automode.record_report(self)
                 self.solve_statistics["mpc_solve_time"] = time.perf_counter() - self.solve_time_start
                 self.model = model
                 return True

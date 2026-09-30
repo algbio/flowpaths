@@ -216,7 +216,9 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
             feats["antichain_width_matches_k"] = antichain_width is not None and target == antichain_width
         # UB: the greedy (maximum-bottleneck) decomposition, when the flow is conserved (DAGs only)
         if not model.endswith("_cycles") and len(edges_to_ignore) == 0 and _conserves_flow(stG, flow_attr):
-            paths, _ = stG.decompose_using_max_bottleneck(flow_attr)
+            paths, weights = stG.decompose_using_max_bottleneck(flow_attr)
+            # (reused by MinFlowDecomp, see apply_auto_mode)
+            stG.__dict__["_auto_mode_greedy"] = (flow_attr, [list(p) for p in paths], list(weights))
             feats["ub"] = len(paths)
             feats["gap"] = len(paths) - lb
         return
@@ -311,22 +313,29 @@ COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the 
 ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
 # The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
 PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls_cycles"})
+# ... and for kMinPathError on DAGs only when k > width (research/integration2, results/feeling/integration2)
+PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS = frozenset({"kmpe"})
 # The safe-list selection of the auto mode, per model (flowpaths/utils/safeselection.py, notes/05 §O11;
 # results/feeling/auto_selection/summary.md); the other models keep the default "antichain"
 SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
-                                 "kmpe": "incompatible_lex"}
+                                 "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
 # The models for which the safe-lists lower bound on the number of paths is on in the auto mode
-SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd"})
+SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd", "mpc"})
 SAFE_LISTS_SELECTION_EVIDENCE = (
     "vs the auto mode with the antichain selection, 1 thread, 60 s: MFD (with the flow-safe sequences and the lower "
     "bound below), 208 hard DAGs: HiGHS 103 -> 116 solved (1.46x), Gurobi 121 -> 132 (1.35x); 40 with subpath "
     "constraints: HiGHS 26 -> 29 (3.55x), Gurobi 28 -> 30 (2.02x); kMPE (k = width), 149 graphs: HiGHS 76 -> 91 "
     "(1.05x), Gurobi 131 -> 133 (1.37x); kLAE (k = width), 163 graphs: HiGHS 70 -> 74 (1.09x; 1.33x where the "
     "fixings differ), Gurobi 95 -> 103 (1.02x); largest_antichain: close on kMPE (89 / 132 solved), weaker on MFD and "
-    "kLAE; walk models not evaluated")
+    "kLAE. Walk models and kLS (research/integration2, the 419 of 1,316 dev graphs where the fixings differ): MFD with "
+    "cycles (87 of 209 RECOMB26 / viral perfect): HiGHS 80 -> 83 solved (1.04x; 1.30x > 1 s), Gurobi 81 -> 83 (1.10x; "
+    "1.72x > 1 s), no graph lost: enabled; kMPE-cycles HiGHS 53 -> 52 (0.96x), Gurobi 67 -> 70 (1.14x); kLS DAGs HiGHS "
+    "56 -> 57 (1.08x, 4 lost), Gurobi 61 -> 65 (1.13x); kLS-cycles 2 -> 2 of 38: not enabled")
 SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "on top of incompatible_lex, 248 MFD instances: HiGHS 145 -> 145 solved (1.04x), Gurobi 159 -> 162 (1.00x); k "
-    "raised on 29; never above the optimum on 2,252 dev instances with a known optimum")
+    "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
+    "constraints (research/integration2; 400 btad640 / sea24 dev graphs): HiGHS 394 -> 400, Gurobi 396 -> 400 solved "
+    "(RefSim subpaths 114 -> 119, 116 -> 119; 2.1x / 3.0x on > 1 s), LB raised on 62; 0.86-0.97x on ms graphs")
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
@@ -396,9 +405,31 @@ def _always(key, reason):
 
 def _decide_safe_lists_selection(f):
     method = SAFE_LISTS_SELECTION_BY_MODEL[f["model"]]
+    where = "with cycles (compatibility on the condensation)" if f["model"].endswith("_cycles") else "on a DAG"
     return ({"safe_lists_selection": method},
-            f"{f['model']} on a DAG: {method} (exact search started from the antichain selection, so never fewer "
+            f"{f['model']} {where}: {method} (exact search started from the antichain selection, so never fewer "
             "lists; milliseconds)", True)
+
+
+def _decide_product_flow_conservation(f):
+    if f["model"] in PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS:
+        k, w = f.get("k"), f.get("width")
+        on = k is not None and w is not None and k > w
+        return ({"optimize_with_product_flow_conservation": on},
+                f"k = {k} > width = {w}: the paths are not all forced, the pfc rows (weights and slacks) tighten the LP"
+                if on else f"k = {k} = width: off (no gain measured at k = width)", on)
+    return {"optimize_with_product_flow_conservation": True}, "always (exact; k*|V| rows)", True
+
+
+def _decide_safe_lists_lowerbound(f):
+    if f["model"] == "mpc":
+        # MinPathCover: the cover-safe lists alone give at most the width (its lower bound), only the subpath
+        # constraints (with full coverage) can raise it
+        on = bool(f.get("has_constraints")) and bool(f.get("full_coverage", True))
+        return ({"use_safe_lists_lowerbound": on},
+                "subpath constraints with full coverage: they can be pairwise incompatible beyond the width" if on else
+                "no subpath constraints with full coverage: the cover-safe lists give at most the width", on)
+    return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
 
 
 def _define_rules():
@@ -471,7 +502,7 @@ def _define_rules():
                   "incompatible safe lists prove k >= c (can exceed the width with flow-safe lists and subpath "
                   "constraints); the loop over k skips the values below c. With incompatible_lex, c is the number of "
                   "fixed lists (no extra computation).",
-        decide=_always("use_safe_lists_lowerbound", "always (MFD; free with safe_lists_selection = incompatible_lex)"),
+        decide=_decide_safe_lists_lowerbound,
         evidence=SAFE_LISTS_LOWERBOUND_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
@@ -497,18 +528,21 @@ def _define_rules():
         evidence="MFD 1.08x, kLAE 1.01x, kMPE 1.03x, cyclic MFD 1.01x, cyclic kMPE 0.95x (not reproduced across the halves)"))
     register_auto_rule(AutoRule(
         name="product_flow_conservation", keys=("optimize_with_product_flow_conservation",),
-        models=PRODUCT_FLOW_CONSERVATION_MODELS,
+        models=PRODUCT_FLOW_CONSERVATION_MODELS | PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS,
         mechanism="In every integer solution the products w_i * x(e, i) of a path are a flow of value w_i; adding these "
                   "rows makes the explained flow of the LP relaxation a flow, so the LP bound of kLAE is at least the "
                   "distance from f to the nearest flow.",
-        decide=_always("optimize_with_product_flow_conservation", "always (exact; k*|V| rows)"),
+        decide=_decide_product_flow_conservation,
         evidence="kLAE on DAGs (IsoQuant raw human/mouse, 60 s): HiGHS 22 -> 37 and 35 -> 50 solved (1.9-2.4x), "
                  "Gurobi 31 -> 43 and 55 -> 63 (1.6-1.9x); kLAE with cycles (RECOMB26 imperfect, 180 graphs): HiGHS "
                  "7 -> 33, Gurobi 23 -> 58 solved. Not enabled: kMPE (Gurobi loses solved graphs on 2 of 3 sets, "
                  "0.9-1.8x), kMPE with cycles (0.92-1.04x, HiGHS 127 -> 121 solved), MFD with cycles (0.90-0.95x); "
                  "kLeastSquares (348 IsoQuant raw and TCBB24 noisy DAGs, 60 s, on top of the other auto rules): HiGHS "
                  "200 -> 238, Gurobi 214 -> 244 solved (1.24x, 1.08x); kLeastSquaresCycles (RECOMB26 imperfect, 180 "
-                 "graphs, k = width): HiGHS 10 -> 28, Gurobi 16 -> 32 solved (4.9x, 4.5x)"))
+                 "graphs, k = width): HiGHS 10 -> 28, Gurobi 16 -> 32 solved (4.9x, 4.5x). kMinPathError with k > width "
+                 "(research/integration2, 146 TCBB24 noisy + IsoQuant raw graphs, on top of the other auto rules): "
+                 "k = width + 1: HiGHS 67 -> 86, Gurobi 113 -> 117 solved (1.73x, 1.37x); k = width + 2: HiGHS 55 -> 90, "
+                 "Gurobi 100 -> 114 (2.07x, 1.68x); at k = width it stays off (the slack family then adds little)"))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
@@ -547,6 +581,20 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
 
 _define_rules()
 register_auto_rule(rule_given_weights_safety())
+# R_agg is skipped on small models (research/integration2, notes/16 §5.E)
+GIVEN_WEIGHTS_SAFETY_MIN_SIZE = 100
+GIVEN_WEIGHTS_SAFETY_MIN_SIZE_MODELS = frozenset({"klae"})
+register_auto_rule(AutoRule(
+    name="given_weights_safety_min_size", keys=("given_weights_safety_min_size",),
+    models=GIVEN_WEIGHTS_SAFETY_MIN_SIZE_MODELS,
+    mechanism="On a model with (model-graph edges) x k < 100 (a small graph, or a component model of the component DP) "
+              "the plain ILP is solved in milliseconds, so the R_agg relaxation is skipped there.",
+    decide=lambda f: ({"given_weights_safety_min_size": GIVEN_WEIGHTS_SAFETY_MIN_SIZE},
+                      f"always (R_agg skipped on the models with edges x k < {GIVEN_WEIGHTS_SAFETY_MIN_SIZE})", True),
+    evidence="kLAE (research/integration2): on 146 TCBB24 noisy + IsoQuant raw graphs (k = width, 60 s) HiGHS 73 -> 75, "
+             "Gurobi 93 -> 94 solved (1.34x, 1.17x geo-mean, no graph lost); on the graphs the defaults solve in < 1 s "
+             "auto / defaults goes 0.81x -> 1.22x (HiGHS), 0.74x -> 0.94x (Gurobi). kLeastSquares: 1.09x / 1.03x, "
+             "+1 / +1 solved: below the bar, not enabled"), before="tight_weight_bounds")
 
 
 def get_mode(optimization_options: dict) -> str:
@@ -609,7 +657,11 @@ def apply_auto_mode(model_object, G, optimization_options: dict, **feature_kwarg
         model_object._auto_mode_report = {"mode": "auto", "model": type(model_object).__name__, "features": None,
                                           "rules": [], "note": "no rules for this model: the static defaults are used"}
         return optimization_options
-    features = compute_features(G, model, **feature_kwargs)
+    # The st-graph of the features is kept: MinFlowDecomp reuses it (with its width and greedy decomposition) in the
+    # cache of its loop over k, instead of recomputing them
+    st_graph = _st_graph(G, model.endswith("_cycles"))
+    model_object._auto_mode_st_graph = st_graph
+    features = compute_features(st_graph, model, **feature_kwargs)
     options, report = resolve_options(model, features, optimization_options)
     model_object._auto_mode_report = report
     logger.info(f"{__name__}: auto mode for {model}: " + "; ".join(

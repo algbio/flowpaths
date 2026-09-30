@@ -125,6 +125,11 @@ class SolverWrapper:
     optimization_sense = "minimize"
     infeasible_status = "kInfeasible"
     use_also_custom_timeout = False
+    # Gurobi: the models share one started environment per process (and per logging choice), instead of starting a
+    # new one per model (about 18 ms each, the license check), unless ``gurobi_params`` are given (they may be
+    # parameters that must be set before the environment starts). The parameters of each model are set on the model.
+    gurobi_share_env = True
+    _gurobi_shared_envs = {}
 
     # HiGHS runs MIPs on a process-wide scheduler that is created with the thread count of the first
     # run; a later run requesting a different thread count fails silently (model status kNotset).
@@ -213,19 +218,14 @@ class SolverWrapper:
         elif self.external_solver == "gurobi":
             import gurobipy
 
-            self.env = gurobipy.Env(empty=True)
-            self.env.setParam("OutputFlag", 0)
-            self.env.setParam("LogToConsole", 1 if kwargs.get("log_to_console", SolverWrapper.log_to_console) == "true" else 0)
-            self.env.setParam("OutputFlag", 1 if kwargs.get("log_to_console", SolverWrapper.log_to_console) == "true" else 0)
-            self.env.setParam("TimeLimit", kwargs.get("time_limit", SolverWrapper.time_limit))
-            self.env.setParam("Threads", kwargs.get("threads", SolverWrapper.threads))
-            self.env.setParam("MIPGap", self.tolerance)
-            self.env.setParam("IntFeasTol", self.tolerance)
-            self.env.setParam("FeasibilityTol", self.tolerance)
+            log = 1 if kwargs.get("log_to_console", SolverWrapper.log_to_console) == "true" else 0
+            params = [("TimeLimit", kwargs.get("time_limit", SolverWrapper.time_limit)),
+                      ("Threads", kwargs.get("threads", SolverWrapper.threads)),
+                      ("MIPGap", self.tolerance), ("IntFeasTol", self.tolerance), ("FeasibilityTol", self.tolerance)]
             if self.objective_cutoff is not None:
-                self.env.setParam("Cutoff", self.objective_cutoff)
+                params.append(("Cutoff", self.objective_cutoff))
             if self.objective_target is not None:
-                self.env.setParam("BestObjStop", self.objective_target)
+                params.append(("BestObjStop", self.objective_target))
 
             gurobi_params = kwargs.get("gurobi_params", {})
             if gurobi_params is None:
@@ -234,19 +234,44 @@ class SolverWrapper:
                 utils.logger.error(f"{__name__}: `gurobi_params` must be a dict when using external_solver='gurobi'.")
                 raise ValueError("`gurobi_params` must be a dict when using external_solver='gurobi'.")
 
-            for param_name, param_value in gurobi_params.items():
-                try:
-                    self.env.setParam(str(param_name), param_value)
-                except Exception as exc:
-                    utils.logger.error(
-                        f"{__name__}: Failed to set Gurobi parameter '{param_name}' to value '{param_value}': {exc}",
-                    )
-                    raise ValueError(
-                        f"Failed to set Gurobi parameter '{param_name}' to value '{param_value}': {exc}"
-                    ) from exc
+            if kwargs.get("gurobi_share_env", SolverWrapper.gurobi_share_env) and len(gurobi_params) == 0:
+                # One started environment per process and logging choice; the parameters are set on the model
+                self.env = SolverWrapper._gurobi_shared_envs.get(log)
+                if self.env is None:
+                    self.env = gurobipy.Env(empty=True)
+                    self.env.setParam("OutputFlag", 0)
+                    self.env.setParam("LogToConsole", log)
+                    self.env.setParam("OutputFlag", log)
+                    self.env.start()
+                    SolverWrapper._gurobi_shared_envs[log] = self.env
+                self.solver = gurobipy.Model(env=self.env)
+                for param_name, param_value in params:
+                    self.solver.setParam(param_name, param_value)
+                params = None
 
-            self.env.start()
-            self.solver = gurobipy.Model(env=self.env)
+            if params is not None:
+                import gurobipy
+
+                self.env = gurobipy.Env(empty=True)
+                self.env.setParam("OutputFlag", 0)
+                self.env.setParam("LogToConsole", log)
+                self.env.setParam("OutputFlag", log)
+                for param_name, param_value in params:
+                    self.env.setParam(param_name, param_value)
+
+                for param_name, param_value in gurobi_params.items():
+                    try:
+                        self.env.setParam(str(param_name), param_value)
+                    except Exception as exc:
+                        utils.logger.error(
+                            f"{__name__}: Failed to set Gurobi parameter '{param_name}' to value '{param_value}': {exc}",
+                        )
+                        raise ValueError(
+                            f"Failed to set Gurobi parameter '{param_name}' to value '{param_value}': {exc}"
+                        ) from exc
+
+                self.env.start()
+                self.solver = gurobipy.Model(env=self.env)
             
         else:
             utils.logger.error(f"{__name__}: Unsupported solver type `{self.external_solver}`. Supported solvers are `highs` and `gurobi`.")

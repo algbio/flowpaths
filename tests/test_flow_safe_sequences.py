@@ -299,3 +299,19 @@ def test_dominator_sequences_have_zero_leakage(seed):
     for s in safetypathcoverscycles.maximal_safe_sequences_via_dominators(G=stG, X={e for e, v in flows.items() if v > 0}):
         s = [tuple(e) for e in s]
         assert abs(F.excess(s) - min(flows[e] for e in s)) < 1e-7
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_antichain_selection_with_fss_never_fixes_fewer_layers(seed):
+    """E39i (research/integration2): with the flow-safe sequences, the antichain selection counts the lists first, so
+    it never fixes fewer layers than without them (the pool with them contains the pool without them)."""
+    from test_contraction import random_graph
+    G, _, _ = random_graph(seed, n=12, num_paths=6)
+    k = fp.stDAG(G).get_width()
+    counts = {}
+    for fss in (False, True):
+        m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, solver_options={"threads": 1},
+                           optimization_options={"optimize_with_greedy": False, "safe_lists_selection": "antichain",
+                                                 "optimize_with_flow_safe_sequences": fss})
+        counts[fss] = len(m.paths_to_fix)
+    assert counts[True] >= counts[False]

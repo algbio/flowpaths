@@ -216,12 +216,18 @@ class stDAG(AbstractSourceSinkGraph):
             return self.width
         
         edges_to_ignore_set = set(edges_to_ignore or [])
+        # The widths with ignored edges are stored too (e.g. the auto mode and MinFlowDecomp compute the same one)
+        memo = self.__dict__.setdefault("_width_memo", {})
+        memo_key = frozenset(edges_to_ignore_set)
+        if memo_key in memo:
+            return memo[memo_key]
 
         weight_function = {e: 1 for e in self.edges() if e not in edges_to_ignore_set}
         
         width = self.compute_max_edge_antichain(get_antichain=False, weight_function=weight_function)
         if (edges_to_ignore is None or len(edges_to_ignore) == 0):
             self.width = width
+        memo[memo_key] = width
 
         return width
 

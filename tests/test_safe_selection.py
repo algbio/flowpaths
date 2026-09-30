@@ -368,3 +368,156 @@ def test_lower_bound_is_sound(seed):
         v2, m = mfd_value(G, {"use_safe_lists_lowerbound": True, **extra}, HIGHS, **kw)
         assert v2 == value
         assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= value
+
+
+# ------------------------------------------------------- the lower bound first, from the pool alone (research/integration2)
+FIRST = {"use_safe_lists_lowerbound": True, "safe_lists_selection": "incompatible_lex", "safe_lists_lowerbound_first": True}
+
+
+def count_ilp_builds(monkeypatch):
+    """Counts the kFlowDecomp models that build an ILP (create_solver_and_paths) and those built for the pool only."""
+    counts = {"ilp": 0, "pool": 0}
+    build = fp.kFlowDecomp.create_solver_and_paths
+    pool = fp.kFlowDecomp._compute_safe_lists_pool_only
+
+    def counted_build(self):
+        counts["ilp"] += 1
+        return build(self)
+
+    def counted_pool(self):
+        counts["pool"] += 1
+        return pool(self)
+
+    monkeypatch.setattr(fp.kFlowDecomp, "create_solver_and_paths", counted_build)
+    monkeypatch.setattr(fp.kFlowDecomp, "_compute_safe_lists_pool_only", counted_pool)
+    return counts
+
+
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_certifies_greedy(so, monkeypatch):
+    # The greedy has 4 paths, the lower bound of get_lowerbound_k() is 3, the safe-lists lower bound is 4: the greedy
+    # is certified without MFDW and without any ILP (before: MFDW, then a model for k = 3 built and discarded)
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_mfdw": True}, so)
+    assert value == 4 and counts == {"ilp": 0, "pool": 1}
+    stats = m._bounds_statistics
+    assert stats["safe_lists_lowerbound"] == 4 and stats["safe_lists_lowerbound_greedy_certified"] == 1
+    assert "mfdw_status" not in stats and m.get_lowerbound_k() == 4
+    counts.update(ilp=0, pool=0)
+    value, m = mfd_value(G, {**FIRST, "safe_lists_lowerbound_first": False, "optimize_with_mfdw": True}, so)
+    assert value == 4 and counts == {"ilp": 1, "pool": 0} and "mfdw_status" in m._bounds_statistics
+
+
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_without_greedy(so, monkeypatch):
+    # Without the greedy, the loop starts at the safe-lists lower bound: one ILP (k = 4), none built and discarded
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_greedy": False}, so)
+    assert value == 4 and counts == {"ilp": 1, "pool": 1} and m.fd_model.k == 4
+
+
+def test_lower_bound_first_skipped_when_greedy_meets_lower_bound(monkeypatch):
+    # A single path: greedy = lower bound = 1, nothing is computed
+    G = graph_from({(0, 1): 3, (1, 2): 3})
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, FIRST, HIGHS)
+    assert value == 1 and counts == {"ilp": 0, "pool": 0}
+    assert m._bounds_statistics["safe_lists_lowerbound_first"].startswith("skipped")
+
+
+def test_lower_bound_first_subpath_constraints(monkeypatch):
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    counts = count_ilp_builds(monkeypatch)
+    value, m = mfd_value(G, FIRST, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m._bounds_statistics["safe_lists_lowerbound"] == 4 and counts["ilp"] <= 1
+
+
+def test_lower_bound_first_pool_is_cached():
+    # The pool and the selection of the pool-only model are reused by the models of the loop (cache hits), and they
+    # fix the same lists as without it
+    G, _, _ = random_graph(3, n=12, num_paths=5)
+    _, m1 = mfd_value(G, {**FIRST, "optimize_with_greedy": False}, HIGHS)
+    _, m0 = mfd_value(G, {**FIRST, "optimize_with_greedy": False, "safe_lists_lowerbound_first": False}, HIGHS)
+    def plain(model):  # without the global source and sink edges (their names depend on the stDAG)
+        return [[e for e in p if not str(e[0]).startswith("source_") and not str(e[1]).startswith("sink_")]
+                for p in model.fd_model.paths_to_fix]
+    assert plain(m1) == plain(m0) and len(plain(m1)) > 0
+    assert m1._preprocessing_cache.hits > 0
+
+
+@pytest.mark.parametrize("seed", range(25))
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_lower_bound_first_same_optimum(seed, so):
+    G, paths, _ = random_graph(seed, n=rnd_n(seed))
+    constraints = random_subpaths(paths, seed, num=3) if seed % 3 == 0 else []
+    kw = {"subpath_constraints": constraints} if constraints else {}
+    base, _ = mfd_value(G, {"optimize_with_greedy": False}, so, **kw)
+    for extra in [{}, {"optimize_with_greedy": False}, {"optimize_with_mfdw": True},
+                  {"optimize_with_flow_safe_sequences": True, "optimize_with_unitig_contraction": True},
+                  {"safe_lists_selection": "antichain"}, {"optimize_with_cache_across_k": False},
+                  {"mode": "auto"}, {"optimize_with_mfdw": True, "safe_lists_lowerbound_first": "keep_mfdw_bound"}]:
+        value, m = mfd_value(G, {**FIRST, **extra}, so, **kw)
+        assert value == base, extra
+        assert m._bounds_statistics.get("safe_lists_lowerbound", 0) <= base
+
+
+# ------------------------------------------------------- the safe-lists lower bound of MinPathCover (research/integration2)
+def mpc_value(G, opts, so, **kw):
+    m = fp.MinPathCover(G, optimization_options=opts, solver_options=so, **kw)
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    return len(m.get_solution()["paths"]), m
+
+
+def test_min_path_cover_lower_bound_subpath_constraints():
+    # width 2; the four constraints a_i u v b_j are pairwise incompatible, so every cover has >= 4 paths
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    base, m0 = mpc_value(G, {}, HIGHS, subpath_constraints=constraints)
+    value, m = mpc_value(G, {"use_safe_lists_lowerbound": True}, HIGHS, subpath_constraints=constraints)
+    assert base == value == 4 and m0.get_lowerbound_k() == 2
+    assert m.solve_statistics["safe_lists_lowerbound"] == 4 and m.solve_statistics["safe_lists_lowerbound_improved"] == 1
+
+
+@pytest.mark.parametrize("seed", range(20))
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_min_path_cover_lower_bound_same_optimum(seed, so):
+    G, paths, _ = random_graph(seed, n=rnd_n(seed))
+    constraints = random_subpaths(paths, seed, num=4)
+    for kw in [{}, {"subpath_constraints": constraints}]:
+        base, _ = mpc_value(G, {}, so, **kw)
+        for extra in [{}, {"safe_lists_selection": "incompatible_lex"}]:
+            value, m = mpc_value(G, {"use_safe_lists_lowerbound": True, **extra}, so, **kw)
+            assert value == base
+            assert m.solve_statistics.get("safe_lists_lowerbound", 0) <= base
+
+
+def test_lower_bound_first_keep_mfdw_bound():
+    G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
+    value, m = mfd_value(G, {**FIRST, "optimize_with_mfdw": True, "safe_lists_lowerbound_first": "keep_mfdw_bound"}, HIGHS)
+    assert value == 4 and m._bounds_statistics["safe_lists_lowerbound_greedy_certified"] == 1
+    assert "mfdw_status" not in m._bounds_statistics
+    with pytest.raises(ValueError):
+        fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={**FIRST, "safe_lists_lowerbound_first": "x"}).solve()
+
+
+def test_min_path_cover_auto_mode_rule():
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    value, m = mpc_value(G, {"mode": "auto"}, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m.optimization_options["use_safe_lists_lowerbound"] is True
+    assert m.solve_statistics["safe_lists_lowerbound_improved"] == 1
+    assert any(r["rule"] == "safe_lists_lowerbound" and r["fired"] for r in m.solve_statistics["auto_mode"]["rules"])
+    value, m = mpc_value(G, {"mode": "auto"}, HIGHS)
+    assert value == 2 and m.optimization_options["use_safe_lists_lowerbound"] is False
+    value, m = mpc_value(G, {"mode": "auto", "use_safe_lists_lowerbound": False}, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m.optimization_options["use_safe_lists_lowerbound"] is False

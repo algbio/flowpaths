@@ -43,6 +43,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_constrained_cover_skip = False
     # Pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py, notes/05 §O11)
     use_safe_lists_lowerbound = False
+    # With use_safe_lists_lowerbound: compute the safe-lists lower bound first, from the pool of safe lists alone (no
+    # ILP), before MFDW and the loop over k (see _safe_lists_lowerbound_from_pool); False: from the first model of the loop
+    safe_lists_lowerbound_first = False
 
     def __init__(
         self,
@@ -262,6 +265,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._component_models = None
         # The kFlowDecomp models for the different k share the preprocessing not depending on k
         self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
+        self._reuse_auto_mode_st_graph()
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
@@ -272,13 +276,25 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
-        if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
-            self._solve_with_mfdw()
-
-        # With use_safe_lists_lowerbound, the loop skips the values of k below the safe-lists lower bound
-        # (computed from the safe lists of the first kFlowDecomp model, see _safe_lists_lowerbound_skips)
+        # With use_safe_lists_lowerbound, the loop skips the values of k below the safe-lists lower bound. With
+        # safe_lists_lowerbound_first, it is computed here from the pool of safe lists alone (no ILP), so that it also
+        # certifies the greedy decomposition (greedy = lower bound: no MFDW, no ILP), gives MFDW a stronger bound, and
+        # the loop starts at it; otherwise, it is computed from the first kFlowDecomp model of the loop.
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
         safe_lists_lowerbound = None
+        mfdw_lowerbound = None
+        first = self.optimization_options.get("safe_lists_lowerbound_first", MinFlowDecomp.safe_lists_lowerbound_first)
+        if first not in (True, False, "keep_mfdw_bound"):
+            raise ValueError(f"safe_lists_lowerbound_first must be True, False or 'keep_mfdw_bound', not {first!r}")
+        if use_safe_lists_lowerbound and first:
+            if first == "keep_mfdw_bound":
+                # MFDW keeps the lower bound of get_lowerbound_k() as its constraint (it is skipped if the greedy meets
+                # the safe-lists lower bound)
+                mfdw_lowerbound = self.get_lowerbound_k()
+            safe_lists_lowerbound = self._safe_lists_lowerbound_from_pool()
+
+        if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
+            self._solve_with_mfdw(mfdw_lowerbound)
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
@@ -310,20 +326,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
                 if self._constrained_cover_is_infeasible(i, fd_solver_options):
                     continue
-                fd_model = kflowdecomp.kFlowDecomp(
-                    G=self.G,
-                    flow_attr=self.flow_attr,
-                    k=i,
-                    weight_type=self.weight_type,
-                    subpath_constraints=self.subpath_constraints,
-                    subpath_constraints_coverage=self.subpath_constraints_coverage,
-                    subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
-                    subpath_constraints_min_weight=self.subpath_constraints_min_weight,
-                    length_attr=self.length_attr,
-                    elements_to_ignore=self.edges_to_ignore,
-                    optimization_options=self._get_optimization_options_with_cache(),
-                    solver_options=fd_solver_options,
-                )
+                fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
                 if use_safe_lists_lowerbound and safe_lists_lowerbound is None:
                     safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
                     if safe_lists_lowerbound > i:
@@ -351,6 +354,90 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _reuse_auto_mode_st_graph(self):
+        # With the auto mode, the features were computed on an stDAG of self.G (with its width, and the greedy
+        # decomposition when the flow is conserved); the loop over k reuses it (the same construction as its own)
+        st_graph = getattr(self, "_auto_mode_st_graph", None)
+        if self._preprocessing_cache is None or not isinstance(st_graph, stdag.stDAG) or st_graph.base_graph is not self.G:
+            return
+        self._preprocessing_cache.get_st_graph("stdag", lambda: st_graph)
+        greedy = st_graph.__dict__.get("_auto_mode_greedy")
+        if greedy is not None and greedy[0] == self.flow_attr:
+            self._preprocessing_cache.get("greedy_decomposition", lambda: ([list(p) for p in greedy[1]], list(greedy[2])),
+                                          anchor=st_graph)
+
+    def _new_kflowdecomp_model(self, k: int, optimization_options: dict, solver_options: dict):
+        # The kFlowDecomp model with k paths of the loop over k
+        return kflowdecomp.kFlowDecomp(
+            G=self.G,
+            flow_attr=self.flow_attr,
+            k=k,
+            weight_type=self.weight_type,
+            subpath_constraints=self.subpath_constraints,
+            subpath_constraints_coverage=self.subpath_constraints_coverage,
+            subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_min_weight=self.subpath_constraints_min_weight,
+            length_attr=self.length_attr,
+            elements_to_ignore=self.edges_to_ignore,
+            optimization_options=optimization_options,
+            solver_options=solver_options,
+        )
+
+    def _greedy_num_paths(self):
+        """
+        The number of paths of the greedy decomposition that the kFlowDecomp models of the loop accept as soon as k
+        reaches it (`optimize_with_greedy`, no ignored edges, conserved flow, subpath constraints satisfied), or
+        `None` if the greedy does not apply. The decomposition is shared with these models through the cache.
+        """
+        if not (self.optimization_options.get("optimize_with_greedy", kflowdecomp.kFlowDecomp.optimize_with_greedy)
+                and len(self.edges_to_ignore) == 0 and gu.check_flow_conservation(self.G, self.flow_attr)):
+            return None
+        stG = preprocessingcache.cached_st_graph(self._preprocessing_cache, "stdag", lambda: stdag.stDAG(self.G))
+        paths, _ = preprocessingcache.cached(self._preprocessing_cache, "greedy_decomposition",
+                                             lambda: stG.decompose_using_max_bottleneck(self.flow_attr), anchor=stG)
+        if len(paths) == 0:
+            return None
+        for subpath in self.subpath_constraints:
+            if self.subpath_constraints_coverage_length is None:
+                needed = len(subpath) * self.subpath_constraints_coverage
+            else:
+                needed = sum(stG[u][v].get(self.length_attr, 1) for (u, v) in subpath) * self.subpath_constraints_coverage_length
+            lengths = {(u, v): stG[u][v].get(self.length_attr, 1) for (u, v) in subpath}
+            if gu.max_occurrence(subpath, paths, edge_lengths=lengths) < needed:
+                return None
+        return len(paths)
+
+    def _safe_lists_lowerbound_from_pool(self) -> int:
+        """
+        The safe-lists lower bound of `use_safe_lists_lowerbound`, computed before MFDW and the loop over k
+        (`safe_lists_lowerbound_first`) from the pool of safe lists of a kFlowDecomp model that is not built (the
+        internal option `safe_lists_pool_only`: the contraction, the pool and its selection, no ILP; they are stored
+        in the cache of the loop, so the models of the loop reuse them). The pool of kFlowDecomp does not depend on
+        k (its trusted edges are the edges with positive flow), and every list of it lies in some path of every
+        decomposition satisfying the subpath constraints (flow-safe paths and sequences, safe sequences of the edges
+        with positive flow, subpath constraints with full coverage), so c pairwise-incompatible lists of it prove
+        k >= c for every decomposition. If the greedy decomposition already meets the lower bound of
+        `get_lowerbound_k()`, nothing is computed (the loop accepts it at its first k). The lower bound is raised to
+        c; then the greedy is certified if it has c paths (MFDW is skipped), MFDW stops as soon as it meets c, and
+        the loop starts at c. Statistics: `safe_lists_lowerbound*`.
+        """
+        lowerbound = self.get_lowerbound_k()
+        greedy = self._greedy_num_paths()
+        if greedy is not None:
+            self._bounds_statistics["greedy_num_paths"] = greedy
+            if greedy <= lowerbound:
+                self._bounds_statistics["safe_lists_lowerbound_first"] = "skipped: greedy meets the lower bound"
+                return None
+        start_time = time.perf_counter()
+        options = {**self._get_optimization_options_with_cache(), "optimize_with_greedy": False, "safe_lists_pool_only": True}
+        pool_model = self._new_kflowdecomp_model(lowerbound, options, copy.deepcopy(self.solver_options))
+        self._bounds_statistics["safe_lists_lowerbound_first"] = "computed"
+        bound = self._safe_lists_lowerbound(pool_model, lowerbound)
+        self._bounds_statistics["safe_lists_lowerbound_first_time"] = time.perf_counter() - start_time
+        if greedy is not None and greedy <= bound:
+            self._bounds_statistics["safe_lists_lowerbound_greedy_certified"] = 1
+        return bound
 
     def _safe_lists_lowerbound(self, fd_model, k: int) -> int:
         """
@@ -522,7 +609,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         else:
             utils.logger.info(f"{__name__}: did NOT found an MFD solution with given weights")
 
-    def _solve_with_mfdw(self):
+    def _solve_with_mfdw(self, constraint_lowerbound: int = None):
         # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
         # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
         # used as a MIP start, since the search over k solves kFlowDecomp models only for k < U, where a solution with
@@ -538,15 +625,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # applies: no ignored edges, conserved flow). So MFDW is useful only if it finds fewer paths than the greedy:
         # we skip it if the greedy meets the lower bound, and otherwise search only for such solutions.
         upperbound = None
-        if (self.optimization_options.get("optimize_with_greedy", kflowdecomp.kFlowDecomp.optimize_with_greedy)
-                and len(self.edges_to_ignore) == 0 and gu.check_flow_conservation(self.G, self.flow_attr)):
-            greedy_paths, _ = stdag.stDAG(self.G).decompose_using_max_bottleneck(self.flow_attr)
-            if len(greedy_paths) > 0:
-                self._bounds_statistics["greedy_num_paths"] = len(greedy_paths)
-                if len(greedy_paths) <= lowerbound:
-                    utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
-                    return
-                upperbound = len(greedy_paths) - 1
+        # (MFDW is not used with subpath constraints, so the greedy applies if it applies without them)
+        greedy = self._greedy_num_paths()
+        if greedy is not None:
+            self._bounds_statistics["greedy_num_paths"] = greedy
+            if greedy <= lowerbound:
+                utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
+                return
+            upperbound = greedy - 1
+        # (safe_lists_lowerbound_first = "keep_mfdw_bound": the weaker bound as the constraint of MFDW)
+        if constraint_lowerbound is not None:
+            lowerbound = min(lowerbound, constraint_lowerbound)
 
         mfdw_solver_options = copy.deepcopy(self.solver_options)
         mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
