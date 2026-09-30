@@ -265,6 +265,18 @@ def test_rule_mfdw():
     assert options["optimize_with_mfdw"] is True
 
 
+def test_rule_restricted_weights_probe():
+    key = "optimize_with_restricted_weights_probe"
+    options, rules = _decisions("mfd", gap=2)
+    assert options[key] is True and rules["restricted_weights_probe"]["fired"]
+    options, rules = _decisions("mfd", gap=0)
+    assert options[key] is False and "certified" in rules["restricted_weights_probe"]["reason"]
+    options, _ = _decisions("mfd", gap=3, has_constraints=True)
+    assert options[key] is False
+    options, _ = _decisions("kfd")
+    assert key not in options
+
+
 def test_rule_component_dp():
     options, _ = _decisions("klae", components=3, k=3, width=3)
     assert options["optimize_with_component_dp"] is True
