@@ -318,7 +318,7 @@ PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls
 SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
                                  "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
 # The models for which the safe-lists lower bound on the number of paths is on in the auto mode
-SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd"})
+SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd", "mpc"})
 SAFE_LISTS_SELECTION_EVIDENCE = (
     "vs the auto mode with the antichain selection, 1 thread, 60 s: MFD (with the flow-safe sequences and the lower "
     "bound below), 208 hard DAGs: HiGHS 103 -> 116 solved (1.46x), Gurobi 121 -> 132 (1.35x); 40 with subpath "
@@ -331,7 +331,9 @@ SAFE_LISTS_SELECTION_EVIDENCE = (
     "56 -> 57 (1.08x, 4 lost), Gurobi 61 -> 65 (1.13x); kLS-cycles 2 -> 2 of 38: not enabled")
 SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "on top of incompatible_lex, 248 MFD instances: HiGHS 145 -> 145 solved (1.04x), Gurobi 159 -> 162 (1.00x); k "
-    "raised on 29; never above the optimum on 2,252 dev instances with a known optimum")
+    "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
+    "constraints (research/integration2; 400 btad640 / sea24 dev graphs): HiGHS 394 -> 400, Gurobi 396 -> 400 solved "
+    "(RefSim subpaths 114 -> 119, 116 -> 119; 2.1x / 3.0x on > 1 s), LB raised on 62; 0.86-0.97x on ms graphs")
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
@@ -407,6 +409,17 @@ def _decide_safe_lists_selection(f):
             "lists; milliseconds)", True)
 
 
+def _decide_safe_lists_lowerbound(f):
+    if f["model"] == "mpc":
+        # MinPathCover: the cover-safe lists alone give at most the width (its lower bound), only the subpath
+        # constraints (with full coverage) can raise it
+        on = bool(f.get("has_constraints")) and bool(f.get("full_coverage", True))
+        return ({"use_safe_lists_lowerbound": on},
+                "subpath constraints with full coverage: they can be pairwise incompatible beyond the width" if on else
+                "no subpath constraints with full coverage: the cover-safe lists give at most the width", on)
+    return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
+
+
 def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
@@ -477,7 +490,7 @@ def _define_rules():
                   "incompatible safe lists prove k >= c (can exceed the width with flow-safe lists and subpath "
                   "constraints); the loop over k skips the values below c. With incompatible_lex, c is the number of "
                   "fixed lists (no extra computation).",
-        decide=_always("use_safe_lists_lowerbound", "always (MFD; free with safe_lists_selection = incompatible_lex)"),
+        decide=_decide_safe_lists_lowerbound,
         evidence=SAFE_LISTS_LOWERBOUND_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),

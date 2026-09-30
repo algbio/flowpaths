@@ -506,3 +506,18 @@ def test_lower_bound_first_keep_mfdw_bound():
     assert "mfdw_status" not in m._bounds_statistics
     with pytest.raises(ValueError):
         fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={**FIRST, "safe_lists_lowerbound_first": "x"}).solve()
+
+
+def test_min_path_cover_auto_mode_rule():
+    flows = {("s", "a1"): 4, ("s", "a2"): 4, ("a1", "u"): 4, ("a2", "u"): 4, ("u", "v"): 8, ("v", "b1"): 4,
+             ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
+    G = graph_from(flows)
+    constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
+    value, m = mpc_value(G, {"mode": "auto"}, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m.optimization_options["use_safe_lists_lowerbound"] is True
+    assert m.solve_statistics["safe_lists_lowerbound_improved"] == 1
+    assert any(r["rule"] == "safe_lists_lowerbound" and r["fired"] for r in m.solve_statistics["auto_mode"]["rules"])
+    value, m = mpc_value(G, {"mode": "auto"}, HIGHS)
+    assert value == 2 and m.optimization_options["use_safe_lists_lowerbound"] is False
+    value, m = mpc_value(G, {"mode": "auto", "use_safe_lists_lowerbound": False}, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m.optimization_options["use_safe_lists_lowerbound"] is False

@@ -8,6 +8,7 @@ import flowpaths.stdag as stdag
 import flowpaths.kpathcover as kpathcover
 import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
+from flowpaths.utils import automode
 
 class MinPathCover(pathmodel.AbstractPathModelDAG):
     # Pairwise-incompatible safe lists of the first kPathCover model as a lower bound on k (see solve())
@@ -159,6 +160,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         
         self.solve_statistics = {}
         self.optimization_options = dict(optimization_options or {})
+        # The auto mode (see utils/automode.py): the rules for "mpc" read only the constraint features
+        self._auto_mode_report = None
+        if automode.get_mode(self.optimization_options) == "auto":
+            features = {"model": "mpc", "has_constraints": len(subpath_constraints) > 0,
+                        "num_constraints": len(subpath_constraints),
+                        "full_coverage": subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)}
+            self.optimization_options, self._auto_mode_report = automode.resolve_options("mpc", features, self.optimization_options)
+        automode.record_report(self)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -220,6 +229,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 self.set_solved()
                 self.solve_statistics = model.solve_statistics
                 self.solve_statistics.update(getattr(self, "_bounds_statistics", None) or {})
+                automode.record_report(self)
                 self.solve_statistics["mpc_solve_time"] = time.perf_counter() - self.solve_time_start
                 self.model = model
                 return True
