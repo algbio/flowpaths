@@ -581,6 +581,20 @@ def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
 
 _define_rules()
 register_auto_rule(rule_given_weights_safety())
+# R_agg is skipped on small models (research/integration2, notes/16 §5.E)
+GIVEN_WEIGHTS_SAFETY_MIN_SIZE = 100
+GIVEN_WEIGHTS_SAFETY_MIN_SIZE_MODELS = frozenset({"klae"})
+register_auto_rule(AutoRule(
+    name="given_weights_safety_min_size", keys=("given_weights_safety_min_size",),
+    models=GIVEN_WEIGHTS_SAFETY_MIN_SIZE_MODELS,
+    mechanism="On a model with (model-graph edges) x k < 100 (a small graph, or a component model of the component DP) "
+              "the plain ILP is solved in milliseconds, so the R_agg relaxation is skipped there.",
+    decide=lambda f: ({"given_weights_safety_min_size": GIVEN_WEIGHTS_SAFETY_MIN_SIZE},
+                      f"always (R_agg skipped on the models with edges x k < {GIVEN_WEIGHTS_SAFETY_MIN_SIZE})", True),
+    evidence="kLAE (research/integration2): on 146 TCBB24 noisy + IsoQuant raw graphs (k = width, 60 s) HiGHS 73 -> 75, "
+             "Gurobi 93 -> 94 solved (1.34x, 1.17x geo-mean, no graph lost); on the graphs the defaults solve in < 1 s "
+             "auto / defaults goes 0.81x -> 1.22x (HiGHS), 0.74x -> 0.94x (Gurobi). kLeastSquares: 1.09x / 1.03x, "
+             "+1 / +1 solved: below the bar, not enabled"), before="tight_weight_bounds")
 
 
 def get_mode(optimization_options: dict) -> str:

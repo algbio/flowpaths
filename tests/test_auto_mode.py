@@ -444,3 +444,14 @@ def test_auto_mode_kmpe_kplus_product_flow_conservation_same_optimum():
             if options == {"mode": "auto"}:
                 assert m.optimization_options["optimize_with_product_flow_conservation"] is True
         assert max(objs) - min(objs) < 1e-6, objs
+
+
+def test_rule_given_weights_safety_min_size():
+    options, rules = _decisions("klae")
+    assert options["given_weights_safety_min_size"] == automode.GIVEN_WEIGHTS_SAFETY_MIN_SIZE
+    assert rules["given_weights_safety_min_size"]["fired"]
+    for model in sorted(automode.ALL_MODELS - {"klae"}):
+        options, rules = _decisions(model)
+        assert "given_weights_safety_min_size" not in options
+    options, _ = automode.resolve_options("klae", _features(model="klae"), {"mode": "auto", "given_weights_safety_min_size": 0})
+    assert options["given_weights_safety_min_size"] == 0
