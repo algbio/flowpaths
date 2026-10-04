@@ -456,3 +456,36 @@ def test_options_registered():
     known = fp.utils.optimizationoptions.get_known_optimization_options()
     for key in [sp.K_COVER_SAFETY, sp.K_COVER_SAFETY_TIME_LIMIT, sp.K_COVER_SAFETY_MAX_ARCS, sp.EXTENSION]:
         assert key in known
+
+
+def disjoint_union(seed, **kw):
+    G1, p1, _ = random_graph(seed, **kw)
+    G2, p2, _ = random_graph(seed + 1000, **kw)
+    G = nx.union(G1, G2, rename=("a_", "b_"))
+    G.graph["id"] = f"union_{seed}"
+    paths = [["a_" + v for v in p] for p in p1] + [["b_" + v for v in p] for p in p2]
+    return G, paths
+
+
+@pytest.mark.parametrize("seed", range(6))
+@pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])
+def test_components_same_optimum(seed, so):
+    G, paths = disjoint_union(seed)
+    base, _ = mfd_value(G, {"optimize_with_greedy": False, "optimize_with_component_split": False}, so)
+    for extra in [{"optimize_with_component_split": True}, {"optimize_with_component_split": False}]:
+        value, _ = mfd_value(G, {"optimize_with_greedy": False, **extra, **ON}, so)
+        assert value == base, extra
+    G, paths = disjoint_union(seed, n=5, num_paths=2)
+    rnd = random.Random(seed)
+    for u, v in G.edges():
+        G[u][v]["flow"] = max(0, G[u][v]["flow"] + rnd.randint(-2, 2))
+    k = max(1, fp.stDAG(G).get_width())
+    for cls in [fp.kLeastAbsErrors, fp.kMinPathError]:
+        values = []
+        for cfg in [{}, {**ON, "optimize_with_component_split": True, "optimize_with_component_dp": True},
+                    {**ON, "optimize_with_component_split": False}]:
+            m = cls(G, flow_attr="flow", k=k, weight_type=int, optimization_options=cfg, solver_options=so)
+            m.solve()
+            assert m.is_solved()
+            values.append(m.get_objective_value())
+        assert max(values) - min(values) <= 1e-6 * max(1, abs(values[0])), (cls.__name__, values)
