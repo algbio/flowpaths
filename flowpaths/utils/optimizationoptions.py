@@ -90,6 +90,16 @@ OPTIMIZATION_OPTIONS = {
     "propagation_skip_infeasible_k",
     "flow_safe_sequences_seeds",
     "flow_safe_sequences_time_limit",
+    # AbstractPathModelDAG: pool producers and extension (flowpaths/utils/safetyproducers.py): the k-cover safe lists
+    # (Caceres et al., TCBB 2022, on the cover graph of the trusted edges) and the extension of every safe list
+    "optimize_with_k_cover_safety",
+    "k_cover_safety_time_limit",
+    "k_cover_safety_max_arcs",
+    "optimize_with_safe_lists_extension",
+    # ... and the safe paths of R'_struct(k) with the subpath constraints (flowpaths/research/coversafety.py), gated
+    "optimize_with_cover_safety",
+    "cover_safety_time_limit",
+    "cover_safety_gate",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
