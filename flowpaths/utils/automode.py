@@ -83,6 +83,7 @@ def compute_features(
     error_scaling: dict = None,
     given_weights: list = None,
     compute_upper_bound: bool = True,
+    full_coverage: bool = True,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -93,7 +94,7 @@ def compute_features(
     - `k`: the number of paths (for the models with a fixed number of paths; `None` means the width).
     - `constraints`: the subpath (or subset) constraints; `edges_to_ignore`: the ignored edges; `error_scaling`: the
       error scaling factors of `kLeastAbsErrors` (missing edges have factor 1); `given_weights`: the given path
-      weights, if any.
+      weights, if any; `full_coverage`: whether the subpath constraints must be covered entirely.
 
     Returns a dict with the features, and their computation time in milliseconds (`"time_ms"`). Every feature that
     could not be computed is `None`.
@@ -108,6 +109,11 @@ def compute_features(
         "weight_type": getattr(weight_type, "__name__", str(weight_type)),
         "has_constraints": len(constraints) > 0,
         "num_constraints": len(constraints),
+        # the constraints are contiguous paths of edges that must be covered entirely: the polynomial minimum path cover
+        # with subpath constraints applies (flowpaths/utils/constrainedcovers.py)
+        "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and all(
+            len(R) > 0 and all(isinstance(e, tuple) and len(e) == 2 for e in R)
+            and all(a[1] == b[0] for a, b in zip(R, R[1:])) for R in constraints),
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
     }

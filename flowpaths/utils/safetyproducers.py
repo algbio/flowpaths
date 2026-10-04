@@ -14,6 +14,11 @@ bound U, every solution of cost <= U). The hook adds:
    every s-t path of D containing it must contain (the edge dominators of its first node, the edge post-dominators of
    its last node, and the edges on all paths across each of its gaps), and the items contained in other items are
    removed. Sound for every model (pure graph argument: a layer is an s-t path of D).
+3. **R_struct(k) with subpath constraints** (`optimize_with_cover_safety`, off by default): the safe paths of the covers
+   of the trusted edges by at most k s-t paths that contain every subpath constraint (full coverage) and every known
+   safe list, computed by minimum flows (`flowpaths/utils/constrainedcovers.py`; engine `cover_safety_engine = "flow"`,
+   polynomial, the lists split into contiguous blocks) or by the ILP group testing of `flowpaths.research.CoverSafety`
+   (engine `"ilp"`, the known lists fixed to distinct layers). k-dependent, like the k-cover lists.
 
 **The cover graph H (optional elements).** Let R be the required edges (the trusted edges of the model, mapped to D:
 every solution covers them) and A, with R a subset of A, the edges that the relevant paths can use. Every considered
@@ -852,8 +857,8 @@ def apply(model, pool: list) -> list:
         limit = model.k_cover_safety_time_limit
         k_lists = k_cover_safe_lists(model, deadline=None if limit is None else start + limit)
     if ccover:
-        # R'_struct(k) with the subpath constraints (research/cover-safety), within at most a quarter of the model's
-        # time limit; its lists are k-dependent like the k-cover lists
+        # R_struct(k) with the subpath constraints (engine "flow": minimum flows; "ilp": research/cover-safety), within
+        # at most a quarter of the model's time limit; its lists are k-dependent like the k-cover lists
         budget = model.cover_safety_time_limit
         model_time_limit = (model.solver_options or {}).get("time_limit", float("inf"))
         if model_time_limit != float("inf"):

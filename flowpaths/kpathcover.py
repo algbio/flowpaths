@@ -165,9 +165,10 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
                 and self.optimization_options.get("external_solution_paths", None) is None:
             # (MinPathCover passes the cover computed by its first kPathCover model with the internal option
             # "min_flow_cover", so that it is not computed twice)
-            self._min_flow_cover = self.optimization_options.pop("min_flow_cover", None) or self._compute_min_flow_cover()
+            self._min_flow_cover = self.optimization_options.get("min_flow_cover", None) or self._compute_min_flow_cover()
             if self._min_flow_cover is not None and self._min_flow_cover[0] <= self.k:
                 self.optimization_options["external_solution_paths"] = self._pad_cover(self._min_flow_cover[1], self.k)
+        self.optimization_options.pop("min_flow_cover", None)
 
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(

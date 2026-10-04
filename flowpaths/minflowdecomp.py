@@ -238,7 +238,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
             constraints=self.subpath_constraints,
-            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
+            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1))
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
