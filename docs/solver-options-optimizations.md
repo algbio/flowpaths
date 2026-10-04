@@ -119,6 +119,23 @@ With `"optimize_with_unitig_contraction"` (all models on DAGs listed above, and 
 
 The contraction statistics (numbers of edges and nodes before and after, time) are stored in `solve_statistics`.
 
+#### k-cover safety and the extension of the safe lists (experimental)
+
+Both options are read by [AbstractPathModelDAG](abstract-path-model.md) (all models on DAGs) and act on the pool of safe
+lists after all other producers (safe sequences, subpath constraints, flow-safe paths and sequences, R_agg, U-trusted
+sequences) and before the choice of the lists fixed to distinct paths (`safe_lists_selection`). See
+`flowpaths/utils/safetyproducers.py`.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_k_cover_safety"` | `False` | Adds the safe paths for the covers of the trusted edges R by at most k source-to-sink paths (Cáceres et al., TCBB 2022, "constrained path covers" with ℓ = k), computed on the *cover graph* of R: its vertices are the trusted edges, with an arc a &rarr; b when b can follow a on a path using only untrusted edges in between (the line graph when every edge is trusted). Every solution of the model is such a cover (its k paths; in `kFlowDecomp`, its paths of positive weight, which avoid the exact edges with flow 0), so every such list lies in some path of every solution; with untrusted edges between two of its edges, a list is a sequence (gapped). The lists depend on k: they are recomputed for every k of a loop over k, and a safe-lists lower bound above k obtained with them only proves that k is infeasible. Skipped with given path weights. | yes |
+| `"k_cover_safety_time_limit"` | `10` | Time limit in seconds of the k-cover safety (stopping early is sound: the lists found so far are kept). | yes |
+| `"k_cover_safety_max_arcs"` | `300000` | The k-cover safety is skipped if the cover graph has more arcs. | yes |
+| `"optimize_with_cover_safety"` | `False` | With subpath constraints that must be covered entirely: adds the safe paths of R'_struct(k), the covers of the trusted edges by at most k source-to-sink paths that contain every subpath constraint, with the known safe lists fixed (research prototype `flowpaths.research.CoverSafety`: group tests on a 0/1 k-layer path-cover ILP; no polynomial algorithm is known with constraints). k-dependent, like the k-cover safe lists. With `"cover_safety_gate"` (default `True`), only when (number of constraints)/k &ge; 0.3 and k is the constrained width (k &minus; 1 such paths do not exist; checked with the same 0/1 model, cached across k). Within `"cover_safety_time_limit"` (default 10 s; at most a quarter of the model's time limit, which is reduced by the time it takes). In our pilot run (140 btad640 and SEA24 graphs with subpath constraints, 60 s) it was 0.7&times; (gated) and 0.55&times; (ungated) slower, with the same number of solved graphs: off. | yes |
+| `"cover_safety_time_limit"` | `10` | See above (stopping early is sound). | yes |
+| `"cover_safety_gate"` | `True` | See above. | yes |
+| `"optimize_with_safe_lists_extension"` | `False` | Extends every safe list by the edges that every source-to-sink path containing it contains (the edge dominators of its first node, the edge post-dominators of its last node, and the edges on all paths across each of its gaps; `networkx.immediate_dominators` on the node-split graph), then removes the lists contained in other lists. Sound for every model. For a list fixed to a path, the added fixings are implied by the linear relaxation (the path variables form a unit flow), and a path contains a list iff it contains its extension, so the pairwise incompatibilities and the number of fixed paths do not change; the extension matters only where a list is imposed fractionally (e.g. as a subpath constraint). | yes |
+
 ### 2.2 Minimum Flow Decomposition on DAGs
 
 `MinFlowDecomp` solves `kFlowDecomp` models for k = L, L+1, ..., where L is a lower bound on the number of paths, and stops at the first k with a solution; so all options of Section 2.1 apply. L is always at least the maximum of the edge width of the graph (the minimum number of paths covering all edges that are not ignored and have non-zero flow) and &lceil;log<sub>2</sub>(D+1)&rceil;, where D is the number of distinct non-zero flow values of these edges (k paths can generate at most 2<sup>k</sup> - 1 distinct non-empty sums; Vatinlen et al., EJOR 2008, Proposition 16). The following options add lower bounds, or upper bound heuristics. They are all exact: the lower bounds are valid bounds on the optimum, and a heuristic solution is used only when its number of paths equals the smallest k for which a solution exists.
