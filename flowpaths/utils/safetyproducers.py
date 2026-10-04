@@ -571,12 +571,15 @@ def extend_lists(D, lists: list, extender: Extender = None, stats: dict = None) 
 def init_options(model, optimization_options: dict):
     """Reads the options of this module into the model (an `AbstractPathModelDAG`)."""
     cls = type(model)
-    model.optimize_with_k_cover_safety = optimization_options.get(K_COVER_SAFETY, getattr(cls, K_COVER_SAFETY, DEFAULT_K_COVER_SAFETY))
+    # (literal keys: tests/test_optimization_options.py checks that every registered key is read)
+    model.optimize_with_k_cover_safety = optimization_options.get(
+        "optimize_with_k_cover_safety", getattr(cls, K_COVER_SAFETY, DEFAULT_K_COVER_SAFETY))
     model.k_cover_safety_time_limit = optimization_options.get(
-        K_COVER_SAFETY_TIME_LIMIT, getattr(cls, K_COVER_SAFETY_TIME_LIMIT, DEFAULT_K_COVER_SAFETY_TIME_LIMIT))
+        "k_cover_safety_time_limit", getattr(cls, K_COVER_SAFETY_TIME_LIMIT, DEFAULT_K_COVER_SAFETY_TIME_LIMIT))
     model.k_cover_safety_max_arcs = optimization_options.get(
-        K_COVER_SAFETY_MAX_ARCS, getattr(cls, K_COVER_SAFETY_MAX_ARCS, DEFAULT_K_COVER_SAFETY_MAX_ARCS))
-    model.optimize_with_safe_lists_extension = optimization_options.get(EXTENSION, getattr(cls, EXTENSION, DEFAULT_EXTENSION))
+        "k_cover_safety_max_arcs", getattr(cls, K_COVER_SAFETY_MAX_ARCS, DEFAULT_K_COVER_SAFETY_MAX_ARCS))
+    model.optimize_with_safe_lists_extension = optimization_options.get(
+        "optimize_with_safe_lists_extension", getattr(cls, EXTENSION, DEFAULT_EXTENSION))
     # The k-dependent part of the pool (None: nothing added by this module), part of model._safety_cache_key()
     model._safety_producers_key = None
     model._k_cover_safe_lists = []
