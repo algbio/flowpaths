@@ -9,6 +9,7 @@ import flowpaths.kpathcover as kpathcover
 import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
 from flowpaths.utils import automode
+from flowpaths.utils import constrainedcovers
 
 class MinPathCover(pathmodel.AbstractPathModelDAG):
     # Pairwise-incompatible safe lists of the first kPathCover model as a lower bound on k (see solve())
@@ -166,9 +167,12 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         # The auto mode (see utils/automode.py): the rules for "mpc" read only the constraint features
         self._auto_mode_report = None
         if automode.get_mode(self.optimization_options) == "auto":
+            full_coverage = subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)
             features = {"model": "mpc", "has_constraints": len(subpath_constraints) > 0,
                         "num_constraints": len(subpath_constraints),
-                        "full_coverage": subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)}
+                        "full_coverage": full_coverage,
+                        "contiguous_full_constraints": len(subpath_constraints) > 0 and full_coverage and all(
+                            constrainedcovers.is_contiguous_edge_path(R) for R in subpath_constraints)}
             self.optimization_options, self._auto_mode_report = automode.resolve_options("mpc", features, self.optimization_options)
         automode.record_report(self)
         self.solver_options = solver_options

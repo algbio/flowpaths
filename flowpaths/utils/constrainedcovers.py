@@ -389,19 +389,30 @@ class CoverInstance:
         keep = list(range(len(items)))
         extra_idx = None
         all_items = list(items)
+        # The items with a vertex of P: only they (and their unions) have non-trivial lifts; every other item has the
+        # single lift on the copies 0 (the automaton stays in state 0 outside P)
+        touching = set()
+        for v in (A.P or ()):
+            for (i, _p) in self.occ.get(v, ()):
+                touching.add(i)
         if extra is not None:
             C = tuple(extra)
             inside = lambda X: is_subpath(X, C)
             covered_by_item = any(is_subpath(C, items[i]) for (i, _p) in self.occ.get(C[0], ()))
             if not covered_by_item:  # (if C lies in an item, no other item lies in C: items are non-nested)
-                keep = [i for i in keep if not inside(items[i])]
+                keep = [i for i in keep if not (i in touching and inside(items[i]))]
                 extra_idx = len(all_items)
                 all_items.append(C)
                 keep.append(extra_idx)
+                touching.add(extra_idx)
         keep_set = set(keep)
         # lifts
         entries, exitbit = {}, {}
         for i in keep:
+            if i not in touching:
+                entries[i] = [0]
+                exitbit[i] = 0
+                continue
             X = all_items[i]
             ent, ends = [], set()
             for b0 in A.start_states(X[0]):
@@ -461,6 +472,10 @@ class CoverInstance:
         for (i, j, L) in pairs:
             X, Y = all_items[i], all_items[j]
             if len(X) < 2 or len(Y) < 2:
+                continue
+            if i not in touching and j not in touching:  # (X ∪ Y has no vertex of P: its lift is on the copies 0)
+                net.arc(gout[i], gin[j])
+                n_ovl += 1
                 continue
             ok = [A.lift(X + Y[L:], b0) is not None for b0 in entries[i]]
             if any(ok) != all(ok):

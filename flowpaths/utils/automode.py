@@ -342,6 +342,10 @@ SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
     "constraints (research/integration2; 400 btad640 / sea24 dev graphs): HiGHS 394 -> 400, Gurobi 396 -> 400 solved "
     "(RefSim subpaths 114 -> 119, 116 -> 119; 2.1x / 3.0x on > 1 s), LB raised on 62; 0.86-0.97x on ms graphs")
+MIN_FLOW_COVER_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
+    "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
+    "9.9x / 10.5x where auto > 1 s), total time 94 -> 11 s / 83 -> 11 s; min flow median 1 ms, max 0.16 s")
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
@@ -456,6 +460,18 @@ def _decide_safe_lists_lowerbound(f):
     return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
 
 
+def _decide_min_flow_cover(f):
+    # MinPathCover: one minimum flow (flowpaths/utils/constrainedcovers.py) instead of the kPathCover ILPs, when the
+    # subpath constraints are contiguous with full coverage (or there are none: the minimum flow is then the width)
+    key = "optimize_with_min_flow_cover"
+    if not f.get("has_constraints"):
+        return {key: True}, "no subpath constraints: a minimum path cover is one minimum flow", True
+    if f.get("contiguous_full_constraints"):
+        return ({key: True}, "contiguous subpath constraints with full coverage: one minimum flow without merging the "
+                             "constraints (the minimum is the largest set of pairwise-incompatible items)", True)
+    return {key: False}, "gapped subpath constraints or partial coverage (NP-hard in general): the ILPs", False
+
+
 def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
@@ -539,6 +555,13 @@ def _define_rules():
                   "fixed lists (no extra computation).",
         decide=_decide_safe_lists_lowerbound,
         evidence=SAFE_LISTS_LOWERBOUND_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="min_flow_cover", keys=("optimize_with_min_flow_cover",), models=frozenset({"mpc"}),
+        mechanism="After removing the constraints contained in others, 'lie on a common path and start earlier' is a "
+                  "partial order on the contiguous subpath constraints and the edges to cover, so a minimum path cover "
+                  "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
+        decide=_decide_min_flow_cover,
+        evidence=MIN_FLOW_COVER_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
