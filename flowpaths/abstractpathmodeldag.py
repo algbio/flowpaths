@@ -9,6 +9,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import flowtigs
 from flowpaths.utils import safeselection
 from flowpaths.utils import safetyproducers
+from flowpaths.utils import safetypropagation
 import flowpaths.utils as utils
 import time
 import copy
@@ -358,6 +359,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             raise ValueError(f"flow_safe_sequences_seeds must be 'antichain' or 'all', not {self.flow_safe_sequences_seeds!r}")
         self.flow_safe_sequences_time_limit = optimization_options.get("flow_safe_sequences_time_limit", type(self).flow_safe_sequences_time_limit)
         safetyproducers.init_options(self, optimization_options)
+        # Safety propagation after the anchors: A, B, C1, C3, C4, C5, witnesses (see flowpaths/utils/safetypropagation.py)
+        safetypropagation.init_options(self, optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -408,6 +411,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self._apply_exact_cut_weights_fixings()
 
         self._apply_symmetry_breaking_lexicographic_paths()
+        # C5: witness-order symmetry breaking of the free layers (see flowpaths/utils/safetypropagation.py)
+        safetypropagation.apply_witness_order(self)
 
         self.solve_statistics["graph_width"] = self.G.get_width()
         # How k = None was set, if the child class computed the constrained width (see stDAG.get_width, E27)
@@ -635,6 +640,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         ################################
 
         # Example of a subpath constraint: R=[ [(1,3),(3,5)], [(0,1)] ], means that we have 2 paths to cover, the first one is 1-3-5. the second path is just a single edge 0-1
+
+        # C1 (disaggregated) and C4 (mandatory edges), see flowpaths/utils/safetypropagation.py
+        if safetypropagation.encode_subpath_constraints(self):
+            return
 
         if len(self.subpath_constraints) > 0:
             self.subpaths_vars = self.solver.add_variables(
@@ -1093,7 +1102,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
         # If optimize_with_safety_as_subpath_constraints is set, the safe lists
         # have already been added to the subpath constraints by _compute_safe_lists()
-        if not self.optimize_with_safety_as_subpath_constraints:
+        if self.optimize_with_safety_as_subpath_constraints:
+            # (C3 can still prune the witnesses; A is off in this mode, see flowpaths/utils/safetypropagation.py)
+            safetypropagation.apply(self)
+        else:
             self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
             self.solve_statistics["edge_variables=1"] = 0
 
@@ -1113,6 +1125,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             utils.logger.debug(f"{__name__}: Fixed {self.solve_statistics['edge_variables=1']} edge variables to 1 via safety optimizations.")
 
             self._apply_safety_optimizations_fix_zero_edges()
+
+            # Propagation after the anchors (A, B, C3, witnesses; see flowpaths/utils/safetypropagation.py)
+            safetypropagation.apply(self)
 
             # Flowtigs: the unique-layer propagation (see flowpaths/utils/flowtigs.py)
             self._apply_flowtigs_propagation()
@@ -1163,7 +1178,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
             # These edges do not depend on k: with the cache of a loop over k, they are computed only once
             zero_edges = preprocessingcache.cached(
-                self._preprocessing_cache, ("zero_edges", i, self._safety_cache_key()),
+                self._preprocessing_cache, ("zero_edges", tuple(path), self._safety_cache_key()),
                 lambda: self._get_edges_to_fix_to_zero(path), anchor=self.G)
 
             for (u, v) in zero_edges:
@@ -1417,9 +1432,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         edge_list = list(self.G_model.edges())
         m = len(edge_list)
 
-        # We store the number of paths that have already been fixed (e.g. by the safety optimizations)
-        if hasattr(self, "paths_to_fix") and self.paths_to_fix is not None:
-            n_fixed = len(self.paths_to_fix)
+        # We store the number of paths that have already been fixed (e.g. by the safety optimizations); at most k
+        # (E43q: n_fixed was unset if paths_to_fix was missing or None)
+        n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
 
         # previous_path[i] is the path that path i is ordered after
         if self.given_weights is None:
