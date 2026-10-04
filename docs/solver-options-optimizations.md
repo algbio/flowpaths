@@ -429,10 +429,12 @@ edges, for `kLeastAbsErrors` and `kLeastSquares`). Notes: `notes/21_safety_propa
 | `"optimize_with_witness_order_symmetry_breaking"` | `False` | Orders the free paths by the first item they witness (bin-packing symmetry breaking on the witness variables). Not applied with the lexicographic or the weight order, with given weights, or when weights were assigned to free paths (antichain weights). | yes |
 | `"propagation_skip_infeasible_k"` | `True` | `MinFlowDecomp`, with the propagation on: run it on the pool of safe lists before building the model of each k. | yes |
 
-In our measurements (MinFlowDecomp on 248 hard DAGs, kMinPathError, kLeastAbsErrors and kLeastSquares at k = width;
-HiGHS and Gurobi, 60 s) the propagation and the private edges were neutral (±2%): the values of k they prove infeasible
-are the ones the solvers already refute in presolve, and at k = width the antichain weights already fix the weights.
-The witnesses and `"optimize_with_safety_as_subpath_constraints"` were slower. None of them is in the auto mode.
+In our measurements (`MinFlowDecomp` on 248 hard DAGs, with and without subpath constraints; `kMinPathError`,
+`kLeastAbsErrors` and `kLeastSquares` on 149–163 graphs at k = width; HiGHS and Gurobi, 1 thread, 60 s) the
+propagation and the private edges were neutral (0.99–1.07×, ±2 solved): the values of k they prove infeasible (30% of
+the infeasible k of the loop) are refuted by the solvers in presolve anyway, at k = width the antichain weights already
+fix the weights, and in the error models they find nothing new to fix. The witnesses and
+`"optimize_with_safety_as_subpath_constraints"` were slower (0.12–0.98×). None of them is in the auto mode.
 
 ### 2.13 Internal keys
 
