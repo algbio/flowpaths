@@ -61,6 +61,15 @@ mpc_model_sc = fp.MinPathCover(
 mpc_model_sc.solve()
 ```
 
+When the subpath constraints are contiguous paths of edges that must be covered entirely (the default
+`subpath_constraints_coverage=1`), the minimum path cover with subpath constraints is polynomial: with
+`optimization_options={"optimize_with_min_flow_cover": True}` (or `{"mode": "auto"}`), `MinPathCover` and `kPathCover`
+solve it by one minimum flow, without any ILP (no merging of overlapping constraints is needed: after removing the
+constraints contained in others, "lie on a common path, and start earlier" is a partial order, so the minimum is the
+largest set of pairwise-incompatible constraints and edges; see `flowpaths/utils/constrainedcovers.py`). With gapped
+constraints (the problem is then NP-hard, Rizzi, Tomescu and Mäkinen, BMC Bioinformatics 2014) or partial coverage,
+the ILPs are used.
+
 ::: flowpaths.minpathcover
     options:
       filters: 

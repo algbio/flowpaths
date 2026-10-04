@@ -241,15 +241,19 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
 
     def _encode_path_cover(self):
         
+        # The edges of the subpath constraints are covered by the constraints themselves when these must be covered
+        # entirely (E45: this set used to hold pairs of consecutive edges, so it never matched an edge, and the cover
+        # rows of these edges were always added; they are redundant, so this changed no solution)
         subpath_constraint_edges = set()
-        for subpath_constraint in self.subpath_constraints:
-            for edge in zip(subpath_constraint[:-1], subpath_constraint[1:]):
-                subpath_constraint_edges.add(edge)
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        if full_coverage:
+            for subpath_constraint in self.subpath_constraints:
+                subpath_constraint_edges.update(tuple(edge) for edge in subpath_constraint)
 
         # The edges of the model graph self.G_model (see _contract_graph()) that stand for some edge that must be covered
         for u, v in self.G_model.edges():
             if all(
-                (edge in self.edges_to_ignore) or (self.subpath_constraints_coverage == 1 and edge in subpath_constraint_edges)
+                (edge in self.edges_to_ignore) or (edge in subpath_constraint_edges)
                 for edge in self.contraction.get_terms((u, v))
             ):
                 continue
