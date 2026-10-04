@@ -392,7 +392,32 @@ MinFlowDecompCycles it was neutral or slower.
 A new model declares a family by passing `product_family="<kind>"` to `_encode_weight_product()` (the weights are
 declared automatically), see [How to add a new model](adding-a-model.md).
 
-### 2.12 Internal keys
+### 2.12 Safety propagation after the anchors (research, off by default)
+
+Module `flowpaths/utils/safetypropagation.py`, read by the core of the models on DAGs. The safety optimizations fix
+pairwise-incompatible safe lists (the *anchors*) to the paths 0, ..., p-1. The options below go further, after the
+anchors are known and before the model is encoded. They are exact: they keep at least one optimal solution (every
+solution, up to relabelling the paths, for `kFlowDecomp` and `kMinPathError`; every solution covering the trusted
+edges, for `kLeastAbsErrors` and `kLeastSquares`). Notes: `notes/21_safety_propagation.md`.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_coverage_propagation"` | `False` | Anchor-and-propagate. *Items* are edge sets lying on one path of every solution: the safe lists that are not anchors, the trusted edges, the subpath constraints with full coverage (and the mandatory edges of the partial ones, below). An item compatible with no anchored path becomes a new anchor if some path is free, and proves k infeasible otherwise; when all k paths are anchored, an item compatible with exactly one of them is added to it. At the fixpoint, every anchored path gets its required edges fixed to 1, and the edges it cannot use fixed to 0. In `MinFlowDecomp`, the values of k that it proves infeasible are skipped before building their model (`solve_statistics["propagation_skipped_k"]`). With the exact selection (`"incompatible_lex"`) new anchors appear only after the infeasibility of k is proven; so in practice it acts only when k equals the number of anchors. | yes |
+| `"optimize_with_private_edge_bounds"` | `False` | With all k paths anchored: an edge that must be covered and that only path j can use is *private* to j. `kFlowDecomp`/`MinFlowDecomp`: the weight of j is fixed to its flow (two private edges with different flows prove k infeasible), path j cannot use edges with smaller flow, and a shared edge whose candidate paths all have fixed weights must have a subset of them summing to its flow (else k is infeasible; a path in every such subset uses it, a path in none does not). `kLeastAbsErrors`, `kMinPathError`, `kLeastSquares`: a lower bound on the objective from the private edges alone (weighted median, minimax midpoint, weighted mean), `solve_statistics["propagation_lower_bound"]` (the LP bound already contains it, since the private edges are fixed). | yes |
+| `"private_edge_bounds_warm_start"` | `False` | With the above, in the error models: the weights minimizing the error of the private edges as a (partial) MIP start. | yes |
+| `"optimize_with_disaggregated_subpath_constraints"` | `False` | For the subpath constraints that must be covered entirely: x(e, i) ≥ r(i, j) for every edge e of constraint j (instead of one row), and Σ_i r(i, j) = 1. Same integer solutions, tighter LP. | yes |
+| `"optimize_with_subpath_witness_pruning"` | `False` | r(i, j) = 0 when path i cannot cover constraint j (its edges not fixed to 0 cover less than the required part); r(i, j) = 1 when only path i can. | yes |
+| `"optimize_with_partial_coverage_mandatory_edges"` | `False` | For coverage < 1 (edges or length): an edge of the constraint that every sufficiently covering source-to-sink path uses is mandatory, x(e, i) ≥ r(i, j); the mandatory edges are also an item of the propagation. | yes |
+| `"optimize_with_safety_items_as_witnesses"` | `False` | The items not added to any anchored path are imposed like subpath constraints on the paths that can still contain them (a witness per item, as above). | yes |
+| `"optimize_with_witness_order_symmetry_breaking"` | `False` | Orders the free paths by the first item they witness (bin-packing symmetry breaking on the witness variables). Not applied with the lexicographic or the weight order, with given weights, or when weights were assigned to free paths (antichain weights). | yes |
+| `"propagation_skip_infeasible_k"` | `True` | `MinFlowDecomp`, with the propagation on: run it on the pool of safe lists before building the model of each k. | yes |
+
+In our measurements (MinFlowDecomp on 248 hard DAGs, kMinPathError, kLeastAbsErrors and kLeastSquares at k = width;
+HiGHS and Gurobi, 60 s) the propagation and the private edges were neutral (±2%): the values of k they prove infeasible
+are the ones the solvers already refute in presolve, and at k = width the antichain weights already fix the weights.
+The witnesses and `"optimize_with_safety_as_subpath_constraints"` were slower. None of them is in the auto mode.
+
+### 2.13 Internal keys
 
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`), `"restricted_weights_domain"` (the weight domain of the restricted-weight probe), `"positive_path_weights"` (set by the search over k of `MinFlowDecomp`: every solution of its `kFlowDecomp` models has only paths of positive weight), `"objective_upper_bound_source"` and `"objective_upper_bound_solution"` (the paths and weights of the solution giving `objective_upper_bound`, passed to a model rebuilt by the safety restarts). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
