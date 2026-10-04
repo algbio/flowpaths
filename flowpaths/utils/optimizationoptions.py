@@ -96,10 +96,12 @@ OPTIMIZATION_OPTIONS = {
     "k_cover_safety_time_limit",
     "k_cover_safety_max_arcs",
     "optimize_with_safe_lists_extension",
-    # ... and the safe paths of R'_struct(k) with the subpath constraints (flowpaths/research/coversafety.py), gated
+    # ... and the safe paths of R'_struct(k) with the subpath constraints, gated; engine "flow" (minimum flows,
+    # flowpaths/utils/constrainedcovers.py, the default) or "ilp" (the ILP group testing of flowpaths/research/coversafety.py)
     "optimize_with_cover_safety",
     "cover_safety_time_limit",
     "cover_safety_gate",
+    "cover_safety_engine",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
@@ -119,8 +121,16 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_mip_start_from_previous_k",
     # MinFlowDecomp
     "optimize_with_mfdw",
-    "optimize_with_constrained_cover_skip",
     "mfdw_time_limit",
+    # MinFlowDecomp: the catfish heuristic as an upper bound and as a source of MFDW weights (see flowpaths/utils/catfishheuristic.py)
+    "optimize_with_catfish",
+    "catfish_time_limit",
+    "catfish_mfdw_weights",
+    # MinFlowDecomp: the constrained width as a lower bound (alias: optimize_with_constrained_cover_skip)
+    "use_constrained_width_lowerbound",
+    # MinPathCover, kPathCover: one minimum flow instead of the ILP (contiguous subpath constraints with full coverage;
+    # see flowpaths/utils/constrainedcovers.py)
+    "optimize_with_min_flow_cover",
     # MinFlowDecomp: the restricted-weight probe before the kFlowDecomp ILP at every k (see flowpaths/utils/restrictedweights.py)
     "optimize_with_restricted_weights_probe",
     "restricted_weights_set",
@@ -191,12 +201,16 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     # the loop over k of MinFlowDecomp), see flowpaths/utils/restrictedweights.py
     "restricted_weights_domain",
     "positive_path_weights",
+    # the minimum cover computed by the first kPathCover model of MinPathCover (optimize_with_min_flow_cover)
+    "min_flow_cover",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.
 OPTIMIZATION_OPTION_ALIASES = {
     "optimize_with_symmetry_breaking": "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_guessed_weights": "optimize_with_given_weights",
+    # (research/mfd-loop: the kPathCover ILP per k became one minimum flow, a lower bound)
+    "optimize_with_constrained_cover_skip": "use_constrained_width_lowerbound",
 }
 
 # Aliases that are deprecated: using them logs a warning.

@@ -13,6 +13,9 @@ from flowpaths.utils import automode
 class MinPathCover(pathmodel.AbstractPathModelDAG):
     # Pairwise-incompatible safe lists of the first kPathCover model as a lower bound on k (see solve())
     use_safe_lists_lowerbound = False
+    # One minimum flow instead of the ILPs over k, when the subpath constraints are contiguous with full coverage
+    # (see solve() and flowpaths/utils/constrainedcovers.py)
+    optimize_with_min_flow_cover = False
 
     def __init__(
         self,
@@ -198,21 +201,19 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
                     return False
 
-            model = kpathcover.kPathCover(
-                        G=self._G_input,
-                        k=i,
-                        cover_type=self.cover_type,
-                        subpath_constraints=self._subpath_constraints_input,
-                        subpath_constraints_coverage=self.subpath_constraints_coverage,
-                        subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
-                        length_attr=self.length_attr,
-                        elements_to_ignore=self._elements_to_ignore_input,
-                        additional_starts=self.additional_starts,
-                        additional_ends=self.additional_ends,
-                        optimization_options=self.optimization_options,
-                        solver_options=i_solver_options,
-                    )
-            if use_safe_lists_lowerbound and safe_lists_lowerbound is None and not model.is_solved():
+            model = self._new_kpathcover_model(i, self.optimization_options, i_solver_options)
+            # With optimize_with_min_flow_cover, the kPathCover model computes a minimum cover by one minimum flow, if
+            # the constraints are contiguous with full coverage (otherwise it builds its ILP, and the loop goes on):
+            # its size is the minimum, so the loop ends here
+            if getattr(model, "_min_flow_cover", None) is not None:
+                size = model._min_flow_cover[0]
+                if size > i:
+                    model = self._new_kpathcover_model(size, {**self.optimization_options, "min_flow_cover": model._min_flow_cover},
+                                                       i_solver_options)
+                model.solve()
+                self._bounds_statistics = {"min_flow_cover_size": size, "min_flow_cover_time": model._min_flow_cover[2]}
+                self._lowerbound_k = size
+            elif use_safe_lists_lowerbound and safe_lists_lowerbound is None and not model.is_solved():
                 start_time = time.perf_counter()
                 safe_lists_lowerbound = model.get_safe_lists_lower_bound()
                 self._bounds_statistics = {"safe_lists_lowerbound": safe_lists_lowerbound,
@@ -222,7 +223,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                     self._lowerbound_k = safe_lists_lowerbound
                     self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
                     continue
-            model.solve()
+            if not model.is_solved():
+                model.solve()
 
             if model.is_solved():
                 self._solution = model.get_solution()
@@ -246,6 +248,23 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             
         return False
     
+    def _new_kpathcover_model(self, k: int, optimization_options: dict, solver_options: dict):
+        # The kPathCover model with k paths of the loop over k
+        return kpathcover.kPathCover(
+            G=self._G_input,
+            k=k,
+            cover_type=self.cover_type,
+            subpath_constraints=self._subpath_constraints_input,
+            subpath_constraints_coverage=self.subpath_constraints_coverage,
+            subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            length_attr=self.length_attr,
+            elements_to_ignore=self._elements_to_ignore_input,
+            additional_starts=self.additional_starts,
+            additional_ends=self.additional_ends,
+            optimization_options=optimization_options,
+            solver_options=solver_options,
+        )
+
     @property
     def solve_time_elapsed(self):
         """

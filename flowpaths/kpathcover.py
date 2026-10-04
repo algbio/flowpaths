@@ -5,11 +5,15 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import constrainedcovers
 from copy import deepcopy
 
 class kPathCover(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # Solve by one minimum flow instead of the ILP when the subpath constraints are contiguous with full coverage
+    # (see _min_flow_cover and flowpaths/utils/constrainedcovers.py)
+    optimize_with_min_flow_cover = False
 
     def __init__(
         self,
@@ -154,6 +158,17 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.optimization_options = optimization_options.copy() if optimization_options else {}
         self.optimization_options["trusted_edges_for_safety"] = set(e for e in self.G.edges() if e not in self.edges_to_ignore)
 
+        # The minimum flow instead of the ILP (optimize_with_min_flow_cover): if the cover has at most k paths, it is
+        # passed to the parent class as an external solution; otherwise the model is infeasible
+        self._min_flow_cover = None
+        if self.optimization_options.get("optimize_with_min_flow_cover", kPathCover.optimize_with_min_flow_cover) \
+                and self.optimization_options.get("external_solution_paths", None) is None:
+            # (MinPathCover passes the cover computed by its first kPathCover model with the internal option
+            # "min_flow_cover", so that it is not computed twice)
+            self._min_flow_cover = self.optimization_options.pop("min_flow_cover", None) or self._compute_min_flow_cover()
+            if self._min_flow_cover is not None and self._min_flow_cover[0] <= self.k:
+                self.optimization_options["external_solution_paths"] = self._pad_cover(self._min_flow_cover[1], self.k)
+
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(
             G=self.G, 
@@ -167,13 +182,61 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             solve_statistics=self.solve_statistics,
         )
 
-        # This method is called from the super class AbstractPathModelDAG
-        self.create_solver_and_paths()
+        if self._min_flow_cover is not None:
+            # No ILP: the status of the minimum flow stands in for the solver's
+            self.solver = _MinFlowCoverStatus(self._min_flow_cover[0] <= self.k, self.solver_options)
+            self.solve_statistics["min_flow_cover_size"] = self._min_flow_cover[0]
+            self.solve_statistics["min_flow_cover_time"] = self._min_flow_cover[2]
+            self.solve_statistics["graph_width"] = self.G.get_width()
+        elif self.external_solution_paths is None:
+            # This method is called from the super class AbstractPathModelDAG
+            self.create_solver_and_paths()
 
-        # This method is called from the current class to encode the path cover
-        self._encode_path_cover()
+            # This method is called from the current class to encode the path cover
+            self._encode_path_cover()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    def _compute_min_flow_cover(self):
+        """
+        A minimum cover of the edges to cover (all edges of the stDAG except the ignored ones and the source/sink edges)
+        by s-t paths containing every subpath constraint, by one minimum flow (`constrainedcovers.edge_min_cover`, no
+        ILP; minimum path cover with subpath constraints without merging the constraints). It applies when the
+        constraints are contiguous (each a path of edges) and must be covered entirely (coverage 1); with gapped
+        constraints the problem is NP-hard, and the ILP is used. Returns `(size, paths, time)` (paths as lists of nodes
+        without the source and sink of the stDAG), or `None` if it does not apply.
+        """
+        import time
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
+            return None
+        start = time.perf_counter()
+        G = self.G
+        required = [e for e in G.edges() if e not in self.edges_to_ignore]
+        try:
+            size, paths = constrainedcovers.edge_min_cover(G, required, self.subpath_constraints)
+        except ValueError as e:
+            utils.logger.info(f"{__name__}: minimum flow cover not used: {e}")
+            return None
+        if size is None:
+            return None
+        node_paths = [[u for (u, _) in P][1:] for P in paths]
+        return size, node_paths, time.perf_counter() - start
+
+    def _pad_cover(self, paths: list, k: int) -> list:
+        """The paths of a cover, repeated cyclically up to k paths (a cover with fewer paths is also one with k)."""
+        if len(paths) == 0:
+            G = self.G
+            path = nx.shortest_path(G, G.source, G.sink)
+            paths = [path[1:-1]]
+        return [list(paths[i % len(paths)]) for i in range(k)]
+
+    def solve(self) -> bool:
+        if self._min_flow_cover is not None and self._min_flow_cover[0] > self.k:
+            utils.logger.info(f"{__name__}: no cover with {self.k} paths (the minimum cover has {self._min_flow_cover[0]})")
+            self._is_solved = False
+            return False
+        return super().solve()
 
     def _encode_path_cover(self):
         
@@ -281,3 +344,18 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
         
         return self._lowerbound_k
+
+
+class _MinFlowCoverStatus:
+    """Stands in for the `solver` attribute of a `kPathCover` solved by a minimum flow (`optimize_with_min_flow_cover`),
+    so that `model.solver.get_model_status()` works as for the ILP."""
+
+    def __init__(self, feasible: bool, solver_options: dict):
+        self.feasible = feasible
+        self.external_solver = (solver_options or {}).get("external_solver", "highs")
+
+    def get_model_status(self, raw=False):
+        return "kOptimal" if self.feasible else "kInfeasible"
+
+    def has_feasible_solution(self) -> bool:
+        return self.feasible
