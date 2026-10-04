@@ -30,6 +30,9 @@ GUROBI = {"external_solver": "gurobi", "threads": 1, "time_limit": 60}
 SOLVERS = [HIGHS] + ([GUROBI] if gurobi_available() else [])
 ON = {"optimize_with_k_cover_safety": True, "optimize_with_safe_lists_extension": True}
 CONFIGS = [{}, {"optimize_with_k_cover_safety": True}, {"optimize_with_safe_lists_extension": True}, ON]
+# R'_struct(k) with the subpath constraints (research/cover-safety), ungated so that it runs at every k
+ON_CS = {**ON, "optimize_with_cover_safety": True, "cover_safety_gate": False}
+CS_GATED = {"optimize_with_cover_safety": True}
 
 
 # ----------------------------------------------------------------------------------------------- reference (P25)
@@ -334,7 +337,7 @@ def test_kfd_pool_lists_in_every_decomposition(seed, constraints):
         if not sols:
             continue
         m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, subpath_constraints=cons,
-                           optimization_options={"optimize_with_greedy": False, **ON}, solver_options=HIGHS)
+                           optimization_options={"optimize_with_greedy": False, **ON_CS}, solver_options=HIGHS)
         for L in m.safe_lists:
             Lg = [e for me in L for e in m.contraction.get_expansion(me) if e not in m.G.source_sink_edges]
             for sol in sols:
@@ -373,8 +376,9 @@ def test_mfd_subpath_constraints_same_optimum(seed, so):
     base, _ = mfd_value(G, {"optimize_with_greedy": False}, so, subpath_constraints=constraints)
     for extra in [{}, {"optimize_with_unitig_contraction": True}, {"safe_lists_selection": "incompatible_lex",
                                                                     "use_safe_lists_lowerbound": True}]:
-        value, _ = mfd_value(G, {"optimize_with_greedy": False, **extra, **ON}, so, subpath_constraints=constraints)
-        assert value == base, extra
+        for cfg in [ON, ON_CS, CS_GATED]:
+            value, _ = mfd_value(G, {"optimize_with_greedy": False, **extra, **cfg}, so, subpath_constraints=constraints)
+            assert value == base, (extra, cfg)
 
 
 @pytest.mark.parametrize("seed", range(12))
@@ -390,7 +394,7 @@ def test_klae_kmpe_same_optimum(seed, so):
                     (fp.kMinPathError, {"subpath_constraints": constraints})]:
         for k in [k0, k0 + 1]:
             values = []
-            for cfg in CONFIGS:
+            for cfg in CONFIGS + ([ON_CS, CS_GATED] if kw else []):
                 for extra in [{}, {"safe_lists_selection": "incompatible_lex"}, {"mode": "auto"}]:
                     m = cls(G, flow_attr="flow", k=k, weight_type=int, optimization_options={**extra, **cfg},
                             solver_options=so, **kw)
@@ -454,7 +458,8 @@ def test_skipped_with_given_weights():
 
 def test_options_registered():
     known = fp.utils.optimizationoptions.get_known_optimization_options()
-    for key in [sp.K_COVER_SAFETY, sp.K_COVER_SAFETY_TIME_LIMIT, sp.K_COVER_SAFETY_MAX_ARCS, sp.EXTENSION]:
+    for key in [sp.K_COVER_SAFETY, sp.K_COVER_SAFETY_TIME_LIMIT, sp.K_COVER_SAFETY_MAX_ARCS, sp.EXTENSION,
+                sp.COVER_SAFETY, sp.COVER_SAFETY_TIME_LIMIT, sp.COVER_SAFETY_GATE]:
         assert key in known
 
 
@@ -489,3 +494,27 @@ def test_components_same_optimum(seed, so):
             assert m.is_solved()
             values.append(m.get_objective_value())
         assert max(values) - min(values) <= 1e-6 * max(1, abs(values[0])), (cls.__name__, values)
+
+
+def test_cover_safety_gate_and_lists():
+    """R'_struct(k) adds a safe path that the k-cover safety (no constraints) cannot see: two bubbles in series, k = 2,
+    constraints forcing the pairing; the gate runs it only at the constrained width with enough constraints."""
+    G = nx.DiGraph()
+    G.graph["id"] = "pair"
+    for u, v, f in [("a", "b", 1), ("a", "c", 2), ("b", "d", 1), ("c", "d", 2), ("d", "e", 1), ("d", "f", 2),
+                    ("e", "g", 1), ("f", "g", 2)]:
+        G.add_edge(u, v, flow=f)
+    cons = [[("a", "b"), ("b", "d"), ("d", "e")]]
+    m = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, subpath_constraints=cons,
+                       optimization_options={"optimize_with_greedy": False, "optimize_with_flow_safe_paths": False,
+                                             "optimize_with_cover_safety": True}, solver_options=HIGHS)
+    st = m.solve_statistics
+    assert st["cover_safety_status"] == "ok", st["cover_safety_status"]
+    # the other path must be a-c-d-f-g
+    assert any({("a", "c"), ("d", "f")} <= set(L) for L in m.safe_lists), m.safe_lists
+    m.solve()
+    assert m.is_solved()
+    m3 = fp.kFlowDecomp(G, flow_attr="flow", k=3, weight_type=int, subpath_constraints=cons,
+                        optimization_options={"optimize_with_greedy": False, "optimize_with_cover_safety": True},
+                        solver_options=HIGHS)
+    assert m3.solve_statistics["cover_safety_status"].startswith("skipped"), m3.solve_statistics["cover_safety_status"]

@@ -52,12 +52,21 @@ K_COVER_SAFETY = "optimize_with_k_cover_safety"
 K_COVER_SAFETY_TIME_LIMIT = "k_cover_safety_time_limit"
 K_COVER_SAFETY_MAX_ARCS = "k_cover_safety_max_arcs"
 EXTENSION = "optimize_with_safe_lists_extension"
+COVER_SAFETY = "optimize_with_cover_safety"
+COVER_SAFETY_TIME_LIMIT = "cover_safety_time_limit"
+COVER_SAFETY_GATE = "cover_safety_gate"
 
 # Defaults (class attributes of AbstractPathModelDAG mirror them)
 DEFAULT_K_COVER_SAFETY = False
 DEFAULT_K_COVER_SAFETY_TIME_LIMIT = 10.0
 DEFAULT_K_COVER_SAFETY_MAX_ARCS = 300000
 DEFAULT_EXTENSION = False
+DEFAULT_COVER_SAFETY = False
+DEFAULT_COVER_SAFETY_TIME_LIMIT = 10.0
+DEFAULT_COVER_SAFETY_GATE = True
+# the gate of the constrained cover safety (results/feeling/cover_safety/summary.md): k = the constrained width and
+# (number of subpath constraints) / k >= this ratio
+COVER_SAFETY_MIN_RATIO = 0.3
 
 _S, _T = 0, 1  # the vertices s and t of the cover graph H
 
@@ -580,6 +589,12 @@ def init_options(model, optimization_options: dict):
         "k_cover_safety_max_arcs", getattr(cls, K_COVER_SAFETY_MAX_ARCS, DEFAULT_K_COVER_SAFETY_MAX_ARCS))
     model.optimize_with_safe_lists_extension = optimization_options.get(
         "optimize_with_safe_lists_extension", getattr(cls, EXTENSION, DEFAULT_EXTENSION))
+    model.optimize_with_cover_safety = optimization_options.get(
+        "optimize_with_cover_safety", getattr(cls, COVER_SAFETY, DEFAULT_COVER_SAFETY))
+    model.cover_safety_time_limit = optimization_options.get(
+        "cover_safety_time_limit", getattr(cls, COVER_SAFETY_TIME_LIMIT, DEFAULT_COVER_SAFETY_TIME_LIMIT))
+    model.cover_safety_gate = optimization_options.get(
+        "cover_safety_gate", getattr(cls, COVER_SAFETY_GATE, DEFAULT_COVER_SAFETY_GATE))
     # The k-dependent part of the pool (None: nothing added by this module), part of model._safety_cache_key()
     model._safety_producers_key = None
     model._k_cover_safe_lists = []
@@ -646,6 +661,107 @@ def k_cover_safe_lists(model, deadline: float = None) -> list:
     return lists
 
 
+def _full_coverage_constraints(model) -> list:
+    """The subpath constraints that every solution contains entirely (coverage 1), as lists of model-graph edges."""
+    if len(model.subpath_constraints) == 0 or model.subpath_constraints_coverage != 1 \
+            or model.subpath_constraints_coverage_length not in [1, None]:
+        return []
+    return [list(R) for R in model._get_input_subpath_constraints_model() if len(R) > 0]
+
+
+def _cover_solver_options(model, time_limit: float) -> dict:
+    options = dict(model.solver_options or {})
+    options["time_limit"] = max(0.01, time_limit)
+    return options
+
+
+def constrained_cover_feasible(model, j: int, constraints: list, time_limit: float):
+    """
+    Whether some j s-t paths of the model graph cover the trusted edges and contain every constraint (the 0/1 model
+    R_structural(j) of `flowpaths.research.CoverSafety`, first solution only): True, False, or None (time limit). Cached
+    across k (it does not depend on the model's k).
+    """
+    from flowpaths.research.coversafety import CoverSafety
+    from flowpaths.research.givenweightssafety import (_clear_objective, _set_time_limit, _set_solution_limit,
+                                                       _has_solution, _INFEASIBLE_STATUSES)
+    if j <= 0:
+        return False
+    trusted = list(model._trusted_edges_for_safety_model or [])
+
+    def compute():
+        cs = CoverSafety(model.G_model, j, trusted_edges=trusted, subpath_constraints=constraints,
+                         solver_options=_cover_solver_options(model, time_limit), time_limit=time_limit)
+        cs._build()
+        if cs.stats.get("antichain_exceeds_k"):
+            return False
+        S = cs.solver
+        _clear_objective(S)
+        _set_time_limit(S, time_limit)
+        _set_solution_limit(S, 1)
+        S.optimize()
+        if S.get_model_status() in _INFEASIBLE_STATUSES:
+            return False
+        return True if _has_solution(S) else None
+
+    key = ("constrained_cover_feasible", j, model.contraction.method, frozenset(trusted),
+           tuple(tuple(map(tuple, R)) for R in constraints))
+    result = preprocessingcache.cached(model._preprocessing_cache, key, compute, anchor=model.G)
+    return result
+
+
+def constrained_cover_safe_lists(model, known_lists: list, budget: float) -> list:
+    """
+    The safe paths of R'_struct(k) (`flowpaths.research.CoverSafety`: covers of the trusted edges by at most k s-t paths
+    containing every subpath constraint with full coverage, with the known safe lists `known_lists` fixed), which are
+    not known yet, as lists of model-graph edges; k-dependent. With `cover_safety_gate` (default), only when
+    (number of constraints) / k >= COVER_SAFETY_MIN_RATIO and k is the constrained width (k - 1 paths are not enough,
+    checked with the same 0/1 model, cached across k). Records `cover_safety_*` statistics.
+    """
+    from flowpaths.research.coversafety import CoverSafety
+    stats = model.solve_statistics
+    start = time.perf_counter()
+
+    def skip(reason):
+        stats["cover_safety_status"] = "skipped: " + reason
+        stats["cover_safety_time"] = time.perf_counter() - start
+        return []
+
+    if getattr(model, "given_weights", None) is not None:
+        return skip("the path weights are given")
+    if model.optimize_with_safety_as_subpath_constraints:
+        return skip("not combined with optimize_with_safety_as_subpath_constraints")
+    constraints = _full_coverage_constraints(model)
+    if not constraints:
+        return skip("no subpath constraints with full coverage")
+    k = model.k
+    if model.cover_safety_gate:
+        ratio = len(constraints) / max(1, k)
+        if ratio < COVER_SAFETY_MIN_RATIO:
+            return skip(f"constraints / k = {ratio:.2f} < {COVER_SAFETY_MIN_RATIO}")
+        below = constrained_cover_feasible(model, k - 1, constraints, max(0.01, budget - (time.perf_counter() - start)))
+        if below is None:
+            return skip("time limit (k - 1 check)")
+        if below:
+            return skip("k > the constrained width")
+    remaining = budget - (time.perf_counter() - start)
+    if remaining <= 0.05:
+        return skip("time limit")
+    trusted = list(model._trusted_edges_for_safety_model or [])
+    engine = CoverSafety(model.G_model, k, trusted_edges=trusted, subpath_constraints=constraints,
+                         known_safe_lists=known_lists, solver_options=_cover_solver_options(model, remaining),
+                         time_limit=remaining)
+    engine.compute()
+    st = engine.stats
+    new = [list(P) for P in (engine.new_safe_paths or []) if len(P) > 0]
+    stats["cover_safety_status"] = engine.status
+    stats["cover_safety_time"] = time.perf_counter() - start
+    stats["cover_safety_ilp_calls"] = st.get("ilp_calls", 0)
+    stats["cover_safety_lists"] = len(new)
+    if engine.status == "infeasible":
+        logger.info(f"{__name__}: cover safety: no {k} paths cover the trusted edges and the subpath constraints")
+    return new
+
+
 def _extender(model) -> Extender:
     return preprocessingcache.cached(
         model._preprocessing_cache, ("safe_lists_extender", model.contraction.method), lambda: Extender(model.G_model),
@@ -663,7 +779,8 @@ def apply(model, pool: list) -> list:
     model._k_cover_safe_lists = []
     kcover = bool(model.optimize_with_k_cover_safety)
     extension = bool(model.optimize_with_safe_lists_extension)
-    if not (kcover or extension):
+    ccover = bool(getattr(model, "optimize_with_cover_safety", False))
+    if not (kcover or extension or ccover):
         return pool
     stats = model.solve_statistics
     start = time.perf_counter()
@@ -671,6 +788,21 @@ def apply(model, pool: list) -> list:
     if kcover:
         limit = model.k_cover_safety_time_limit
         k_lists = k_cover_safe_lists(model, deadline=None if limit is None else start + limit)
+    if ccover:
+        # R'_struct(k) with the subpath constraints (research/cover-safety), within at most a quarter of the model's
+        # time limit; its lists are k-dependent like the k-cover lists
+        budget = model.cover_safety_time_limit
+        model_time_limit = (model.solver_options or {}).get("time_limit", float("inf"))
+        if model_time_limit != float("inf"):
+            budget = min(budget, 0.25 * model_time_limit)
+        cc_lists = constrained_cover_safe_lists(model, list(pool) + [list(L) for L in k_lists], budget)
+        if cc_lists:
+            stats["optimizations_applied"].add(COVER_SAFETY)
+        k_lists = list(k_lists) + cc_lists
+        # the time it takes is subtracted from the solver's time limit (as for R_agg)
+        if getattr(model, "solver", None) is not None and model_time_limit != float("inf"):
+            model.solver.set_time_limit(max(0.1, model_time_limit - (time.perf_counter() - start)))
+    kdep = kcover or ccover
     result = list(pool) + [list(L) for L in k_lists]
     independent_keys = {frozenset(map(tuple, L)) for L in pool}
     if extension:
@@ -699,13 +831,13 @@ def apply(model, pool: list) -> list:
                 stats["optimizations_applied"].add(EXTENSION)
         stats["safe_lists_extension_time"] = time.perf_counter() - t0
     # the k-cover lists that survive (possibly extended) are the k-dependent part of the pool
-    k_dependent = [L for L in result if frozenset(map(tuple, L)) not in independent_keys] if kcover else []
-    if kcover:
+    k_dependent = [L for L in result if frozenset(map(tuple, L)) not in independent_keys] if kdep else []
+    if kdep:
         model._k_cover_safe_lists = [list(L) for L in k_lists]
         stats["k_cover_safety_new_lists"] = len(k_dependent)
-        if k_dependent:
+        if k_dependent and kcover:
             stats["optimizations_applied"].add(K_COVER_SAFETY)
-    model._safety_producers_key = (kcover, extension, tuple(tuple(map(tuple, L)) for L in k_dependent))
+    model._safety_producers_key = (kcover, extension, ccover, tuple(tuple(map(tuple, L)) for L in k_dependent))
     model._k_dependent_safe_lists = {frozenset(map(tuple, L)) for L in k_dependent}
     stats["safety_producers_time"] = time.perf_counter() - start
     stats["safe_lists_pool_size"] = len(result)
