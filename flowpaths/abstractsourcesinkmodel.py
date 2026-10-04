@@ -188,6 +188,10 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         self._finalize_safety_cuts()
         # Product flow conservation of the declared product families (see flowpaths/utils/productflowconservation.py)
         self._finalize_product_flow_conservation()
+        # Warm-start weights of the private-edge bounds (DAG models, see flowpaths/utils/safetypropagation.py)
+        if getattr(self, "private_edge_bounds_warm_start", False):
+            from flowpaths.utils import safetypropagation
+            safetypropagation.before_solve(self)
 
         # Iterated safety restarts (see flowpaths/utils/safetyrestarts.py)
         if self._safety_restarts_apply():

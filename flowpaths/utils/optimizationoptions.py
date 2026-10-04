@@ -77,6 +77,17 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_flow_safe_paths",
     # AbstractPathModelDAG, research prototype (flowpaths/research/flowsafesequences.py)
     "optimize_with_flow_safe_sequences",
+    # AbstractPathModelDAG: the safety propagation after the anchors (see flowpaths/utils/safetypropagation.py); the last
+    # last one is read by MinFlowDecomp
+    "optimize_with_coverage_propagation",
+    "optimize_with_private_edge_bounds",
+    "optimize_with_disaggregated_subpath_constraints",
+    "optimize_with_subpath_witness_pruning",
+    "optimize_with_partial_coverage_mandatory_edges",
+    "optimize_with_witness_order_symmetry_breaking",
+    "optimize_with_safety_items_as_witnesses",
+    "private_edge_bounds_warm_start",
+    "propagation_skip_infeasible_k",
     "flow_safe_sequences_seeds",
     "flow_safe_sequences_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles

@@ -17,6 +17,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import antichains
 from flowpaths.utils import safetycuts
 from flowpaths.utils import restrictedweights
+from flowpaths.utils import safetypropagation
 import copy
 import math
 
@@ -326,6 +327,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     return False
                 # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
                 if self._constrained_cover_is_infeasible(i, fd_solver_options):
+                    continue
+                # The propagation after the anchors proves k = i infeasible without an ILP (see utils/safetypropagation.py)
+                if safetypropagation.mfd_k_is_infeasible(self, i):
                     continue
                 fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
                 if use_safe_lists_lowerbound and safe_lists_lowerbound is None:

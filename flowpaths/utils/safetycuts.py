@@ -361,7 +361,7 @@ class SafetyCutsMixin:
     def _fixed_layer_zero_edges(self, i: int, path) -> list:
         """The edges that no s-t path containing the safe list `path` (fixed to layer `i`) can use (DAGs; cached)."""
         return preprocessingcache.cached(
-            self._preprocessing_cache, ("zero_edges", i, self._safety_cache_key()),
+            self._preprocessing_cache, ("zero_edges", tuple(path), self._safety_cache_key()),
             lambda: self._get_edges_to_fix_to_zero(path), anchor=self.G)
 
     def _encode_path_weight_product(self, i: int, binary_var, weight_var, product_var, lb, ub, name: str, product_ub=None):
