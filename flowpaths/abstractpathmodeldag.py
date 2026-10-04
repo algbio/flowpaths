@@ -8,6 +8,7 @@ from flowpaths.utils import contraction
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import flowtigs
 from flowpaths.utils import safeselection
+from flowpaths.utils import safetyproducers
 import flowpaths.utils as utils
 import time
 import copy
@@ -109,6 +110,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     optimize_with_flow_safe_sequences = False
     flow_safe_sequences_seeds = "all"
     flow_safe_sequences_time_limit = 30.0
+    # Pool producers and extension (see flowpaths/utils/safetyproducers.py): the k-cover safe lists (Caceres et al.,
+    # TCBB 2022, on the cover graph of the trusted edges; k-dependent) and the extension of every list of the pool by
+    # edge dominators, post-dominators and gap bridges (then the lists contained in others are removed)
+    optimize_with_k_cover_safety = safetyproducers.DEFAULT_K_COVER_SAFETY
+    k_cover_safety_time_limit = safetyproducers.DEFAULT_K_COVER_SAFETY_TIME_LIMIT
+    k_cover_safety_max_arcs = safetyproducers.DEFAULT_K_COVER_SAFETY_MAX_ARCS
+    optimize_with_safe_lists_extension = safetyproducers.DEFAULT_EXTENSION
 
     def __init__(
         self,
@@ -345,6 +353,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         if self.flow_safe_sequences_seeds not in ("antichain", "all"):
             raise ValueError(f"flow_safe_sequences_seeds must be 'antichain' or 'all', not {self.flow_safe_sequences_seeds!r}")
         self.flow_safe_sequences_time_limit = optimization_options.get("flow_safe_sequences_time_limit", type(self).flow_safe_sequences_time_limit)
+        safetyproducers.init_options(self, optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -913,6 +922,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.flow_safe_sequences_time_limit,
             # the U-trusted sequences depend on U and on the solution along which they are extended
             getattr(self, "_objective_bound_sequences_key", None),
+            # the k-cover safe lists (k-dependent) and the extension (see flowpaths/utils/safetyproducers.py)
+            getattr(self, "_safety_producers_key", None),
         )
 
     def _compute_safe_lists(self):
@@ -953,6 +964,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             if model_time_limit != float("inf"):
                 elapsed = time.perf_counter() - given_weights_safety_start
                 self.solver.set_time_limit(max(0.1, model_time_limit - elapsed))
+
+        # The k-cover safe lists and the extension of every list (flowpaths/utils/safetyproducers.py): after all
+        # other producers, before the selection of the lists fixed to distinct layers
+        self.safe_lists = safetyproducers.apply(self, self.safe_lists)
 
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
@@ -1285,15 +1300,17 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         fixed = getattr(self, "paths_to_fix", None)
         if self.safe_lists_selection in (safeselection.INCOMPATIBLE_COUNT, safeselection.INCOMPATIBLE_LEX) and fixed \
                 and self._given_weights_safety_certificate is None and not self.optimize_with_safety_as_subpath_constraints:
-            return len(fixed)
+            return safetyproducers.guard_lower_bound(self, len(fixed), fixed)
 
         def compute():
             initial = self._select_safe_list_indices_by_antichain(safe_lists, largest=True)
             cp = safeselection.ListCompatibility(self.G_model, safe_lists)
             return safeselection.incompatible_count_lower_bound(cp, initial, time_limit=self.safe_lists_selection_time_limit)
 
-        return preprocessingcache.cached(
+        bound = preprocessingcache.cached(
             self._preprocessing_cache, ("safe_lists_lower_bound", self._safety_cache_key()), compute, anchor=self.G)
+        # (with k-cover safe lists in the pool, a bound > k proves only that k is infeasible)
+        return safetyproducers.guard_lower_bound(self, bound, fixed)
 
     def _select_safe_lists_by_antichain(self, safe_lists: list) -> list:
         # Returns the safe lists to fix to distinct layers, chosen from `safe_lists` (see _select_safe_list_indices_by_antichain)

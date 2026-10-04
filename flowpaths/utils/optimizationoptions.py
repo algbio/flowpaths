@@ -79,6 +79,12 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_flow_safe_sequences",
     "flow_safe_sequences_seeds",
     "flow_safe_sequences_time_limit",
+    # AbstractPathModelDAG: pool producers and extension (flowpaths/utils/safetyproducers.py): the k-cover safe lists
+    # (Caceres et al., TCBB 2022, on the cover graph of the trusted edges) and the extension of every safe list
+    "optimize_with_k_cover_safety",
+    "k_cover_safety_time_limit",
+    "k_cover_safety_max_arcs",
+    "optimize_with_safe_lists_extension",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
