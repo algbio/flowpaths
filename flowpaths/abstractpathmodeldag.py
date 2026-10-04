@@ -1433,7 +1433,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         m = len(edge_list)
 
         # We store the number of paths that have already been fixed (e.g. by the safety optimizations); at most k
-        # (E43q: n_fixed was unset if paths_to_fix was missing or None)
+        # (E44: n_fixed was unset if paths_to_fix was missing or None)
         n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
 
         # previous_path[i] is the path that path i is ordered after
