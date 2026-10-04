@@ -370,7 +370,9 @@ def _private_edges_step(reach, req, comp, excl, M, exact, weights, tol, res):
             chosen = [optional[b] for b in range(len(optional)) if subset >> b & 1]
             if not must and not chosen:
                 continue
-            if abs(base + sum(weights[j] for j in chosen) - f) <= tol * max(1, len(must) + len(chosen)):
+            # (integer weights: tol = 0.5 and the sums are integers; float weights: the errors add up)
+            slack = tol if tol == 0.5 else tol * max(1, len(must) + len(chosen))
+            if abs(base + sum(weights[j] for j in chosen) - f) <= slack:
                 found = True
                 in_all &= set(chosen)
                 in_some |= set(chosen)
