@@ -965,6 +965,10 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
         return False
     start = time.perf_counter()
     pool = getattr(mfd, "_propagation_pool_model", None)
+    # k-dependent lists in the pool (k-cover safety, flowpaths/utils/safetyproducers.py) are safe only for the
+    # solutions with the k of their model: the pool is then rebuilt for every k
+    if pool is not None and pool is not False and getattr(pool, "_k_dependent_safe_lists", None) and pool.k != k:
+        pool = None
     if pool is None:
         import copy
         pool_options = {**mfd._get_optimization_options_with_cache(), "optimize_with_greedy": False,
