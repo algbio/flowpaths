@@ -14,6 +14,11 @@ bound U, every solution of cost <= U). The hook adds:
    every s-t path of D containing it must contain (the edge dominators of its first node, the edge post-dominators of
    its last node, and the edges on all paths across each of its gaps), and the items contained in other items are
    removed. Sound for every model (pure graph argument: a layer is an s-t path of D).
+3. **R_struct(k) with subpath constraints** (`optimize_with_cover_safety`, off by default): the safe paths of the covers
+   of the trusted edges by at most k s-t paths that contain every subpath constraint (full coverage) and every known
+   safe list, computed by minimum flows (`flowpaths/utils/constrainedcovers.py`; engine `cover_safety_engine = "flow"`,
+   polynomial, the lists split into contiguous blocks) or by the ILP group testing of `flowpaths.research.CoverSafety`
+   (engine `"ilp"`, the known lists fixed to distinct layers). k-dependent, like the k-cover lists.
 
 **The cover graph H (optional elements).** Let R be the required edges (the trusted edges of the model, mapped to D:
 every solution covers them) and A, with R a subset of A, the edges that the relevant paths can use. Every considered
@@ -47,6 +52,7 @@ import networkx as nx
 
 from flowpaths.utils.logging import logger
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import constrainedcovers
 
 K_COVER_SAFETY = "optimize_with_k_cover_safety"
 K_COVER_SAFETY_TIME_LIMIT = "k_cover_safety_time_limit"
@@ -55,6 +61,7 @@ EXTENSION = "optimize_with_safe_lists_extension"
 COVER_SAFETY = "optimize_with_cover_safety"
 COVER_SAFETY_TIME_LIMIT = "cover_safety_time_limit"
 COVER_SAFETY_GATE = "cover_safety_gate"
+COVER_SAFETY_ENGINE = "cover_safety_engine"
 
 # Defaults (class attributes of AbstractPathModelDAG mirror them)
 DEFAULT_K_COVER_SAFETY = False
@@ -64,6 +71,9 @@ DEFAULT_EXTENSION = False
 DEFAULT_COVER_SAFETY = False
 DEFAULT_COVER_SAFETY_TIME_LIMIT = 10.0
 DEFAULT_COVER_SAFETY_GATE = True
+# "flow": minimum flows (flowpaths/utils/constrainedcovers.py); "ilp": the ILP group testing of research/cover-safety
+DEFAULT_COVER_SAFETY_ENGINE = "flow"
+COVER_SAFETY_ENGINES = ("flow", "ilp")
 # the gate of the constrained cover safety (results/feeling/cover_safety/summary.md): k = the constrained width and
 # (number of subpath constraints) / k >= this ratio
 COVER_SAFETY_MIN_RATIO = 0.3
@@ -595,6 +605,10 @@ def init_options(model, optimization_options: dict):
         "cover_safety_time_limit", getattr(cls, COVER_SAFETY_TIME_LIMIT, DEFAULT_COVER_SAFETY_TIME_LIMIT))
     model.cover_safety_gate = optimization_options.get(
         "cover_safety_gate", getattr(cls, COVER_SAFETY_GATE, DEFAULT_COVER_SAFETY_GATE))
+    model.cover_safety_engine = optimization_options.get(
+        "cover_safety_engine", getattr(cls, COVER_SAFETY_ENGINE, DEFAULT_COVER_SAFETY_ENGINE))
+    if model.cover_safety_engine not in COVER_SAFETY_ENGINES:
+        raise ValueError(f"cover_safety_engine must be one of {COVER_SAFETY_ENGINES}, not {model.cover_safety_engine!r}")
     # The k-dependent part of the pool (None: nothing added by this module), part of model._safety_cache_key()
     model._safety_producers_key = None
     model._k_cover_safe_lists = []
@@ -675,17 +689,42 @@ def _cover_solver_options(model, time_limit: float) -> dict:
     return options
 
 
+def _contiguous_items(model, lists: list) -> list:
+    """The contiguous blocks of the lists (of model-graph edges), without the source/sink edges of the model graph: the
+    items of the minimum-flow engine (a gapped list lies in a path of every solution, so does each of its blocks)."""
+    D = model.G_model
+    edges = {e for e in D.edges() if e[0] != D.source and e[1] != D.sink}
+    blocks = []
+    for L in lists:
+        blocks += constrainedcovers.contiguous_blocks(L, edges)
+    return blocks
+
+
+def _constrained_width(model, constraints: list):
+    """The minimum number of s-t paths of the model graph covering the trusted edges and containing the contiguous
+    blocks of the constraints (one minimum flow; k-independent, cached across k)."""
+    trusted = list(model._trusted_edges_for_safety_model or [])
+    items = _contiguous_items(model, constraints)
+    key = ("constrained_width", model.contraction.method, frozenset(trusted), tuple(tuple(map(tuple, R)) for R in items))
+    return preprocessingcache.cached(
+        model._preprocessing_cache, key,
+        lambda: constrainedcovers.edge_constrained_width(model.G_model, trusted, items), anchor=model.G)
+
+
 def constrained_cover_feasible(model, j: int, constraints: list, time_limit: float):
     """
-    Whether some j s-t paths of the model graph cover the trusted edges and contain every constraint (the 0/1 model
-    R_structural(j) of `flowpaths.research.CoverSafety`, first solution only): True, False, or None (time limit). Cached
-    across k (it does not depend on the model's k).
+    Whether some j s-t paths of the model graph cover the trusted edges and contain every constraint: True, False, or
+    None (time limit). Engine "flow": j >= the constrained width (one minimum flow, cached across k); engine "ilp": the
+    0/1 model R_structural(j) of `flowpaths.research.CoverSafety` (first solution only; cached across k).
     """
+    if j <= 0:
+        return False
+    if model.cover_safety_engine == "flow":
+        width = _constrained_width(model, constraints)
+        return width is not None and j >= width
     from flowpaths.research.coversafety import CoverSafety
     from flowpaths.research.givenweightssafety import (_clear_objective, _set_time_limit, _set_solution_limit,
                                                        _has_solution, _INFEASIBLE_STATUSES)
-    if j <= 0:
-        return False
     trusted = list(model._trusted_edges_for_safety_model or [])
 
     def compute():
@@ -709,15 +748,38 @@ def constrained_cover_feasible(model, j: int, constraints: list, time_limit: flo
     return result
 
 
+def _flow_cover_safe_paths(model, k: int, constraints: list, known_lists: list, budget: float):
+    """
+    Engine "flow" of `constrained_cover_safe_lists`: the maximal safe paths for the covers of the trusted edges by at
+    most k s-t paths of the model graph that contain every constraint and every known safe list, as items (their
+    contiguous blocks; `constrainedcovers.edge_cover_safe_paths`, no solver). Every solution of the model is such a
+    cover, so these paths are safe; the gapped lists are split into blocks, which only removes information (sound).
+    Returns `(status, new safe paths)`, the new ones being those not contained in a known block.
+    """
+    trusted = list(model._trusted_edges_for_safety_model or [])
+    known_blocks = _contiguous_items(model, known_lists)
+    items = _contiguous_items(model, constraints) + known_blocks
+    deadline = time.perf_counter() + budget
+    paths, st = constrainedcovers.edge_cover_safe_paths(model.G_model, k, trusted, items, return_stats=True,
+                                                        deadline=deadline)
+    model.solve_statistics["cover_safety_tests"] = int(st.get("tests", 0))
+    if paths is None:
+        return "infeasible", []
+    known = [tuple(map(tuple, B)) for B in known_blocks]
+    new = [list(P) for P in paths if not any(constrainedcovers.is_subpath(P, B) for B in known)]
+    return st["status"], new
+
+
 def constrained_cover_safe_lists(model, known_lists: list, budget: float) -> list:
     """
-    The safe paths of R'_struct(k) (`flowpaths.research.CoverSafety`: covers of the trusted edges by at most k s-t paths
-    containing every subpath constraint with full coverage, with the known safe lists `known_lists` fixed), which are
-    not known yet, as lists of model-graph edges; k-dependent. With `cover_safety_gate` (default), only when
-    (number of constraints) / k >= COVER_SAFETY_MIN_RATIO and k is the constrained width (k - 1 paths are not enough,
-    checked with the same 0/1 model, cached across k). Records `cover_safety_*` statistics.
+    The safe paths of R_struct(k) (covers of the trusted edges by at most k s-t paths containing every subpath
+    constraint with full coverage, with the known safe lists `known_lists`) that are not known yet, as lists of
+    model-graph edges; k-dependent. Engine `cover_safety_engine = "flow"` (default): the known lists are items of the
+    covers (`_flow_cover_safe_paths`, minimum flows, polynomial); `"ilp"`: `flowpaths.research.CoverSafety` (group tests
+    on a 0/1 k-layer ILP, the known lists fixed to distinct layers). With `cover_safety_gate` (default), only when
+    (number of constraints) / k >= COVER_SAFETY_MIN_RATIO and k is the constrained width (k - 1 paths are not enough;
+    see `constrained_cover_feasible`, cached across k). Records `cover_safety_*` statistics.
     """
-    from flowpaths.research.coversafety import CoverSafety
     stats = model.solve_statistics
     start = time.perf_counter()
 
@@ -746,18 +808,24 @@ def constrained_cover_safe_lists(model, known_lists: list, budget: float) -> lis
     remaining = budget - (time.perf_counter() - start)
     if remaining <= 0.05:
         return skip("time limit")
-    trusted = list(model._trusted_edges_for_safety_model or [])
-    engine = CoverSafety(model.G_model, k, trusted_edges=trusted, subpath_constraints=constraints,
-                         known_safe_lists=known_lists, solver_options=_cover_solver_options(model, remaining),
-                         time_limit=remaining)
-    engine.compute()
-    st = engine.stats
-    new = [list(P) for P in (engine.new_safe_paths or []) if len(P) > 0]
-    stats["cover_safety_status"] = engine.status
+    if model.cover_safety_engine == "flow":
+        status, new = _flow_cover_safe_paths(model, k, constraints, known_lists, remaining)
+        stats["cover_safety_engine"] = "flow"
+    else:
+        from flowpaths.research.coversafety import CoverSafety
+        trusted = list(model._trusted_edges_for_safety_model or [])
+        engine = CoverSafety(model.G_model, k, trusted_edges=trusted, subpath_constraints=constraints,
+                             known_safe_lists=known_lists, solver_options=_cover_solver_options(model, remaining),
+                             time_limit=remaining)
+        engine.compute()
+        status = engine.status
+        new = [list(P) for P in (engine.new_safe_paths or []) if len(P) > 0]
+        stats["cover_safety_engine"] = "ilp"
+        stats["cover_safety_ilp_calls"] = engine.stats.get("ilp_calls", 0)
+    stats["cover_safety_status"] = status
     stats["cover_safety_time"] = time.perf_counter() - start
-    stats["cover_safety_ilp_calls"] = st.get("ilp_calls", 0)
     stats["cover_safety_lists"] = len(new)
-    if engine.status == "infeasible":
+    if status == "infeasible":
         logger.info(f"{__name__}: cover safety: no {k} paths cover the trusted edges and the subpath constraints")
     return new
 
@@ -789,8 +857,8 @@ def apply(model, pool: list) -> list:
         limit = model.k_cover_safety_time_limit
         k_lists = k_cover_safe_lists(model, deadline=None if limit is None else start + limit)
     if ccover:
-        # R'_struct(k) with the subpath constraints (research/cover-safety), within at most a quarter of the model's
-        # time limit; its lists are k-dependent like the k-cover lists
+        # R_struct(k) with the subpath constraints (engine "flow": minimum flows; "ilp": research/cover-safety), within
+        # at most a quarter of the model's time limit; its lists are k-dependent like the k-cover lists
         budget = model.cover_safety_time_limit
         model_time_limit = (model.solver_options or {}).get("time_limit", float("inf"))
         if model_time_limit != float("inf"):

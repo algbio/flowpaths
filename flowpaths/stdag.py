@@ -155,7 +155,8 @@ class stDAG(AbstractSourceSinkGraph):
         - int: The width of the graph.
 
         With `subpath_constraints`, the width is the minimum number of paths covering the edges and satisfying the constraints
-        (computed with [`MinPathCover`](minimum-path-cover.md) within the time limit of `solver_options`).
+        (computed with [`MinPathCover`](minimum-path-cover.md): by one minimum flow if the constraints are contiguous
+        with full coverage, otherwise by its ILPs within the time limit of `solver_options`).
         If this does not finish within the time limit:
 
         - with `on_timeout="raise"` (the default), a `ValueError` is raised;
@@ -185,6 +186,8 @@ class stDAG(AbstractSourceSinkGraph):
                 elements_to_ignore=edges_to_ignore_list,
                 additional_starts=list(self.additional_starts),
                 additional_ends=list(self.additional_ends),
+                # (one minimum flow instead of the ILPs, when the constraints are contiguous with full coverage)
+                optimization_options={"optimize_with_min_flow_cover": True},
                 solver_options=solver_options or {},
             )
             mpc_model.solve()

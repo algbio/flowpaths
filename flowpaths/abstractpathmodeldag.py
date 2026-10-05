@@ -118,10 +118,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     k_cover_safety_time_limit = safetyproducers.DEFAULT_K_COVER_SAFETY_TIME_LIMIT
     k_cover_safety_max_arcs = safetyproducers.DEFAULT_K_COVER_SAFETY_MAX_ARCS
     optimize_with_safe_lists_extension = safetyproducers.DEFAULT_EXTENSION
-    # R'_struct(k) with the subpath constraints (research prototype, flowpaths/research/coversafety.py; k-dependent)
+    # The safe paths of R_struct(k) with the subpath constraints and the known safe lists (k-dependent): by minimum
+    # flows (flowpaths/utils/constrainedcovers.py, engine "flow") or by the ILP group testing of
+    # flowpaths/research/coversafety.py (engine "ilp", the research prototype)
     optimize_with_cover_safety = safetyproducers.DEFAULT_COVER_SAFETY
     cover_safety_time_limit = safetyproducers.DEFAULT_COVER_SAFETY_TIME_LIMIT
     cover_safety_gate = safetyproducers.DEFAULT_COVER_SAFETY_GATE
+    cover_safety_engine = safetyproducers.DEFAULT_COVER_SAFETY_ENGINE
 
     def __init__(
         self,

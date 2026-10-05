@@ -83,6 +83,7 @@ def compute_features(
     error_scaling: dict = None,
     given_weights: list = None,
     compute_upper_bound: bool = True,
+    full_coverage: bool = True,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -93,7 +94,7 @@ def compute_features(
     - `k`: the number of paths (for the models with a fixed number of paths; `None` means the width).
     - `constraints`: the subpath (or subset) constraints; `edges_to_ignore`: the ignored edges; `error_scaling`: the
       error scaling factors of `kLeastAbsErrors` (missing edges have factor 1); `given_weights`: the given path
-      weights, if any.
+      weights, if any; `full_coverage`: whether the subpath constraints must be covered entirely.
 
     Returns a dict with the features, and their computation time in milliseconds (`"time_ms"`). Every feature that
     could not be computed is `None`.
@@ -108,6 +109,11 @@ def compute_features(
         "weight_type": getattr(weight_type, "__name__", str(weight_type)),
         "has_constraints": len(constraints) > 0,
         "num_constraints": len(constraints),
+        # the constraints are contiguous paths of edges that must be covered entirely: the polynomial minimum path cover
+        # with subpath constraints applies (flowpaths/utils/constrainedcovers.py)
+        "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and all(
+            len(R) > 0 and all(isinstance(e, tuple) and len(e) == 2 for e in R)
+            and all(a[1] == b[0] for a, b in zip(R, R[1:])) for R in constraints),
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
     }
@@ -336,6 +342,16 @@ SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
     "constraints (research/integration2; 400 btad640 / sea24 dev graphs): HiGHS 394 -> 400, Gurobi 396 -> 400 solved "
     "(RefSim subpaths 114 -> 119, 116 -> 119; 2.1x / 3.0x on > 1 s), LB raised on 62; 0.86-0.97x on ms graphs")
+CATFISH_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): 370 hard MFD DAGs (auto_selection 208, notes/17 sets, "
+    "catfish-LP simulated and Salmon 300 s time-outs): HiGHS 156 -> 167 solved (+11, none lost), geo-mean 1.32x (1.49x "
+    "where auto > 1 s); Gurobi 169 -> 172 (+5 / -2; both losses solved 1 of 3 times by either config near 60 s), 1.23x "
+    "(1.39x); catfish-LP simulated time-outs HiGHS 25 -> 33, 1.88x, Gurobi 21 -> 23, 2.58x; catfish median 0.12 s, max "
+    "4.5 s. One MFDW with W = default + catfish weights (union) beat a second MFDW run (1.17x / 1.09x)")
+MIN_FLOW_COVER_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
+    "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
+    "9.9x / 10.5x where auto > 1 s), total time 94 -> 11 s / 83 -> 11 s; min flow median 1 ms, max 0.16 s")
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
@@ -399,6 +415,22 @@ def _decide_mfdw(f):
             + ": MFDW gives an upper bound that stops the search over k earlier", True)
 
 
+def _decide_catfish(f):
+    # The catfish heuristic (flowpaths/utils/catfishheuristic.py): gated like MFDW, whose weights it extends
+    key = "optimize_with_catfish"
+    gap = f["gap"]
+    if f["has_constraints"]:
+        return {key: False}, "subpath constraints (catfish's paths need not satisfy them)", False
+    if f["weight_type"] != "int":
+        return {key: False}, f"weight_type = {f['weight_type']} (as MFDW, integer weights)", False
+    if gap is not None and gap < MFDW_MIN_GAP:
+        return {key: False}, f"greedy = {f['ub']} = lower bound {f['lb']}: already certified optimal", False
+    return ({key: True},
+            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
+             else "no greedy certificate (ignored edges or flow not conserved)")
+            + ": catfish's decomposition is an upper bound, and its path weights are added to MFDW's", True)
+
+
 def _decide_restricted_weights_probe(f):
     # The probe of flowpaths/utils/restrictedweights.py fires when its compact MFDW engine applies (no subpath
     # constraints, integer weights); the layered engine (with subpath constraints) lost time in the feeling run
@@ -450,6 +482,18 @@ def _decide_safe_lists_lowerbound(f):
     return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
 
 
+def _decide_min_flow_cover(f):
+    # MinPathCover: one minimum flow (flowpaths/utils/constrainedcovers.py) instead of the kPathCover ILPs, when the
+    # subpath constraints are contiguous with full coverage (or there are none: the minimum flow is then the width)
+    key = "optimize_with_min_flow_cover"
+    if not f.get("has_constraints"):
+        return {key: True}, "no subpath constraints: a minimum path cover is one minimum flow", True
+    if f.get("contiguous_full_constraints"):
+        return ({key: True}, "contiguous subpath constraints with full coverage: one minimum flow without merging the "
+                             "constraints (the minimum is the largest set of pairwise-incompatible items)", True)
+    return {key: False}, "gapped subpath constraints or partial coverage (NP-hard in general): the ILPs", False
+
+
 def _define_rules():
     AUTO_RULES[:] = []
     register_auto_rule(AutoRule(
@@ -485,6 +529,13 @@ def _define_rules():
                   "stops at U; it is useless when the greedy decomposition already meets the lower bound.",
         decide=_decide_mfdw,
         evidence="MFD without constraints: gap >= 2: 1.53-1.77x; gap = 0: 0.77x (overhead only)"))
+    register_auto_rule(AutoRule(
+        name="catfish", keys=("optimize_with_catfish",), models=frozenset({"mfd"}),
+        mechanism="The Catfish heuristic (Shao and Kingsford) resolves equations between edge weights before a greedy; "
+                  "its decomposition is an upper bound of the search over k (returned when k reaches it), and its path "
+                  "weights, added to the weights of MFDW, let MFDW find better upper bounds.",
+        decide=_decide_catfish,
+        evidence=CATFISH_EVIDENCE))
     register_auto_rule(AutoRule(
         name="restricted_weights_probe", keys=("optimize_with_restricted_weights_probe",), models=frozenset({"mfd"}),
         mechanism="When the search over k reaches k, no decomposition into fewer paths exists, so a decomposition into k "
@@ -533,6 +584,13 @@ def _define_rules():
                   "fixed lists (no extra computation).",
         decide=_decide_safe_lists_lowerbound,
         evidence=SAFE_LISTS_LOWERBOUND_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="min_flow_cover", keys=("optimize_with_min_flow_cover",), models=frozenset({"mpc"}),
+        mechanism="After removing the constraints contained in others, 'lie on a common path and start earlier' is a "
+                  "partial order on the contiguous subpath constraints and the edges to cover, so a minimum path cover "
+                  "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
+        decide=_decide_min_flow_cover,
+        evidence=MIN_FLOW_COVER_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "

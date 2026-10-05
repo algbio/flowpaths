@@ -33,6 +33,9 @@ CONFIGS = [{}, {"optimize_with_k_cover_safety": True}, {"optimize_with_safe_list
 # R'_struct(k) with the subpath constraints (research/cover-safety), ungated so that it runs at every k
 ON_CS = {**ON, "optimize_with_cover_safety": True, "cover_safety_gate": False}
 CS_GATED = {"optimize_with_cover_safety": True}
+# the ILP engine of R'_struct(k) (research/cover-safety); the default engine is "flow" (minimum flows)
+ON_CS_ILP = {**ON_CS, "cover_safety_engine": "ilp"}
+CS_GATED_ILP = {**CS_GATED, "cover_safety_engine": "ilp"}
 
 
 # ----------------------------------------------------------------------------------------------- reference (P25)
@@ -316,7 +319,8 @@ def integer_decomposable(D, fam, flows):
 
 @pytest.mark.parametrize("seed", range(30))
 @pytest.mark.parametrize("constraints", [False, True])
-def test_kfd_pool_lists_in_every_decomposition(seed, constraints):
+@pytest.mark.parametrize("engine", ["flow", "ilp"])
+def test_kfd_pool_lists_in_every_decomposition(seed, constraints, engine):
     G, cons = small_flow_graph(seed, constraints)
     D = fp.stDAG(G)
     flows = {e: G.edges[e]["flow"] for e in G.edges()}
@@ -337,7 +341,8 @@ def test_kfd_pool_lists_in_every_decomposition(seed, constraints):
         if not sols:
             continue
         m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, subpath_constraints=cons,
-                           optimization_options={"optimize_with_greedy": False, **ON_CS}, solver_options=HIGHS)
+                           optimization_options={"optimize_with_greedy": False, **ON_CS, "cover_safety_engine": engine},
+                           solver_options=HIGHS)
         for L in m.safe_lists:
             Lg = [e for me in L for e in m.contraction.get_expansion(me) if e not in m.G.source_sink_edges]
             for sol in sols:
@@ -376,7 +381,7 @@ def test_mfd_subpath_constraints_same_optimum(seed, so):
     base, _ = mfd_value(G, {"optimize_with_greedy": False}, so, subpath_constraints=constraints)
     for extra in [{}, {"optimize_with_unitig_contraction": True}, {"safe_lists_selection": "incompatible_lex",
                                                                     "use_safe_lists_lowerbound": True}]:
-        for cfg in [ON, ON_CS, CS_GATED]:
+        for cfg in [ON, ON_CS, CS_GATED, ON_CS_ILP, CS_GATED_ILP]:
             value, _ = mfd_value(G, {"optimize_with_greedy": False, **extra, **cfg}, so, subpath_constraints=constraints)
             assert value == base, (extra, cfg)
 
@@ -518,3 +523,31 @@ def test_cover_safety_gate_and_lists():
                         optimization_options={"optimize_with_greedy": False, "optimize_with_cover_safety": True},
                         solver_options=HIGHS)
     assert m3.solve_statistics["cover_safety_status"].startswith("skipped"), m3.solve_statistics["cover_safety_status"]
+
+
+@pytest.mark.parametrize("seed", range(40))
+@pytest.mark.parametrize("known", [False, True])
+def test_cover_safety_flow_engine_vs_ilp(seed, known):
+    """The minimum-flow engine of R_struct(k) finds the same safe paths as the ILP group testing without known safe
+    lists, and at least as much with them (the known lists are items of the covers instead of fixed layers)."""
+    G, paths, _ = random_graph(seed)
+    cons = random_subpaths(paths, seed, num=3)
+    k = fp.stDAG(G).get_width(subpath_constraints=cons)
+    lists = {}
+    for engine in ["flow", "ilp"]:
+        opts = {"optimize_with_greedy": False, "optimize_with_cover_safety": True, "cover_safety_gate": False,
+                "cover_safety_engine": engine}
+        if not known:
+            opts.update({"optimize_with_safe_sequences": False, "optimize_with_flow_safe_paths": False,
+                         "optimize_with_subpath_constraints_as_safe_sequences": False, "optimize_with_safe_paths": False})
+        m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, subpath_constraints=cons, optimization_options=opts,
+                           solver_options=HIGHS)
+        assert m.solve_statistics["cover_safety_status"] in ("ok", "infeasible"), m.solve_statistics["cover_safety_status"]
+        lists[engine] = [[e for me in L for e in m.contraction.get_expansion(me) if e not in m.G.source_sink_edges]
+                         for L in m.safe_lists]
+        lists[engine] = [L for L in lists[engine] if L]
+    for L in lists["ilp"]:
+        assert any(set(L) <= set(F) for F in lists["flow"]), (L, lists["flow"])
+    if not known:
+        norm = lambda ls: sorted(tuple(L) for L in ls)
+        assert norm(lists["flow"]) == norm(lists["ilp"])

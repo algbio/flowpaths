@@ -18,6 +18,8 @@ from flowpaths.utils import antichains
 from flowpaths.utils import safetycuts
 from flowpaths.utils import restrictedweights
 from flowpaths.utils import safetypropagation
+from flowpaths.utils import catfishheuristic
+from flowpaths.utils import constrainedcovers
 import copy
 import math
 
@@ -42,7 +44,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_mfdw = False
     mfdw_time_limit = 10
     optimize_with_component_split = True
-    optimize_with_constrained_cover_skip = False
+    # The catfish heuristic (Shao and Kingsford; flowpaths/utils/catfishheuristic.py) before MFDW: its decomposition is
+    # an upper bound of the loop over k, and its path weights are added to the weights of MFDW (see _solve_with_catfish)
+    optimize_with_catfish = False
+    catfish_time_limit = 5
+    # "union": one MFDW with W = the default weights and catfish's weights; "second_run": the default MFDW, then a second
+    # MFDW with W = catfish's weights and the flow values, below the best decomposition found
+    catfish_mfdw_weights = "union"
+    # With subpath constraints: the constrained width (the minimum number of s-t paths covering the edges with positive
+    # flow and containing the constraints) as a lower bound, by one minimum flow (flowpaths/utils/constrainedcovers.py)
+    # when the constraints are contiguous with full coverage; otherwise, every k is checked with a kPathCover ILP
+    # (alias: optimize_with_constrained_cover_skip)
+    use_constrained_width_lowerbound = False
     # Pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py, notes/05 §O11)
     use_safe_lists_lowerbound = False
     # With use_safe_lists_lowerbound: compute the safe-lists lower bound first, from the pool of safe lists alone (no
@@ -225,7 +238,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
             constraints=self.subpath_constraints,
-            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
+            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1))
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -242,6 +256,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._given_weights_model = None
         self._source_flow = None
         self._mfdw_model = None
+        self._catfish_model = None
         # Statistics of the lower bounds and of the MFDW upper bound, added to solve_statistics
         self._bounds_statistics = {}
         self._component_models = None
@@ -295,6 +310,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 mfdw_lowerbound = self.get_lowerbound_k()
             safe_lists_lowerbound = self._safe_lists_lowerbound_from_pool()
 
+        self._catfish_model = None
+        catfish_mfdw_weights = self.optimization_options.get("catfish_mfdw_weights", MinFlowDecomp.catfish_mfdw_weights)
+        if catfish_mfdw_weights not in ("union", "second_run"):
+            raise ValueError(f"catfish_mfdw_weights must be 'union' or 'second_run', not {catfish_mfdw_weights!r}")
+        if self.optimization_options.get("optimize_with_catfish", MinFlowDecomp.optimize_with_catfish):
+            self._solve_with_catfish()
+
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
             self._solve_with_mfdw(mfdw_lowerbound)
 
@@ -310,11 +332,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if self._given_weights_model is not None and self._given_weights_model.is_solved():
                 if len(self._given_weights_model.get_solution(remove_empty_paths=True)["paths"]) == i:
                     fd_model = self._given_weights_model
-            # The MFDW solution has at least as many paths as a minimum flow decomposition, and no solution with
-            # fewer than i paths exists, so we use it once i reaches its number of paths.
-            if fd_model is None and self._mfdw_model is not None and self._mfdw_model.is_solved():
-                if len(self._mfdw_model.get_solution()["paths"]) <= i:
-                    fd_model = self._mfdw_model
+            # The decompositions of MFDW and of the catfish heuristic have at least as many paths as a minimum flow
+            # decomposition, and no solution with fewer than i paths exists, so we use the best one once i reaches its
+            # number of paths.
+            if fd_model is None:
+                incumbent = self._best_incumbent()
+                if incumbent is not None and len(incumbent.get_solution()["paths"]) <= i:
+                    fd_model = incumbent
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -392,6 +416,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             solver_options=solver_options,
         )
 
+    def _st_graph(self):
+        # The stDAG of self.G, shared with the kFlowDecomp models of the loop (see utils/preprocessingcache.py)
+        return preprocessingcache.cached_st_graph(self._preprocessing_cache, "stdag", lambda: stdag.stDAG(self.G))
+
     def _greedy_num_paths(self):
         """
         The number of paths of the greedy decomposition that the kFlowDecomp models of the loop accept as soon as k
@@ -468,18 +496,65 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
         return bound
 
+    def _uses_constrained_width(self) -> bool:
+        return len(self.subpath_constraints) > 0 and self.optimization_options.get(
+            "use_constrained_width_lowerbound", MinFlowDecomp.use_constrained_width_lowerbound)
+
+    def _constrained_width_items(self, stG):
+        """The required edges and the constraints of the constrained width (see `_constrained_width_lowerbound`), or
+        `None` if the polynomial algorithm does not apply (gapped constraints, or not full coverage)."""
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
+            return None
+        not_required = set(self.edges_to_ignore) | stG.get_zero_flow_edges(self.flow_attr)
+        required = [(u, v) for (u, v) in stG.edges() if u != stG.source and v != stG.sink and (u, v) not in not_required]
+        return required, [list(R) for R in self.subpath_constraints]
+
+    def _constrained_width_lowerbound(self, stG, lowerbound: int) -> int:
+        """
+        With `use_constrained_width_lowerbound` (default `False`; alias `optimize_with_constrained_cover_skip`) and
+        subpath constraints: the *constrained width*, the minimum number of s-t paths covering the edges with positive
+        flow (not ignored) and containing every subpath constraint. The positive-weight paths of a flow decomposition
+        satisfying the constraints are such a cover, so it is a lower bound on k. It is one minimum flow without merging
+        the constraints (`flowpaths/utils/constrainedcovers.py`), when the constraints are contiguous with full coverage;
+        otherwise (gapped constraints, partial coverage), every k of the loop is checked with a kPathCover ILP instead
+        (`_constrained_cover_is_infeasible`). Statistics: `constrained_width_lowerbound`, `constrained_width_time`, and
+        `constrained_cover_skipped_k` (the values of k it skips).
+        """
+        if not self._uses_constrained_width():
+            return lowerbound
+        start_time = time.perf_counter()
+        items = self._constrained_width_items(stG)
+        statistics = self._bounds_statistics
+        if items is None:
+            statistics["constrained_width_status"] = "kPathCover per k (gapped constraints or partial coverage)"
+            return lowerbound
+        try:
+            width = constrainedcovers.edge_constrained_width(stG, items[0], items[1])
+        except ValueError as e:  # (a constraint not on a path of the graph: left to the models)
+            statistics["constrained_width_status"] = f"skipped: {e}"
+            return lowerbound
+        statistics["constrained_width_time"] = time.perf_counter() - start_time
+        statistics["constrained_width_status"] = "min flow"
+        if width is None:
+            return lowerbound
+        statistics["constrained_width_lowerbound"] = width
+        if width > lowerbound:
+            statistics["constrained_cover_skipped_k"] = list(range(lowerbound, width))
+            utils.logger.info(f"{__name__}: the constrained width {width} exceeds the lower bound {lowerbound}")
+            return width
+        return lowerbound
+
     def _constrained_cover_is_infeasible(self, k: int, solver_options: dict) -> bool:
         """
-        With the option `optimize_with_constrained_cover_skip` (default `False`) and subpath constraints: whether no
-        k s-t paths cover the edges with positive flow (not ignored) and contain every subpath constraint (with its
-        coverage). The positive-weight paths of a flow decomposition with at most k paths are such a cover, so if the
-        0/1 model `kPathCover` with k paths is infeasible, then so is `kFlowDecomp` with k paths, and k is skipped.
-        This is the relaxation "R_structural(k) infeasible" of `research/cover-safety` (notes/08, final pass), a
-        lower bound checked with a cheaper model than kFlowDecomp. If the check does not finish (time limit), k is
-        not skipped. The skipped values of k are in `solve_statistics["constrained_cover_skipped_k"]`.
+        With `use_constrained_width_lowerbound`, when the constrained width is not computed by a minimum flow (gapped
+        constraints, or partial coverage): whether no k s-t paths cover the edges with positive flow (not ignored) and
+        contain every subpath constraint (with its coverage). The positive-weight paths of a flow decomposition with at
+        most k paths are such a cover, so if the 0/1 model `kPathCover` with k paths is infeasible, then so is
+        `kFlowDecomp` with k paths, and k is skipped. If the check does not finish (time limit), k is not skipped. The
+        skipped values of k are in `solve_statistics["constrained_cover_skipped_k"]`.
         """
-        if len(self.subpath_constraints) == 0 or not self.optimization_options.get(
-                "optimize_with_constrained_cover_skip", MinFlowDecomp.optimize_with_constrained_cover_skip):
+        if not self._uses_constrained_width() or self._constrained_width_items(self._st_graph()) is not None:
             return False
         start_time = time.perf_counter()
         zero_flow_edges = [(u, v) for u, v, data in self.G.edges(data=True) if data.get(self.flow_attr, None) == 0]
@@ -620,6 +695,72 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         else:
             utils.logger.info(f"{__name__}: did NOT found an MFD solution with given weights")
 
+    def _best_incumbent(self):
+        """The decomposition with fewest paths among those of MFDW and of the catfish heuristic (a model with
+        `get_solution()`), or `None`."""
+        best = None
+        for model in (self._mfdw_model, self._catfish_model):
+            if model is not None and model.is_solved():
+                if best is None or len(model.get_solution()["paths"]) < len(best.get_solution()["paths"]):
+                    best = model
+        return best
+
+    def _incumbent_upper_bound(self):
+        """The fewest paths of a decomposition known before the loop over k (the greedy, the catfish heuristic, MFDW),
+        or `None`; also records it in the statistics."""
+        bounds = []
+        greedy = self._greedy_num_paths()
+        if greedy is not None:
+            self._bounds_statistics["greedy_num_paths"] = greedy
+            bounds.append(greedy)
+        incumbent = self._best_incumbent()
+        if incumbent is not None:
+            bounds.append(len(incumbent.get_solution()["paths"]))
+        return min(bounds) if bounds else None
+
+    def _solve_with_catfish(self):
+        """
+        Runs the catfish heuristic (Shao and Kingsford, TCBB 2019; `flowpaths/utils/catfishheuristic.py`, the better of
+        its two variants, within `catfish_time_limit` seconds) when it applies (no subpath constraints, since its paths
+        need not satisfy them; no ignored edges; integer flow values, conserved), unless the greedy decomposition
+        already meets the lower bound. Its decomposition is an upper bound: the loop over k returns it when k reaches its
+        number of paths, MFDW searches only below it (and is skipped if it meets the lower bound), and its path weights
+        are added to the weights of MFDW (`catfish_mfdw_weights`). Statistics: `catfish_*`.
+        """
+        statistics = self._bounds_statistics
+        if len(self.subpath_constraints) > 0:
+            statistics["catfish_status"] = "skipped: subpath constraints"
+            return
+        if len(self.edges_to_ignore) > 0:
+            statistics["catfish_status"] = "skipped: ignored edges"
+            return
+        lowerbound = self.get_lowerbound_k()
+        greedy = self._greedy_num_paths()
+        if greedy is not None and greedy <= lowerbound:
+            statistics["catfish_status"] = "skipped: the greedy decomposition meets the lower bound"
+            return
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        time_limit = self.optimization_options.get("catfish_time_limit", MinFlowDecomp.catfish_time_limit)
+        time_limit = remaining_time if time_limit is None else min(time_limit, remaining_time)
+        if time_limit <= 0:
+            statistics["catfish_status"] = "skipped: time limit"
+            return
+        try:
+            model = catfishheuristic.CatfishModel(self.G, self.flow_attr, time_limit=time_limit)
+        except ValueError as e:
+            statistics["catfish_status"] = f"skipped: {e}"
+            return
+        model.solve()
+        statistics.update(model.solve_statistics)
+        if not model.is_solved():
+            utils.logger.info(f"{__name__}: the catfish heuristic found no decomposition ({statistics.get('catfish_status')})")
+            return
+        self._catfish_model = model
+        k = len(model.get_solution()["paths"])
+        utils.logger.info(f"{__name__}: the catfish heuristic found a flow decomposition with {k} paths (lower bound {lowerbound}, greedy {greedy})")
+        if k < lowerbound:
+            utils.logger.warning(f"{__name__}: the catfish heuristic found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+
     def _solve_with_mfdw(self, constraint_lowerbound: int = None):
         # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
         # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
@@ -633,21 +774,40 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         lowerbound = self.get_lowerbound_k()
 
         # The search over k accepts the greedy decomposition as soon as k reaches its number of paths (if the greedy
-        # applies: no ignored edges, conserved flow). So MFDW is useful only if it finds fewer paths than the greedy:
-        # we skip it if the greedy meets the lower bound, and otherwise search only for such solutions.
-        upperbound = None
-        # (MFDW is not used with subpath constraints, so the greedy applies if it applies without them)
-        greedy = self._greedy_num_paths()
-        if greedy is not None:
-            self._bounds_statistics["greedy_num_paths"] = greedy
-            if greedy <= lowerbound:
-                utils.logger.info(f"{__name__}: not solving MFDW, because the greedy decomposition meets the lower bound")
+        # applies: no ignored edges, conserved flow), and the decomposition of the catfish heuristic likewise. So MFDW
+        # is useful only if it finds fewer paths than both: we skip it if one of them meets the lower bound, and
+        # otherwise search only for such solutions.
+        upperbound = self._incumbent_upper_bound()
+        if upperbound is not None:
+            if upperbound <= lowerbound:
+                utils.logger.info(f"{__name__}: not solving MFDW, because a known decomposition meets the lower bound")
                 return
-            upperbound = greedy - 1
+            upperbound -= 1
         # (safe_lists_lowerbound_first = "keep_mfdw_bound": the weaker bound as the constraint of MFDW)
         if constraint_lowerbound is not None:
             lowerbound = min(lowerbound, constraint_lowerbound)
 
+        catfish_weights = self._catfish_model.get_weights() if self._catfish_model is not None else []
+        mode = self.optimization_options.get("catfish_mfdw_weights", MinFlowDecomp.catfish_mfdw_weights)
+        weights = None
+        if catfish_weights and mode == "union":
+            flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+            if all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
+                weights = sorted(set(mfdbounds.get_mfdw_default_weights(flows)) | set(catfish_weights))
+        self._run_mfdw(lowerbound, upperbound, weights, key="mfdw")
+
+        if catfish_weights and mode == "second_run":
+            # A second MFDW with W = catfish's weights and the flow values, below the best decomposition found so far
+            upperbound = self._incumbent_upper_bound()
+            if upperbound is None or upperbound > lowerbound:
+                flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+                weights = sorted(set(catfish_weights) | {int(round(f)) for f in flows.values() if f > 0})
+                self._run_mfdw(lowerbound, None if upperbound is None else upperbound - 1, weights, key="mfdw_catfish")
+
+    def _run_mfdw(self, lowerbound: int, upperbound: int, weights: list, key: str):
+        """One MFDW model (weights `weights`, default if None) within the remaining time and `mfdw_time_limit`; if it
+        finds a decomposition with fewer paths than the current incumbent, it becomes `self._mfdw_model`. The
+        statistics are prefixed by `key` (`mfdw_*`, or `mfdw_catfish_*` for the second run)."""
         mfdw_solver_options = copy.deepcopy(self.solver_options)
         mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
         remaining_time = self.time_limit - self.solve_time_elapsed
@@ -660,6 +820,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 G=self.G,
                 flow_attr=self.flow_attr,
                 edges_to_ignore=self.edges_to_ignore,
+                weights=weights,
                 lowerbound=lowerbound,
                 upperbound=upperbound,
                 solver_options=mfdw_solver_options,
@@ -668,14 +829,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.info(f"{__name__}: not solving MFDW: {e}")
             return
         mfdw_model.solve()
-        self._bounds_statistics.update(mfdw_model.solve_statistics)
+        self._bounds_statistics.update({key + k[len("mfdw"):]: v for k, v in mfdw_model.solve_statistics.items()})
         if mfdw_model.is_solved():
-            self._mfdw_model = mfdw_model
-            utils.logger.info(f"{__name__}: MFDW found a flow decomposition with {len(mfdw_model.get_solution()['paths'])} paths (lower bound {lowerbound})")
-            if len(mfdw_model.get_solution()["paths"]) < lowerbound:
+            num_paths = len(mfdw_model.get_solution()["paths"])
+            utils.logger.info(f"{__name__}: MFDW ({key}) found a flow decomposition with {num_paths} paths (lower bound {lowerbound})")
+            if num_paths < lowerbound:
                 utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+            incumbent = self._best_incumbent()
+            if incumbent is None or num_paths < len(incumbent.get_solution()["paths"]):
+                self._mfdw_model = mfdw_model
         else:
-            utils.logger.info(f"{__name__}: MFDW found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")
+            utils.logger.info(f"{__name__}: MFDW ({key}) found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")
 
     def _get_source_flow(self):
         if self._source_flow is None:
@@ -982,6 +1146,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             )
             if min_flow_lowerbound is not None:
                 self._lowerbound_k = max(self._lowerbound_k, min_flow_lowerbound)
+
+        # With subpath constraints: the constrained width (one minimum flow, see _constrained_width_lowerbound)
+        self._lowerbound_k = self._constrained_width_lowerbound(stG, self._lowerbound_k)
 
         if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecomp.use_min_gen_set_lowerbound):  
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()
