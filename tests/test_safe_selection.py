@@ -513,10 +513,14 @@ def test_min_path_cover_auto_mode_rule():
              ("v", "b2"): 4, ("b1", "t"): 4, ("b2", "t"): 4}
     G = graph_from(flows)
     constraints = [[(a, "u"), ("u", "v"), ("v", b)] for a in ("a1", "a2") for b in ("b1", "b2")]
-    value, m = mpc_value(G, {"mode": "auto"}, HIGHS, subpath_constraints=constraints)
+    # (without the auto rule min_flow_cover, which solves it by one minimum flow, research/mfd-loop)
+    value, m = mpc_value(G, {"mode": "auto", "optimize_with_min_flow_cover": False}, HIGHS, subpath_constraints=constraints)
     assert value == 4 and m.optimization_options["use_safe_lists_lowerbound"] is True
     assert m.solve_statistics["safe_lists_lowerbound_improved"] == 1
     assert any(r["rule"] == "safe_lists_lowerbound" and r["fired"] for r in m.solve_statistics["auto_mode"]["rules"])
+    value, m = mpc_value(G, {"mode": "auto"}, HIGHS, subpath_constraints=constraints)
+    assert value == 4 and m.solve_statistics["min_flow_cover_size"] == 4
+    assert any(r["rule"] == "min_flow_cover" and r["fired"] for r in m.solve_statistics["auto_mode"]["rules"])
     value, m = mpc_value(G, {"mode": "auto"}, HIGHS)
     assert value == 2 and m.optimization_options["use_safe_lists_lowerbound"] is False
     value, m = mpc_value(G, {"mode": "auto", "use_safe_lists_lowerbound": False}, HIGHS, subpath_constraints=constraints)
