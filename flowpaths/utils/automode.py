@@ -348,6 +348,11 @@ CATFISH_EVIDENCE = (
     "where auto > 1 s); Gurobi 169 -> 172 (+5 / -2; both losses solved 1 of 3 times by either config near 60 s), 1.23x "
     "(1.39x); catfish-LP simulated time-outs HiGHS 25 -> 33, 1.88x, Gurobi 21 -> 23, 2.58x; catfish median 0.12 s, max "
     "4.5 s. One MFDW with W = default + catfish weights (union) beat a second MFDW run (1.17x / 1.09x)")
+SPLIT_WEIGHTS_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/split-weights, notes/28): 370 hard MFD DAGs (as rule 16): HiGHS 164 -> 172 solved "
+    "(+9 / -1), geo-mean 1.22x (1.48x where auto > 1 s); Gurobi 169 -> 181 (+12 / -0), 1.40x (1.94x); catfish-LP "
+    "Salmon time-outs Gurobi 43 -> 50, 1.92x. The lower bound alone: 1.17x / 1.11x, +2 / +4 solved; it raised L on 211 "
+    "of 370 graphs. With subpath constraints (140 btad640 / SEA24 graphs) the lower bound was 0.96x / 0.90x: not enabled")
 MIN_FLOW_COVER_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
     "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
@@ -449,6 +454,25 @@ def _decide_restricted_weights_probe(f):
               "differences) may find a decomposition, optimal since k - 1 is infeasible", True)
 
 
+def _decide_split_weights(f):
+    # The split weights of flowpaths/utils/splitweights.py: the lower-bound certificate and the exact decisions at
+    # k = w .. w + 2 (MFDW over complete candidates, or the split model), gated like MFDW
+    keys = ("use_split_weights_lowerbound", "optimize_with_split_weights")
+    gap = f["gap"]
+    if f["has_constraints"]:
+        return ({k: False for k in keys}, "subpath constraints (the split lower bound was 0.90-0.96x there; the exact "
+                                          "models need MFDW, which does not support them)", False)
+    if f["weight_type"] != "int":
+        return {k: False for k in keys}, f"weight_type = {f['weight_type']} (the candidates are integer multisets)", False
+    if gap is not None and gap < MFDW_MIN_GAP:
+        return {k: False for k in keys}, f"greedy = {f['ub']} = lower bound {f['lb']}: already certified optimal", False
+    return ({k: True for k in keys},
+            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
+             else "no greedy certificate (ignored edges or flow not conserved)")
+            + ": every one-crossing cut is partitioned by the weights with k - t extra parts, so k = w .. w + 2 is "
+              "excluded combinatorially or decided by a compact exact model", True)
+
+
 def _always(key, reason):
     return lambda f: ({key: True}, reason, True)
 
@@ -547,6 +571,15 @@ def _define_rules():
                  "(57): HiGHS 14 -> 17 solved (1.08x shifted geo-mean), Gurobi 4 -> 6 (1.19x); 60 s, 50 of them: "
                  "HiGHS 8 -> 8, Gurobi 0 -> 5 (1.07x, 1.13x); 40 catfish-LP Salmon time-outs: same solved, 0.98-0.99x; "
                  "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints"))
+    register_auto_rule(AutoRule(
+        name="split_weights", keys=("use_split_weights_lowerbound", "optimize_with_split_weights"),
+        models=frozenset({"mfd"}),
+        mechanism="At k = width + j, the weights of a decomposition into k paths refine the flow values of every "
+                  "one-crossing cut (maximum antichains, level cuts) with exactly k - t extra parts: when no multiset "
+                  "does, k is excluded without an ILP (a lower bound); otherwise MFDW over the complete candidate values, "
+                  "or MFDW over the values of a maximum antichain with 2j free paths, decides k exactly.",
+        decide=_decide_split_weights,
+        evidence=SPLIT_WEIGHTS_EVIDENCE))
     register_auto_rule(AutoRule(
         name="antichain_weights", keys=("optimize_with_antichain_weights",), models=frozenset({"mfd", "kfd"}),
         mechanism="If k = the width of the positive edges, every path contains exactly one edge of a maximum antichain, "
