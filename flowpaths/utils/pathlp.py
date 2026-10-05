@@ -20,6 +20,11 @@ linear time) has bottleneck $\\ge \\beta$, hence reduced cost $\\le 1 / \\beta -
 added, and the LP is optimal when none is negative (every path is considered at $\\beta = b(P)$). HiGHS solves the
 restricted master LP; the greedy decomposition gives the first columns.
 
+**Bounds at every iteration.** Every column contains a constrained edge, so $\\sum_P \\lambda_P \\le T = \\sum_e f(e)$,
+and with $\\bar c_{\\min}$ the most negative reduced cost, $z_{RMP} + T \\bar c_{\\min}$ is a lower bound on the LP
+(`lower_bound`); the column generation also stops (with this bound) when the pricing returns a column already present
+(inaccurate duals).
+
 **Weights and rounding.** The values $\\lambda_P$ (rounded) and $b(P)$ of the paths in the support are the *LP weights*;
 a rounding (the support paths by decreasing $\\lambda_P$, each with the weight $\\min(\\mathrm{round}(\\lambda_P), $ residual
 bottleneck$)$, then the greedy on the residual flow) gives a decomposition, an upper bound.
@@ -131,8 +136,14 @@ class PathLP:
             add_column([(stG.source, p[0])] + list(zip(p[:-1], p[1:])) + [(p[-1], stG.sink)])
         order = _topological(stG)
         thresholds = sorted({f for f in self.flows.values() if f > 0})
-        allowed_base = lambda e: e not in zero
         deadline = start + self.time_limit
+        # every column contains a constrained edge, so Sum_P lambda_P <= Sum_e f(e) =: total, and
+        # value + total * (most negative reduced cost) is a valid lower bound on the LP at every iteration
+        total = sum(f for f in self.flows.values() if f > 0)
+        existing = set()
+        for path, _ in columns:
+            existing.add(tuple(path))
+        self.lower_bound = None
         while True:
             h.run()
             status = h.getModelStatus()
@@ -140,6 +151,7 @@ class PathLP:
                 logger.debug(f"{__name__}: path LP status {status}")
                 break
             self.iterations += 1
+            self.value = h.getInfo().objective_function_value
             duals = h.getSolution().row_dual
             pi = {e: duals[i] for e, i in row_index.items()}
             best = None
@@ -151,15 +163,21 @@ class PathLP:
                 reduced = 1.0 / beta - value
                 if best is None or reduced < best[0]:
                     best = (reduced, path)
+            min_reduced = min(0.0, best[0]) if best is not None else 0.0
+            bound = self.value + total * min_reduced
+            self.lower_bound = bound if self.lower_bound is None else max(self.lower_bound, bound)
             if best is None or best[0] > -1e-9:
                 self.optimal = True
+                self.lower_bound = max(self.lower_bound, self.value - 1e-7 * max(1.0, self.value))
                 break
+            if tuple(best[1]) in existing:
+                # (the duals are not accurate enough to price a new column: stop with the Lagrangian bound)
+                break
+            existing.add(tuple(best[1]))
             if not add_column(best[1]) or self.iterations >= self.max_iterations or time.perf_counter() > deadline:
                 break
-        info = h.getInfo()
-        self.value = info.objective_function_value
-        values = h.getSolution().col_value
-        self.support = [(p, values[i], b) for i, (p, b) in enumerate(columns) if values[i] > 1e-7]
+        values = h.getSolution().col_value if self.value is not None else [0.0] * len(columns)
+        self.support = [(p, values[i], b) for i, (p, b) in enumerate(columns) if i < len(values) and values[i] > 1e-7]
         self.columns = len(columns)
         self.time = time.perf_counter() - start
         return self.optimal
@@ -343,3 +361,44 @@ def heuristic_decompositions(G, flow_attr: str, edges_to_ignore=None, catfish_ti
         except Exception as e:  # (non-integer flows, ...)
             logger.debug(f"{__name__}: catfish skipped: {e}")
     return out
+
+
+# ============================================================================================ MinFlowDecomp hook
+use_path_lp_lowerbound = False
+path_lp_time_limit = 5.0
+# The LP optimum is rounded up after subtracting this margin (LP tolerances)
+PATH_LP_MARGIN = 1e-4
+
+
+def mfd_lower_bound(mfd, lowerbound: int) -> int:
+    """
+    `use_path_lp_lowerbound` (in `MinFlowDecomp.get_lowerbound_k()`): the path LP (module documentation) is a
+    relaxation of MFD, so $\\lceil LB_{LP} \\rceil$ is a lower bound, where $LB_{LP}$ is the LP optimum when the column
+    generation proves it within `path_lp_time_limit` seconds, and otherwise the Lagrangian bound $z_{RMP} + T \\cdot
+    \\min(0, \\bar c_{\\min})$ ($T$ = the sum of the flow values, an upper bound on $\\sum_P \\lambda_P$). Valid with any weights (the LP relaxes them), with subpath constraints (they only
+    remove decompositions) and with ignored edges (their flows are not constrained). Statistics: `path_lp_*`.
+    """
+    import math
+
+    if not mfd.optimization_options.get("use_path_lp_lowerbound", use_path_lp_lowerbound):
+        return lowerbound
+    stats = mfd._bounds_statistics
+    start = time.perf_counter()
+    lp = PathLP(mfd.G, mfd.flow_attr, mfd.edges_to_ignore, stG=mfd._st_graph(),
+                time_limit=mfd.optimization_options.get("path_lp_time_limit", path_lp_time_limit))
+    try:
+        lp.solve()
+    except Exception as e:  # (an LP failure only loses the bound)
+        stats["path_lp_status"] = f"error: {e}"
+        return lowerbound
+    stats["path_lp_time"] = time.perf_counter() - start
+    stats["path_lp_value"] = lp.value
+    stats["path_lp_optimal"] = lp.optimal
+    stats["path_lp_iterations"] = lp.iterations
+    stats["path_lp_bound"] = lp.lower_bound
+    if lp.lower_bound is None:
+        return lowerbound
+    bound = math.ceil(lp.lower_bound - PATH_LP_MARGIN * max(1.0, lp.lower_bound))
+    stats["path_lp_lowerbound"] = bound
+    stats["path_lp_lowerbound_before"] = lowerbound
+    return max(lowerbound, bound)

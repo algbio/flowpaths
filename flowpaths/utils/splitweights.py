@@ -798,16 +798,15 @@ def mfd_lower_bound(mfd, lowerbound: int) -> int:
     exactly $k$ positive paths), raise the bound to $k + 1$. Valid also with subpath constraints (they only remove
     decompositions) and ignored edges (the cuts are checked to be one-crossing); integer weights only.
     """
-    options = mfd.optimization_options
-    if not options.get("use_split_weights_lowerbound", use_split_weights_lowerbound):
+    if not mfd.optimization_options.get("use_split_weights_lowerbound", use_split_weights_lowerbound):
         return lowerbound
     cuts = _mfd_cuts(mfd)
     if cuts is None:
         return lowerbound
     stats = mfd._bounds_statistics
     start = time.perf_counter()
-    max_extra = options.get("split_weights_max_extra", split_weights_max_extra)
-    deadline = time.perf_counter() + options.get("split_weights_time_limit", split_weights_time_limit)
+    max_extra = mfd.optimization_options.get("split_weights_max_extra", split_weights_max_extra)
+    deadline = time.perf_counter() + mfd.optimization_options.get("split_weights_time_limit", split_weights_time_limit)
     width = max(_size(V) for _, V in cuts)
     stats["split_weights_lowerbound_before"] = lowerbound
     k = max(lowerbound, width)
@@ -852,8 +851,7 @@ def mfd_decide_k(mfd, k: int):
     remaining time); on a time-out, the loop goes on with the kFlowDecomp model at $k$. Returns `("infeasible", None)`,
     `("solved", model)` or `(None, None)`. Statistics: `split_weights_decisions` ([k, status, engine, seconds]).
     """
-    options = mfd.optimization_options
-    if not options.get("optimize_with_split_weights", optimize_with_split_weights):
+    if not mfd.optimization_options.get("optimize_with_split_weights", optimize_with_split_weights):
         return None, None
     stats = mfd._bounds_statistics
     if len(mfd.subpath_constraints) > 0:
@@ -862,17 +860,17 @@ def mfd_decide_k(mfd, k: int):
     cuts = _mfd_cuts(mfd)
     if cuts is None:
         return None, None
-    max_extra = options.get("split_weights_max_extra", split_weights_max_extra)
+    max_extra = mfd.optimization_options.get("split_weights_max_extra", split_weights_max_extra)
     width = max(_size(V) for _, V in cuts)
     if not (width <= k <= width + max_extra):
         return None, None
     start = time.perf_counter()
     decisions = stats.setdefault("split_weights_decisions", [])
-    result = _result_at(mfd, cuts, k, max_extra, time.perf_counter() + options.get("split_weights_time_limit", split_weights_time_limit))
+    result = _result_at(mfd, cuts, k, max_extra, time.perf_counter() + mfd.optimization_options.get("split_weights_time_limit", split_weights_time_limit))
     if result.status == "infeasible":
         decisions.append([k, "infeasible", "candidates", round(time.perf_counter() - start, 4)])
         return "infeasible", None
-    cap = options.get("split_weights_mfdw_time_limit", split_weights_mfdw_time_limit)
+    cap = mfd.optimization_options.get("split_weights_mfdw_time_limit", split_weights_mfdw_time_limit)
     remaining = mfd.time_limit - mfd.solve_time_elapsed
     budget = min(cap if cap is not None else float("inf"), 0.5 * remaining)
     if not budget > 0.01:
@@ -880,7 +878,7 @@ def mfd_decide_k(mfd, k: int):
     solver_options = dict(mfd.solver_options)
     deadline = time.perf_counter() + budget
     models = []
-    if result.status == "complete" and len(result.values) <= options.get("split_weights_max_values", split_weights_max_values):
+    if result.status == "complete" and len(result.values) <= mfd.optimization_options.get("split_weights_max_values", split_weights_max_values):
         models.append(("mfdw_candidates", lambda so: mfdbounds.MFDWModel(
             G=mfd.G, flow_attr=mfd.flow_attr, edges_to_ignore=mfd.edges_to_ignore, weights=result.values,
             lowerbound=k, upperbound=k, solver_options=so, weight_count_bounds=result.multiplicity_bounds())))

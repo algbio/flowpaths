@@ -101,7 +101,8 @@ def _with_zero_edge(G, seed):
     for _ in range(20):
         a, b = sorted(rnd.sample(range(len(nodes)), 2))
         u, v = nodes[a], nodes[b]
-        if not H.has_edge(u, v):
+        # (keep the sources and sinks)
+        if not H.has_edge(u, v) and H.out_degree(u) > 0 and H.in_degree(v) > 0:
             H.add_edge(u, v, flow=0)
             return H
     return H
@@ -223,6 +224,11 @@ MFD_CONFIGS = [
     ("cut_weight", {**CUT, "optimize_with_symmetry_breaking_weight_order": True}),
     ("cut_lex", {**CUT, "optimize_with_symmetry_breaking_lexicographic_paths": True}),
     ("all", {**SPLIT, **CUT, "optimize_with_symmetry_breaking_weight_order": True}),
+    ("path_lp", {"use_path_lp_lowerbound": True}),
+    ("path_lp_split", {"use_path_lp_lowerbound": True, **SPLIT}),
+    ("heuristics", {"optimize_with_heuristic_weights": True, "optimize_with_mfdw": True}),
+    ("heuristics_probe", {"optimize_with_heuristic_weights": True, "optimize_with_restricted_weights_probe": True,
+                          "restricted_weights_set": "flows,flows_heuristics,flows_lp"}),
 ]
 
 
@@ -269,7 +275,8 @@ def test_min_flow_decomp_brute_force(seed):
         pytest.skip("too large for brute force")
     _, decompositions = positive_decompositions(G, 8)
     opt = min(len(d) for d in decompositions)
-    for options in (SPLIT, {**SPLIT, "mode": "auto"}, {**SPLIT, "split_weights_max_extra": 3, **CUT}):
+    for options in (SPLIT, {**SPLIT, "mode": "auto"}, {**SPLIT, "split_weights_max_extra": 3, **CUT},
+                    {"use_path_lp_lowerbound": True}):
         model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=options, solver_options=HIGHS)
         model.solve()
         assert len(model.get_solution()["paths"]) == opt
@@ -392,7 +399,7 @@ def test_cut_order_with_given_weights():
     sol = mfd.get_solution()
     superset = sorted(set(sol["weights"])) * 2
     for options in ({}, CUT):
-        model = fp.kFlowDecomp(G, flow_attr="flow", weight_type=int, solution_weights_superset=superset,
+        model = fp.kFlowDecomp(G, flow_attr="flow", k=len(superset), weight_type=int, solution_weights_superset=superset,
                                optimization_options=options, solver_options=HIGHS)
         model.solve()
         assert model.is_solved()
@@ -408,8 +415,11 @@ def test_path_lp_bounds(seed):
     opt = len(mfd.get_solution()["paths"])
     width = fp.stDAG(G).get_width(edges_to_ignore=list(fp.stDAG(G).get_zero_flow_edges("flow")))
     lp = pathlp.PathLP(G, "flow")
-    assert lp.solve()
-    assert width - 1e-6 <= lp.value <= opt + 1e-6
+    optimal = lp.solve()
+    assert lp.lower_bound <= opt + 1e-6
+    assert lp.lower_bound <= lp.value + 1e-9
+    if optimal:
+        assert width - 1e-6 <= lp.value <= opt + 1e-6
     explained = Counter()
     for path, lam, b in lp.support:
         for e in path:
@@ -442,8 +452,21 @@ def test_heuristic_decompositions_are_valid(seed):
         assert len(dec["paths"]) >= opt
 
 
+@pytest.mark.parametrize("seed", range(60))
+def test_path_lp_lower_bound_brute_force(seed):
+    G = _small(seed)
+    if G is None:
+        pytest.skip("too large for brute force")
+    _, decompositions = positive_decompositions(G, 8)
+    opt = min(len(d) for d in decompositions)
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=HIGHS,
+                             optimization_options={"use_path_lp_lowerbound": True})
+    assert model.get_lowerbound_k() <= opt
+    assert model._bounds_statistics.get("path_lp_lowerbound", 0) <= opt
+
+
 def test_options_are_registered():
-    for key in ("optimize_with_split_weights", "use_split_weights_lowerbound", "split_weights_max_extra",
+    for key in ("use_path_lp_lowerbound", "path_lp_time_limit", "optimize_with_heuristic_weights", "optimize_with_split_weights", "use_split_weights_lowerbound", "split_weights_max_extra",
                 "split_weights_time_limit", "split_weights_mfdw_time_limit", "split_weights_max_values",
                 "optimize_with_symmetry_breaking_cut_order"):
         assert key in optimizationoptions.OPTIMIZATION_OPTIONS
