@@ -328,6 +328,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self._solve_with_heuristics()
 
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
+            before = getattr(self, "_lowerbound_before_new_bounds", None)
+            if before is not None and before < self.get_lowerbound_k():
+                mfdw_lowerbound = before if mfdw_lowerbound is None else min(mfdw_lowerbound, before)
             self._solve_with_mfdw(mfdw_lowerbound)
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
@@ -1230,6 +1233,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         if self.optimization_options.get("optimize_with_antichain_weights", safetycuts.optimize_with_antichain_weights):
             self._apply_antichain_weights_certificate(stG)
+
+        # (MFDW keeps the bound before the path LP and the split weights as its constraint: a higher constraint made
+        # it slower in the feeling run, notes/28; it still searches only below the incumbents)
+        self._lowerbound_before_new_bounds = self._lowerbound_k
 
         # The path LP by column generation (a relaxation of MFD, see flowpaths/utils/pathlp.py)
         self._lowerbound_k = pathlp.mfd_lower_bound(self, self._lowerbound_k)
