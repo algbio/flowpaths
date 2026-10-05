@@ -2,6 +2,7 @@ from math import log2
 from math import ceil
 import highspy
 from typing import Union
+import time
 import re
 import os
 import signal
@@ -9,6 +10,15 @@ import math
 import flowpaths.utils as utils
 import numpy as np
 import warnings
+
+class ModelBuildTimeLimitError(TimeoutError):
+    """
+    Raised while a model is being built when its build time exceeds the solver option `build_time_limit` (seconds; by
+    default infinite, i.e. not checked). The loops over k (e.g. `MinFlowDecomp`, `MinFlowDecompCycles`) set it to their
+    remaining time budget, so that a model too large to be built in time ends the search as a time-out instead of
+    running past the time limit (the `time_limit` of the solver itself starts only at `optimize()`).
+    """
+
 
 class SolverWrapper:
     """Unified MILP/LP modelling convenience layer for HiGHS and Gurobi.
@@ -63,6 +73,9 @@ class SolverWrapper:
         - ``threads`` (int): Thread limit for solver (default: ``4``).
         - ``time_limit`` (float): Internal solver time limit in seconds
             (default: ``inf`` = no limit).
+        - ``build_time_limit`` (float): Time budget in seconds for building the model, from the creation of the
+            wrapper until ``optimize()``; exceeding it raises ``ModelBuildTimeLimitError`` (default: ``inf`` = not
+            checked). The loops over k of ``MinFlowDecomp`` / ``MinFlowDecompCycles`` set it to their remaining time.
         - ``use_also_custom_timeout`` (bool): If ``True`` activate an *extra*
             signal based timeout equal to ``time_limit`` (default ``False``).
         - ``presolve`` (str): HiGHS presolve strategy (default ``"choose"``).
@@ -159,6 +172,10 @@ class SolverWrapper:
 
         self.external_solver = kwargs.get("external_solver", SolverWrapper.external_solver)  # Default solver
         self.time_limit = kwargs.get("time_limit", SolverWrapper.time_limit)
+        # The build-time deadline (see ModelBuildTimeLimitError); checked while variables and constraints are added
+        build_time_limit = kwargs.get("build_time_limit", float("inf"))
+        self._build_deadline = None if build_time_limit == float("inf") else time.perf_counter() + max(0.0, build_time_limit)
+        self._build_checks = 0
         self.use_also_custom_timeout = kwargs.get("use_also_custom_timeout", SolverWrapper.use_also_custom_timeout)
         self.tolerance = kwargs.get("tolerance", SolverWrapper.tolerance)  # Default tolerance value
         if self.tolerance < 1e-9:
@@ -346,6 +363,14 @@ class SolverWrapper:
             self._pending_lb_vars.clear()
             self._pending_lb_vals.clear()
 
+    def _check_build_deadline(self, every: int = 1):
+        # Raises ModelBuildTimeLimitError if the build-time deadline has passed (checked once every `every` calls)
+        if self._build_deadline is None:
+            return
+        self._build_checks += 1
+        if self._build_checks % every == 0 and time.perf_counter() > self._build_deadline:
+            raise ModelBuildTimeLimitError("the model could not be built within the time budget (build_time_limit)")
+
     def add_variables(self, indexes, name_prefix: str, lb=0, ub=1, var_type="integer"):
         """Create a set of variables sharing a common name prefix.
 
@@ -379,6 +404,7 @@ class SolverWrapper:
 
         """
         
+        self._check_build_deadline()
     # No internal tracking of prefixes; caller must avoid collisions.
         
         # Normalize bounds to per-index arrays when necessary
@@ -461,6 +487,7 @@ class SolverWrapper:
         name : str, optional
             Optional identifier for the constraint.
         """
+        self._check_build_deadline(every=256)
         if self.external_solver == "highs":
             self.solver.addConstr(expr, name=name)
         elif self.external_solver == "gurobi":
@@ -885,6 +912,8 @@ class SolverWrapper:
             solver is not forcibly terminated beyond the signal alarm; we rely on
             cooperative interruption.
         """
+        # The build is over: the build-time deadline no longer applies (the solver's time_limit does)
+        self._build_deadline = None
         # Resetting the timeout flag
         self.did_timeout = False
         # A new solve replaces the values of a re-fit copy (see solve_copy_with_fixed_variables)

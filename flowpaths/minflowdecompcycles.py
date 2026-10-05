@@ -254,20 +254,30 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 if fd_solver_options["time_limit"] <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before solving with k = {i}")
                     return False
-                fd_model = kflowdecompcycles.kFlowDecompCycles(
-                    G=self.G,
-                    flow_attr=self.flow_attr,
-                    k=i,
-                    weight_type=self.weight_type,
-                    subset_constraints=self.subset_constraints,
-                    subset_constraints_coverage=self.subset_constraints_coverage,
-                    subset_constraints_min_weight=self.subset_constraints_min_weight,
-                    elements_to_ignore=self.edges_to_ignore,
-                    additional_starts=self.additional_starts,
-                    additional_ends=self.additional_ends,
-                    optimization_options=self._get_optimization_options_with_cache(),
-                    solver_options=fd_solver_options,
-                )
+                # The model must also be built within the remaining time (a model with large k and many edges can
+                # take longer to build than the whole time limit, bug E48)
+                if fd_solver_options["time_limit"] != float("inf"):
+                    fd_solver_options["build_time_limit"] = fd_solver_options["time_limit"]
+                try:
+                    fd_model = kflowdecompcycles.kFlowDecompCycles(
+                        G=self.G,
+                        flow_attr=self.flow_attr,
+                        k=i,
+                        weight_type=self.weight_type,
+                        subset_constraints=self.subset_constraints,
+                        subset_constraints_coverage=self.subset_constraints_coverage,
+                        subset_constraints_min_weight=self.subset_constraints_min_weight,
+                        elements_to_ignore=self.edges_to_ignore,
+                        additional_starts=self.additional_starts,
+                        additional_ends=self.additional_ends,
+                        optimization_options=self._get_optimization_options_with_cache(),
+                        solver_options=fd_solver_options,
+                    )
+                except sw.ModelBuildTimeLimitError:
+                    utils.logger.info(f"{__name__}: time limit reached while building the model with k = {i}")
+                    self._bounds_statistics["build_time_limit_reached_k"] = i
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
                 fd_model.solve()
 
             self.solve_statistics = fd_model.solve_statistics

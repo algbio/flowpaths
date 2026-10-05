@@ -355,7 +355,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # The propagation after the anchors proves k = i infeasible without an ILP (see utils/safetypropagation.py)
                 if safetypropagation.mfd_k_is_infeasible(self, i):
                     continue
-                fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
+                # The model must also be built within the remaining time (a model with large k and many edges can
+                # take longer to build than the whole time limit, bug E48)
+                if fd_solver_options.get("time_limit", float("inf")) != float("inf"):
+                    fd_solver_options["build_time_limit"] = fd_solver_options["time_limit"]
+                try:
+                    fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
+                except sw.ModelBuildTimeLimitError:
+                    utils.logger.info(f"{__name__}: time limit reached while building the model with k = {i}")
+                    self._bounds_statistics["build_time_limit_reached_k"] = i
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
                 if use_safe_lists_lowerbound and safe_lists_lowerbound is None:
                     safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
                     if safe_lists_lowerbound > i:
