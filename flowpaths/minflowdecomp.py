@@ -19,6 +19,7 @@ from flowpaths.utils import safetycuts
 from flowpaths.utils import restrictedweights
 from flowpaths.utils import safetypropagation
 from flowpaths.utils import catfishheuristic
+from flowpaths.utils import splitweights
 from flowpaths.utils import constrainedcovers
 import copy
 import math
@@ -349,6 +350,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
                     return False
+                # The split weights at k = w + j (see flowpaths/utils/splitweights.py): k decided exactly, without the
+                # kFlowDecomp model, by the candidates or a compact exact model
+                split_status, split_model = splitweights.mfd_decide_k(self, i)
+                if split_status == "infeasible":
+                    continue
+                if split_status == "solved":
+                    fd_model = split_model
+
+            if fd_model is None:
                 # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
                 if self._constrained_cover_is_infeasible(i, fd_solver_options):
                     continue
@@ -1172,7 +1182,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         if self.optimization_options.get("optimize_with_antichain_weights", safetycuts.optimize_with_antichain_weights):
             self._apply_antichain_weights_certificate(stG)
-        
+
+        # The split weights at k = w, w + 1, w + 2: no candidate weight multiset, no decomposition into k paths
+        # (see flowpaths/utils/splitweights.py)
+        self._lowerbound_k = splitweights.mfd_lower_bound(self, self._lowerbound_k)
+
         return self._lowerbound_k
 
     def _apply_antichain_weights_certificate(self, stG):

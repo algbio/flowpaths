@@ -73,7 +73,8 @@ restricted_weights_engine = "auto"
 optimize_with_forced_weights = False
 optimize_with_forced_weight_counts = False
 
-RESTRICTED_WEIGHT_SETS = ("flows", "flows_pow2", "flows_diffs", "antichain", "mingenset", "mingenset_flows", "greedy_flows")
+RESTRICTED_WEIGHT_SETS = ("flows", "flows_pow2", "flows_diffs", "antichain", "mingenset", "mingenset_flows", "greedy_flows",
+                          "flows_heuristics", "flows_lp")
 RESTRICTED_WEIGHT_ENCODINGS = ("z", "y")
 RESTRICTED_WEIGHT_ENGINES = ("auto", "mfdw", "layered")
 
@@ -114,7 +115,11 @@ def candidate_weights(G, flow_attr: str, edges_to_ignore, weight_type, method, s
     - `"antichain"`: the flow values of the edges lying in some maximum antichain (a subset of `"flows"`);
     - `"mingenset"`, `"mingenset_flows"`: a minimum generating set of the flow values (MinGenSet, an ILP within
       `time_limit`), alone or with the flow values (without it, `"flows"`);
-    - `"greedy_flows"`: the flow values and the weights of the greedy (maximum-bottleneck) decomposition.
+    - `"greedy_flows"`: the flow values and the weights of the greedy (maximum-bottleneck) decomposition;
+    - `"flows_heuristics"`: the flow values and the weights of the cheap heuristic decompositions of
+      `flowpaths/utils/pathlp.py` (the greedy, three greedy variants, both variants of the catfish heuristic);
+    - `"flows_lp"`: the flow values and the LP weights of the path LP (column generation, `pathlp.PathLP`, within
+      `time_limit`).
     """
     import flowpaths.stdag as stdag
 
@@ -159,6 +164,21 @@ def candidate_weights(G, flow_attr: str, edges_to_ignore, weight_type, method, s
     if method == "greedy_flows":
         paths, weights = stG.decompose_using_max_bottleneck(flow_attr)
         return _dedup(base + [w for w in weights if w > tolerance], tolerance)
+    if method in ("flows_heuristics", "flows_lp"):
+        from . import pathlp
+        start_time = time.perf_counter()
+        if method == "flows_heuristics":
+            decompositions = pathlp.heuristic_decompositions(
+                G, flow_attr, edges_to_ignore, catfish_time_limit=min(5.0, time_limit) if time_limit else 5.0, stG=stG)
+            extra = [w for dec in decompositions.values() for w in dec["weights"] if w > tolerance]
+        else:
+            lp = pathlp.PathLP(G, flow_attr, edges_to_ignore, time_limit=time_limit if time_limit else 10.0, stG=stG)
+            lp.solve()
+            extra = lp.weights(integer=integer)
+            stats["restricted_weights_lp_value"] = lp.value
+            stats["restricted_weights_lp_optimal"] = lp.optimal
+        stats[f"restricted_weights_{method}_time"] = time.perf_counter() - start_time
+        return _dedup(base + [float(w) if weight_type is float else w for w in extra], tolerance)
     # MinGenSet
     generating_set = minimum_generating_set(stG, flows, weight_type, solver_options, time_limit, stats)
     if generating_set is None:

@@ -896,6 +896,8 @@ def apply_witness_order(model):
         reasons.append("lexicographic order")
     if model._uses_symmetry_breaking_weight_order():
         reasons.append("weight order")
+    if getattr(model, "_cut_order", None) is not None:
+        reasons.append("cut order")
     if any(j >= p for j in getattr(model, "_core_fixed_path_weights", {})):
         reasons.append("weights assigned to free layers")
     if reasons:

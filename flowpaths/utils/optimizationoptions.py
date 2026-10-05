@@ -32,6 +32,7 @@ OPTIMIZATION_OPTIONS = {
     "safe_lists_selection_time_limit",
     "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_symmetry_breaking_weight_order",
+    "optimize_with_symmetry_breaking_cut_order",
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
     "optimize_with_unitig_contraction",
@@ -131,6 +132,13 @@ OPTIMIZATION_OPTIONS = {
     # MinPathCover, kPathCover: one minimum flow instead of the ILP (contiguous subpath constraints with full coverage;
     # see flowpaths/utils/constrainedcovers.py)
     "optimize_with_min_flow_cover",
+    # MinFlowDecomp: the split weights at k = w + j (see flowpaths/utils/splitweights.py)
+    "optimize_with_split_weights",
+    "use_split_weights_lowerbound",
+    "split_weights_max_extra",
+    "split_weights_time_limit",
+    "split_weights_mfdw_time_limit",
+    "split_weights_max_values",
     # MinFlowDecomp: the restricted-weight probe before the kFlowDecomp ILP at every k (see flowpaths/utils/restrictedweights.py)
     "optimize_with_restricted_weights_probe",
     "restricted_weights_set",
