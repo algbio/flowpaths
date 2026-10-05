@@ -32,6 +32,7 @@ OPTIMIZATION_OPTIONS = {
     "safe_lists_selection_time_limit",
     "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_symmetry_breaking_weight_order",
+    "optimize_with_symmetry_breaking_cut_order",
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
     "optimize_with_unitig_contraction",
@@ -126,11 +127,23 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_catfish",
     "catfish_time_limit",
     "catfish_mfdw_weights",
+    # MinFlowDecomp: cheap greedy variants as an upper bound and as a source of MFDW weights (see flowpaths/utils/pathlp.py)
+    "optimize_with_heuristic_weights",
     # MinFlowDecomp: the constrained width as a lower bound (alias: optimize_with_constrained_cover_skip)
     "use_constrained_width_lowerbound",
     # MinPathCover, kPathCover: one minimum flow instead of the ILP (contiguous subpath constraints with full coverage;
     # see flowpaths/utils/constrainedcovers.py)
     "optimize_with_min_flow_cover",
+    # MinFlowDecomp: the split weights at k = w + j (see flowpaths/utils/splitweights.py)
+    "optimize_with_split_weights",
+    "use_split_weights_lowerbound",
+    "split_weights_max_extra",
+    "split_weights_time_limit",
+    "split_weights_mfdw_time_limit",
+    "split_weights_max_values",
+    # MinFlowDecomp: the path LP (column generation) as a lower bound (see flowpaths/utils/pathlp.py)
+    "use_path_lp_lowerbound",
+    "path_lp_time_limit",
     # MinFlowDecomp: the restricted-weight probe before the kFlowDecomp ILP at every k (see flowpaths/utils/restrictedweights.py)
     "optimize_with_restricted_weights_probe",
     "restricted_weights_set",

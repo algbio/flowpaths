@@ -277,6 +277,20 @@ def test_rule_restricted_weights_probe():
     assert key not in options
 
 
+def test_rule_split_weights():
+    keys = ("use_split_weights_lowerbound", "optimize_with_split_weights")
+    options, rules = _decisions("mfd", gap=2)
+    assert all(options[k] is True for k in keys) and rules["split_weights"]["fired"]
+    options, rules = _decisions("mfd", gap=0)
+    assert all(options[k] is False for k in keys) and "certified" in rules["split_weights"]["reason"]
+    options, _ = _decisions("mfd", gap=3, has_constraints=True)
+    assert all(options[k] is False for k in keys)
+    options, _ = _decisions("mfd", gap=3, weight_type="float")
+    assert all(options[k] is False for k in keys)
+    options, _ = _decisions("kfd")
+    assert not any(k in options for k in keys)
+
+
 def test_rule_component_dp():
     options, _ = _decisions("klae", components=3, k=3, width=3)
     assert options["optimize_with_component_dp"] is True

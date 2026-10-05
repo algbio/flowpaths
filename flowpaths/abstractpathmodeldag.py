@@ -78,6 +78,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # Off by default: in our experiments, ordering the paths by weight helped MinFlowDecomp with HiGHS a bit, 
     # but slowed down kLeastAbsErrors (see _apply_symmetry_breaking_weight_order)
     optimize_with_symmetry_breaking_weight_order = False
+    # Off by default: order the free paths by the edge they use in a level cut (crossed exactly once by every path), see
+    # _apply_symmetry_breaking_cut_order; with the weight order, ties are broken by weight
+    optimize_with_symmetry_breaking_cut_order = False
     # Off by default: in a DAG, these constraints are implied by the linear relaxation,
     # so they cannot improve its bound (see _apply_lp_tightening_constraints).
     optimize_with_lp_tightening_constraints = False
@@ -337,6 +340,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self._preprocessing_cache = preprocessingcache.cache_for_st_graph(optimization_options, self.G)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
         self.optimize_with_symmetry_breaking_weight_order = optimization_options.get("optimize_with_symmetry_breaking_weight_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_weight_order)
+        self.optimize_with_symmetry_breaking_cut_order = optimization_options.get("optimize_with_symmetry_breaking_cut_order", AbstractPathModelDAG.optimize_with_symmetry_breaking_cut_order)
+        # (the cut, its edge ranks and the ordered pairs of layers, set by _apply_symmetry_breaking_cut_order)
+        self._cut_order = None
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
         self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", AbstractPathModelDAG.given_weights_safety_min_size)
@@ -413,6 +419,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # encodes its constraints (the rows with the weight variables are added in _finalize_safety_cuts())
         self._apply_exact_cut_weights_fixings()
 
+        # Cut order before the lexicographic order (which then starts with the cut edges, see _apply_symmetry_breaking_cut_order)
+        self._apply_symmetry_breaking_cut_order()
         self._apply_symmetry_breaking_lexicographic_paths()
         # C5: witness-order symmetry breaking of the free layers (see flowpaths/utils/safetypropagation.py)
         safetypropagation.apply_witness_order(self)
@@ -1433,6 +1441,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         utils.logger.info(f"{__name__}: Applying symmetry breaking (lex, tie-propagation). Solver size before: {len(self.solver.get_all_variable_names())}")
 
         edge_list = list(self.G_model.edges())
+        if self._cut_order is not None:
+            # With the cut order (path i uses a cut edge of rank >= that of path i - 1), the lexicographic order must
+            # agree with it: the cut edges come first, by decreasing rank (x^i >=_lex x^{i-1} then means that the first
+            # cut edge used by one of the two paths, the one of largest rank, is used by path i)
+            cut_edges = sorted(self._cut_order["ranks"], key=lambda e: -self._cut_order["ranks"][e])
+            in_cut = set(cut_edges)
+            edge_list = cut_edges + [e for e in edge_list if e not in in_cut]
         m = len(edge_list)
 
         # We store the number of paths that have already been fixed (e.g. by the safety optimizations); at most k
@@ -1514,6 +1529,69 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
         utils.logger.info(f"{__name__}: Solver size after: {len(self.solver.get_all_variable_names())}")
     
+    def _apply_symmetry_breaking_cut_order(self):
+        """
+        Breaks the symmetry between the free paths (those not fixed by the safety optimizations) with a *level cut* C of
+        the model graph (`stDAG.get_level_cuts()`): every source-to-sink path of the model graph contains exactly one
+        edge of C, so with ranks r(c) = 1..|C| the rank of path i is $\\rho_i = \\sum_{c \\in C} r(c) x_{c,i}$ (an integer;
+        0 for an empty path), and the rows $\\rho_{i-1} \\le \\rho_i$ for consecutive free paths are valid whenever the
+        free paths are interchangeable (permuting them maps solutions to solutions of the same cost; then some optimal
+        solution has them sorted by rank). This is $|C|$ non-zeros per pair, against the $2m$ binaries and $6m$ rows per
+        pair of the lexicographic order. C is the level cut with the most edges that the free paths may use (not fixed
+        to 0 in all of them); the ranks follow the flow values of the cut edges (then the edge names).
+
+        - With the weight order (`optimize_with_symmetry_breaking_weight_order`), the free paths are sorted by (rank,
+          weight): $w_{i-1} - w_i \\le M (\\rho_i - \\rho_{i-1})$ replaces $w_{i-1} \\le w_i$.
+        - With the lexicographic order, its edge order starts with the edges of C by decreasing rank, so that both orders
+          agree (the cut rows are then implied by the lexicographic rows, and tighter in the linear relaxation).
+        - With given weights, only consecutive free paths with the same given weight are ordered (as the lexicographic
+          order does); if some free path has an assigned weight (antichain weights "given" / "given_values", or any
+          other weight fixed per layer), nothing is done (the free paths are no longer interchangeable).
+        """
+        if self.is_solved() or not self.optimize_with_symmetry_breaking_cut_order:
+            return
+        stats = self.solve_statistics
+        n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
+        if any(j >= n_fixed for j in (getattr(self, "_core_fixed_path_weights", None) or {})):
+            stats["cut_order_status"] = "skipped: weights assigned to free layers"
+            return
+        if self.given_weights is None:
+            pairs = [(i - 1, i) for i in range(n_fixed + 1, self.k)]
+        else:
+            pairs, last = [], {}
+            for i in range(n_fixed, self.k):
+                if self.given_weights[i] in last:
+                    pairs.append((last[self.given_weights[i]], i))
+                last[self.given_weights[i]] = i
+        if not pairs:
+            stats["cut_order_status"] = "skipped: fewer than 2 free layers"
+            return
+        free = sorted({i for pair in pairs for i in pair})
+        zeros = self.edges_set_to_zero
+        cuts = preprocessingcache.cached(
+            self._preprocessing_cache, ("level_cuts", self.contraction.method), self.G_model.get_level_cuts, anchor=self.G)
+        best = None
+        for cut in cuts:
+            usable = [e for e in cut if any((e[0], e[1], i) not in zeros for i in free)]
+            if best is None or len(usable) > len(best):
+                best = usable
+        if best is None or len(best) < 2:
+            stats["cut_order_status"] = "skipped: no level cut with 2 usable edges"
+            return
+        exact = self._model_exact_flows() if hasattr(self, "_model_exact_flows") else None
+        exact = exact or {}
+        ordered = sorted(best, key=lambda e: (exact.get(e, float("inf")), str(e)))
+        ranks = {e: r + 1 for r, e in enumerate(ordered)}
+        rank_expr = {i: self.solver.quicksum(ranks[e] * self.edge_vars[(e[0], e[1], i)] for e in ordered
+                                             if (e[0], e[1], i) not in zeros) for i in free}
+        for (i_prev, i) in pairs:
+            self.solver.add_constraint(rank_expr[i] - rank_expr[i_prev] >= 0, name=f"sym_cut_order_i={i}")
+        self._cut_order = {"ranks": ranks, "pairs": pairs, "rank_expr": rank_expr}
+        stats["cut_order_status"] = "applied"
+        stats["cut_order_cut_size"] = len(ordered)
+        stats["cut_order_pairs"] = len(pairs)
+        stats["optimizations_applied"].add("optimize_with_symmetry_breaking_cut_order")
+
     def _uses_symmetry_breaking_weight_order(self) -> bool:
         """
         Returns whether the symmetry between the free paths is broken by ordering their weights (see `_apply_symmetry_breaking_weight_order`):
@@ -1545,6 +1623,18 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
         # The first n_fixed paths were fixed to safe paths or sequences, so they are not interchangeable with the others
         n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
+        if self._cut_order is not None:
+            # With the cut order, the free paths are sorted by (cut rank, weight): the weights are ordered only between
+            # consecutive paths using the same cut edge, w_{i-1} - w_i <= M (rank_i - rank_{i-1}), M = the weight bound
+            big_m = self._path_weight_ub() if hasattr(self, "_path_weight_ub") else self.w_max
+            rank = self._cut_order["rank_expr"]
+            for (i_prev, i) in self._cut_order["pairs"]:
+                self.solver.add_constraint(
+                    path_weights_vars[i_prev] - path_weights_vars[i] <= big_m * (rank[i] - rank[i_prev]),
+                    name=f"sym_cut_weight_order_i={i}",
+                )
+            self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_weight_order")
+            return
         for i in range(n_fixed + 1, self.k):
             self.solver.add_constraint(
                 path_weights_vars[i - 1] <= path_weights_vars[i],
