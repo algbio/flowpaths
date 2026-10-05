@@ -87,6 +87,14 @@ class SolverWrapper:
             (default ``"minimize"``).
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
             through via ``Env.setParam`` before model creation.
+        - ``highs_options`` (dict): optional extra HiGHS options (name -> value,
+            see https://ergo-code.github.io/HiGHS/stable/options/definitions/),
+            set with ``Highs.setOptionValue`` after the options above, so they
+            override them (also in the copies solved by
+            ``solve_copy_with_fixed_variables``). An unknown option name or an
+            invalid value raises ``ValueError``. Overriding the tolerances or the
+            gaps set from ``tolerance`` is logged as a warning (we observed wrong
+            optima with tolerances below 1e-6, bug E1). Ignored with Gurobi.
         - ``objective_cutoff`` (float): for minimization, discard every solution
             whose objective value is larger than this value (with HiGHS, the
             constraint objective <= cutoff is added to the model before solving,
@@ -217,6 +225,7 @@ class SolverWrapper:
         self._highs_linear_objective = None
         self._highs_cutoff_applied_to = None
 
+        self.highs_options = {}
         if self.external_solver == "highs":
             self.solver = HighsCustom()
             self.threads = kwargs.get("threads", SolverWrapper.threads)
@@ -232,6 +241,8 @@ class SolverWrapper:
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
             if self.objective_target is not None:
                 self.solver.setOptionValue("objective_target", self.objective_target)
+            self.highs_options = SolverWrapper._check_highs_options(kwargs.get("highs_options", None))
+            SolverWrapper._apply_highs_options(self.solver, self.highs_options)
         elif self.external_solver == "gurobi":
             import gurobipy
 
@@ -309,6 +320,31 @@ class SolverWrapper:
 
         # MIP start values (HiGHS), passed to the solver right before solving (see set_start_values)
         self._pending_start_values = {}  # dict[column index, float]
+
+    # HiGHS options set from `tolerance` (or by the wrapper for correctness); overriding them is logged as a warning
+    _highs_guarded_options = ("mip_rel_gap", "mip_abs_gap", "mip_feasibility_tolerance", "primal_feasibility_tolerance",
+                              "dual_feasibility_tolerance", "threads", "objective_bound")
+
+    @staticmethod
+    def _check_highs_options(highs_options) -> dict:
+        if highs_options is None:
+            return {}
+        if not isinstance(highs_options, dict):
+            utils.logger.error(f"{__name__}: `highs_options` must be a dict (option name -> value).")
+            raise ValueError("`highs_options` must be a dict (option name -> value).")
+        for name in highs_options:
+            if name in SolverWrapper._highs_guarded_options:
+                utils.logger.warning(f"{__name__}: `highs_options` overrides the HiGHS option `{name}` set by flowpaths "
+                                     f"(accuracy: see the `tolerance` option).")
+        return dict(highs_options)
+
+    @staticmethod
+    def _apply_highs_options(highs_solver, highs_options: dict):
+        for name, value in highs_options.items():
+            status = highs_solver.setOptionValue(str(name), value)
+            if status == highspy.HighsStatus.kError:
+                utils.logger.error(f"{__name__}: HiGHS rejected the option `{name}` = {value!r}.")
+                raise ValueError(f"HiGHS rejected the option `{name}` = {value!r} (unknown name or invalid value).")
 
     def queue_fix_variable(self, var, value: Union[int, float]):
         """Queue a variable to be fixed (LB=UB=value) in a later batch update."""
@@ -1536,6 +1572,8 @@ class SolverWrapper:
             copy_solver.setOptionValue("mip_abs_gap", tolerance)
             copy_solver.setOptionValue("mip_feasibility_tolerance", tolerance)
             copy_solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
+            SolverWrapper._apply_highs_options(copy_solver, {name: value for name, value in self.highs_options.items()
+                                                             if name not in ("time_limit", "log_to_console", "output_flag")})
             if len(variables) > 0:
                 idxs = np.array([var.index for var in variables], dtype=np.int32)
                 vals = np.array(values, dtype=np.float64)
