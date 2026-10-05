@@ -342,6 +342,12 @@ SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
     "constraints (research/integration2; 400 btad640 / sea24 dev graphs): HiGHS 394 -> 400, Gurobi 396 -> 400 solved "
     "(RefSim subpaths 114 -> 119, 116 -> 119; 2.1x / 3.0x on > 1 s), LB raised on 62; 0.86-0.97x on ms graphs")
+CATFISH_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): 370 hard MFD DAGs (auto_selection 208, notes/17 sets, "
+    "catfish-LP simulated and Salmon 300 s time-outs): HiGHS 156 -> 167 solved (+11, none lost), geo-mean 1.32x (1.49x "
+    "where auto > 1 s); Gurobi 169 -> 172 (+5 / -2; both losses solved 1 of 3 times by either config near 60 s), 1.23x "
+    "(1.39x); catfish-LP simulated time-outs HiGHS 25 -> 33, 1.88x, Gurobi 21 -> 23, 2.58x; catfish median 0.12 s, max "
+    "4.5 s. One MFDW with W = default + catfish weights (union) beat a second MFDW run (1.17x / 1.09x)")
 MIN_FLOW_COVER_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
     "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
@@ -407,6 +413,22 @@ def _decide_mfdw(f):
             (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
              else "no greedy certificate (ignored edges or flow not conserved)")
             + ": MFDW gives an upper bound that stops the search over k earlier", True)
+
+
+def _decide_catfish(f):
+    # The catfish heuristic (flowpaths/utils/catfishheuristic.py): gated like MFDW, whose weights it extends
+    key = "optimize_with_catfish"
+    gap = f["gap"]
+    if f["has_constraints"]:
+        return {key: False}, "subpath constraints (catfish's paths need not satisfy them)", False
+    if f["weight_type"] != "int":
+        return {key: False}, f"weight_type = {f['weight_type']} (as MFDW, integer weights)", False
+    if gap is not None and gap < MFDW_MIN_GAP:
+        return {key: False}, f"greedy = {f['ub']} = lower bound {f['lb']}: already certified optimal", False
+    return ({key: True},
+            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
+             else "no greedy certificate (ignored edges or flow not conserved)")
+            + ": catfish's decomposition is an upper bound, and its path weights are added to MFDW's", True)
 
 
 def _decide_restricted_weights_probe(f):
@@ -507,6 +529,13 @@ def _define_rules():
                   "stops at U; it is useless when the greedy decomposition already meets the lower bound.",
         decide=_decide_mfdw,
         evidence="MFD without constraints: gap >= 2: 1.53-1.77x; gap = 0: 0.77x (overhead only)"))
+    register_auto_rule(AutoRule(
+        name="catfish", keys=("optimize_with_catfish",), models=frozenset({"mfd"}),
+        mechanism="The Catfish heuristic (Shao and Kingsford) resolves equations between edge weights before a greedy; "
+                  "its decomposition is an upper bound of the search over k (returned when k reaches it), and its path "
+                  "weights, added to the weights of MFDW, let MFDW find better upper bounds.",
+        decide=_decide_catfish,
+        evidence=CATFISH_EVIDENCE))
     register_auto_rule(AutoRule(
         name="restricted_weights_probe", keys=("optimize_with_restricted_weights_probe",), models=frozenset({"mfd"}),
         mechanism="When the search over k reaches k, no decomposition into fewer paths exists, so a decomposition into k "

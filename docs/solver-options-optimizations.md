@@ -258,7 +258,7 @@ These options are read by `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSqu
 ### 2.7 Auto mode: optimizations chosen from features of the input
 
 With `optimization_options={"mode": "auto"}`, the models `MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`,
-`kMinPathError`, `kLeastSquares`, their versions with cycles, and `MinPathCover` (one rule) choose the optimizations below from cheap features of the input
+`kMinPathError`, `kLeastSquares`, their versions with cycles, and `MinPathCover` (two rules) choose the optimizations below from cheap features of the input
 (milliseconds; one min-flow, one greedy decomposition, one unitig pass). The principle is: *an optimization is applied
 when a feature says that its mechanism has something to work on*. All these optimizations are exact, so the auto
 mode changes the running time, never the optimal objective value.
@@ -281,6 +281,7 @@ mode changes the running time, never the optimal objective value.
 | flow-safe sequences | `optimize_with_flow_safe_sequences` | always (`MinFlowDecomp`, `kFlowDecomp` on DAGs) | a sequence with positive sequence excess lies in a path of every decomposition; the safe lists extended to maximal such sequences are longer and more often pairwise incompatible, so more layers are fixed (see [Flow-safe sequences](#flow-safe-sequences-models-with-exact-flows-on-dags)) |
 | safe-list selection | `safe_lists_selection` (overridden also by `optimize_with_safety_from_largest_antichain`) | always `"incompatible_lex"` (`MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`, `kMinPathError` on DAGs, and `MinFlowDecompCycles`; the other walk models and `kLeastSquares` keep `"antichain"`) | pairwise-incompatible safe lists lie in different paths of every solution; the largest such set (then the one fixing the most variables) fixes more layers than the lists through a maximum-weight edge antichain (milliseconds, never fewer lists) |
 | safe-lists lower bound | `use_safe_lists_lowerbound` | always (MFD); `MinPathCover` with subpath constraints of full coverage | c pairwise-incompatible lists of the kFlowDecomp (kPathCover) pool prove k &ge; c, which can exceed the width; with `"incompatible_lex"` c is the number of fixed lists (free) |
+| min-flow path cover | `optimize_with_min_flow_cover` | `MinPathCover` without subpath constraints, or with contiguous ones of full coverage | after removing the constraints contained in others, "lie on a common path and start earlier" is a partial order, so a minimum path cover with subpath constraints is one minimum flow, without any ILP (400 btad640 / SEA24 graphs: all solved by both, 4.8&times; / 6.7&times; faster with HiGHS / Gurobi) |
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`, `kLeastSquares`, also with cycles; for the least-squares models T(U) = {e : &lambda;<sub>e</sub> f(e)<sup>2</sup> &gt; U}) | an edge whose error alone exceeds U is covered in every optimal solution |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always (not the least-squares models, which do not read it: `kLeastSquares` always bounds the weights by F) | big-M constants F instead of k&middot;F |
