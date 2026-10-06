@@ -131,6 +131,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_heuristic_weights",
     # MinFlowDecomp: the constrained width as a lower bound (alias: optimize_with_constrained_cover_skip)
     "use_constrained_width_lowerbound",
+    # MinFlowDecomp: the k-independent feasibility check of the subpath constraints (see flowpaths/utils/constraintflow.py)
+    "check_constraint_flow_feasibility",
     # MinPathCover, kPathCover: one minimum flow instead of the ILP (contiguous subpath constraints with full coverage;
     # see flowpaths/utils/constrainedcovers.py)
     "optimize_with_min_flow_cover",

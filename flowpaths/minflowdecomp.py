@@ -22,6 +22,7 @@ from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
+from flowpaths.utils import constraintflow
 import copy
 import math
 
@@ -61,6 +62,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # when the constraints are contiguous with full coverage; otherwise, every k is checked with a kPathCover ILP
     # (alias: optimize_with_constrained_cover_skip)
     use_constrained_width_lowerbound = False
+    # With subpath constraints (covered entirely): before anything else, a necessary condition for a decomposition
+    # satisfying them to exist, for any k (flowpaths/utils/constraintflow.py: the edges used by pairwise-incompatible
+    # constraints carry at least min_weight times their number; one LP). If it fails, solve() returns False at once,
+    # instead of trying every k until the time limit.
+    check_constraint_flow_feasibility = True
     # Pairwise-incompatible safe lists as a lower bound on k (see flowpaths/utils/safeselection.py, notes/05 §O11)
     use_safe_lists_lowerbound = False
     # With use_safe_lists_lowerbound: compute the safe-lists lower bound first, from the pool of safe lists alone (no
@@ -290,6 +296,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
         self._reuse_auto_mode_st_graph()
 
+        if self._constraint_flow_is_infeasible():
+            self.solve_statistics.update(self._bounds_statistics)
+            return False
+
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
             component_split_plan = self._get_component_split_plan()
@@ -334,8 +344,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self._solve_with_mfdw(mfdw_lowerbound)
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
-        # so we try also k = number of edges.
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+        # so we try also k = number of edges. With subpath constraints, at most one more path per constraint: if a
+        # decomposition exists, removing min_weight from the weight of one covering path per constraint leaves a flow
+        # decomposable into at most as many paths as edges.
+        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + len(self.subpath_constraints) + 1):
             if safe_lists_lowerbound is not None and i < safe_lists_lowerbound:
                 continue
             utils.logger.info(f"{__name__}: iteration with k = {i}")
@@ -527,6 +539,25 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self._lowerbound_k = max(self._lowerbound_k or 0, bound)
             self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
         return bound
+
+    def _constraint_flow_is_infeasible(self) -> bool:
+        """
+        With `check_constraint_flow_feasibility` (default `True`) and subpath constraints that must be covered
+        entirely: whether no flow decomposition satisfies them, for any number of paths, by the necessary condition of
+        `flowpaths/utils/constraintflow.py` (one LP, on the remaining time). Statistics: `constraint_flow_check`,
+        `constraint_flow_check_time`.
+        """
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        if len(self.subpath_constraints) == 0 or not full_coverage or not self.optimization_options.get(
+                "check_constraint_flow_feasibility", MinFlowDecomp.check_constraint_flow_feasibility):
+            return False
+        min_weight = componentsplit.constraint_min_weight(self.weight_type, self.subpath_constraints_min_weight, self.solver_options)
+        infeasible = constraintflow.constraint_flow_is_infeasible(
+            self.G, self.flow_attr, self.edges_to_ignore, self.subpath_constraints, min_weight, self.solver_options,
+            time_limit=self.time_limit - self.solve_time_elapsed, statistics=self._bounds_statistics)
+        if infeasible:
+            utils.logger.warning(f"{__name__}: no flow decomposition satisfies the subpath constraints, for any number of paths ({self._bounds_statistics['constraint_flow_check']}), graph id = {utils.fpid(self.G)}")
+        return infeasible
 
     def _uses_constrained_width(self) -> bool:
         return len(self.subpath_constraints) > 0 and self.optimization_options.get(

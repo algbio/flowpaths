@@ -2,6 +2,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.stdag as stdag
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import constraintflow
 import networkx as nx
 from copy import deepcopy
 import time
@@ -178,7 +179,11 @@ class MinErrorFlow():
             lists of edges otherwise. Every element of every constraint (and, for node lists, every edge between consecutive
             nodes) keeps a corrected flow of at least `subpath_constraints_min_flow`, so that the correction cannot remove
             a constrained element. Without this, the minimum-error correction may set such an element to 0, after which the
-            constrained decomposition is infeasible. Default `None` (no such requirement).
+            constrained decomposition is infeasible. Moreover (acyclic graphs), an edge used by `p` pairwise-incompatible
+            constraints (no path contains two of them; e.g. two reads sharing an intron and then diverging) keeps a
+            corrected flow of at least `p * subpath_constraints_min_flow`, since a decomposition needs `p` different paths
+            through it (see `flowpaths/utils/constraintflow.py`); an edge counts as used by a node constraint also when it
+            is the only way between two consecutive nodes of it. Default `None` (no such requirement).
 
         - `subpath_constraints_min_flow: float`, optional
 
@@ -290,6 +295,23 @@ class MinErrorFlow():
             if self.sparsity_lambda != 0:
                 utils.logger.error(f"{__name__}: You cannot set sparsity_lambda != 0 for a graph with cycles.")
                 raise ValueError(f"You cannot set sparsity_lambda != 0 for a graph with cycles.")
+        # The lower bounds of the corrected flow on the edges of the subpath constraints (see subpath_constraints):
+        # subpath_constraints_min_flow on every constrained element, and, on a DAG, min_flow times the number of
+        # pairwise-incompatible constraints using the edge (they need different paths of a decomposition; see
+        # flowpaths/utils/constraintflow.py). Computed on the graph with the candidate edges, which may add paths.
+        self._constraint_flow_lower_bounds = {e: self.subpath_constraints_min_flow for e in self._constrained_internal_edges}
+        if subpath_constraints and self.is_acyclic:
+            union = nx.DiGraph()
+            union.add_nodes_from(self.G_internal.nodes())
+            union.add_edges_from(self.G_internal.edges())
+            union.add_edges_from(self.candidate_indexes)
+            if self.flow_attr_origin == "node":
+                internal_constraints = self.G_internal.get_expanded_subpath_constraints([list(c) for c in subpath_constraints])
+            else:
+                internal_constraints = [[tuple(e) for e in c] for c in subpath_constraints]
+            for e, lb in constraintflow.edge_flow_lower_bounds(union, internal_constraints, self.subpath_constraints_min_flow).items():
+                if self.G.has_edge(*e):
+                    self._constraint_flow_lower_bounds[e] = max(self._constraint_flow_lower_bounds.get(e, 0), lb)
         self.edge_error_scaling = error_scaling_internal
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}
@@ -553,9 +575,10 @@ class MinErrorFlow():
                 var_type="integer" if self.weight_type == int else "continuous",
             )
 
-        # The elements of the subpath constraints keep a positive corrected flow (see subpath_constraints)
-        for index, e in enumerate(sorted(self._constrained_internal_edges, key=str)):
-            self.solver.add_constraint(self.edge_vars[e] >= self.subpath_constraints_min_flow,
+        # The elements of the subpath constraints keep a positive corrected flow, and the edges used by several
+        # pairwise-incompatible constraints keep enough flow for all of them (see subpath_constraints)
+        for index, e in enumerate(sorted(self._constraint_flow_lower_bounds, key=str)):
+            self.solver.add_constraint(self.edge_vars[e] >= self._constraint_flow_lower_bounds[e],
                                        name=f"subpath_constraint_min_flow_{index}")
 
         # Adding flow conservation constraints
