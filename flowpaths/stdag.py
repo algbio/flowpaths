@@ -225,9 +225,15 @@ class stDAG(AbstractSourceSinkGraph):
         if memo_key in memo:
             return memo[memo_key]
 
-        weight_function = {e: 1 for e in self.edges() if e not in edges_to_ignore_set}
-        
-        width = self.compute_max_edge_antichain(get_antichain=False, weight_function=weight_function)
+        # The minimum number of source-sink paths covering the edges that are not ignored (= the maximum antichain of these
+        # edges): one minimum flow, by a greedy cover and augmenting paths (graphutils.dag_min_path_cover_of_edges; the
+        # network simplex of compute_max_edge_antichain took ~0.5 s per call on long graphs with thousands of edges)
+        required = [e for e in self.edges() if e not in edges_to_ignore_set]
+        # (no edge to cover: compute_max_edge_antichain treats an empty weight function as the default weights; kept)
+        width = graphutils.dag_min_path_cover_of_edges(self, self.source, self.sink, required) if required else None
+        if width is None:
+            weight_function = {e: 1 for e in self.edges() if e not in edges_to_ignore_set}
+            width = self.compute_max_edge_antichain(get_antichain=False, weight_function=weight_function)
         if (edges_to_ignore is None or len(edges_to_ignore) == 0):
             self.width = width
         memo[memo_key] = width

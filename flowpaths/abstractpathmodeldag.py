@@ -1,3 +1,4 @@
+import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractsourcesinkmodel as abstractsourcesinkmodel
 from flowpaths.utils import safetypathcovers
@@ -1269,12 +1270,28 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             if end_prev != start_next:
                 gap_pairs.append((end_prev, start_next))
 
-        # For each gap, add edges that can lie on some path bridging the gap
-        for (current_last, current_start) in gap_pairs:
-            for (u, v) in self.G_model.edges:
-                if (u in self.G_model.reachable_nodes_from[current_last]) and (v in self.G_model.nodes_reaching[current_start]):
-                # if (u in reachable_from_last) and (v in can_reach_start):
-                    protected_edges.add((u, v))
+        # For each gap, add edges that can lie on some path bridging the gap: (u, v) with u reachable from the end of the
+        # previous edge and v reaching the start of the next one. Such a u lies between the two in a topological order, so
+        # only the nodes reachable from the gap's start without passing that position are scanned (the gaps of a list
+        # are disjoint intervals: one pass over the graph per list, instead of one per gap; the same edges)
+        if gap_pairs:
+            pos = self.G_model.__dict__.get("_topological_positions")
+            if pos is None:
+                pos = {node: index for index, node in enumerate(nx.topological_sort(self.G_model))}
+                self.G_model.__dict__["_topological_positions"] = pos
+            for (current_last, current_start) in gap_pairs:
+                reaching_start = self.G_model.nodes_reaching[current_start]
+                limit = pos[current_start]
+                seen = {current_last}
+                stack = [current_last]
+                while stack:
+                    u = stack.pop()
+                    for v in self.G_model.successors(u):
+                        if v in reaching_start:
+                            protected_edges.add((u, v))
+                        if v not in seen and pos[v] <= limit:
+                            seen.add(v)
+                            stack.append(v)
 
         # Every other edge is fixed to 0 for this layer i
         return [(u, v) for (u, v) in self.G_model.edges if (u, v) not in protected_edges]
@@ -1307,7 +1324,17 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
         if self.contraction.is_identity:
             return [len(safe_list) for safe_list in safe_lists]
-        return [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in safe_lists]
+        expansion_length = self.__dict__.setdefault("_expansion_length_memo", {})
+        lengths = []
+        for safe_list in safe_lists:
+            total = 0
+            for edge in safe_list:
+                length = expansion_length.get(edge)
+                if length is None:
+                    length = expansion_length[edge] = len(self.contraction.get_expansion(edge))
+                total += length
+            lengths.append(total)
+        return lengths
 
     def _select_safe_lists(self, safe_lists: list, stats: dict = None) -> list:
         """

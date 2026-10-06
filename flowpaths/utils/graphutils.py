@@ -3,6 +3,7 @@ import csv
 import platform
 from itertools import count
 import networkx as nx
+from collections import defaultdict, deque
 import flowpaths.utils as utils
 # NOTE: Do NOT import flowpaths.stdigraph at module import time to avoid a circular
 # import chain: stdag -> graphutils -> stdigraph -> stdag. We instead lazily import
@@ -666,6 +667,89 @@ def min_cost_flow(G: nx.DiGraph, s, t, demands_attr = 'l', capacities_attr = 'u'
     except Exception as e:
         # If there was no feasible flow, return None    
         return None, None
+
+
+def dag_min_path_cover_of_edges(G: nx.DiGraph, source, sink, required) -> int:
+    """
+    The minimum number of `source`-`sink` paths of the DAG `G` covering every edge in `required` (any edge can be used by
+    any number of paths), i.e. the minimum flow with lower bound 1 on the required edges and no capacities; by Dilworth's
+    theorem (edge version) the maximum number of pairwise-incomparable required edges. Returns `None` if some required edge
+    is on no `source`-`sink` path.
+
+    Algorithm (exact): a feasible flow from a greedy cover (repeatedly a path through the most uncovered required edges,
+    one dynamic program over a topological order each), then the flow is decreased by a maximum flow from `sink` to
+    `source` in the residual network (an edge e can be decreased by f(e) - [e required], and increased without limit),
+    with breadth-first augmenting paths. On long, narrow graphs the greedy cover is close to the width, so this takes a few
+    linear passes, where the network simplex of `min_cost_flow` takes a second on graphs with thousands of edges.
+    """
+    required = set(required)
+    if not required:
+        return 0
+    order = list(nx.topological_sort(G))
+    pos = {v: i for i, v in enumerate(order)}
+    flow = defaultdict(int)
+    uncovered = set(required)
+    num_paths = 0
+    while uncovered:
+        # the source-sink path through the most uncovered required edges
+        best = {source: (0, None)}
+        for u in order[pos[source]:]:
+            if u not in best:
+                continue
+            bu = best[u][0]
+            for v in G.successors(u):
+                val = bu + (1 if (u, v) in uncovered else 0)
+                if v not in best or val > best[v][0]:
+                    best[v] = (val, u)
+        if sink not in best or best[sink][0] == 0:
+            return None
+        v = sink
+        while v != source:
+            u = best[v][1]
+            flow[(u, v)] += 1
+            uncovered.discard((u, v))
+            v = u
+        num_paths += 1
+    # decrease the flow: augmenting paths from sink to source in the residual network
+    total = num_paths
+    while True:
+        parent = {sink: None}
+        queue = deque([sink])
+        while queue and source not in parent:
+            x = queue.popleft()
+            # moving forward along (x, y) in the residual network from sink to source means: decrease the flow of an edge
+            # (y, x) (if it can be decreased), or increase the flow of an edge (x, y) (always possible)
+            for y in G.predecessors(x):
+                if y not in parent and flow[(y, x)] - (1 if (y, x) in required else 0) > 0:
+                    parent[y] = (x, "dec")
+                    queue.append(y)
+            for y in G.successors(x):
+                if y not in parent:
+                    parent[y] = (x, "inc")
+                    queue.append(y)
+        if source not in parent:
+            break
+        # bottleneck: the decreasable amounts along the path
+        amount = None
+        y = source
+        while y != sink:
+            x, kind = parent[y]
+            if kind == "dec":
+                cap = flow[(y, x)] - (1 if (y, x) in required else 0)
+                amount = cap if amount is None else min(amount, cap)
+            y = x
+        if amount is None or amount <= 0:
+            break
+        y = source
+        while y != sink:
+            x, kind = parent[y]
+            if kind == "dec":
+                flow[(y, x)] -= amount
+            else:
+                flow[(x, y)] += amount
+            y = x
+        total -= amount
+    return total
 
 
 def max_bottleneck_path(G: nx.DiGraph, flow_attr) -> tuple:
