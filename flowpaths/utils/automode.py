@@ -380,7 +380,10 @@ MIN_FLOW_COVER_EVIDENCE = (
 OBJECTIVE_BOUND_TRUST_MAX_DEPTH = 500
 # The models on DAGs with subpath constraints (research/auto-depth, notes/33): the gap filling of the constraints
 CONSTRAINT_GAP_FILLING_MODELS = frozenset({"mfd", "kfd", "klae", "kmpe", "kls", "mpc"})
-CONSTRAINT_GAP_FILLING_EVIDENCE = "see notes/33 (Huizenga thesis graphs) and results/feeling/huizenga_thesis/tables.md"
+CONSTRAINT_GAP_FILLING_EVIDENCE = (
+    "Huizenga-thesis contig variation graphs (notes/33; 86 DAGs, 60 s, vs auto): kLAE 35 -> 37 / 34 -> 36 solved "
+    "(Gurobi / HiGHS), 1.82x / 1.71x; MinPathCover 86 / 85 -> 86 solved, 3.6x / 3.8x; kMPE 0.95-1.01x; no change on "
+    "klae2, SIRV kLAE 1.03x / 1.10x, kMPE 0.95x / 0.94x (ms instances), same solved")
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
