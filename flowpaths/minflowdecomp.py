@@ -22,6 +22,7 @@ from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
+from flowpaths.utils import coverweights
 import copy
 import math
 
@@ -316,6 +317,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 mfdw_lowerbound = self.get_lowerbound_k()
             safe_lists_lowerbound = self._safe_lists_lowerbound_from_pool()
 
+        # Cover then weights (see flowpaths/utils/coverweights.py): one minimum cover of the edges with positive flow
+        # containing the subpath constraints has the constrained width t (a lower bound); integer weights of its paths
+        # that explain the flow exactly give an optimal decomposition, and the loop over k is not run
+        if coverweights.is_enabled(self):
+            greedy = self._greedy_num_paths()
+            if greedy is not None and greedy <= self.get_lowerbound_k():
+                self._bounds_statistics["cover_weights_status"] = "skipped: the greedy decomposition meets the lower bound"
+            else:
+                certificate = coverweights.mfd_certificate(self)
+                if certificate is not None:
+                    return self._accept_decomposition(certificate)
+
         self._catfish_model = None
         catfish_mfdw_weights = self.optimization_options.get("catfish_mfdw_weights", MinFlowDecomp.catfish_mfdw_weights)
         if catfish_mfdw_weights not in ("union", "second_run"):
@@ -398,18 +411,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     fd_model.solve()
 
             if fd_model.is_solved():
-                self._solution = self._remove_zero_weight_paths(fd_model.get_solution(remove_empty_paths=True))
-                if self.flow_attr_origin == "node":
-                    # If the flow_attr_origin is "node", we need to convert the solution paths from the expanded graph to paths in the original graph.
-                    self._solution["_paths_internal"] = self._solution["paths"]
-                    self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
-                self.set_solved()
-                self.solve_statistics = fd_model.solve_statistics
-                automode.record_report(self)
-                self.solve_statistics.update(self._bounds_statistics)
-                self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
-                self.fd_model = fd_model
-                return True
+                return self._accept_decomposition(fd_model)
             elif fd_model.solver.get_model_status() != sw.SolverWrapper.infeasible_status:
                 # If the model is not solved and the status is not infeasible,
                 # it means that the solver stopped because of an unexpected termination,
@@ -418,6 +420,21 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _accept_decomposition(self, fd_model) -> bool:
+        """The solution of `fd_model` (a solved model with `get_solution()`) becomes the minimum flow decomposition."""
+        self._solution = self._remove_zero_weight_paths(fd_model.get_solution(remove_empty_paths=True))
+        if self.flow_attr_origin == "node":
+            # If the flow_attr_origin is "node", we need to convert the solution paths from the expanded graph to paths in the original graph.
+            self._solution["_paths_internal"] = self._solution["paths"]
+            self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
+        self.set_solved()
+        self.solve_statistics = fd_model.solve_statistics
+        automode.record_report(self)
+        self.solve_statistics.update(self._bounds_statistics)
+        self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+        self.fd_model = fd_model
+        return True
 
     def _reuse_auto_mode_st_graph(self):
         # With the auto mode, the features were computed on an stDAG of self.G (with its width, and the greedy

@@ -188,6 +188,13 @@ OPTIMIZATION_OPTIONS = {
     # flowpaths/utils/productflowconservation.py), and kInexactFlowDecomp
     "optimize_with_product_flow_conservation",
     "product_flow_conservation_families",
+    # MinFlowDecomp (a certificate), kMinPathError, kLeastAbsErrors, kLeastSquares (an incumbent: MIP start, and the
+    # upper bound U of the objective-bound trusted edges): one minimum path cover, then the best weights of its paths
+    # (see flowpaths/utils/coverweights.py); the MIP start of the best objective-bound heuristic solution (kLAE, kLS)
+    "optimize_with_cover_weights",
+    "optimize_with_heuristic_mip_start",
+    "cover_weights_time_limit",
+    "cover_weights_required",
     # kInexactFlowDecomp (research/robust-fd)
     "optimize_with_inexact_flow_safe_paths",
     "optimize_with_weight_sum_lowerbound",

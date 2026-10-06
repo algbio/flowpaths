@@ -734,6 +734,17 @@ class ObjectiveBoundTrustedEdgesMixin:
             candidates[self._objective_upper_bound_source] = self.objective_upper_bound
         if len(self.objective_bound_heuristics) > 0:
             candidates.update(self._objective_bound_heuristic_upper_bounds())
+            # Cover then weights (see flowpaths/utils/coverweights.py): one minimum cover of T(U), with the best U so far
+            from flowpaths.utils import coverweights
+            if coverweights.is_enabled(self):
+                values = [value for value in candidates.values() if value is not None]
+                upper_bound = min(values) if len(values) > 0 else None
+                solution = coverweights.objective_bound_heuristic(self, upper_bound)
+                value = None if solution is None else self._objective_bound_evaluate(*solution)
+                self._objective_bound_record_heuristic_solution(value, None if solution is None else solution[0])
+                candidates[coverweights.HEURISTIC_MIN_COVER] = value
+                stats["cover_weights_objective"] = value
+                stats["cover_weights_previous_upper_bound"] = upper_bound
         stats["objective_bound_time"] = time.perf_counter() - start_time
         stats["objective_upper_bound_candidates"] = dict(candidates)
 
