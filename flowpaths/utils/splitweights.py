@@ -883,9 +883,12 @@ def mfd_decide_k(mfd, k: int):
             G=mfd.G, flow_attr=mfd.flow_attr, edges_to_ignore=mfd.edges_to_ignore, weights=result.values,
             lowerbound=k, upperbound=k, solver_options=so, weight_count_bounds=result.multiplicity_bounds())))
     else:
-        V = next(V for name, V in cuts if _size(V) == width and name.startswith("antichain"))
-        models.append(("split_model", lambda so: SplitMFDWModel(
-            mfd.G, mfd.flow_attr, V, k, edges_to_ignore=mfd.edges_to_ignore, solver_options=so)))
+        # (with ignored edges, the widest one-crossing cut can be a level cut and no maximum antichain is one-crossing:
+        # then there is no split model, and k is left to the loop; bug E51)
+        V = next((V for name, V in cuts if _size(V) == width and name.startswith("antichain")), None)
+        if V is not None:
+            models.append(("split_model", lambda so: SplitMFDWModel(
+                mfd.G, mfd.flow_attr, V, k, edges_to_ignore=mfd.edges_to_ignore, solver_options=so)))
     for engine, make in models:
         left = deadline - time.perf_counter()
         if left <= 0.01:
