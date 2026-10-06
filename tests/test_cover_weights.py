@@ -196,7 +196,7 @@ def test_min_flow_decomp_cover_fit_infeasible_falls_back():
     off, _ = _mfd(G, {"optimize_with_greedy": False}, HIGHS, {})
     on, m = _mfd(G, {**CW, "optimize_with_greedy": False}, HIGHS, {})
     assert on == off == 3
-    assert m.solve_statistics["cover_weights_status"] in ("fit infeasible", "certified", "cover below the lower bound 3")
+    assert m.solve_statistics["cover_weights_status"] in ("fit infeasible", "certified", "cover below the lower bound")
 
 
 # ------------------------------------------------------------------------------------------ error models

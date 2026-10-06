@@ -320,7 +320,8 @@ def mfd_certificate(mfd):
     stats["cover_weights_cover_size"] = len(paths)
     if len(paths) < lowerbound:
         # (impossible if the lower bound is valid; kept as a guard)
-        return done(f"cover below the lower bound {lowerbound}")
+        stats["cover_weights_lowerbound"] = lowerbound
+        return done("cover below the lower bound")
     # (t = the constrained width is itself a lower bound, also when it is above `lowerbound`)
     max_weight = max([int(f) for f in flows.values()] + [1])
     fit_start = time.perf_counter()
