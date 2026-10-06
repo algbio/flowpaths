@@ -149,6 +149,9 @@ def compute_features(
         feats["cyclic"] = False
         feats["scc_edge_share"] = 0.0
 
+    # Depth: the number of edges of a longest path of the st-graph, without its global source and sink edges (DAGs)
+    feats["longest_path_edges"] = None if cyclic else max(0, nx.dag_longest_path_length(stG) - 2)
+
     # Unitig contraction: the fraction of the edges of the st-graph kept by the contraction
     try:
         from flowpaths.utils import contraction
@@ -201,6 +204,16 @@ def _conserves_flow(stG, flow_attr, tolerance: float = 1e-9) -> bool:
     return True
 
 
+def _greedy_capacity(stG, flows: dict) -> dict:
+    """The capacities of the greedy U of the error models: the flow of every counted edge, and for the ignored inner
+    edges (no flow to explain, e.g. the edges between the expanded nodes of a node-weighted graph) the largest flow
+    value, as the objective-bound heuristics of the models do (utils/objectivebound.py). Without them, no walk crossed
+    an ignored edge, so on node-expanded graphs the greedy explained nothing and U was the total flow."""
+    max_flow = max(flows.values(), default=0)
+    inner = (e for e in stG.edges() if e[0] != stG.source and e[1] != stG.sink)
+    return {e: (flows[e] if e in flows else max_flow) for e in inner if (flows.get(e, max_flow) or 0) > 0}
+
+
 def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_ignore, error_scaling, constraints):
     from flowpaths.utils import mfdbounds, objectivebound
     width = feats["width"]
@@ -239,7 +252,7 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         # this solution is an upper bound on the optimum of kLeastAbsErrors when it satisfies the constraints (the
         # library computes a possibly smaller U, see utils/objectivebound.py). LB = 0.
         k = feats["k"]
-        capacity = {e: f for e, f in flows.items() if f > 0}
+        capacity = _greedy_capacity(stG, flows)
         walks = objectivebound.widest_walks_greedy(stG, capacity, max_walks=k)
         explained = {}
         for walk, bottleneck in walks:
@@ -261,7 +274,7 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         # decomposition into the k heaviest paths (walks), and T(U) = {e : c_e f_e^2 > U} (utils/objectivebound.py).
         # LB = 0.
         k = feats["k"]
-        capacity = {e: f for e, f in flows.items() if f > 0}
+        capacity = _greedy_capacity(stG, flows)
         walks = objectivebound.widest_walks_greedy(stG, capacity, max_walks=k)
         explained = {}
         for walk, bottleneck in walks:
@@ -362,6 +375,9 @@ MIN_FLOW_COVER_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
     "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
     "9.9x / 10.5x where auto > 1 s), total time 94 -> 11 s / 83 -> 11 s; min flow median 1 ms, max 0.16 s")
+# kLeastAbsErrors on deep DAGs: the objective-bound trusted edges are skipped when the greedy U trusts no edge and the
+# longest path has at least this many edges (research/auto-depth, notes/33; the klae2 dev graphs have <= 188)
+OBJECTIVE_BOUND_TRUST_MAX_DEPTH = 500
 # The models on DAGs with subpath constraints (research/auto-depth, notes/33): the gap filling of the constraints
 CONSTRAINT_GAP_FILLING_MODELS = frozenset({"mfd", "kfd", "klae", "kmpe", "kls", "mpc"})
 CONSTRAINT_GAP_FILLING_EVIDENCE = "see notes/33 (Huizenga thesis graphs) and results/feeling/huizenga_thesis/tables.md"
@@ -512,6 +528,20 @@ def _decide_safe_lists_lowerbound(f):
                 "subpath constraints with full coverage: they can be pairwise incompatible beyond the width" if on else
                 "no subpath constraints with full coverage: the cover-safe lists give at most the width", on)
     return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
+
+
+def _decide_objective_bound_trust(f):
+    # On deep graphs the objective upper bound U, a sum of errors along long paths, exceeds every single-edge cost, so
+    # T(U) is empty and the heuristics for U only cost time (research/auto-depth, notes/33): kLeastAbsErrors on DAGs is
+    # skipped when the longest path has >= OBJECTIVE_BOUND_TRUST_MAX_DEPTH edges and the greedy U of the features
+    # trusts no edge
+    key = "optimize_with_objective_bound_trusted_edges"
+    depth, t = f.get("longest_path_edges"), f.get("trusted_by_u_fraction")
+    if f["model"] == "klae" and depth is not None and depth >= OBJECTIVE_BOUND_TRUST_MAX_DEPTH and t is not None and t == 0:
+        return ({key: False}, f"longest path = {depth} >= {OBJECTIVE_BOUND_TRUST_MAX_DEPTH} edges and |T(U)|/m = 0 for "
+                              f"the greedy U: U exceeds every single-edge error, the heuristics would only cost time", False)
+    return ({key: True}, "always (the heuristics for U are cheap)" if f["model"] != "klae" or depth is None else
+            f"longest path = {depth} edges, |T(U)|/m = {_fmt(t)}", True)
 
 
 def _decide_constraint_gap_filling(f):
@@ -667,7 +697,7 @@ def _define_rules():
         models=frozenset({"klae", "klae_cycles"}) | LS_OBJECTIVE_BOUND_TRUST_MODELS,
         mechanism="An edge whose error alone exceeds an upper bound U is in every optimal solution, so it is trusted "
                   "for safety (|T(U)|/m of the edges).",
-        decide=_always("optimize_with_objective_bound_trusted_edges", "always (the heuristics for U are cheap)"),
+        decide=_decide_objective_bound_trust,
         evidence="kLAE 1.03x; 1.08-1.09x when |T(U)|/m > 0, 1.01x otherwise. kLeastSquares (T(U) = {e : c_e f_e^2 > U}, "
                  "348 DAGs, 60 s): HiGHS 216 -> 229, Gurobi 230 -> 238 solved, time sums -5% / -9%, geo-mean 0.97x / "
                  "0.73x (the heuristics cost ~0.05 s on graphs solved in milliseconds); kLeastSquaresCycles (180 "
