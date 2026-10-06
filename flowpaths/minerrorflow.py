@@ -29,6 +29,8 @@ class MinErrorFlow():
             candidate_edge_unit_cost: float = 1,
             candidate_edge_fixed_cost: float = 0,
             allow_candidate_cycles: bool = False,
+            subpath_constraints: list = None,
+            subpath_constraints_min_flow: float = 1,
             ):
         """
         This class implements a method to optimally correct the weights of a directed acyclic graph, so that:
@@ -168,6 +170,19 @@ class MinErrorFlow():
             If `True`, the model is solved as for a graph with cycles: the corrected flow may then contain a circulation through candidate edges,
             the corrected graph may have cycles, and `sparsity_lambda` must be `0` and `error_norm` must not be `"l2_normalized"`
             (as for graphs with cycles). `additional_starts` / `additional_ends` still apply in this case.
+
+        - `subpath_constraints: list`, optional
+
+            Subpath constraints that a flow decomposition of the corrected flow will have to satisfy (e.g. read paths, for
+            `MinFlowDecomp(..., subpath_constraints=...)` on the corrected graph): lists of nodes if `flow_attr_origin="node"`,
+            lists of edges otherwise. Every element of every constraint (and, for node lists, every edge between consecutive
+            nodes) keeps a corrected flow of at least `subpath_constraints_min_flow`, so that the correction cannot remove
+            a constrained element. Without this, the minimum-error correction may set such an element to 0, after which the
+            constrained decomposition is infeasible. Default `None` (no such requirement).
+
+        - `subpath_constraints_min_flow: float`, optional
+
+            The minimum corrected flow of the constrained elements (default `1`, e.g. one read).
         """
 
         # Handling node-weighted graphs
@@ -221,6 +236,20 @@ class MinErrorFlow():
         self.error_norm = error_norm
 
         self.original_graph_copy = deepcopy(self.G_internal)
+
+        # The elements of the subpath constraints, as edges of the internal graph (see subpath_constraints)
+        self.subpath_constraints_min_flow = subpath_constraints_min_flow
+        self._constrained_internal_edges = set()
+        for constraint in (subpath_constraints or []):
+            if self.flow_attr_origin == "node":
+                elements = list(constraint) + [(u, v) for u, v in zip(constraint, constraint[1:]) if G.has_edge(u, v)]
+                self._constrained_internal_edges.update(self.G_internal.get_expanded_edge(x) for x in elements)
+            else:
+                self._constrained_internal_edges.update(tuple(e) for e in constraint)
+        missing = [e for e in self._constrained_internal_edges if not self.G_internal.has_edge(*e)]
+        if missing:
+            utils.logger.error(f"{__name__}: subpath constraint elements not in the graph: {missing[:5]}")
+            raise ValueError(f"subpath constraint elements not in the graph: {missing[:5]}")
         self.sparsity_lambda = sparsity_lambda
 
         self._set_candidate_edges(
@@ -523,6 +552,11 @@ class MinErrorFlow():
                 ub=self.ub,
                 var_type="integer" if self.weight_type == int else "continuous",
             )
+
+        # The elements of the subpath constraints keep a positive corrected flow (see subpath_constraints)
+        for index, e in enumerate(sorted(self._constrained_internal_edges, key=str)):
+            self.solver.add_constraint(self.edge_vars[e] >= self.subpath_constraints_min_flow,
+                                       name=f"subpath_constraint_min_flow_{index}")
 
         # Adding flow conservation constraints
         for node in self.G.nodes():

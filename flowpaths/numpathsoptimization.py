@@ -73,7 +73,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             If True (default), and a delta-based stopping mode is enabled
             (`stop_on_delta_abs` or `stop_on_delta_rel`), stop immediately and
             report infeasible when an iteration becomes infeasible (including
-            the first tried iteration).
+            the first tried iteration). Exception: with subpath (or subset)
+            constraints, the infeasible iterations before the first feasible one
+            are skipped, since the constraints may need more paths.
 
         - `min_num_paths : int`, optional
 
@@ -342,8 +344,13 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                         f"{__name__}: model id = {id(self)}, iteration with k = {k}, solver reported time limit"
                     )
                     break
+                # With subpath (or subset) constraints, an infeasible k before any feasible one only means that the
+                # constraints need more paths, so the search goes on (it used to stop at the first such k and report
+                # no solution); otherwise, and after a feasible k, an infeasible k stops the search as before
+                constraints_need_more_paths = not found_feasible and self._has_constraints()
                 if (
                     self.stop_on_infeasible_on_delta
+                    and not constraints_need_more_paths
                     and (self.stop_on_delta_abs is not None or self.stop_on_delta_rel is not None)
                     and model_status == sw.SolverWrapper.infeasible_status
                 ):
@@ -481,6 +488,10 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         """
         return self.model.is_valid_solution()
     
+    def _has_constraints(self) -> bool:
+        # Whether the wrapped model gets non-empty subpath (DAG models) or subset (models with cycles) constraints
+        return bool(self.kwargs.get("subpath_constraints")) or bool(self.kwargs.get("subset_constraints"))
+
     def get_lowerbound_k(self):
         
         # Returns the lower bound for number of paths/walks using wrapped model's `get_lowerbound_k()`.
