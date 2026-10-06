@@ -10,6 +10,7 @@ from flowpaths.utils import flowtigs
 from flowpaths.utils import safeselection
 from flowpaths.utils import safetyproducers
 from flowpaths.utils import safetypropagation
+from flowpaths.utils import constraintgaps
 import flowpaths.utils as utils
 import time
 import copy
@@ -89,6 +90,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
     subpath_constraints_min_weight_tolerance_factor = 100
+    # Filling the gaps of the subpath constraints that have a unique bridge (see flowpaths/utils/constraintgaps.py):
+    # exact; makes e.g. the node-path constraints of NodeExpandedDiGraph contiguous
+    optimize_with_constraint_gap_filling = False
     # Contraction of the graph before building the (M)ILP (see flowpaths/utils/contraction.py)
     optimize_with_unitig_contraction = False
     optimize_with_y_to_v_contraction = False
@@ -283,6 +287,15 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                     utils.logger.error(f"{__name__}: If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
                     raise ValueError("If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
 
+        # The gaps of the subpath constraints with a unique bridge are filled (exact, see flowpaths/utils/constraintgaps.py),
+        # only with full coverage (with partial coverage, more edges would change the fraction to cover)
+        self._constraint_gap_filling_stats = None
+        if (optimization_options or {}).get("optimize_with_constraint_gap_filling", AbstractPathModelDAG.optimize_with_constraint_gap_filling) \
+                and len(self.subpath_constraints) > 0 and self.subpath_constraints_coverage == 1 \
+                and self.subpath_constraints_coverage_length in (None, 1) and constraintgaps.has_gaps(self.subpath_constraints):
+            self.subpath_constraints, self._constraint_gap_filling_stats = constraintgaps.fill_unique_gaps(
+                self.G, self.subpath_constraints)
+
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         if self.subpath_constraints_min_weight is not None and self.subpath_constraints_min_weight < 0:
             utils.logger.error(f"{__name__}: subpath_constraints_min_weight must be non-negative, not {self.subpath_constraints_min_weight}")
@@ -290,6 +303,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
         self.solve_statistics = solve_statistics
         self.solve_statistics["optimizations_applied"] = set()
+        if self._constraint_gap_filling_stats is not None:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_constraint_gap_filling")
+            for key in ("gaps", "gaps_filled", "constraints_contiguous", "time"):
+                self.solve_statistics[f"constraint_gap_filling_{key}"] = self._constraint_gap_filling_stats[key]
         self.edge_vars = {}
         self.edge_vars_sol = {}
         # The products weight * edge_vars encoded with the core helper _encode_weight_product(), and their weights

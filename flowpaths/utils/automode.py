@@ -114,6 +114,11 @@ def compute_features(
         "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and all(
             len(R) > 0 and all(isinstance(e, tuple) and len(e) == 2 for e in R)
             and all(a[1] == b[0] for a, b in zip(R, R[1:])) for R in constraints),
+        # the gaps of the constraints (consecutive edges not sharing a node), e.g. the node-path constraints of
+        # NodeExpandedDiGraph; those with a unique bridge are filled by the rule constraint_gap_filling
+        "constraint_gaps": sum(sum(1 for a, b in zip(R, R[1:]) if isinstance(a, tuple) and isinstance(b, tuple)
+                                   and len(a) == 2 and len(b) == 2 and a[1] != b[0]) for R in constraints),
+        "full_coverage": bool(full_coverage),
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
     }
@@ -357,6 +362,9 @@ MIN_FLOW_COVER_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
     "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
     "9.9x / 10.5x where auto > 1 s), total time 94 -> 11 s / 83 -> 11 s; min flow median 1 ms, max 0.16 s")
+# The models on DAGs with subpath constraints (research/auto-depth, notes/33): the gap filling of the constraints
+CONSTRAINT_GAP_FILLING_MODELS = frozenset({"mfd", "kfd", "klae", "kmpe", "kls", "mpc"})
+CONSTRAINT_GAP_FILLING_EVIDENCE = "see notes/33 (Huizenga thesis graphs) and results/feeling/huizenga_thesis/tables.md"
 # The least-squares models do not read optimize_with_tight_weight_bounds: kLeastSquares always bounds the path weights
 # by F (see its constructor), kLeastSquaresCycles by k*F
 WEIGHTED_MODELS = ALL_MODELS - LS_MODELS  # all models of MODEL_KINDS_BY_CLASS have path (walk) weights
@@ -506,6 +514,17 @@ def _decide_safe_lists_lowerbound(f):
     return {"use_safe_lists_lowerbound": True}, "always (MFD; free with safe_lists_selection = incompatible_lex)", True
 
 
+def _decide_constraint_gap_filling(f):
+    key = "optimize_with_constraint_gap_filling"
+    gaps = f.get("constraint_gaps") or 0
+    if gaps > 0 and f.get("full_coverage", True):
+        return ({key: True}, f"{gaps} gaps in the subpath constraints: those with a unique bridge are filled (exact; "
+                             "contiguous constraints avoid the per-gap scans of the safety fixings and of the walk "
+                             "completions, and allow the minimum flow cover)", True)
+    why = "no gaps in the subpath constraints" if gaps == 0 else "partial coverage of the constraints"
+    return {key: False}, why, False
+
+
 def _decide_min_flow_cover(f):
     # MinPathCover: one minimum flow (flowpaths/utils/constrainedcovers.py) instead of the kPathCover ILPs, when the
     # subpath constraints are contiguous with full coverage (or there are none: the minimum flow is then the width)
@@ -515,6 +534,9 @@ def _decide_min_flow_cover(f):
     if f.get("contiguous_full_constraints"):
         return ({key: True}, "contiguous subpath constraints with full coverage: one minimum flow without merging the "
                              "constraints (the minimum is the largest set of pairwise-incompatible items)", True)
+    if f.get("contiguous_after_gap_filling"):
+        return ({key: True}, "subpath constraints contiguous after filling their gaps with unique bridges (rule "
+                             "constraint_gap_filling): one minimum flow", True)
     return {key: False}, "gapped subpath constraints or partial coverage (NP-hard in general): the ILPs", False
 
 
@@ -624,6 +646,16 @@ def _define_rules():
                   "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
         decide=_decide_min_flow_cover,
         evidence=MIN_FLOW_COVER_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="constraint_gap_filling", keys=("optimize_with_constraint_gap_filling",),
+        models=CONSTRAINT_GAP_FILLING_MODELS,
+        mechanism="If the DAG has exactly one path between two consecutive edges of a subpath constraint, every path "
+                  "containing the constraint uses it, so its edges are added to the constraint (exact); node-path "
+                  "constraints of node-expanded graphs (contigs) become contiguous, which avoids one scan of the graph "
+                  "per gap in the safety fixings and in the objective-bound walk completions, and allows the minimum "
+                  "flow cover.",
+        decide=_decide_constraint_gap_filling,
+        evidence=CONSTRAINT_GAP_FILLING_EVIDENCE))
     register_auto_rule(AutoRule(
         name="weighted_cut_lb", keys=("use_weighted_cut_lowerbound",), models=frozenset({"mfd", "mfd_cycles"}),
         mechanism="A higher lower bound on the number of paths skips values of k, and certifies the greedy "
