@@ -16,6 +16,8 @@ import time
 class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # A linear objective to minimize: the optimization option "objective_cutoff" applies (see NumPathsOptimization)
+    supports_objective_cutoff = True
 
     def __init__(
         self,

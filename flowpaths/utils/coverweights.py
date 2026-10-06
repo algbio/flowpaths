@@ -44,6 +44,9 @@ optimize_with_cover_weights = False
 # The MIP start of the best heuristic solution of the objective-bound heuristics (kLAE, kLS); implied by
 # optimize_with_cover_weights
 optimize_with_heuristic_mip_start = False
+# kLAE: without an objective-bound heuristic solution (e.g. the depth gate of the objective-bound trust), the MIP start
+# of the anchored-paths heuristic (anchored_paths_heuristic; research/long-narrow, notes/36)
+optimize_with_anchored_heuristic_start = False
 # kLAE / kLS: the required edges of the cover: "trusted" (T(U) and the trusted edges given as input; the cover can have
 # far fewer than k paths) or "positive" (every edge with positive flow and an error term, as kMinPathError)
 cover_weights_required = "trusted"
@@ -532,10 +535,142 @@ def _kmpe_start(model) -> None:
     done("mip start" if ok else "mip start not set (layer fixings)")
 
 
+def _widest_completion(G, capacity: dict, x, y, pos: dict, avoid: set):
+    """The edges of a widest (maximum-bottleneck) x-y path of the DAG G, among the nodes between x and y in the
+    topological order `pos`, avoiding the edges in `avoid`; ties by fewer edges. None if there is none."""
+    if x == y:
+        return []
+    if pos[x] > pos[y]:
+        return None
+    best = {x: (float("inf"), 0)}
+    parent = {}
+    for u in sorted((v for v in G.nodes() if pos[x] <= pos[v] <= pos[y]), key=pos.__getitem__):
+        if u not in best:
+            continue
+        bw, bl = best[u]
+        for v in G.successors(u):
+            if pos[v] > pos[y] or (u, v) in avoid:
+                continue
+            cand = (min(bw, capacity.get((u, v), 0.0)), bl + 1)
+            if v not in best or cand[0] > best[v][0] or (cand[0] == best[v][0] and cand[1] < best[v][1]):
+                best[v] = cand
+                parent[v] = u
+    if y not in best:
+        return None
+    path, v = [], y
+    while v != x:
+        path.append((parent[v], v))
+        v = parent[v]
+    return list(reversed(path))
+
+
+def anchored_paths_heuristic(model):
+    """
+    A heuristic solution of kLeastAbsErrors on a DAG with subpath constraints, from cuts and covers instead of the greedy
+    decomposition (research/long-narrow, notes/36): (1) one minimum cover of the subpath constraints and of the safe lists
+    fixed to the layers (`paths_to_fix`, e.g. the pairwise-incompatible contigs chosen by incompatible_lex), one minimum
+    flow (at most k paths, since a solution has k paths containing all of them); (2) every cover path keeps the edges of the
+    items it contains and is re-routed between them along widest paths (capacities: the flow values; the ignored edges get
+    the largest flow value), so that it follows the flow; (3) the weights: the median of the flow values of the edges
+    private to the path (on no other path; on long, narrow graphs these are the edges of the maximum antichains that it
+    crosses alone), then the least-absolute-errors re-fit of the objective-bound heuristics (the best weights for these
+    paths); the better of the two. Returns `(value, walks, weights, name)` or None.
+    """
+    import statistics
+    from flowpaths.utils import objectivebound
+    G = model.G
+    pos = {v: i for i, v in enumerate(nx_topological_order(G))}
+    flows = _counted_flows(model)
+    max_flow = max(flows.values(), default=0.0)
+    capacity = {e: (flows[e] if e in flows else max_flow) for e in G.edges()}
+    num_input = getattr(model, "num_input_subpath_constraints", len(model.subpath_constraints))
+    items = [list(R) for R in model.subpath_constraints[:num_input]] + _anchored_lists(model)
+    if len(items) == 0:
+        return None
+    cover, blocks = min_cover(G, required_edges=(), constraints=items)
+    if cover is None or len(cover) > model.k:
+        return None
+    block_edges = [set(b) for b in blocks]
+    paths = []
+    for path in cover:
+        on_path = set(path)
+        keep = set()
+        for b in block_edges:
+            if b <= on_path:
+                keep |= b
+        kept = sorted((e for e in path if e in keep), key=lambda e: pos[e[0]])
+        new_path, cur = [], G.source
+        for e in kept:
+            if e[0] != cur:
+                bridge = _widest_completion(G, capacity, cur, e[0], pos, set())
+                if bridge is None:
+                    return None
+                new_path += bridge
+            new_path.append(e)
+            cur = e[1]
+        if cur != G.sink:
+            bridge = _widest_completion(G, capacity, cur, G.sink, pos, set())
+            if bridge is None:
+                return None
+            new_path += bridge
+        paths.append(new_path)
+    walks = [path_edges_to_nodes(G, p) for p in paths]
+    counts = [objectivebound.walk_edge_counts(G, w) or {} for w in walks]
+    users = defaultdict(int)
+    for c in counts:
+        for e in c:
+            users[e] += 1
+    medians = []
+    for c in counts:
+        private = [flows[e] for e in c if e in flows and users[e] == 1]
+        medians.append(statistics.median(private) if private else statistics.median([flows[e] for e in c if e in flows] or [0.0]))
+    while len(walks) < model.k:
+        walks.append(list(walks[0]))
+        counts.append(dict(counts[0]))
+        medians.append(0.0)
+    covering = objectivebound.covering_walks_of_subpath_constraints(model, counts)
+    weight_ub = model._objective_bound_weight_ub()
+    if model.weight_type == int:
+        weight_ub = math.floor(weight_ub + 1e-9)
+    candidates = [("median", medians)]
+    options = {key: v for key, v in (model.solver_options or {}).items()
+               if key not in ("objective_cutoff", "objective_target", "build_time_limit")}
+    refit = objectivebound.refit_weights_least_absolute_errors(
+        counts, flows, model.edge_error_scaling, model.weight_type, weight_ub, covering,
+        model._objective_bound_min_weight(), options, _time_limit(model, options))
+    if refit is not None:
+        candidates.append(("refit", refit))
+    best, values = None, {}
+    for name, weights in candidates:
+        value = model._objective_bound_evaluate(walks, list(weights))
+        values[name] = value
+        if value is not None and (best is None or value < best[0]):
+            best = (value, walks, list(getattr(model, "_objective_bound_last_evaluated_weights", weights)), name)
+    model.solve_statistics["anchored_heuristic_values"] = values
+    return best
+
+
+def nx_topological_order(G):
+    import networkx as nx
+    return list(nx.topological_sort(G))
+
+
 def _heuristic_start(model) -> None:
     solution = getattr(model, "_objective_bound_heuristic_solution", None)
     weights = getattr(model, "_objective_bound_heuristic_weights", None)
     stats = model.solve_statistics
+    if (solution is None or not weights) and model.optimization_options.get(
+            "optimize_with_anchored_heuristic_start", optimize_with_anchored_heuristic_start) \
+            and type(model).__name__ == "kLeastAbsErrors":
+        start_time = time.perf_counter()
+        heuristic = anchored_paths_heuristic(model)
+        stats["anchored_heuristic_time"] = time.perf_counter() - start_time
+        if heuristic is not None:
+            value, walks, weights, name = heuristic
+            ok = _set_start(model, [list(w) for w in walks], list(weights))
+            stats["heuristic_mip_start"] = ("set" if ok else "not set (layer fixings)") + f" (anchored paths, {name})"
+            stats["heuristic_mip_start_objective"] = value
+            return
     if solution is None or not weights:
         stats["heuristic_mip_start"] = "no heuristic solution"
         return

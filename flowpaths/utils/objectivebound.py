@@ -880,6 +880,39 @@ class ObjectiveBoundTrustedEdgesMixin:
             weights += [0] * (self.k - len(weights))
         return self._objective_bound_evaluate(walks, weights)
 
+    def get_objective_lowerbound_for_any_k(self):
+        """
+        A lower bound on the optimum of this model for **every** number of paths (walks): the distance
+        $\\min_g \\sum_e c_e |f_e - g_e|$ from the flow values to the nearest flow $g$ of the graph (non-negative, conserved at
+        every node except the global source and sink; the ignored and additional edges free, without cost). The flow explained by any
+        solution is such a flow, and its objective is at least this distance (the penalties of the additional edges,
+        the integrality of the weights and the constraints only add to it). One linear program, computed once and cached.
+        Used by [NumPathsOptimization](numpathsoptimization.md) to decide its delta stopping rule without solving the next
+        model. Returns `None` if the LP was not solved.
+        """
+        cached = getattr(self, "_objective_lowerbound_for_any_k", "unset")
+        if cached != "unset":
+            return cached
+        value = None
+        try:
+            counted = self._objective_bound_counted_edges()
+            flows = {e: float(self.G.edges[e][self.flow_attr]) for e in counted}
+            scaling = getattr(self, "edge_error_scaling", {}) or {}
+            options = {key: v for key, v in (self.solver_options or {}).items()
+                       if key not in ("objective_cutoff", "objective_target", "build_time_limit")}
+            time_limit = min(10.0, float(options.get("time_limit", sw.SolverWrapper.time_limit)))
+            corrected = min_error_flow_values(self.G, flows, scaling, set(), options, time_limit)
+            if corrected is not None:
+                value = sum(scaling.get(e, 1) * abs(flows[e] - corrected[e]) for e in flows)
+                # the LP is solved with the solver tolerance: a slightly smaller value stays a lower bound
+                tolerance = float(options.get("tolerance", sw.SolverWrapper.tolerance))
+                value = max(0.0, value - tolerance * (1.0 + abs(value)) - tolerance * len(flows))
+        except Exception as e:  # a bound only
+            logger.debug(f"{__name__}: the lower bound for any k failed: {e}")
+            value = None
+        self._objective_lowerbound_for_any_k = value
+        return value
+
     def _objective_bound_remove_empty_keyword(self) -> str:
         """The keyword argument of `get_solution()` removing the empty paths (walks)."""
         return "remove_empty_paths"
@@ -1441,6 +1474,10 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
     $\\sqrt{U / c_e}$. This is not done for the piecewise-linear approximation, whose breakpoints depend on these bounds:
     so that the approximation, and thus its optimum, is the same with and without this optimization.
     """
+
+    def get_objective_lowerbound_for_any_k(self):
+        # The L1 distance to the nearest flow is not a lower bound of the least-squares objective
+        return None
 
     def _objective_bound_edge_cost(self, edge, flow_value: float, explained_flow: float) -> float:
         return self.edge_error_scaling.get(edge, 1) * (flow_value - explained_flow) ** 2

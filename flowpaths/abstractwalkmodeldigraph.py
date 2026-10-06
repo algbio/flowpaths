@@ -300,7 +300,8 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
             Always call this method before encoding other variables and constraints on the walks.
 
         """
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        from flowpaths.abstractpathmodeldag import objective_cutoff_solver_options
+        self.solver = sw.SolverWrapper(**objective_cutoff_solver_options(self))
 
         # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
         self._contract_graph()

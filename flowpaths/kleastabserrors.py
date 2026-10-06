@@ -14,6 +14,8 @@ import copy
 class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # A linear objective to minimize: the optimization option "objective_cutoff" applies (see NumPathsOptimization)
+    supports_objective_cutoff = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
     supports_symmetry_breaking_weight_order = True
 
@@ -825,8 +827,28 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         return edge_errors_obj + additional_edges_obj
     
     def get_lowerbound_k(self):
-
-        return 1
+        """
+        A lower bound on the number of paths of a feasible solution. With subpath constraints of full coverage, every
+        constraint is a subpath of some path, so k is at least the minimum number of source-sink paths containing all of
+        them: one minimum flow over their contiguous blocks (a constraint with gaps is split into its blocks, which only
+        relaxes it). Otherwise 1. Used by [NumPathsOptimization](numpathsoptimization.md) to start its loop over k.
+        """
+        if self._lowerbound_k is not None:
+            return self._lowerbound_k
+        self._lowerbound_k = 1
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        constraints = [list(c) for c in (self.subpath_constraints or [])[:getattr(self, "num_input_subpath_constraints", None)]
+                       if len(c) > 0]
+        if full_coverage and len(constraints) > 0:
+            try:
+                from flowpaths.utils import constrainedcovers
+                blocks = [block for c in constraints for block in constrainedcovers.contiguous_blocks(c)]
+                size, _ = constrainedcovers.edge_min_cover(self.G, required_edges=(), constraints=blocks)
+                if size is not None:
+                    self._lowerbound_k = max(1, int(size))
+            except Exception as e:  # a lower bound only
+                utils.logger.debug(f"{__name__}: the constraint cover lower bound failed: {e}")
+        return self._lowerbound_k
 
     def _given_weights_safety_instance(self):
         """

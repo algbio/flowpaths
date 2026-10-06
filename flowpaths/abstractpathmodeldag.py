@@ -16,6 +16,26 @@ import time
 import copy
 import math
 
+def objective_cutoff_solver_options(model) -> dict:
+    """
+    The solver options of the main (M)ILP of `model`: its `solver_options`, plus the solver option `objective_cutoff`
+    if the optimization option `"objective_cutoff"` is set and the model supports it (class attribute
+    `supports_objective_cutoff`, a linear objective to minimize). Set by
+    [NumPathsOptimization](numpathsoptimization.md) when it stops on the solver's bounds: the model with k + 1 paths
+    only needs to tell whether a solution below the threshold of the stopping rule exists (infeasible: the rule holds),
+    and, if so, its optimum. The cutoff is passed only to the main solver, never to the small (M)ILPs of the
+    heuristics, nor to the models of the components (see utils/componentsplit.py).
+    """
+    options = dict(model.solver_options or {})
+    optimization_options = getattr(model, "optimization_options", None) or {}
+    cutoff = optimization_options.get("objective_cutoff", None)
+    if cutoff is not None and getattr(model, "supports_objective_cutoff", False):
+        options["objective_cutoff"] = float(cutoff)
+        if isinstance(getattr(model, "solve_statistics", None), dict):
+            model.solve_statistics["objective_cutoff"] = float(cutoff)
+    return options
+
+
 class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
@@ -412,7 +432,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         if self.external_solution_paths is not None:
             return
 
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        self.solver = sw.SolverWrapper(**objective_cutoff_solver_options(self))
 
         # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
         self._contract_graph()

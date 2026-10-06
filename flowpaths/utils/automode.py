@@ -84,6 +84,7 @@ def compute_features(
     given_weights: list = None,
     compute_upper_bound: bool = True,
     full_coverage: bool = True,
+    weight_type_converted: bool = False,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -121,6 +122,9 @@ def compute_features(
         "full_coverage": bool(full_coverage),
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
+        # float weights requested, but every flow value integral: the model uses integer weights (see
+        # integer_weights_for_integral_flows)
+        "weight_type_converted": bool(weight_type_converted),
     }
 
     stG = _st_graph(G, cyclic)
@@ -288,6 +292,52 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         feats["u_relative"] = u / total if total > 0 else 0.0
         trusted = sum(1 for e, f in flows.items() if error_scaling.get(e, 1) * f * f > u)
         feats["trusted_by_u_fraction"] = trusted / feats["m"]
+
+
+# Integer weights for integral flows (research/long-narrow, notes/36): the models whose rules need integer weights (MFDW,
+# catfish, the restricted-weight probe, the split weights, R_agg) skip themselves with float weights, although the flow
+# values are often integers given as floats (e.g. the node abundances of the Huizenga-thesis perfect graphs).
+INTEGER_WEIGHTS_KEY = "optimize_with_integer_weights_for_integral_flows"
+INTEGER_WEIGHTS_MODELS = frozenset({"mfd"})
+# Whether the auto mode converts (see rule integer_weights_for_integral_flows and notes/36 §2 for why this is not on)
+INTEGER_WEIGHTS_IN_AUTO_MODE = False
+INTEGRAL_FLOW_TOLERANCE = 1e-9
+
+
+def flows_are_integral(G, flow_attr: str, edges_to_ignore=(), tolerance: float = INTEGRAL_FLOW_TOLERANCE) -> bool:
+    """Whether every flow value of the edges of G that are not ignored is an integer (within `tolerance`, relative)."""
+    ignored = set(edges_to_ignore or [])
+    seen = False
+    for u, v, f in G.edges(data=flow_attr):
+        if (u, v) in ignored or f is None:
+            continue
+        seen = True
+        if isinstance(f, bool) or not isinstance(f, (int, float)) or abs(f - round(f)) > tolerance * max(1.0, abs(f)):
+            return False
+    return seen
+
+
+def integer_weight_type(model_object, G, flow_attr: str, weight_type: type, edges_to_ignore, optimization_options: dict):
+    """
+    The weight type a model should use: `int` instead of `float` when the option `optimize_with_integer_weights_for_integral_flows`
+    is true (by default: in the auto mode iff INTEGER_WEIGHTS_IN_AUTO_MODE, for the models in INTEGER_WEIGHTS_MODELS) and
+    every flow value is integral; otherwise `weight_type` unchanged. Returns `(weight_type, converted)`.
+
+    For MinFlowDecomp, a decomposition with integer weights is one with real weights, so the minimum with integer weights
+    is at least the minimum with real weights; we know no integral flow where it is larger (none among ~8,600 random small
+    DAGs, and the same k on all 529 perfect-graph runs of notes/33), but we have no proof: the option is off by default.
+    """
+    if weight_type is not float:
+        return weight_type, False
+    optimization_options = optimization_options or {}
+    kind = MODEL_KINDS_BY_CLASS.get(type(model_object).__name__)
+    default = (INTEGER_WEIGHTS_IN_AUTO_MODE and optimization_options.get(MODE_KEY, DEFAULT_MODE) == "auto"
+               and kind in INTEGER_WEIGHTS_MODELS)
+    if not optimization_options.get("optimize_with_integer_weights_for_integral_flows", default):
+        return weight_type, False
+    if not flows_are_integral(G, flow_attr, edges_to_ignore):
+        return weight_type, False
+    return int, True
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -555,6 +605,22 @@ def _decide_objective_bound_trust(f):
             f"longest path = {depth} edges, |T(U)|/m = {_fmt(t)}", True)
 
 
+INTEGER_WEIGHTS_EVIDENCE = (
+    "Huizenga-thesis perfect graphs (notes/33, 279 MFD instances with subpath constraints, 60 s): auto with weight_type "
+    "= int vs float: HiGHS 265 -> 272 solved, Gurobi 265 -> 265 (+1 / -1), the same k on all 529 runs solved by both; "
+    "not on by default: the integer minimum can in principle exceed the real one (no example known), notes/36")
+
+
+def _decide_integer_weights(f):
+    if f.get("weight_type_converted"):
+        return ({INTEGER_WEIGHTS_KEY: True}, "float weights requested and every flow value integral: integer weights "
+                                             "(the integer-only optimizations apply)", True)
+    if f.get("weight_type") == "int":
+        return {INTEGER_WEIGHTS_KEY: False}, "integer weights already", False
+    return ({INTEGER_WEIGHTS_KEY: False}, "off in the auto mode (not proven exact for real weights, notes/36)"
+            if not INTEGER_WEIGHTS_IN_AUTO_MODE else "some flow value is not integral", False)
+
+
 def _decide_constraint_gap_filling(f):
     key = "optimize_with_constraint_gap_filling"
     gaps = f.get("constraint_gaps") or 0
@@ -697,6 +763,12 @@ def _define_rules():
                   "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
         decide=_decide_min_flow_cover,
         evidence=MIN_FLOW_COVER_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="integer_weights_for_integral_flows", keys=(INTEGER_WEIGHTS_KEY,), models=INTEGER_WEIGHTS_MODELS,
+        mechanism="With float weights but integral flow values, the integer-only optimizations (MFDW, catfish, the "
+                  "restricted-weight probe, the split weights) can apply if the model uses integer weights.",
+        decide=_decide_integer_weights,
+        evidence=INTEGER_WEIGHTS_EVIDENCE))
     register_auto_rule(AutoRule(
         name="constraint_gap_filling", keys=("optimize_with_constraint_gap_filling",),
         models=CONSTRAINT_GAP_FILLING_MODELS,

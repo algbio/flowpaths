@@ -200,9 +200,15 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_heuristic_mip_start",
     "cover_weights_time_limit",
     "cover_weights_required",
+    "optimize_with_anchored_heuristic_start",
     # kInexactFlowDecomp (research/robust-fd)
     "optimize_with_inexact_flow_safe_paths",
     "optimize_with_weight_sum_lowerbound",
+    # NumPathsOptimization (read from the optimization options of its models): decide the delta stopping rule with
+    # bounds (a lower bound valid for every k, then the threshold as objective cutoff), see numpathsoptimization.py
+    "optimize_with_delta_bounds",
+    # MinFlowDecomp: integer weights when the weights are float but every flow value is integral (see utils/automode.py)
+    "optimize_with_integer_weights_for_integral_flows",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
@@ -228,6 +234,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "positive_path_weights",
     # the minimum cover computed by the first kPathCover model of MinPathCover (optimize_with_min_flow_cover)
     "min_flow_cover",
+    # the objective cutoff of the main (M)ILP (NumPathsOptimization with optimize_with_delta_bounds)
+    "objective_cutoff",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.
