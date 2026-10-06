@@ -188,6 +188,9 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         self._finalize_safety_cuts()
         # Product flow conservation of the declared product families (see flowpaths/utils/productflowconservation.py)
         self._finalize_product_flow_conservation()
+        # The MIP start of the cover-then-weights incumbent, or of the best heuristic solution (see flowpaths/utils/coverweights.py)
+        from flowpaths.utils import coverweights
+        coverweights.before_solve(self)
         # Warm-start weights of the private-edge bounds (DAG models, see flowpaths/utils/safetypropagation.py)
         if getattr(self, "private_edge_bounds_warm_start", False):
             from flowpaths.utils import safetypropagation
