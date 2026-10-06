@@ -699,18 +699,29 @@ def anchored_paths_heuristic(model):
         if filled:
             constraints.append(filled)
     values, best = {}, None
-    routed = _route_items(G, constraints + _anchored_lists(model), pos, capacity, model.k)
+    start_time = time.perf_counter()
+    anchors = _anchored_lists(model)
+    routed = _route_items(G, constraints + anchors, pos, capacity, model.k)
+    if routed is None:
+        # the widest bridge of a gap can conflict with an anchored list (which may contain another bridge): the
+        # constraints with their gaps (their blocks are covered, then each constraint is put whole on one path)
+        raw = [list(R) for R in model.subpath_constraints[:num_input] if len(R) > 0]
+        routed = _route_items(G, raw + anchors, pos, capacity, model.k)
     if routed is not None:
         best = _fit_paths(model, routed[0], flows, "", values)
     # (B) the extra paths first: a constraint is critical if the cover without it needs fewer paths; such a constraint is
     # in every maximum set of pairwise-incompatible items, so the candidates are the constraints inside the lists
-    # anchored to the layers (pairwise incompatible); each removal of a critical constraint is tried (at most 5 per
+    # anchored to the layers (pairwise incompatible); each removal of a critical constraint is tried (at most 3 per
     # round, k - w rounds), the best fit is kept
     report = getattr(model, "_auto_mode_report", None) or {}
     width = (report.get("features") or {}).get("width")
-    anchors = [set(L) for L in _anchored_lists(model)]
+    anchors = [set(L) for L in anchors]
+    # (B) gets at most 5 s, and at most 10% of the time limit (a heuristic: stopping early only loses candidates)
+    budget = min(5.0, 0.1 * float((model.solver_options or {}).get("time_limit", sw.SolverWrapper.time_limit)))
     if width is not None and model.k > width and len(constraints) > 0 and anchors:
         def size_without(removed):
+            if time.perf_counter() - start_time > budget:
+                return None
             cover, _ = min_cover(G, required_edges=(), constraints=[c for r, c in enumerate(constraints) if r not in removed])
             return None if cover is None else len(cover)
         removed_sets = [frozenset()]
@@ -725,16 +736,18 @@ def anchored_paths_heuristic(model):
                 for r in candidates:
                     if size_without(removed | {r}) == current - 1:
                         nxt.append(removed | {r})
-                        if len(nxt) >= 5:
+                        if len(nxt) >= 3:
                             break
-                if len(nxt) >= 5:
+                if len(nxt) >= 3:
                     break
             if not nxt:
                 break
             removed_sets, current = nxt, current - 1
-        for removed in removed_sets:
+        for index, removed in enumerate(removed_sets):
             if not removed:
                 continue
+            if index > 0 and time.perf_counter() - start_time > budget:
+                break
             routed_b = _route_items(G, [c for r, c in enumerate(constraints) if r not in removed], pos, capacity,
                                     model.k - len(removed))
             extra = [_route_items(G, [constraints[r]], pos, capacity, 1) for r in sorted(removed)]
