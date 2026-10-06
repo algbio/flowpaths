@@ -300,6 +300,7 @@ mode changes the running time, never the optimal objective value.
 | min-flow path cover | `optimize_with_min_flow_cover` | `MinPathCover` without subpath constraints, or with contiguous ones of full coverage | after removing the constraints contained in others, "lie on a common path and start earlier" is a partial order, so a minimum path cover with subpath constraints is one minimum flow, without any ILP (400 btad640 / SEA24 graphs: all solved by both, 4.8&times; / 6.7&times; faster with HiGHS / Gurobi) |
 | weighted-cut bound | `use_weighted_cut_lowerbound` | always (MFD) | a higher lower bound skips values of k and certifies the greedy decomposition |
 | objective-bound trust | `optimize_with_objective_bound_trusted_edges` | always (`kLeastAbsErrors`, `kLeastSquares`, also with cycles; for the least-squares models T(U) = {e : &lambda;<sub>e</sub> f(e)<sup>2</sup> &gt; U}) | an edge whose error alone exceeds U is covered in every optimal solution |
+| heuristic MIP start | `optimize_with_heuristic_mip_start` | `kLeastAbsErrors` with subpath constraints | with subpath constraints the solver finds a first feasible solution late; the best objective-bound heuristic solution (the greedy decomposition, repaired to cover the constraints, with re-fitted weights) is passed as a MIP start. 140 btad640/SEA24 graphs, two runs: HiGHS 31 &rarr; 33 solved, 1.38&ndash;1.42&times;; Gurobi 47 &rarr; 52&ndash;53, 1.04&ndash;1.11&times;; 146 noisy graphs with simulated constraints: HiGHS +2/+3 net, 1.06&ndash;1.10&times;, Gurobi +1/&minus;1, 1.00&ndash;1.02&times;; without constraints and for `kLeastSquares` it was neutral to negative (`notes/29`) |
 | tight weight bounds | `optimize_with_tight_weight_bounds` | always (not the least-squares models, which do not read it: `kLeastSquares` always bounds the weights by F) | big-M constants F instead of k&middot;F |
 | product flow conservation | `optimize_with_product_flow_conservation` | always (`kLeastAbsErrors`, `kLeastSquares`, also with cycles); `kMinPathError` on DAGs when k &gt; width; not MFD | the products w_i·x(e, i) of a path are a flow of value w_i, so the explained flow of the LP relaxation is a flow, and the LP bound is at least the distance from f to the nearest flow (see [2.11](#211-product-flow-conservation)) |
 | given-weights safety (R_agg) | `optimize_with_given_weights_safety` | `kLeastAbsErrors`, `kLeastSquares` (DAGs), UB &minus; LB &gt; 0 and &#124;T(U)&#124;/m &le; 0.5 | the class-flow relaxation of the solutions of objective &le; U proves more safe paths |
@@ -457,7 +458,33 @@ the infeasible k of the loop) are refuted by the solvers in presolve anyway, at 
 fix the weights, and in the error models they find nothing new to fix. The witnesses and
 `"optimize_with_safety_as_subpath_constraints"` were slower (0.12–0.98×). None of them is in the auto mode.
 
-### 2.13 Internal keys
+### 2.13 Cover then weights (research, off by default)
+
+Module `flowpaths/utils/coverweights.py`. One minimum path cover (one minimum flow, `flowpaths/utils/constrainedcovers.py`,
+no solver), then the best weights for these fixed paths (a small model with one weight variable per path and no path
+variables). The cover contains every *required* edge, and every *constraint* as a contiguous subpath; gapped lists are
+split into their contiguous blocks (the minimum cover with gapped constraints is NP-hard). Notes:
+`notes/29_cover_then_weights.md`.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_cover_weights"` | `False` | `MinFlowDecomp` (integer weights, no ignored edges, contiguous subpath constraints with full coverage, or none): the cover of the edges with positive flow containing the subpath constraints has t paths, t = the *constrained width*, a lower bound; if integer weights &ge; 1 of its paths explain the flow exactly (a tiny ILP), the decomposition is optimal and the search over k is not run (a *certificate*); otherwise nothing is concluded. Skipped when the greedy decomposition meets the lower bound. `kMinPathError`: the cover of the edges with positive flow containing the subpath constraints and the safe lists fixed to the paths, with the weights and slacks minimizing the sum of the slacks (an LP; a MILP for integer weights), is passed to the solver as a MIP start. `kLeastAbsErrors`, `kLeastSquares`: an objective-bound heuristic after the greedy ones (best value U): the cover of T(U) (or of the positive edges, below) containing the subpath constraints, the external safe paths and the safe sequences of T(U), with the re-fitted weights (kLAE) or the least-squares weights (the exact MIQP with Gurobi, the piecewise-linear model with HiGHS); its objective value is a candidate for U (a smaller U trusts more edges); with fewer than k paths, copies of weight 0 are added; and the MIP start of the best heuristic solution, as below. | yes |
+| `"optimize_with_heuristic_mip_start"` | `False` | `kLeastAbsErrors`, `kLeastSquares`: the best solution of the objective-bound heuristics (the solution giving U) is passed to the solver as a MIP start (implied by `"optimize_with_cover_weights"`). | yes |
+| `"cover_weights_required"` | `"trusted"` | `kLeastAbsErrors`, `kLeastSquares`: the required edges of the cover: `"trusted"` = T(U) and the trusted edges given as input; `"positive"` = every edge with positive flow and an error term (k paths at k = width). | yes |
+| `"cover_weights_time_limit"` | `10` | Seconds for each fit (at most the remaining time). | yes |
+
+The statistics are in `solve_statistics["cover_weights_*"]` (status, cover size, objective of the fit, times) and
+`solve_statistics["heuristic_mip_start"]`.
+
+In our measurements (`notes/29`; HiGHS and Gurobi, 1 thread, 60 s) the cover itself did not pay. `MinFlowDecomp`: on
+510 hard DAGs with and without subpath constraints the fit certified 11, all of them already certified by the greedy
+decomposition (end to end 0.99&ndash;1.00&times;). `kMinPathError` (k = width): the fit attains the optimum on about a
+fifth of the graphs (median 2&ndash;5&times; the optimum), 0.84&ndash;1.04&times;. `kLeastAbsErrors`/`kLeastSquares`:
+T(U) needs only 0.3&ndash;0.65 k paths and the fit is 4&ndash;15&times; the greedy's U (median); it never improved U for
+`kLeastAbsErrors`. The MIP start of the existing heuristic solution helps `kLeastAbsErrors` with subpath constraints,
+and is in the auto mode there (rule "heuristic MIP start", &sect;2.7).
+
+### 2.14 Internal keys
 
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`), `"min_flow_cover"` (the minimum cover computed by the first `kPathCover` model of `MinPathCover`), `"restricted_weights_domain"` (the weight domain of the restricted-weight probe), `"positive_path_weights"` (set by the search over k of `MinFlowDecomp`: every solution of its `kFlowDecomp` models has only paths of positive weight), `"objective_upper_bound_source"` and `"objective_upper_bound_solution"` (the paths and weights of the solution giving `objective_upper_bound`, passed to a model rebuilt by the safety restarts). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

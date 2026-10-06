@@ -354,12 +354,13 @@ SPLIT_WEIGHTS_EVIDENCE = (
     "Salmon time-outs Gurobi 43 -> 50, 1.92x. The lower bound alone: 1.17x / 1.11x, +2 / +4 solved; it raised L on 211 "
     "of 370 graphs. With subpath constraints (140 btad640 / SEA24 graphs) the lower bound was 0.96x / 0.90x: not enabled")
 HEURISTIC_MIP_START_EVIDENCE = (
-    "vs auto, 1 thread, 60 s (research/cover-weights, notes/29), kLAE (k = width, int): 140 btad640 / SEA24 graphs with "
-    "their subpath constraints: HiGHS 31 -> 33 solved (+2 / -0), geo-mean 1.38x (1.71x where auto > 1 s), Gurobi 47 -> 53 "
-    "(+8 / -2), 1.11x (1.18x); 146 TCBB24 noisy + IsoQuant raw graphs with simulated subpath constraints: HiGHS 69 -> 71 "
-    "(+3 / -1), 1.06x, Gurobi 100 -> 101 (+1 / -0), 1.00x. Without subpath constraints (146 graphs): HiGHS 76 -> 74 "
-    "(-2), Gurobi 94 -> 99: not enabled there. kLeastSquares: 0.97-1.09x, -1 to -3 solved: not enabled. The cover of "
-    "T(U) as a further heuristic (optimize_with_cover_weights) never improved U for kLAE: not enabled")
+    "vs auto, 1 thread, 60 s (research/cover-weights, notes/29), kLAE (k = width, int), two independent runs (3e753ac, "
+    "134d0f3): 140 btad640 / SEA24 graphs with their subpath constraints: HiGHS 31 -> 33 / 31 -> 33 solved (+2 / -0 "
+    "both), geo-mean 1.38x / 1.42x (1.71x / 1.70x where auto > 1 s), Gurobi 47 -> 53 (+8 / -2) / 47 -> 52 (+7 / -2), "
+    "1.11x / 1.04x; 146 TCBB24 noisy + IsoQuant raw graphs with simulated subpath constraints: HiGHS +3 / -1 and +4 / -1, "
+    "1.06x / 1.10x, Gurobi +1 / -0 and +1 / -2, 1.00x / 1.02x. Without subpath constraints (146 graphs): HiGHS 76 -> 74 "
+    "(1.09x), Gurobi 94 -> 99: not enabled there. kLeastSquares: 0.97-1.09x, -1 to -3 solved: not enabled. The minimum "
+    "path cover of T(U) with fitted weights (optimize_with_cover_weights) never improved U for kLAE: not enabled")
 MIN_FLOW_COVER_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/mfd-loop, notes/25): MinPathCover on the 400 btad640 / SEA24 dev graphs with "
     "subpath constraints: HiGHS 400 -> 400, Gurobi 400 -> 400 solved, geo-mean 4.8x / 6.7x (times clamped at 1 ms; "
