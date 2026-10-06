@@ -6,6 +6,7 @@ import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import constrainedcovers
+from flowpaths.utils import constraintgaps
 from copy import deepcopy
 
 class kPathCover(pathmodel.AbstractPathModelDAG):
@@ -158,6 +159,17 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.optimization_options = optimization_options.copy() if optimization_options else {}
         self.optimization_options["trusted_edges_for_safety"] = set(e for e in self.G.edges() if e not in self.edges_to_ignore)
 
+        # The gaps of the subpath constraints with a unique bridge are filled (optimize_with_constraint_gap_filling,
+        # flowpaths/utils/constraintgaps.py) before the minimum flow cover, which needs contiguous constraints (the parent
+        # class fills them otherwise; here they are already filled)
+        if self.optimization_options.get("optimize_with_constraint_gap_filling", False) \
+                and self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+                and constraintgaps.has_gaps(self.subpath_constraints):
+            self.subpath_constraints, gap_stats = constraintgaps.fill_unique_gaps(self.G, self.subpath_constraints)
+            self._constraint_gap_filling_stats_kpc = gap_stats
+        else:
+            self._constraint_gap_filling_stats_kpc = None
+
         # The minimum flow instead of the ILP (optimize_with_min_flow_cover): if the cover has at most k paths, it is
         # passed to the parent class as an external solution; otherwise the model is infeasible
         self._min_flow_cover = None
@@ -182,6 +194,11 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
         )
+
+        if self._constraint_gap_filling_stats_kpc is not None:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_constraint_gap_filling")
+            for key in ("gaps", "gaps_filled", "constraints_contiguous", "time"):
+                self.solve_statistics[f"constraint_gap_filling_{key}"] = self._constraint_gap_filling_stats_kpc[key]
 
         if self._min_flow_cover is not None:
             # No ILP: the status of the minimum flow stands in for the solver's

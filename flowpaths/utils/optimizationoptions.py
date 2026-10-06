@@ -136,6 +136,9 @@ OPTIMIZATION_OPTIONS = {
     # MinPathCover, kPathCover: one minimum flow instead of the ILP (contiguous subpath constraints with full coverage;
     # see flowpaths/utils/constrainedcovers.py)
     "optimize_with_min_flow_cover",
+    # AbstractPathModelDAG (all models on DAGs), kPathCover, MinPathCover: fill the gaps of the subpath constraints that
+    # have a unique bridge (exact; see flowpaths/utils/constraintgaps.py)
+    "optimize_with_constraint_gap_filling",
     # MinFlowDecomp: the split weights at k = w + j (see flowpaths/utils/splitweights.py)
     "optimize_with_split_weights",
     "use_split_weights_lowerbound",

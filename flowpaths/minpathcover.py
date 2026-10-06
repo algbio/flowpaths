@@ -10,6 +10,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
 from flowpaths.utils import automode
 from flowpaths.utils import constrainedcovers
+from flowpaths.utils import constraintgaps
 
 class MinPathCover(pathmodel.AbstractPathModelDAG):
     # Pairwise-incompatible safe lists of the first kPathCover model as a lower bound on k (see solve())
@@ -173,6 +174,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                         "full_coverage": full_coverage,
                         "contiguous_full_constraints": len(subpath_constraints) > 0 and full_coverage and all(
                             constrainedcovers.is_contiguous_edge_path(R) for R in subpath_constraints)}
+            # The gaps of the (internal) constraints, and whether they are contiguous once the gaps with a unique bridge
+            # are filled (rule constraint_gap_filling; then the minimum flow cover applies)
+            features["constraint_gaps"] = constraintgaps.count_gaps(self.subpath_constraints)
+            features["contiguous_after_gap_filling"] = features["contiguous_full_constraints"]
+            if features["constraint_gaps"] > 0 and full_coverage:
+                filled, _ = constraintgaps.fill_unique_gaps(self.G, self.subpath_constraints)
+                features["contiguous_after_gap_filling"] = all(
+                    constrainedcovers.is_contiguous_edge_path(R) for R in filled)
             self.optimization_options, self._auto_mode_report = automode.resolve_options("mpc", features, self.optimization_options)
         automode.record_report(self)
         self.solver_options = solver_options
