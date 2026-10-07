@@ -8,6 +8,7 @@ from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
+from flowpaths.utils import exactflow
 import copy
 import math
 import numpy as np
@@ -342,6 +343,12 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 for constraint in self.subset_constraints:
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
+
+        # Error models on exact flows (see utils/exactflow.py): the product flow conservation gate (the zero-error
+        # certificate is implemented on DAGs only)
+        exactflow.init_options(self, self.optimization_options)
+        exactflow.apply_pfc_gate(self, self.optimization_options, type(self).optimize_with_product_flow_conservation)
+        exactflow.note_certificate_not_implemented(self)
 
         # Call the constructor of the parent class AbstractWalkModelDiGraph
         super().__init__(

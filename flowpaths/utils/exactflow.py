@@ -591,6 +591,12 @@ def _greedy_on_completion(model, completion: dict):
     return None
 
 
+def note_certificate_not_implemented(model):
+    """The walk models (graphs with cycles) have the gate only: an explicit certificate option is reported as such."""
+    if model.optimize_with_exact_flow_certificate or model.exact_flow_mfd_time_limit > 0:
+        _stats(model)["certificate"] = "not applicable: graphs with cycles (implemented on DAGs only)"
+
+
 def certificate_applies(model) -> str:
     """`""` if the certificate can be tried on `model`, otherwise why not."""
     if getattr(model, "solution_weights_superset", None) is not None:
