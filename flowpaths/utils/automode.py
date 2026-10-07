@@ -85,6 +85,7 @@ def compute_features(
     compute_upper_bound: bool = True,
     full_coverage: bool = True,
     weight_type_converted: bool = False,
+    solver: str = None,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -132,6 +133,7 @@ def compute_features(
     inner_edges = [(u, v) for u, v in stG.edges() if u != source and v != sink]
     m = len(inner_edges)
     feats["n"] = stG.number_of_nodes() - 2
+    feats["solver"] = solver   # the external solver, if the model passes it (kLeastAbsErrors)
     feats["m"] = m
 
     # Components: the weakly connected components with at least one edge (the global source and sink do not connect
@@ -969,6 +971,41 @@ register_auto_rule(AutoRule(
              "Gurobi 93 -> 94 solved (1.34x, 1.17x geo-mean, no graph lost); on the graphs the defaults solve in < 1 s "
              "auto / defaults goes 0.81x -> 1.22x (HiGHS), 0.74x -> 0.94x (Gurobi). kLeastSquares: 1.09x / 1.03x, "
              "+1 / +1 solved: below the bar, not enabled"), before="tight_weight_bounds")
+# R_agg deferred to after a short solve without it (research/viral-theses, notes/38)
+GIVEN_WEIGHTS_SAFETY_DEFERRAL_TIME = 2.0
+GIVEN_WEIGHTS_SAFETY_DEFERRAL_MODELS = frozenset({"klae"})
+
+
+GIVEN_WEIGHTS_SAFETY_DEFERRAL_SOLVERS = frozenset({"gurobi"})
+
+
+def _decide_given_weights_safety_deferral(f):
+    t = f.get("trusted_by_u_fraction")
+    rag = (not f["given_weights"] and f.get("gap") is not None and f["gap"] > 0 and (t is None or t <= 0.5))
+    solver = f.get("solver") or "highs"
+    on = rag and solver in GIVEN_WEIGHTS_SAFETY_DEFERRAL_SOLVERS
+    if not on:
+        reason = ("R_agg off" if not rag else
+                  f"solver {solver}: off (with HiGHS the deferral lost a graph on TCBB24, notes/38 §C.3)")
+        return {"given_weights_safety_deferral_time": 0}, reason, False
+    return ({"given_weights_safety_deferral_time": GIVEN_WEIGHTS_SAFETY_DEFERRAL_TIME},
+            f"R_agg on, solver {solver}: the model is first solved without R_agg for "
+            f"min({GIVEN_WEIGHTS_SAFETY_DEFERRAL_TIME:g} s, 10% of the time limit)", True)
+
+
+register_auto_rule(AutoRule(
+    name="given_weights_safety_deferral", keys=("given_weights_safety_deferral_time",),
+    models=GIVEN_WEIGHTS_SAFETY_DEFERRAL_MODELS,
+    mechanism="R_agg runs many small ILPs (up to a quarter of the time limit), which pay off only on models the plain "
+              "ILP does not solve quickly: the model is first solved without R_agg for a short time, and rebuilt with "
+              "it (the incumbent as U and as a MIP start) only if that does not solve it.",
+    decide=_decide_given_weights_safety_deferral,
+    evidence="research/viral-theses (notes/38 §C.3), vs auto without it, Gurobi 13.0.3, 1 thread, 60 s: Bedaux's 120 "
+             "artificial CVGs (kLAE, k = MPC): without constraints 8.5x (R_agg took 1.8-10.7 s where the ILP takes 0.1 s), "
+             "with the contigs 1.00x, same solved; HIV CVGs (36) 1.05x, same solved; klae2 (30) 1.18x, 23 = 23 solved; SIRV "
+             "(16) 1.10x; TCBB24 (105) NumPathsOptimization(kLAE, delta 0.3) 2.08x, 101 = 101; 0 objective mismatches. With "
+             "HiGHS: 1.01-1.34x but TCBB24 89 -> 88 solved (one graph 41.5 s -> time-out, reproducible), so off for HiGHS"),
+    before="tight_weight_bounds")
 
 
 def get_mode(optimization_options: dict) -> str:

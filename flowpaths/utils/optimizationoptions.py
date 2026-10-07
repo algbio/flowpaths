@@ -193,6 +193,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_given_weights_safety",
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
+    "given_weights_safety_deferral_time",
     # flowpaths.research.GivenWeightsSafety (research prototype)
     "compute_lower_bound",
     "heuristics",

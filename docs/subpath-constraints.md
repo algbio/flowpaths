@@ -169,3 +169,26 @@ mfd_model = fp.MinFlowDecomp(
     subpath_constraints_coverage_length=0.6
     )
 ```
+## Dropping the constraints that alone force an extra path (erroneous constraints)
+
+When the constraints come from an upstream assembler (e.g. the contigs of a viral contig variation graph), a
+misassembled (chimeric) contig is incompatible with the true paths and forces one extra path; the number of paths taken
+from `MinPathCover` with the constraints then exceeds the true one, and the models become much harder to solve. With
+`subpath_constraints_drop_critical=True` (`MinPathCover`, `kLeastAbsErrors`, `kMinPathError`, also through
+`NumPathsOptimization`), the constraints whose removal lowers the minimum path cover with the constraints are dropped
+before the model is built, round by round (minimum flows, no ILP; see `flowpaths.utils.critical_subpath_constraints`).
+A dict `{"max_support": x}` drops a critical constraint only if the smallest flow value of its elements is below x times
+the largest flow value. This option is **not exact** (it changes the input: a critical constraint may also be a true one)
+and is off by default. On the contig graphs of the Huizenga MSc thesis whose cover exceeds the number of haplotypes, it
+made 9 of 20 held-out graphs solvable in 60 s with the true haplotypes; on graphs whose path cover already underestimates
+the number of paths it removes true constraints.
+
+``` python
+mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=contigs, subpath_constraints_drop_critical=True)
+mpc.solve()
+k = len(mpc.get_solution()["paths"])
+model = fp.kLeastAbsErrors(G, flow_attr="flow", flow_attr_origin="node", k=k, subpath_constraints=contigs,
+                           subpath_constraints_drop_critical=True)
+model.solve()
+print(model.solve_statistics["subpath_constraints_dropped"])
+```

@@ -26,6 +26,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_drop_critical: bool | dict = False,
         length_attr: str = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
@@ -62,6 +63,16 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
             the constraint need to be covered by some solution path). 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_drop_critical: bool | dict`, optional
+
+            Not exact: changes the input. If set, the subpath constraints that alone force an extra path (the minimum
+            path cover with the constraints drops without them; e.g. misassembled contigs of a viral contig variation
+            graph) are dropped before the model is built, round by round, see
+            [`flowpaths.utils.criticalconstraints`](utils.md). `True`, or a dict with `max_support` (drop a critical
+            constraint only if the smallest flow value of its elements is below this fraction of the largest flow
+            value) and `max_rounds` (default 5). The dropped constraints are in `solve_statistics["subpath_constraints_dropped"]`.
+            Default `False`.
 
         - `subpath_constraints_coverage_length: float`, optional
             
@@ -101,6 +112,11 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         """
 
+        # notes/38: drop the subpath constraints that alone force an extra path (not exact; off by default)
+        from flowpaths.utils import criticalconstraints
+        subpath_constraints, self._subpath_constraints_dropped = criticalconstraints.apply_drop_option(
+            subpath_constraints_drop_critical, G, subpath_constraints,
+            "node" if cover_type == "node" else "edge", None, elements_to_ignore, __name__)
         # Handling node-weighted graphs
         self.cover_type = cover_type
         if self.cover_type == "node":
@@ -164,16 +180,20 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.model = None
         
         self.solve_statistics = {}
+        if self._subpath_constraints_dropped is not None:
+            self.solve_statistics["subpath_constraints_dropped"] = self._subpath_constraints_dropped
         self.optimization_options = dict(optimization_options or {})
         # The auto mode (see utils/automode.py): the rules for "mpc" read only the constraint features
         self._auto_mode_report = None
         if automode.get_mode(self.optimization_options) == "auto":
             full_coverage = subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)
-            features = {"model": "mpc", "has_constraints": len(subpath_constraints) > 0,
-                        "num_constraints": len(subpath_constraints),
+            # The features read the internal constraints (edge lists of self.G): with cover_type="node" the user's
+            # constraints are node lists (E59)
+            features = {"model": "mpc", "has_constraints": len(self.subpath_constraints) > 0,
+                        "num_constraints": len(self.subpath_constraints),
                         "full_coverage": full_coverage,
-                        "contiguous_full_constraints": len(subpath_constraints) > 0 and full_coverage and all(
-                            constrainedcovers.is_contiguous_edge_path(R) for R in subpath_constraints)}
+                        "contiguous_full_constraints": len(self.subpath_constraints) > 0 and full_coverage and all(
+                            constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints)}
             # The gaps of the (internal) constraints, and whether they are contiguous once the gaps with a unique bridge
             # are filled (rule constraint_gap_filling; then the minimum flow cover applies)
             features["constraint_gaps"] = constraintgaps.count_gaps(self.subpath_constraints)
@@ -249,6 +269,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 self.solve_statistics.update(getattr(self, "_bounds_statistics", None) or {})
                 automode.record_report(self)
                 self.solve_statistics["mpc_solve_time"] = time.perf_counter() - self.solve_time_start
+                if self._subpath_constraints_dropped is not None:
+                    self.solve_statistics["subpath_constraints_dropped"] = self._subpath_constraints_dropped
                 self.model = model
                 return True
             elif model.solver.get_model_status() != sw.SolverWrapper.infeasible_status:

@@ -30,6 +30,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_drop_critical: bool | dict = False,
         subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
@@ -94,6 +95,16 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
             the constraint need to be covered by some solution path). 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_drop_critical: bool | dict`, optional
+
+            Not exact: changes the input. If set, the subpath constraints that alone force an extra path (the minimum
+            path cover with the constraints drops without them; e.g. misassembled contigs of a viral contig variation
+            graph) are dropped before the model is built, round by round, see
+            [`flowpaths.utils.criticalconstraints`](utils.md). `True`, or a dict with `max_support` (drop a critical
+            constraint only if the smallest flow value of its elements is below this fraction of the largest flow
+            value) and `max_rounds` (default 5). The dropped constraints are in `solve_statistics["subpath_constraints_dropped"]`.
+            Default `False`.
 
         - `subpath_constraints_coverage_length: float`, optional
             
@@ -228,6 +239,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 utils.logger.error(f"{__name__}: additional edge {edge} is already in the original graph")
                 raise ValueError(f"additional edge {edge} is already in the original graph")
         
+        # notes/38: drop the subpath constraints that alone force an extra path (not exact; off by default)
+        from flowpaths.utils import criticalconstraints
+        subpath_constraints, self._subpath_constraints_dropped = criticalconstraints.apply_drop_option(
+            subpath_constraints_drop_critical, G, subpath_constraints,
+            "node" if flow_attr_origin == "node" else "edge", flow_attr, elements_to_ignore, __name__)
         # Handling node-weighted graphs
         self.flow_attr_origin = flow_attr_origin
         if self.flow_attr_origin == "node":
@@ -340,7 +356,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
             full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
-            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
+            solver=(solver_options or {}).get("external_solver", "highs"))
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -374,6 +391,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self._lowerbound_k = None
 
         self.solve_statistics = {}
+        if self._subpath_constraints_dropped is not None:
+            self.solve_statistics["subpath_constraints_dropped"] = self._subpath_constraints_dropped
         automode.record_report(self)
         
         # If we get subpath constraints, and the coverage fraction is 1

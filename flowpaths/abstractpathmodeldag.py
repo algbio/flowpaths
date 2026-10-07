@@ -128,6 +128,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
     given_weights_safety_time_limit = 30.0
     # R_agg is skipped on the models whose (model graph edges) x k is below this size (0: never skipped)
     given_weights_safety_min_size = 0
+    # Deferral of R_agg (notes/38): if > 0, the model is first built and solved without R_agg for at most this many
+    # seconds (and at most 10% of its time limit); only if that does not solve it, it is rebuilt with R_agg (models with
+    # the objective-bound mixin, see ObjectiveBoundTrustedEdgesMixin._solve_given_weights_safety_deferred). 0: off
+    given_weights_safety_deferral_time = 0
     # Product flow conservation (see flowpaths/utils/productflowconservation.py): for every path i and product family
     # (the weights, and e.g. the slacks of kMinPathError), the products c_i * x(e, i) form a flow of value c_i
     optimize_with_product_flow_conservation = False
@@ -385,6 +389,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", AbstractPathModelDAG.optimize_with_given_weights_safety)
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", AbstractPathModelDAG.given_weights_safety_time_limit)
         self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", AbstractPathModelDAG.given_weights_safety_min_size)
+        self.given_weights_safety_deferral_time = optimization_options.get("given_weights_safety_deferral_time", AbstractPathModelDAG.given_weights_safety_deferral_time)
+        if isinstance(self.given_weights_safety_deferral_time, bool) or not isinstance(self.given_weights_safety_deferral_time, (int, float)) \
+                or not self.given_weights_safety_deferral_time >= 0:
+            utils.logger.error(f"{__name__}: given_weights_safety_deferral_time must be a non-negative number, not {self.given_weights_safety_deferral_time!r}")
+            raise ValueError(f"given_weights_safety_deferral_time must be a non-negative number, not {self.given_weights_safety_deferral_time!r}")
+        # Set by _compute_given_weights_safety when R_agg is deferred to after a first solve without it
+        self._given_weights_safety_deferred = False
         # Product flow conservation (see flowpaths/utils/productflowconservation.py)
         self._init_product_flow_conservation_options(optimization_options)
         # The R_agg safe paths and the certified optimal paths (see _compute_given_weights_safety)
@@ -1092,6 +1103,12 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         if isinstance(instance, str):
             stats["given_weights_safety_status"] = "skipped: " + instance
             utils.logger.info(f"{__name__}: given-weights safety skipped: {instance}")
+            return []
+        if self.given_weights_safety_deferral_time > 0 and hasattr(self, "_solve_given_weights_safety_deferred"):
+            # R_agg costs many small ILPs; the model is first solved without it (see given_weights_safety_deferral_time)
+            self._given_weights_safety_deferred = True
+            stats["given_weights_safety_status"] = "deferred"
+            utils.logger.info(f"{__name__}: given-weights safety deferred to after a first solve without it")
             return []
         from flowpaths.utils import givenweightssafety as gws
         engine = gws.ModelGivenWeightsSafety(
