@@ -399,6 +399,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_symmetry_breaking_lexicographic_paths = optimization_options.get("optimize_with_symmetry_breaking_lexicographic_paths", AbstractPathModelDAG.optimize_with_symmetry_breaking_lexicographic_paths)
         self.optimize_with_lp_tightening_constraints = optimization_options.get("optimize_with_lp_tightening_constraints", AbstractPathModelDAG.optimize_with_lp_tightening_constraints)
         self.optimization_options_used_binary = bool(optimization_options.get("subpath_constraints_used_binary", subpathused.subpath_constraints_used_binary))
+        self.optimize_with_constraint_clique_cuts = bool(optimization_options.get(
+            "optimize_with_constraint_clique_cuts", subpathused.optimize_with_constraint_clique_cuts))
         self.optimize_with_forced_used_constraints = bool(optimization_options.get(
             "optimize_with_forced_used_constraints", subpathused.optimize_with_forced_used_constraints))
         self.trusted_edges_for_safety = optimization_options.get("trusted_edges_for_safety", None)
@@ -465,6 +467,12 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         fdscsafety.init_options(self, optimization_options)
         # Safety propagation after the anchors: A, B, C1, C3, C4, C5, witnesses (see flowpaths/utils/safetypropagation.py)
         safetypropagation.init_options(self, optimization_options)
+        # With partially used constraints, the defaults of some exact options differ (see
+        # subpathused.RELAXED_DEFAULTS: the layers are not fixed by the constraints, and the LP needs the tighter rows)
+        if self._subpath_constraints_relaxed:
+            for key, value in subpathused.RELAXED_DEFAULTS.items():
+                if key not in optimization_options:
+                    setattr(self, key, value)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -862,6 +870,29 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 >= self._subpath_constraints_used_required - tolerance,
                 name="7d_used",
             )
+        self._encode_constraint_clique_cuts()
+
+    def _encode_constraint_clique_cuts(self):
+        """
+        `optimize_with_constraint_clique_cuts` (exact; see flowpaths/utils/subpathused.py): for every clique A of
+        pairwise-incompatible input constraints (full coverage), `sum_{j in A} r[i, j] <= 1` for every path i.
+        Statistics: `constraint_clique_cuts`.
+        """
+        if not self.optimize_with_constraint_clique_cuts or self.num_input_subpath_constraints < 3:
+            return
+        if not (self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)):
+            return
+        start = time.perf_counter()
+        lists = self._get_input_subpath_constraints_model()
+        cliques = subpathused.incompatibility_cliques(self.G_model, lists)
+        for t, clique in enumerate(cliques):
+            for i in range(self.k):
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.subpaths_vars[(i, j)] for j in clique) <= 1, name=f"7e_clique_t={t}_i={i}")
+        self.solve_statistics["constraint_clique_cuts"] = len(cliques)
+        self.solve_statistics["constraint_clique_cuts_time"] = time.perf_counter() - start
+        if cliques:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_constraint_clique_cuts")
 
     def _get_subpath_constraints_min_weight(self, weight_type: type) -> float:
         """

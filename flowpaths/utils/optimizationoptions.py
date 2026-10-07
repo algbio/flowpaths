@@ -39,6 +39,8 @@ OPTIMIZATION_OPTIONS = {
     "subpath_constraints_used_binary",
     "optimize_with_forced_used_constraints",
     "optimize_with_used_constraints_cover_bound",
+    # AbstractPathModelDAG: clique cuts of pairwise-incompatible subpath constraints (any constraints)
+    "optimize_with_constraint_clique_cuts",
     # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
     "optimize_with_unitig_contraction",
     "optimize_with_y_to_v_contraction",

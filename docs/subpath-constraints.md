@@ -218,7 +218,7 @@ check of `MinFlowDecomp`, ...). Two exact optimizations of their own (on by defa
 
     With `MinPathCover` under the same fraction, k is the minimum number of paths for *some* choice of constraints: on
     graphs where the cover with all constraints already underestimates the number of true paths (e.g. haplotypes that
-    differ only by a few SNPs), leaving constraints out lowers k further. See notes/40 for measurements.
+    differ only by a few SNPs), leaving constraints out lowers k further.
 
 ## Dropping the constraints that alone force an extra path (erroneous constraints)
 

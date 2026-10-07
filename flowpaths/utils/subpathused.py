@@ -40,6 +40,10 @@ from .logging import logger
 # the module documentation); with True they are binary
 subpath_constraints_used_binary = False
 
+# The defaults of these (exact) optimization options when some constraint may be left out (an option set by the user,
+# or by a rule of the auto mode, wins): attribute name of AbstractPathModelDAG -> value. See notes/40 §3.
+RELAXED_DEFAULTS = {}
+
 # Relative tolerance of the requirement by length (a sum of real lengths)
 LENGTH_TOLERANCE = 1e-9
 
@@ -271,3 +275,49 @@ def greedy_cover(D, required_edges: list, constraints: list, weights: list, requ
     stats["size"] = size
     stats["cover_calls"] = calls[0]
     return size, paths, keep, stats
+
+
+# Option "optimize_with_constraint_clique_cuts": for sets A of pairwise-incompatible constraints (no path contains two of
+# them), every path covers at most one: sum_{j in A} r[i, j] <= 1 for every path i (valid also with all-used constraints;
+# the linear relaxation with paths split into fractions can otherwise cover several)
+optimize_with_constraint_clique_cuts = False
+# At most this many cliques (of size >= 3), found greedily
+constraint_clique_cuts_max = 200
+
+
+def incompatibility_cliques(G, lists: list, min_size: int = 3, max_cliques: int = constraint_clique_cuts_max) -> list:
+    """
+    Cliques of the incompatibility graph of `lists` (lists of edges of the DAG `G`: two are compatible iff some path
+    contains both, i.e. all their edges are pairwise comparable, see `safeselection.ListCompatibility`), of size at least
+    `min_size`, found greedily: from every list (most incompatible first) a clique is grown by adding the lists
+    incompatible with all its members (most incompatible first). Distinct cliques only, at most `max_cliques`.
+    """
+    from flowpaths.utils import safeselection
+    n = len(lists)
+    if n < min_size:
+        return []
+    cp = safeselection.ListCompatibility(G, lists)
+    incompatible = [set() for _ in range(n)]
+    for a in range(n):
+        for b in range(a + 1, n):
+            if not (cp.compatible(a, b) and cp.compatible(b, a)):
+                incompatible[a].add(b)
+                incompatible[b].add(a)
+    order = sorted(range(n), key=lambda j: (-len(incompatible[j]), j))
+    cliques, seen = [], set()
+    for start in order:
+        if len(incompatible[start]) < min_size - 1:
+            continue
+        clique = [start]
+        candidates = set(incompatible[start])
+        while candidates:
+            nxt = max(candidates, key=lambda j: (len(incompatible[j] & candidates), -j))
+            clique.append(nxt)
+            candidates &= incompatible[nxt]
+        key = frozenset(clique)
+        if len(clique) >= min_size and key not in seen:
+            seen.add(key)
+            cliques.append(sorted(clique))
+            if len(cliques) >= max_cliques:
+                break
+    return cliques

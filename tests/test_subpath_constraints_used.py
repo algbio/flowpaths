@@ -189,6 +189,9 @@ CONFIGS = {
     "component": {"optimize_with_component_split": True, "optimize_with_component_dp": True},
     "binary_used": {"subpath_constraints_used_binary": True},
     "no_forcing": {"optimize_with_forced_used_constraints": False},
+    "clique": {"optimize_with_constraint_clique_cuts": True},
+    "tightened": {"optimize_with_constraint_clique_cuts": True, "optimize_with_disaggregated_subpath_constraints": True,
+                  "optimize_with_symmetry_breaking_weight_order": True},
     "everything": {**LEX, "optimize_with_unitig_contraction": True, "optimize_with_constraint_gap_filling": True,
                    "optimize_with_product_flow_conservation": True, "optimize_with_given_weights_safety": True,
                    "optimize_with_k_cover_safety": True, "optimize_with_safe_lists_extension": True,
@@ -687,3 +690,21 @@ def test_min_path_cover_greedy_bound(solver):
         a = fp.MinPathCover(G, subpath_constraints=cons, optimization_options=opts, solver_options=_so(solver))
         a.solve()
         assert a.get_objective_value() == 6
+
+
+def test_incompatibility_cliques():
+    # two bubbles in series: the four constraints top-top, top-bottom, bottom-top, bottom-bottom are pairwise
+    # incompatible except when they agree in one bubble
+    G = nx.DiGraph([("s", "a"), ("s", "b"), ("a", "m"), ("b", "m"), ("m", "c"), ("m", "d"), ("c", "t"), ("d", "t")])
+    D = fp.stDAG(G)
+    cons = [[("s", "a"), ("m", "c")], [("s", "a"), ("m", "d")], [("s", "b"), ("m", "c")], [("s", "b"), ("m", "d")],
+            [("s", "b"), ("b", "m"), ("m", "c")]]
+    cliques = subpathused.incompatibility_cliques(D, cons)
+    for c in cliques:
+        assert len(c) >= 3
+        for a in c:
+            for b in c:
+                if a < b:
+                    assert not any(set(cons[a]) | set(cons[b]) <= set(zip(P[:-1], P[1:]))
+                                   for P in nx.all_simple_paths(D, D.source, D.sink))
+    assert [0, 3, 4] in cliques or [0, 3, 2] in cliques or any({0, 3} <= set(c) for c in cliques)
