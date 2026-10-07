@@ -129,6 +129,26 @@ fp.utils.draw(G, "diagram.svg", paths=paths, weights=weights,
 
 See [examples/sankey_demo.py](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.py) and [examples/sankey_demo.ipynb](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.ipynb) for complete examples.
 
+## Critical subpath constraints
+
+With subpath constraints (for example the contigs of a viral contig variation graph), the number of paths is often
+taken as the minimum path cover with the constraints (`MinPathCover`). A misassembled contig that is incompatible with
+the true haplotypes forces one more path. `fp.utils.critical_subpath_constraints(G, constraints)` returns the
+constraints whose removal lowers that cover (minimum flows and group testing, no ILP):
+
+``` python
+res = fp.utils.critical_subpath_constraints(G, contigs, cover_type="node", max_rounds=5)
+kept = [c for j, c in enumerate(contigs) if j not in set(res["critical"])]
+print(res["k_before"], "->", res["k_after"])
+```
+
+This is a diagnostic / pre-processing step, not an exact optimization: dropping a constraint changes the problem. On the
+contig variation graphs of the Huizenga MSc thesis whose cover exceeds the number of haplotypes, dropping the critical
+contigs before `MinPathCover` + `kLeastAbsErrors` made 16 of 30 such graphs solvable in 60 s with the true haplotypes
+(notes/38 of the study workspace).
+
+::: flowpaths.utils.criticalconstraints.critical_subpath_constraints
+
 ## Logging
 
 flowpaths exposes a simple logging helper via `fp.utils.configure_logging`. Use it to control verbosity, enable console/file logging, and set file mode.

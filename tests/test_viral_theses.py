@@ -146,3 +146,73 @@ def test_given_weights_safety_deferral_auto_rule_reported():
     rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
     assert "given_weights_safety_deferral" in rules
     assert m.given_weights_safety_deferral_time == 2.0
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# utils.critical_subpath_constraints (notes/38 §B): the constraints that alone force an extra path
+def _mpc_size(G, cons, solver="highs"):
+    m = fp.MinPathCover(G, cover_type="node", subpath_constraints=cons,
+                        solver_options={"external_solver": solver, "threads": 1})
+    m.solve()
+    return len(m.get_solution()["paths"]) if m.is_solved() else None
+
+
+def _random_bubble_dag(seed, n_bubbles=5):
+    """A chain of bubbles (as a viral variation graph) with contig-like constraints, some chimeric."""
+    rng = random.Random(seed)
+    G = nx.DiGraph()
+    prev = ["s0"]
+    G.add_node("s0")
+    columns = [["s0"]]
+    for b in range(n_bubbles):
+        width = rng.randint(1, 3)
+        col = [f"b{b}_{i}" for i in range(width)]
+        for v in col:
+            for u in prev:
+                G.add_edge(u, v)
+        join = f"j{b}"
+        for v in col:
+            G.add_edge(v, join)
+        prev = [join]
+        columns.append(col)
+        columns.append([join])
+    cons = []
+    for _ in range(rng.randint(3, 8)):
+        start = rng.randrange(0, len(columns) - 2)
+        length = rng.randint(2, 5)
+        path = [rng.choice(columns[start])]
+        for c in columns[start + 1:start + length]:
+            nxt = [v for v in c if G.has_edge(path[-1], v)]
+            if not nxt:
+                break
+            path.append(rng.choice(nxt))
+        if len(path) >= 2:
+            cons.append(path)
+    return G, cons
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_critical_subpath_constraints_brute_force(seed):
+    G, cons = _random_bubble_dag(seed)
+    res = fp.utils.critical_subpath_constraints(G, cons, cover_type="node")
+    k = _mpc_size(G, cons)
+    assert res["k_before"] == k
+    brute = [j for j in range(len(cons)) if _mpc_size(G, cons[:j] + cons[j + 1:]) < k]
+    assert res["critical"] == brute
+    if brute:
+        assert res["k_after"] == _mpc_size(G, [c for j, c in enumerate(cons) if j not in set(brute)])
+
+
+def test_critical_subpath_constraints_chimeric_contig():
+    # two haplotypes a-x1-b-y1-c and a-x2-b-y2-c; contigs follow them, one chimeric contig x1-b-y2 forces a third path
+    G = nx.DiGraph([("a", "x1"), ("a", "x2"), ("x1", "b"), ("x2", "b"), ("b", "y1"), ("b", "y2"), ("y1", "c"), ("y2", "c")])
+    cons = [["a", "x1", "b", "y1"], ["a", "x2", "b", "y2"], ["x1", "b", "y2"]]
+    res = fp.utils.critical_subpath_constraints(G, cons)
+    assert res["k_before"] == 3 and res["critical"] == [2] and res["k_after"] == 2
+
+
+def test_critical_subpath_constraints_edge_cover():
+    G = nx.DiGraph([("a", "x1"), ("a", "x2"), ("x1", "b"), ("x2", "b"), ("b", "y1"), ("b", "y2"), ("y1", "c"), ("y2", "c")])
+    cons = [[("a", "x1"), ("x1", "b"), ("b", "y1")], [("a", "x2"), ("x2", "b"), ("b", "y2")], [("x1", "b"), ("b", "y2")]]
+    res = fp.utils.critical_subpath_constraints(G, cons, cover_type="edge")
+    assert res["critical"] == [2] and res["k_before"] == 3 and res["k_after"] == 2

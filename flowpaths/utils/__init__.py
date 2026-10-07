@@ -9,6 +9,7 @@ from .penalties import auto_additional_edges_lambda
 from .logging import configure_logging
 from .logging import logger
 from .optimizationoptions import register_optimization_options
+from .criticalconstraints import critical_subpath_constraints
 
 __all__ = [
     "min_cost_flow",
