@@ -1127,6 +1127,9 @@ class ObjectiveBoundTrustedEdgesMixin:
         Returns `True` if the model was solved to optimality, `False` otherwise.
         """
         self._objective_bound_incumbent_walks = None
+        # R_agg deferred to after a first solve without it (optimization option given_weights_safety_deferral_time)
+        if getattr(self, "_given_weights_safety_deferred", False):
+            return self._solve_given_weights_safety_deferred()
         # The iterated safety restarts of the core (see flowpaths/utils/safetyrestarts.py) generalize the incumbent phase
         if self._safety_restarts_apply():
             return super().solve()
@@ -1247,6 +1250,81 @@ class ObjectiveBoundTrustedEdgesMixin:
         kwargs["solver_options"] = dict(kwargs.get("solver_options") or {})
         kwargs["objective_upper_bound"] = upper_bound
         return type(self)(**kwargs)
+
+    def _solve_given_weights_safety_deferred(self) -> bool:
+        """
+        The deferral of the given-weights safety R_agg (optimization option `given_weights_safety_deferral_time` > 0,
+        notes/38): the model was built without R_agg; it is solved for at most `given_weights_safety_deferral_time`
+        seconds (and at most 10% of its time limit). If that proves optimality (or infeasibility), the result is
+        returned. Otherwise the model is rebuilt with R_agg, within the remaining time budget, with the objective value
+        of the solver's incumbent as the upper bound U if it is smaller than the current one (a feasible solution, so
+        U >= OPT, as in the incumbent phase) and the incumbent as a MIP start, and the rebuilt model is solved; this
+        model becomes the rebuilt one. Exact: both models have the same optimum. R_agg pays off only on models the plain
+        ILP does not solve quickly, and costs up to a quarter of the time limit (many small ILPs) on the others.
+        """
+        from flowpaths.utils import timebudget
+        self._given_weights_safety_deferred = False
+        start_time = time.perf_counter()
+        time_limit = float(getattr(self.solver, "time_limit", sw.SolverWrapper.time_limit))
+        left = timebudget.remaining(self)
+        if left != float("inf"):
+            time_limit = min(time_limit, left)
+        first = float(self.given_weights_safety_deferral_time)
+        if time_limit != float("inf"):
+            first = min(first, 0.1 * time_limit)
+        phase = {"time_limit": first}
+        self.solve_statistics["given_weights_safety_deferral"] = phase
+        self.solver.set_time_limit(max(first, timebudget.MIN_TIME_LIMIT))
+        solved = self.solve()
+        status = self.solver.get_model_status()
+        phase.update(time=time.perf_counter() - start_time, status=status)
+        if solved or status != "kTimeLimit":
+            self.solver.set_time_limit(time_limit)
+            phase["rebuilt"] = False
+            return solved
+        remaining = time_limit - (time.perf_counter() - start_time)
+        if remaining <= timebudget.MIN_TIME_LIMIT:
+            phase["rebuilt"] = False
+            return False
+        incumbent = None
+        if self.has_incumbent_solution():
+            try:
+                walks, weights = self._objective_bound_incumbent_walks_and_weights()
+                value = self._objective_bound_evaluate(walks, weights)
+                if value is not None:
+                    incumbent = (value, walks, weights)
+                    phase["incumbent_objective"] = value
+            except Exception as e:  # the incumbent is only a start
+                logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
+        rebuild_start = time.perf_counter()
+        kwargs = dict(self._objective_bound_init_kwargs)
+        if kwargs.get("k") is None:
+            kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        options["given_weights_safety_deferral_time"] = 0
+        current_upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if incumbent is not None and (current_upper_bound is None or incumbent[0] < current_upper_bound):
+            kwargs["objective_upper_bound"] = incumbent[0]
+            options["objective_upper_bound_source"] = "incumbent"
+            options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
+            options["objective_bound_heuristics"] = []
+        kwargs["optimization_options"] = options
+        kwargs["solver_options"] = dict(kwargs.get("solver_options") or {})
+        kwargs["solver_options"]["time_limit"] = max(remaining, timebudget.MIN_TIME_LIMIT)
+        rebuilt = type(self)(**kwargs)
+        phase["rebuilt"] = True
+        phase["rebuild_time"] = time.perf_counter() - rebuild_start
+        if incumbent is not None:
+            phase["start_set"] = rebuilt._safety_restarts_set_start(incumbent)
+        solved = rebuilt.solve()
+        if not solved and incumbent is not None:
+            rebuilt._objective_bound_keep_better_incumbent((incumbent[0], incumbent[1]))
+        phase["total_time"] = time.perf_counter() - start_time
+        rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
+        # This model becomes the rebuilt one
+        self.__dict__.clear()
+        self.__dict__.update(rebuilt.__dict__)
+        return solved
 
     def _objective_bound_rebuild_and_solve(self, incumbent, start_time: float, time_limit: float, phase: dict) -> bool:
         """Rebuilds the model with `objective_upper_bound` = the objective value of the incumbent, and solves it."""

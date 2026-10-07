@@ -64,3 +64,85 @@ def test_e59_min_path_cover_node_cover_auto(solver, seed):
     assert len(auto.get_solution()["paths"]) == len(ref.get_solution()["paths"])
     feats = auto.solve_statistics["auto_mode"]["features"]
     assert feats["num_constraints"] == len(cons)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# given_weights_safety_deferral_time (auto rule given_weights_safety_deferral): R_agg only after a short plain solve
+def random_noisy_dag(seed, n=16, p=0.3):
+    rng = random.Random(seed)
+    G = nx.DiGraph()
+    nodes = [str(v) for v in range(n)]
+    for u in range(n):
+        for v in range(u + 1, min(n, u + 5)):
+            if rng.random() < p or v == u + 1:
+                G.add_edge(nodes[u], nodes[v])
+    # a flow from 3 random paths, then noise
+    flow = {e: 0 for e in G.edges}
+    for _ in range(4):
+        w = rng.randint(3, 40)
+        v = nodes[0]
+        while G.out_degree(v) > 0:
+            u, v = v, rng.choice(sorted(G.successors(v)))
+            flow[(u, v)] += w
+    for e in G.edges:
+        G.edges[e]["flow"] = max(0, flow[e] + rng.randint(-3, 3))
+    return G
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("deferral", [1e-6, 2.0])
+def test_given_weights_safety_deferral_same_optimum(solver, seed, deferral):
+    if not _have(solver):
+        pytest.skip(f"{solver} not available")
+    G = random_noisy_dag(seed)
+    so = {"external_solver": solver, "threads": 1, "time_limit": 60}
+    ref = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, solver_options=so)
+    ref.solve()
+    opts = {"mode": "auto", "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": deferral}
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, solver_options=so, optimization_options=opts)
+    m.solve()
+    assert ref.is_solved() and m.is_solved()
+    assert abs(m.get_objective_value() - ref.get_objective_value()) <= 1e-6 * max(1, abs(ref.get_objective_value()))
+    assert m.is_valid_solution()
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_given_weights_safety_deferral_rebuild_path(solver):
+    """With a tiny first phase, some model is rebuilt with R_agg; the optimum is unchanged and R_agg ran."""
+    if not _have(solver):
+        pytest.skip(f"{solver} not available")
+    rebuilt = 0
+    for seed in range(12):
+        G = random_noisy_dag(100 + seed, n=18)
+        so = {"external_solver": solver, "threads": 1, "time_limit": 60}
+        ref = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, solver_options=so)
+        ref.solve()
+        if not ref.is_solved():
+            continue
+        opts = {"mode": "auto", "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": 1e-6}
+        m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, solver_options=so, optimization_options=opts)
+        m.solve()
+        assert m.is_solved()
+        assert abs(m.get_objective_value() - ref.get_objective_value()) <= 1e-6 * max(1, abs(ref.get_objective_value()))
+        phase = m.solve_statistics.get("given_weights_safety_deferral")
+        if phase and phase.get("rebuilt"):
+            rebuilt += 1
+            assert m.solve_statistics.get("given_weights_safety_status") not in (None, "deferred")
+    assert rebuilt > 0
+
+
+def test_given_weights_safety_deferral_option_validation():
+    G = random_noisy_dag(0)
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int,
+                           optimization_options={"given_weights_safety_deferral_time": -1})
+
+
+def test_given_weights_safety_deferral_auto_rule_reported():
+    G = random_noisy_dag(3)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"mode": "auto"},
+                           solver_options={"threads": 1})
+    rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
+    assert "given_weights_safety_deferral" in rules
+    assert m.given_weights_safety_deferral_time == 2.0
