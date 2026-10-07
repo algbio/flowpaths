@@ -169,11 +169,13 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self._auto_mode_report = None
         if automode.get_mode(self.optimization_options) == "auto":
             full_coverage = subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)
-            features = {"model": "mpc", "has_constraints": len(subpath_constraints) > 0,
-                        "num_constraints": len(subpath_constraints),
+            # The features read the internal constraints (edge lists of self.G): with cover_type="node" the user's
+            # constraints are node lists (E59)
+            features = {"model": "mpc", "has_constraints": len(self.subpath_constraints) > 0,
+                        "num_constraints": len(self.subpath_constraints),
                         "full_coverage": full_coverage,
-                        "contiguous_full_constraints": len(subpath_constraints) > 0 and full_coverage and all(
-                            constrainedcovers.is_contiguous_edge_path(R) for R in subpath_constraints)}
+                        "contiguous_full_constraints": len(self.subpath_constraints) > 0 and full_coverage and all(
+                            constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints)}
             # The gaps of the (internal) constraints, and whether they are contiguous once the gaps with a unique bridge
             # are filled (rule constraint_gap_filling; then the minimum flow cover applies)
             features["constraint_gaps"] = constraintgaps.count_gaps(self.subpath_constraints)
