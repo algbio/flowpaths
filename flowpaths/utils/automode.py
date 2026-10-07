@@ -521,11 +521,24 @@ def _decide_catfish(f):
             + ": catfish's decomposition is an upper bound, and its path weights are added to MFDW's", True)
 
 
+# The restricted-weight probe also with subpath constraints on long, narrow DAGs (research/long-narrow, notes/36): the
+# longest path has at least this many times the width (positive, non-ignored edges) edges. Huizenga-thesis perfect graphs
+# 60-157; provisional-benchmark graphs with subpath constraints 1-11 (one at 79)
+RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH = 50
+
+
 def _decide_restricted_weights_probe(f):
     # The probe of flowpaths/utils/restrictedweights.py fires when its compact MFDW engine applies (no subpath
     # constraints, integer weights); the layered engine (with subpath constraints) lost time in the feeling run
     key = "optimize_with_restricted_weights_probe"
     gap = f["gap"]
+    depth, width = f.get("longest_path_edges"), f.get("width")
+    narrow = depth is not None and width is not None and depth >= RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH * max(1, width)
+    if f["has_constraints"] and narrow:
+        # Long, narrow graphs (notes/36): every path has edges of its own, so its weight is an edge flow value, and the
+        # layered probe (subpath constraints, any weight type) decides k quickly
+        return ({key: True}, f"subpath constraints on a long, narrow graph (longest path {depth} >= "
+                             f"{RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH} x width {width}): the layered probe at every k", True)
     if f["has_constraints"]:
         return {key: False}, "subpath constraints (the layered probe was 0.86-0.97x there, notes/17)", False
     if f["weight_type"] != "int":
@@ -605,6 +618,11 @@ def _decide_objective_bound_trust(f):
             f"longest path = {depth} edges, |T(U)|/m = {_fmt(t)}", True)
 
 
+NPO_DELTA_BOUNDS_EVIDENCE = (
+    "NumPathsOptimization(kLeastAbsErrors, stop_on_delta_rel = 0.1), Huizenga-thesis contig graphs (notes/36; 46 DAGs, "
+    "60 s, vs 744bd18 auto): Gurobi 4 -> 11 solved (22.8x on the 4 both solve), HiGHS 0 -> 10; the lower bound decides "
+    "6-7 graphs and the cutoff 4; the same chosen k and objective as the exact rule (350 random cases, both solvers); "
+    "SIRV and TCBB24 NPO: see notes/36 §8")
 INTEGER_WEIGHTS_EVIDENCE = (
     "Huizenga-thesis perfect graphs (notes/33, 279 MFD instances with subpath constraints, 60 s): auto with weight_type "
     "= int vs float: HiGHS 265 -> 272 solved, Gurobi 265 -> 265 (+1 / -1), the same k on all 529 runs solved by both; "
@@ -763,6 +781,14 @@ def _define_rules():
                   "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
         decide=_decide_min_flow_cover,
         evidence=MIN_FLOW_COVER_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="npo_delta_bounds", keys=("optimize_with_delta_bounds",), models=frozenset({"klae", "klae_cycles"}),
+        mechanism="NumPathsOptimization's delta rule at k + 1 only asks whether OPT(k + 1) >= tau = (1 - delta) OPT(k): a "
+                  "lower bound valid for every k (the distance to the nearest flow) or the solver's bound under the "
+                  "objective cutoff tau decides it without solving the model for k + 1 to optimality (read by "
+                  "NumPathsOptimization from the options of its models).",
+        decide=_always("optimize_with_delta_bounds", "always (exact; used only inside NumPathsOptimization with a delta rule)"),
+        evidence=NPO_DELTA_BOUNDS_EVIDENCE))
     register_auto_rule(AutoRule(
         name="integer_weights_for_integral_flows", keys=(INTEGER_WEIGHTS_KEY,), models=INTEGER_WEIGHTS_MODELS,
         mechanism="With float weights but integral flow values, the integer-only optimizations (MFDW, catfish, the "

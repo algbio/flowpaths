@@ -200,3 +200,23 @@ def test_zero_edges_of_gapped_lists_unchanged(seed):
                         protected.add((u, v))
         expected = [(u, v) for (u, v) in Gm.edges if (u, v) not in protected]
         assert m._get_edges_to_fix_to_zero(lst) == expected
+
+
+@pytest.mark.parametrize("solver", solvers())
+@pytest.mark.parametrize("seed", range(20))
+def test_mfd_probe_with_constraints_and_float_weights_same_number_of_paths(solver, seed):
+    # The restricted-weight probe (notes/17) with subpath constraints (layered engine) and float weights: a decomposition
+    # found at k of the loop is optimal (k - 1 was proven infeasible), so the number of paths is unchanged (notes/36 §4.3)
+    G, truth = random_flow(seed + 900, paths_range=(3, 6))
+    constraints = constraints_from(truth, seed, count=3)
+    so = {"threads": 1, "external_solver": solver}
+    plain = fp.MinFlowDecomp(G, flow_attr="flow", subpath_constraints=constraints, solver_options=so,
+                             optimization_options={"mode": "auto"})
+    plain.solve()
+    probe = fp.MinFlowDecomp(G, flow_attr="flow", subpath_constraints=constraints, solver_options=so,
+                             optimization_options={"mode": "auto", "optimize_with_restricted_weights_probe": True})
+    probe.solve()
+    assert plain.weight_type is float and probe.weight_type is float
+    assert plain.is_solved() and probe.is_solved()
+    assert len(plain.get_solution()["paths"]) == len(probe.get_solution()["paths"])
+    assert probe.is_valid_solution()
