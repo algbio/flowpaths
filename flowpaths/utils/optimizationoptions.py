@@ -78,6 +78,11 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_flow_safe_paths",
     # AbstractPathModelDAG, research prototype (flowpaths/research/flowsafesequences.py)
     "optimize_with_flow_safe_sequences",
+    # AbstractPathModelDAG, for the models declaring exact flow edges, with subpath constraints: the FDSC-safe paths
+    # (flowpaths/utils/fdscsafety.py)
+    "optimize_with_fdsc_safe_paths",
+    "fdsc_safe_paths_time_limit",
+    "fdsc_safe_paths_mode",
     # AbstractPathModelDAG: the safety propagation after the anchors (see flowpaths/utils/safetypropagation.py); the last
     # last one is read by MinFlowDecomp
     "optimize_with_coverage_propagation",
@@ -127,6 +132,11 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_catfish",
     "catfish_time_limit",
     "catfish_mfdw_weights",
+    # MinFlowDecomp with contiguous subpath constraints: the bridge reduction of Williams et al. as an upper bound (see
+    # flowpaths/utils/fdscsafety.py)
+    "optimize_with_fdsc_heuristic",
+    "fdsc_heuristic_method",
+    "fdsc_heuristic_time_limit",
     # MinFlowDecomp: cheap greedy variants as an upper bound and as a source of MFDW weights (see flowpaths/utils/pathlp.py)
     "optimize_with_heuristic_weights",
     # MinFlowDecomp: the constrained width as a lower bound (alias: optimize_with_constrained_cover_skip)

@@ -58,6 +58,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # Cheap heuristic decompositions (greedy variants of flowpaths/utils/pathlp.py) before MFDW: the best one is an upper
     # bound of the loop over k (as catfish's), and their path weights are added to the weights of MFDW
     optimize_with_heuristic_weights = False
+    # With contiguous subpath constraints (integer weights): a decomposition satisfying them by the bridge reduction of
+    # Williams et al. (TCBB 2023; flowpaths/utils/fdscsafety.py): the constraints merged by the greedy of their
+    # Algorithm 1, each run replaced by a bridge edge, bridge reweighting, then the greedy (maximum-bottleneck paths)
+    # and/or the catfish heuristic on the reduced graph, mapped back. Its number of paths is an upper bound of the loop
+    # over k (as catfish's without constraints). fdsc_heuristic_method: "greedy", "catfish" or "best" (both)
+    optimize_with_fdsc_heuristic = False
+    fdsc_heuristic_method = "best"
+    fdsc_heuristic_time_limit = 5
     # With subpath constraints: the constrained width (the minimum number of s-t paths covering the edges with positive
     # flow and containing the constraints) as a lower bound, by one minimum flow (flowpaths/utils/constrainedcovers.py)
     # when the constraints are contiguous with full coverage; otherwise, every k is checked with a kPathCover ILP
@@ -275,6 +283,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._mfdw_model = None
         self._catfish_model = None
         self._heuristic_model = None
+        self._fdsc_model = None
         # Statistics of the lower bounds and of the MFDW upper bound, added to solve_statistics
         self._bounds_statistics = {}
         self._component_models = None
@@ -354,6 +363,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._heuristic_model = None
         if self.optimization_options.get("optimize_with_heuristic_weights", MinFlowDecomp.optimize_with_heuristic_weights):
             self._solve_with_heuristics()
+
+        self._fdsc_model = None
+        if self.optimization_options.get("optimize_with_fdsc_heuristic", MinFlowDecomp.optimize_with_fdsc_heuristic):
+            self._solve_with_fdsc_heuristic()
 
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
             before = getattr(self, "_lowerbound_before_new_bounds", None)
@@ -784,7 +797,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         """The decomposition with fewest paths among those of MFDW and of the catfish heuristic (a model with
         `get_solution()`), or `None`."""
         best = None
-        for model in (self._mfdw_model, self._catfish_model, getattr(self, "_heuristic_model", None)):
+        for model in (self._mfdw_model, self._catfish_model, getattr(self, "_heuristic_model", None),
+                      getattr(self, "_fdsc_model", None)):
             if model is not None and model.is_solved():
                 if best is None or len(model.get_solution()["paths"]) < len(best.get_solution()["paths"]):
                     best = model
@@ -845,6 +859,75 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         utils.logger.info(f"{__name__}: the catfish heuristic found a flow decomposition with {k} paths (lower bound {lowerbound}, greedy {greedy})")
         if k < lowerbound:
             utils.logger.warning(f"{__name__}: the catfish heuristic found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+
+    def _solve_with_fdsc_heuristic(self):
+        """
+        `optimize_with_fdsc_heuristic`: with contiguous subpath constraints of full coverage, integer weights (a
+        constraint covered by a path of weight >= 1), no ignored edges and a conserved flow, a decomposition satisfying
+        the constraints by the bridge reduction (`fdscsafety.FDSCInstance.decomposition`, `fdsc_heuristic_method`).
+        It is an upper bound: the loop over k returns it when k reaches its number of paths. Skipped when the greedy
+        decomposition of the loop (accepted if it satisfies the constraints) meets the lower bound. Statistics:
+        `fdsc_heuristic_*`.
+        """
+        from flowpaths.utils import fdscsafety
+        statistics = self._bounds_statistics
+        start = time.perf_counter()
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        min_weight = self.subpath_constraints_min_weight
+        if len(self.subpath_constraints) == 0:
+            statistics["fdsc_heuristic_status"] = "skipped: no subpath constraints"
+            return
+        if not full_coverage or self.weight_type is not int or (min_weight is not None and not (0 < min_weight <= 1)):
+            statistics["fdsc_heuristic_status"] = "skipped: partial coverage, float weights or minimum weight > 1"
+            return
+        if len(self.edges_to_ignore) > 0:
+            statistics["fdsc_heuristic_status"] = "skipped: ignored edges"
+            return
+        method = self.optimization_options.get("fdsc_heuristic_method", MinFlowDecomp.fdsc_heuristic_method)
+        if method not in ("greedy", "catfish", "best"):
+            raise ValueError(f"fdsc_heuristic_method must be 'greedy', 'catfish' or 'best', not {method!r}")
+        lowerbound = self.get_lowerbound_k()
+        greedy = self._greedy_num_paths()
+        if greedy is not None and greedy <= lowerbound:
+            statistics["fdsc_heuristic_status"] = "skipped: the greedy decomposition meets the lower bound"
+            return
+        try:
+            inst = fdscsafety.FDSCInstance(self.G, self.flow_attr, self.subpath_constraints)
+        except ValueError as err:
+            statistics["fdsc_heuristic_status"] = f"skipped: {err}"
+            return
+        if not inst.is_feasible():
+            statistics["fdsc_heuristic_status"] = "infeasible"
+            return
+        remaining = self.time_limit - self.solve_time_elapsed
+        time_limit = self.optimization_options.get("fdsc_heuristic_time_limit", MinFlowDecomp.fdsc_heuristic_time_limit)
+        time_limit = remaining if time_limit is None else min(time_limit, remaining)
+        best = None
+        for m in (("greedy", "catfish") if method == "best" else (method,)):
+            try:
+                decomposition = inst.decomposition(method=m, reweight=True, time_limit=time_limit)
+            except Exception as err:  # the catfish heuristic's time-out, or a defensive failure
+                statistics[f"fdsc_heuristic_{m}_status"] = f"failed: {type(err).__name__}"
+                continue
+            statistics[f"fdsc_heuristic_num_paths_{m}"] = len(decomposition)
+            if best is None or len(decomposition) < len(best):
+                best = decomposition
+        statistics["fdsc_heuristic_time"] = time.perf_counter() - start
+        if best is None:
+            statistics["fdsc_heuristic_status"] = "no decomposition"
+            return
+        solution = {"paths": [list(p) for _, p in best], "weights": [w for w, _ in best]}
+        edge_paths = [list(zip(p[:-1], p[1:])) for p in solution["paths"]]
+        covered = all(any(fdscsafety.is_subpath(P, [tuple(e) for e in R]) for P in edge_paths)
+                      for R in self.subpath_constraints)
+        model = _GivenDecomposition(self, solution, sorted(set(solution["weights"])))
+        if not (covered and model.is_solved()):
+            statistics["fdsc_heuristic_status"] = "invalid"
+            return
+        statistics["fdsc_heuristic_status"] = "ok"
+        statistics["fdsc_heuristic_num_paths"] = len(best)
+        self._fdsc_model = model
+        utils.logger.info(f"{__name__}: the FDSC bridge heuristic found a decomposition with {len(best)} paths satisfying the subpath constraints (lower bound {lowerbound})")
 
     def _solve_with_heuristics(self):
         """
