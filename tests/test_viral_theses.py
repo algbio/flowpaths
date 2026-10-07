@@ -141,11 +141,14 @@ def test_given_weights_safety_deferral_option_validation():
 
 def test_given_weights_safety_deferral_auto_rule_reported():
     G = random_noisy_dag(3)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"mode": "auto"},
-                           solver_options={"threads": 1})
-    rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
-    assert "given_weights_safety_deferral" in rules
-    assert m.given_weights_safety_deferral_time == 2.0
+    for solver, expected in (("highs", 0), ("gurobi", 2.0)):
+        if not _have(solver):
+            continue
+        m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"mode": "auto"},
+                               solver_options={"threads": 1, "external_solver": solver})
+        rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
+        assert "given_weights_safety_deferral" in rules
+        assert m.given_weights_safety_deferral_time == expected
 
 
 # ---------------------------------------------------------------------------------------------------------------------
