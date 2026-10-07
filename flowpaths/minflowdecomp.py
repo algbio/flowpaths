@@ -238,6 +238,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.edges_to_ignore = edges_to_ignore_internal
         
         self.flow_attr = flow_attr
+        # Integer weights for integral flow values given as floats (option optimize_with_integer_weights_for_integral_flows,
+        # see utils/automode.py)
+        weight_type, weight_type_converted = automode.integer_weight_type(
+            self, self.G, flow_attr, weight_type, self.edges_to_ignore, optimization_options)
         self.weight_type = weight_type
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -251,7 +255,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
             constraints=self.subpath_constraints,
             edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
-            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1))
+            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1),
+            weight_type_converted=weight_type_converted)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None

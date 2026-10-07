@@ -84,6 +84,7 @@ def compute_features(
     given_weights: list = None,
     compute_upper_bound: bool = True,
     full_coverage: bool = True,
+    weight_type_converted: bool = False,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -121,6 +122,9 @@ def compute_features(
         "full_coverage": bool(full_coverage),
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
+        # float weights requested, but every flow value integral: the model uses integer weights (see
+        # integer_weights_for_integral_flows)
+        "weight_type_converted": bool(weight_type_converted),
     }
 
     stG = _st_graph(G, cyclic)
@@ -288,6 +292,52 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
         feats["u_relative"] = u / total if total > 0 else 0.0
         trusted = sum(1 for e, f in flows.items() if error_scaling.get(e, 1) * f * f > u)
         feats["trusted_by_u_fraction"] = trusted / feats["m"]
+
+
+# Integer weights for integral flows (research/long-narrow, notes/36): the models whose rules need integer weights (MFDW,
+# catfish, the restricted-weight probe, the split weights, R_agg) skip themselves with float weights, although the flow
+# values are often integers given as floats (e.g. the node abundances of the Huizenga-thesis perfect graphs).
+INTEGER_WEIGHTS_KEY = "optimize_with_integer_weights_for_integral_flows"
+INTEGER_WEIGHTS_MODELS = frozenset({"mfd"})
+# Whether the auto mode converts (see rule integer_weights_for_integral_flows and notes/36 §2 for why this is not on)
+INTEGER_WEIGHTS_IN_AUTO_MODE = False
+INTEGRAL_FLOW_TOLERANCE = 1e-9
+
+
+def flows_are_integral(G, flow_attr: str, edges_to_ignore=(), tolerance: float = INTEGRAL_FLOW_TOLERANCE) -> bool:
+    """Whether every flow value of the edges of G that are not ignored is an integer (within `tolerance`, relative)."""
+    ignored = set(edges_to_ignore or [])
+    seen = False
+    for u, v, f in G.edges(data=flow_attr):
+        if (u, v) in ignored or f is None:
+            continue
+        seen = True
+        if isinstance(f, bool) or not isinstance(f, (int, float)) or abs(f - round(f)) > tolerance * max(1.0, abs(f)):
+            return False
+    return seen
+
+
+def integer_weight_type(model_object, G, flow_attr: str, weight_type: type, edges_to_ignore, optimization_options: dict):
+    """
+    The weight type a model should use: `int` instead of `float` when the option `optimize_with_integer_weights_for_integral_flows`
+    is true (by default: in the auto mode iff INTEGER_WEIGHTS_IN_AUTO_MODE, for the models in INTEGER_WEIGHTS_MODELS) and
+    every flow value is integral; otherwise `weight_type` unchanged. Returns `(weight_type, converted)`.
+
+    For MinFlowDecomp, a decomposition with integer weights is one with real weights, so the minimum with integer weights
+    is at least the minimum with real weights; we know no integral flow where it is larger (none among ~8,600 random small
+    DAGs, and the same k on all 529 perfect-graph runs of notes/33), but we have no proof: the option is off by default.
+    """
+    if weight_type is not float:
+        return weight_type, False
+    optimization_options = optimization_options or {}
+    kind = MODEL_KINDS_BY_CLASS.get(type(model_object).__name__)
+    default = (INTEGER_WEIGHTS_IN_AUTO_MODE and optimization_options.get(MODE_KEY, DEFAULT_MODE) == "auto"
+               and kind in INTEGER_WEIGHTS_MODELS)
+    if not optimization_options.get("optimize_with_integer_weights_for_integral_flows", default):
+        return weight_type, False
+    if not flows_are_integral(G, flow_attr, edges_to_ignore):
+        return weight_type, False
+    return int, True
 
 
 # --------------------------------------------------------------------------------------------------------------------
@@ -471,11 +521,24 @@ def _decide_catfish(f):
             + ": catfish's decomposition is an upper bound, and its path weights are added to MFDW's", True)
 
 
+# The restricted-weight probe also with subpath constraints on long, narrow DAGs (research/long-narrow, notes/36): the
+# longest path has at least this many times the width (positive, non-ignored edges) edges. Huizenga-thesis perfect graphs
+# 60-157; provisional-benchmark graphs with subpath constraints 1-11 (one at 79)
+RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH = 50
+
+
 def _decide_restricted_weights_probe(f):
     # The probe of flowpaths/utils/restrictedweights.py fires when its compact MFDW engine applies (no subpath
     # constraints, integer weights); the layered engine (with subpath constraints) lost time in the feeling run
     key = "optimize_with_restricted_weights_probe"
     gap = f["gap"]
+    depth, width = f.get("longest_path_edges"), f.get("width")
+    narrow = depth is not None and width is not None and depth >= RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH * max(1, width)
+    if f["has_constraints"] and narrow:
+        # Long, narrow graphs (notes/36): every path has edges of its own, so its weight is an edge flow value, and the
+        # layered probe (subpath constraints, any weight type) decides k quickly
+        return ({key: True}, f"subpath constraints on a long, narrow graph (longest path {depth} >= "
+                             f"{RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH} x width {width}): the layered probe at every k", True)
     if f["has_constraints"]:
         return {key: False}, "subpath constraints (the layered probe was 0.86-0.97x there, notes/17)", False
     if f["weight_type"] != "int":
@@ -553,6 +616,28 @@ def _decide_objective_bound_trust(f):
                               f"the greedy U: U exceeds every single-edge error, the heuristics would only cost time", False)
     return ({key: True}, "always (the heuristics for U are cheap)" if f["model"] != "klae" or depth is None else
             f"longest path = {depth} edges, |T(U)|/m = {_fmt(t)}", True)
+
+
+NPO_DELTA_BOUNDS_EVIDENCE = (
+    "NumPathsOptimization(kLeastAbsErrors, stop_on_delta_rel = 0.1), Huizenga-thesis contig graphs (notes/36; 46 DAGs, "
+    "60 s, vs 744bd18 auto): Gurobi 4 -> 11 solved (22.8x on the 4 both solve), HiGHS 0 -> 10; the lower bound decides "
+    "6-7 graphs and the cutoff 4; the same chosen k and objective as the exact rule (350 random cases, both solvers); "
+    "SIRV intron graphs (16): same solved, 2.09x / 1.71x (HiGHS / Gurobi); TCBB24 (105): HiGHS 68 -> 71, Gurobi 84 -> 84 "
+    "solved, 1.28x / 1.26x; 0 objective or chosen-k mismatches")
+INTEGER_WEIGHTS_EVIDENCE = (
+    "Huizenga-thesis perfect graphs (notes/33, 279 MFD instances with subpath constraints, 60 s): auto with weight_type "
+    "= int vs float: HiGHS 265 -> 272 solved, Gurobi 265 -> 265 (+1 / -1), the same k on all 529 runs solved by both; "
+    "not on by default: the integer minimum can in principle exceed the real one (no example known), notes/36")
+
+
+def _decide_integer_weights(f):
+    if f.get("weight_type_converted"):
+        return ({INTEGER_WEIGHTS_KEY: True}, "float weights requested and every flow value integral: integer weights "
+                                             "(the integer-only optimizations apply)", True)
+    if f.get("weight_type") == "int":
+        return {INTEGER_WEIGHTS_KEY: False}, "integer weights already", False
+    return ({INTEGER_WEIGHTS_KEY: False}, "off in the auto mode (not proven exact for real weights, notes/36)"
+            if not INTEGER_WEIGHTS_IN_AUTO_MODE else "some flow value is not integral", False)
 
 
 def _decide_constraint_gap_filling(f):
@@ -643,7 +728,11 @@ def _define_rules():
         evidence="vs auto, 1 thread (notes/17, results/feeling/restricted_weights): catfish-LP simulated time-outs, 300 s "
                  "(57): HiGHS 14 -> 17 solved (1.08x shifted geo-mean), Gurobi 4 -> 6 (1.19x); 60 s, 50 of them: "
                  "HiGHS 8 -> 8, Gurobi 0 -> 5 (1.07x, 1.13x); 40 catfish-LP Salmon time-outs: same solved, 0.98-0.99x; "
-                 "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints"))
+                 "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints, except on "
+                 "long, narrow DAGs (longest path >= 50 x width; research/long-narrow, notes/36): 279 Huizenga-thesis "
+                 "perfect graphs (contigs as constraints, float weights) Gurobi 266 -> 277, HiGHS 267 -> 276 solved (1.37x / "
+                 "1.14x; h = 7-9: 19 -> 30, 20 -> 29); provisional MFD sample with constraints (40): same solved, 0.97x / "
+                 "1.03x (ungated 0.91x / 0.96x)"))
     register_auto_rule(AutoRule(
         name="split_weights", keys=("use_split_weights_lowerbound", "optimize_with_split_weights"),
         models=frozenset({"mfd"}),
@@ -697,6 +786,20 @@ def _define_rules():
                   "with subpath constraints is one minimum flow (no ILP, no merging of overlapping constraints).",
         decide=_decide_min_flow_cover,
         evidence=MIN_FLOW_COVER_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="npo_delta_bounds", keys=("optimize_with_delta_bounds",), models=frozenset({"klae", "klae_cycles"}),
+        mechanism="NumPathsOptimization's delta rule at k + 1 only asks whether OPT(k + 1) >= tau = (1 - delta) OPT(k): a "
+                  "lower bound valid for every k (the distance to the nearest flow) or the solver's bound under the "
+                  "objective cutoff tau decides it without solving the model for k + 1 to optimality (read by "
+                  "NumPathsOptimization from the options of its models).",
+        decide=_always("optimize_with_delta_bounds", "always (exact; used only inside NumPathsOptimization with a delta rule)"),
+        evidence=NPO_DELTA_BOUNDS_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="integer_weights_for_integral_flows", keys=(INTEGER_WEIGHTS_KEY,), models=INTEGER_WEIGHTS_MODELS,
+        mechanism="With float weights but integral flow values, the integer-only optimizations (MFDW, catfish, the "
+                  "restricted-weight probe, the split weights) can apply if the model uses integer weights.",
+        decide=_decide_integer_weights,
+        evidence=INTEGER_WEIGHTS_EVIDENCE))
     register_auto_rule(AutoRule(
         name="constraint_gap_filling", keys=("optimize_with_constraint_gap_filling",),
         models=CONSTRAINT_GAP_FILLING_MODELS,

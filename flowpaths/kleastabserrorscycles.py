@@ -16,6 +16,8 @@ import time
 class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # A linear objective to minimize: the optimization option "objective_cutoff" applies (see NumPathsOptimization)
+    supports_objective_cutoff = True
 
     def __init__(
         self,
@@ -238,7 +240,11 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         self.flow_attr = flow_attr
 
-        if self.additional_edges_lambda is None:
+        if self.additional_edges_lambda is None and len(self.additional_edges) == 0:
+            # No additional edges: the penalty term is empty, so its weight is irrelevant; the default needs the
+            # width of the graph (one min-cost flow, ~0.5 s on graphs with thousands of edges), not computed
+            self.additional_edges_lambda = 1.0
+        elif self.additional_edges_lambda is None:
             self.additional_edges_lambda = utils.auto_additional_edges_lambda(
                 G,
                 flow_attr=self.flow_attr,
