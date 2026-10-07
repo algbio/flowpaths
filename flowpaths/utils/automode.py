@@ -943,7 +943,7 @@ register_auto_rule(AutoRule(
              "artificial CVGs (kLAE, k = MPC): without constraints 8.5x (R_agg took 1.8-10.7 s where the ILP takes 0.1 s), "
              "with the contigs 1.00x, same solved; HIV CVGs (36) 1.05x, same solved; klae2 (30) 1.18x, 23 = 23 solved; SIRV "
              "(16) 1.10x; TCBB24 (105) NumPathsOptimization(kLAE, delta 0.3) 2.08x, 101 = 101; 0 objective mismatches. With "
-             "HiGHS: 1.01-1.60x but TCBB24 89 -> 88 solved (one graph 41.5 s -> time-out, reproducible), so off for HiGHS"),
+             "HiGHS: 1.01-1.34x but TCBB24 89 -> 88 solved (one graph 41.5 s -> time-out, reproducible), so off for HiGHS"),
     before="tight_weight_bounds")
 
 
