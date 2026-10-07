@@ -622,7 +622,8 @@ NPO_DELTA_BOUNDS_EVIDENCE = (
     "NumPathsOptimization(kLeastAbsErrors, stop_on_delta_rel = 0.1), Huizenga-thesis contig graphs (notes/36; 46 DAGs, "
     "60 s, vs 744bd18 auto): Gurobi 4 -> 11 solved (22.8x on the 4 both solve), HiGHS 0 -> 10; the lower bound decides "
     "6-7 graphs and the cutoff 4; the same chosen k and objective as the exact rule (350 random cases, both solvers); "
-    "SIRV and TCBB24 NPO: see notes/36 §8")
+    "SIRV intron graphs (16): same solved, 2.09x / 1.71x (HiGHS / Gurobi); TCBB24 (105): HiGHS 68 -> 71, Gurobi 84 -> 84 "
+    "solved, 1.28x / 1.26x; 0 objective or chosen-k mismatches")
 INTEGER_WEIGHTS_EVIDENCE = (
     "Huizenga-thesis perfect graphs (notes/33, 279 MFD instances with subpath constraints, 60 s): auto with weight_type "
     "= int vs float: HiGHS 265 -> 272 solved, Gurobi 265 -> 265 (+1 / -1), the same k on all 529 runs solved by both; "
@@ -727,7 +728,11 @@ def _define_rules():
         evidence="vs auto, 1 thread (notes/17, results/feeling/restricted_weights): catfish-LP simulated time-outs, 300 s "
                  "(57): HiGHS 14 -> 17 solved (1.08x shifted geo-mean), Gurobi 4 -> 6 (1.19x); 60 s, 50 of them: "
                  "HiGHS 8 -> 8, Gurobi 0 -> 5 (1.07x, 1.13x); 40 catfish-LP Salmon time-outs: same solved, 0.98-0.99x; "
-                 "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints"))
+                 "59 dev MFD graphs: HiGHS 42 -> 43, Gurobi 48 -> 48 (1.00-1.03x); not with subpath constraints, except on "
+                 "long, narrow DAGs (longest path >= 50 x width; research/long-narrow, notes/36): 279 Huizenga-thesis "
+                 "perfect graphs (contigs as constraints, float weights) Gurobi 266 -> 277, HiGHS 267 -> 276 solved (1.37x / "
+                 "1.14x; h = 7-9: 19 -> 30, 20 -> 29); provisional MFD sample with constraints (40): same solved, 0.97x / "
+                 "1.03x (ungated 0.91x / 0.96x)"))
     register_auto_rule(AutoRule(
         name="split_weights", keys=("use_split_weights_lowerbound", "optimize_with_split_weights"),
         models=frozenset({"mfd"}),
