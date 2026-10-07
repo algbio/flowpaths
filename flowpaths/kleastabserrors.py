@@ -9,6 +9,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import timebudget
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
+from flowpaths.utils import exactflow
 import copy
 
 
@@ -410,6 +411,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             )
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
+        # Error models on exact flows (see utils/exactflow.py): the options, and the product flow conservation gate
+        exactflow.init_options(self, self.optimization_options)
+        exactflow.apply_pfc_gate(self, self.optimization_options, type(self).optimize_with_product_flow_conservation)
+
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(
             self.G, 
@@ -424,6 +429,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Zero-error certificate on exact flows (see utils/exactflow.py): solved without an (M)ILP
+        if exactflow.try_certificate(self):
+            return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
         if componentsplit.setup_component_split(self):
@@ -695,6 +704,22 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     def _component_split_adapter(self):
         # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
         return componentsplit.kLeastAbsErrorsAdapter()
+
+    def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        """
+        Hook of the zero-error certificate (see `flowpaths/utils/exactflow.py`): the solution `paths` (k paths of
+        `self.G`) with `weights` and the edge `errors` becomes the solution of the model, without an (M)ILP. The
+        variables are dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
+        """
+        self.external_solution_paths = [list(p) for p in paths]
+        self.path_weights_vars = {i: w for i, w in enumerate(weights)}
+        self.edge_indexes_basic = [(u, v) for (u, v) in self.G.edges() if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges]
+        self._compute_edge_error_groups()
+        self.edge_errors_vars = {representative: errors.get(representative, 0) for (_, _, _, representative) in self._edge_error_groups}
+        self._compute_additional_edge_groups()
+        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        objective = sum(self.edge_error_scaling.get(e, 1) * errors.get(e, 0) for e in self.edge_indexes_basic)
+        exactflow.install_solver(self, objective)
 
     def get_solution(self, remove_empty_paths=True):
         """

@@ -312,8 +312,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._reuse_auto_mode_st_graph()
 
         if self._constraint_flow_is_infeasible():
+            self._bounds_statistics["constraint_flow_infeasible"] = True
             self.solve_statistics.update(self._bounds_statistics)
             return False
+
+        # Internal (the exact-flow step of the error models, see flowpaths/utils/exactflow.py): only decide whether a
+        # decomposition into at most max_k paths exists; the loop stops above max_k
+        max_k = self.optimization_options.get("exact_flow_max_k", None)
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
@@ -381,6 +386,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + len(self.subpath_constraints) + 1):
             if safe_lists_lowerbound is not None and i < safe_lists_lowerbound:
                 continue
+            if max_k is not None and i > max_k:
+                # every k' <= max_k was excluded (or skipped by a valid lower bound)
+                self._bounds_statistics["exact_flow_max_k_exceeded"] = True
+                self.solve_statistics.update(self._bounds_statistics)
+                return False
             utils.logger.info(f"{__name__}: iteration with k = {i}")
             fd_model = None
             # Checking if we have already found a solution with the same number of paths

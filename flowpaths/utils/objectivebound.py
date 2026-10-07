@@ -1126,6 +1126,9 @@ class ObjectiveBoundTrustedEdgesMixin:
 
         Returns `True` if the model was solved to optimality, `False` otherwise.
         """
+        # Solved by a zero-error certificate at construction, without an (M)ILP (see flowpaths/utils/exactflow.py)
+        if getattr(self, "_exact_flow_certificate", None) is not None:
+            return super().solve()
         self._objective_bound_incumbent_walks = None
         # R_agg deferred to after a first solve without it (optimization option given_weights_safety_deferral_time)
         if getattr(self, "_given_weights_safety_deferred", False):
