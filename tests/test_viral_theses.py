@@ -216,3 +216,84 @@ def test_critical_subpath_constraints_edge_cover():
     cons = [[("a", "x1"), ("x1", "b"), ("b", "y1")], [("a", "x2"), ("x2", "b"), ("b", "y2")], [("x1", "b"), ("b", "y2")]]
     res = fp.utils.critical_subpath_constraints(G, cons, cover_type="edge")
     assert res["critical"] == [2] and res["k_before"] == 3 and res["k_after"] == 2
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# subpath_constraints_drop_critical (MinPathCover, kLeastAbsErrors, kMinPathError): off by default, not exact
+def _chimeric_example():
+    G = nx.DiGraph([("a", "x1"), ("a", "x2"), ("x1", "b"), ("x2", "b"), ("b", "y1"), ("b", "y2"), ("y1", "c"), ("y2", "c")])
+    w = {"a": 30, "x1": 20, "x2": 10, "b": 30, "y1": 20, "y2": 10, "c": 30}
+    for v, f in w.items():
+        G.nodes[v]["flow"] = f
+    cons = [["a", "x1", "b", "y1"], ["a", "x2", "b", "y2"], ["x1", "b", "y2"]]
+    return G, cons
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_drop_critical_option_models(solver):
+    if not _have(solver):
+        pytest.skip(f"{solver} not available")
+    G, cons = _chimeric_example()
+    so = {"external_solver": solver, "threads": 1}
+    mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=cons, solver_options=so)
+    mpc.solve()
+    assert len(mpc.get_solution()["paths"]) == 3
+    mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=cons, solver_options=so,
+                          subpath_constraints_drop_critical=True)
+    mpc.solve()
+    assert len(mpc.get_solution()["paths"]) == 2
+    assert mpc.solve_statistics["subpath_constraints_dropped"]["dropped"] == [2]
+    for cls in (fp.kLeastAbsErrors, fp.kMinPathError):
+        a = cls(G, flow_attr="flow", k=2, flow_attr_origin="node", weight_type=int, subpath_constraints=cons[:2],
+                solver_options=so)
+        a.solve()
+        b = cls(G, flow_attr="flow", k=2, flow_attr_origin="node", weight_type=int, subpath_constraints=cons,
+                solver_options=so, subpath_constraints_drop_critical=True)
+        b.solve()
+        assert a.is_solved() and b.is_solved()
+        assert abs(a.get_objective_value() - b.get_objective_value()) < 1e-6
+        assert b.get_objective_value() == 0
+        assert b.solve_statistics["subpath_constraints_dropped"]["dropped"] == [2]
+        c = cls(G, flow_attr="flow", k=2, flow_attr_origin="node", weight_type=int, subpath_constraints=cons,
+                solver_options=so)
+        c.solve()
+        assert not c.is_solved() or "subpath_constraints_dropped" not in c.solve_statistics
+
+
+def test_drop_critical_option_support_gate_and_validation():
+    G, cons = _chimeric_example()
+    # the chimeric contig x1-b-y2 has support min(20, 30, 10) = 10 = 1/3 of the largest flow 30
+    kept, info = fp.utils.criticalconstraints.drop_critical_subpath_constraints(G, cons, flow_attr="flow", max_support=0.3)
+    assert info["dropped"] == [] and len(kept) == 3
+    kept, info = fp.utils.criticalconstraints.drop_critical_subpath_constraints(G, cons, flow_attr="flow", max_support=0.34)
+    assert info["dropped"] == [2] and kept == cons[:2]
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, flow_attr="flow", k=2, flow_attr_origin="node", subpath_constraints=cons,
+                           subpath_constraints_drop_critical={"threshold": 0.1})
+
+
+@pytest.mark.parametrize("seed", range(15))
+def test_drop_critical_option_edge_mode_equals_manual(seed):
+    """Edge-weighted input (the node expansion done by the user, as in the Huizenga-thesis call)."""
+    G, cons = _random_bubble_dag(seed)
+    for v in G.nodes:
+        G.nodes[v]["flow"] = 1 + (hash(v) % 7)
+    ne = fp.NodeExpandedDiGraph(G, node_flow_attr="flow")
+    econs = ne.get_expanded_subpath_constraints(cons)
+    res = fp.utils.critical_subpath_constraints(G, cons, cover_type="node", max_rounds=5)
+    m = fp.MinPathCover(ne, subpath_constraints=econs, elements_to_ignore=ne.edges_to_ignore,
+                        subpath_constraints_drop_critical=True, solver_options={"threads": 1})
+    m.solve()
+    assert m.solve_statistics["subpath_constraints_dropped"]["dropped"] == res["critical"]
+    assert len(m.get_solution()["paths"]) == res["k_after"]
+
+
+def test_drop_critical_option_numpathsoptimization():
+    G, cons = _chimeric_example()
+    npo = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, stop_on_delta_rel=0.3, G=G, flow_attr="flow",
+                                  flow_attr_origin="node", weight_type=int, subpath_constraints=cons,
+                                  subpath_constraints_drop_critical=True, solver_options={"threads": 1})
+    npo.solve()
+    assert npo.is_solved()
+    assert npo.get_objective_value() == 0
+    assert len(npo.get_solution(remove_empty_paths=True)["paths"]) == 2
