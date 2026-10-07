@@ -366,6 +366,14 @@ CATFISH_EVIDENCE = (
     "where auto > 1 s); Gurobi 169 -> 172 (+5 / -2; both losses solved 1 of 3 times by either config near 60 s), 1.23x "
     "(1.39x); catfish-LP simulated time-outs HiGHS 25 -> 33, 1.88x, Gurobi 21 -> 23, 2.58x; catfish median 0.12 s, max "
     "4.5 s. One MFDW with W = default + catfish weights (union) beat a second MFDW run (1.17x / 1.09x)")
+FDSC_HEURISTIC_EVIDENCE = (
+    "vs auto, 1 thread, 60 s (research/fdsc-safety, notes/37 §6): 140 btad640 / SEA24 dev graphs with subpath "
+    "constraints: HiGHS 105 -> 106 solved (+1 / -0), geo-mean 1.37x (1.47x where auto > 1 s), Gurobi 108 -> 108, 1.22x "
+    "(1.53x); 1,125 provisional-benchmark graphs (bt_sub_*, sea_*): HiGHS 1062 -> 1064 (+3 / -1), 1.10x (1.82x), Gurobi "
+    "1064 -> 1063 (+0 / -1), 1.05x (1.22x); the heuristic is returned as the optimum on 31/140 and 294/1125 graphs "
+    "(median 0.01 s, max 1.6 s); 0 objective mismatches; recheck of the 44 discordant / > 2x pairs (3 runs each): the "
+    "losses are noise near 60 s (solved 1-2 of 3 times by either config), fh 2x faster on 31 pairs, 2x slower on 5 "
+    "(bimodal solver times seen in both configs)")
 SPLIT_WEIGHTS_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/split-weights, notes/28): 370 hard MFD DAGs (as rule 16): HiGHS 164 -> 172 solved "
     "(+9 / -1), geo-mean 1.22x (1.48x where auto > 1 s); Gurobi 169 -> 181 (+12 / -0), 1.40x (1.94x); catfish-LP "
@@ -469,6 +477,24 @@ def _decide_catfish(f):
             (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {MFDW_MIN_GAP}" if gap is not None
              else "no greedy certificate (ignored edges or flow not conserved)")
             + ": catfish's decomposition is an upper bound, and its path weights are added to MFDW's", True)
+
+
+def _decide_fdsc_heuristic(f):
+    # The bridge reduction of Williams et al. (flowpaths/utils/fdscsafety.py): with contiguous subpath constraints, a
+    # decomposition satisfying them is an upper bound of the search over k (catfish and MFDW do not apply there)
+    key = "optimize_with_fdsc_heuristic"
+    if not f["has_constraints"]:
+        return {key: False}, "no subpath constraints (the catfish heuristic and MFDW give the upper bound)", False
+    if f["weight_type"] != "int":
+        return {key: False}, f"weight_type = {f['weight_type']} (the bridge reduction needs integer weights)", False
+    if not f.get("contiguous_full_constraints"):
+        return {key: False}, "gapped subpath constraints or partial coverage (the bridge reduction needs contiguous ones)", False
+    if f.get("has_ignored_edges"):
+        return {key: False}, "ignored edges (the flow values must be known)", False
+    return ({key: True}, "contiguous subpath constraints with full coverage: the bridge reduction (constraints merged, "
+                         "bridges, reweighting, greedy and catfish) gives a decomposition satisfying them, an upper "
+                         "bound returned by the search over k when k reaches it (skipped if the greedy meets the lower "
+                         "bound)", True)
 
 
 def _decide_restricted_weights_probe(f):
@@ -633,6 +659,14 @@ def _define_rules():
                   "weights, added to the weights of MFDW, let MFDW find better upper bounds.",
         decide=_decide_catfish,
         evidence=CATFISH_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="fdsc_heuristic", keys=("optimize_with_fdsc_heuristic",), models=frozenset({"mfd"}),
+        mechanism="With contiguous subpath constraints, merging the constraints (Williams et al., Algorithm 1), "
+                  "replacing each merged run by a bridge edge, bridge reweighting, and a greedy / catfish decomposition "
+                  "of the reduced graph give a decomposition satisfying the constraints: an upper bound returned by "
+                  "the search over k when k reaches it, instead of solving that last kFlowDecomp model.",
+        decide=_decide_fdsc_heuristic,
+        evidence=FDSC_HEURISTIC_EVIDENCE))
     register_auto_rule(AutoRule(
         name="restricted_weights_probe", keys=("optimize_with_restricted_weights_probe",), models=frozenset({"mfd"}),
         mechanism="When the search over k reaches k, no decomposition into fewer paths exists, so a decomposition into k "

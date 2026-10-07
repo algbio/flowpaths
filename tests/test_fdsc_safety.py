@@ -388,3 +388,23 @@ def test_constraintflow_exact_equals_theorem(seed):
             G.add_edge(*e, flow=f)
         infeasible = constraintflow.constraint_flow_is_infeasible(G, "flow", [], [list(c) for c in cons], 1, {})
         assert infeasible == (not exists_decomposition(flow, cons, st_paths(G)))
+
+
+def test_auto_rule_fdsc_heuristic():
+    G = graph(EXAMPLE)
+    cons = [[("a", "u2"), ("u2", "c")]]
+
+    def rule(model):
+        return next(r for r in model.solve_statistics["auto_mode"]["rules"] if r["rule"] == "fdsc_heuristic")
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, subpath_constraints=cons, optimization_options={"mode": "auto"})
+    assert rule(m)["fired"] and m.optimization_options["optimize_with_fdsc_heuristic"] is True
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={"mode": "auto"})
+    assert not rule(m)["fired"]
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=float, subpath_constraints=cons, optimization_options={"mode": "auto"})
+    assert not rule(m)["fired"]
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, subpath_constraints=[[("a", "u2"), ("c", "u3")]],
+                         optimization_options={"mode": "auto"})
+    assert not rule(m)["fired"]
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, subpath_constraints=cons,
+                         optimization_options={"mode": "auto", "optimize_with_fdsc_heuristic": False})
+    assert rule(m)["reason"].startswith("overridden by the user")
