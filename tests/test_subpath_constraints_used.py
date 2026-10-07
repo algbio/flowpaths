@@ -708,3 +708,13 @@ def test_incompatibility_cliques():
                     assert not any(set(cons[a]) | set(cons[b]) <= set(zip(P[:-1], P[1:]))
                                    for P in nx.all_simple_paths(D, D.source, D.sink))
     assert [0, 3, 4] in cliques or [0, 3, 2] in cliques or any({0, 3} <= set(c) for c in cliques)
+
+
+def test_relaxed_defaults():
+    G, cons, _ = random_instance(3)
+    m = _klae(G, 3, cons, "highs", used=0.5)
+    assert m.optimize_with_disaggregated_subpath_constraints and m.optimize_with_symmetry_breaking_weight_order
+    m = _klae(G, 3, cons, "highs", used=0.5, options={"optimize_with_symmetry_breaking_weight_order": False})
+    assert not m.optimize_with_symmetry_breaking_weight_order
+    a = _klae(G, 3, cons, "highs")
+    assert not a.optimize_with_disaggregated_subpath_constraints and not a.optimize_with_symmetry_breaking_weight_order

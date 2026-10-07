@@ -42,7 +42,12 @@ subpath_constraints_used_binary = False
 
 # The defaults of these (exact) optimization options when some constraint may be left out (an option set by the user,
 # or by a rule of the auto mode, wins): attribute name of AbstractPathModelDAG -> value. See notes/40 §3.
-RELAXED_DEFAULTS = {}
+# Pilot (notes/40 §3; pc90, kLAE, 60 s; 21 Bedaux + 16 thesis graphs): C1 + weight order 1.76x with Gurobi (same solved),
+# HiGHS +3 / +2 solved; C1 alone 1.41x / +0; clique cuts on top no gain; 0 objective mismatches.
+RELAXED_DEFAULTS = {
+    "optimize_with_disaggregated_subpath_constraints": True,
+    "optimize_with_symmetry_breaking_weight_order": True,
+}
 
 # Relative tolerance of the requirement by length (a sum of real lengths)
 LENGTH_TOLERANCE = 1e-9

@@ -533,6 +533,11 @@ component split, the constraint-flow check of `MinFlowDecomp`, ...), and the fol
 | `"optimize_with_constraint_clique_cuts"` | `False` | For greedy cliques of pairwise-incompatible constraints (no path contains two of them), every path covers at most one: $\sum_{j \in A} r_{i,j} \le 1$. |
 | `"subpath_constraints_used_binary"` | `False` | The variables $u_j$ ("constraint j is used") binary instead of continuous in [0, 1] (the same integer solutions). |
 
+When some constraint may be left out, two exact options of other sections get a different default (an explicit value
+wins): `"optimize_with_disaggregated_subpath_constraints"` (§2.12, C1: $x_{e,i} \ge r_{i,j}$) and
+`"optimize_with_symmetry_breaking_weight_order"` (the free paths ordered by weight) are on. Together they were 1.76×
+faster with Gurobi and solved 3 more of 21 graphs with HiGHS on contig graphs (notes/40 §3).
+
 ### 2.15 Internal keys
 
 
