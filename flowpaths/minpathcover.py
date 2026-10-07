@@ -236,11 +236,53 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
+    def _used_constraints_cover_bound(self):
+        """
+        Partially used constraints (flowpaths/utils/subpathused.py), `optimize_with_used_constraints_cover_bound`
+        (default True; exact): a cover meeting the requirement by dropping critical constraints greedily (minimum flows,
+        `subpathused.greedy_cover`) on the constraints with their unique-bridge gaps filled, within a share of the time
+        limit. Returns `(size, node paths, time)` (the format of `kPathCover._min_flow_cover`) or `None`.
+        """
+        if not self._constraints_relaxed or not self.optimization_options.get(
+                "optimize_with_used_constraints_cover_bound", subpathused.optimize_with_used_constraints_cover_bound):
+            return None
+        if not (self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)):
+            return None
+        start = time.perf_counter()
+        budget = min(subpathused.used_constraints_cover_bound_time_limit,
+                     subpathused.used_constraints_cover_bound_time_fraction * self.time_limit)
+        D = self.G
+        weights = subpathused.constraint_weights(D, self.subpath_constraints, self.length_attr,
+                                                 by_length=self.subpath_constraints_used_length is not None)
+        required, _ = subpathused.requirement(weights, self.subpath_constraints_used, self.subpath_constraints_used_length)
+        filled, _ = constraintgaps.fill_unique_gaps(D, self.subpath_constraints)
+        required_edges = [e for e in D.edges() if e not in self.edges_to_ignore]
+        try:
+            result = subpathused.greedy_cover(D, required_edges, filled, weights, required,
+                                              lower_bound=self.get_lowerbound_k(), deadline=start + budget)
+        except ValueError as e:
+            utils.logger.info(f"{__name__}: greedy cover not used: {e}")
+            return None
+        self._bounds_statistics = dict(getattr(self, "_bounds_statistics", None) or {})
+        if result is None:
+            self._bounds_statistics["used_cover_bound_status"] = "skipped: gaps without a unique bridge"
+            return None
+        size, paths, kept, stats = result
+        elapsed = time.perf_counter() - start
+        self._bounds_statistics.update({"used_cover_bound": size, "used_cover_bound_time": elapsed,
+                                        "used_cover_bound_dropped": stats["dropped"],
+                                        "used_cover_bound_calls": stats["cover_calls"]})
+        node_paths = [[u for (u, _) in P][1:] for P in paths]
+        return size, node_paths, elapsed
+
     def solve(self) -> bool:
 
         self.solve_time_start = time.perf_counter()
         self._incumbent_k = None
         self._proven_lowerbound_k = None
+        self._bounds_statistics = {}
+        # Partially used constraints: a cover meeting the requirement (an upper bound); the ILPs only below it
+        cover_bound = self._used_constraints_cover_bound()
         
         # With use_safe_lists_lowerbound, the loop skips the values of k below the number of pairwise-incompatible safe
         # lists of the first kPathCover model: every list of its pool (safe sequences of the edges to cover, subpath
@@ -252,6 +294,18 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             if safe_lists_lowerbound is not None and i < safe_lists_lowerbound:
                 continue
             utils.logger.info(f"{__name__}: iteration with k = {i}")
+            if cover_bound is not None and i >= cover_bound[0]:
+                # every smaller k is infeasible: the greedy cover is minimum
+                model = self._new_kpathcover_model(
+                    cover_bound[0], {**self.optimization_options, "optimize_with_min_flow_cover": True,
+                                     "min_flow_cover": cover_bound}, copy.deepcopy(self.solver_options))
+                model.solve()
+                if not model.is_solved():  # pragma: no cover - defensive (the cover meets the requirement)
+                    utils.logger.error(f"{__name__}: the greedy cover was not accepted")
+                    cover_bound = None
+                else:
+                    self._bounds_statistics["used_cover_bound_optimal"] = 1
+                    return self._accept_cover_model(model)
 
             i_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in i_solver_options:
@@ -273,13 +327,13 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                     model = self._new_kpathcover_model(size, {**self.optimization_options, "min_flow_cover": model._min_flow_cover},
                                                        i_solver_options)
                 model.solve()
-                self._bounds_statistics = {"min_flow_cover_size": size, "min_flow_cover_time": model._min_flow_cover[2]}
+                self._bounds_statistics.update({"min_flow_cover_size": size, "min_flow_cover_time": model._min_flow_cover[2]})
                 self._lowerbound_k = size
             elif use_safe_lists_lowerbound and safe_lists_lowerbound is None and not model.is_solved():
                 start_time = time.perf_counter()
                 safe_lists_lowerbound = model.get_safe_lists_lower_bound()
-                self._bounds_statistics = {"safe_lists_lowerbound": safe_lists_lowerbound,
-                                           "safe_lists_lowerbound_time": time.perf_counter() - start_time}
+                self._bounds_statistics.update({"safe_lists_lowerbound": safe_lists_lowerbound,
+                                                "safe_lists_lowerbound_time": time.perf_counter() - start_time})
                 if safe_lists_lowerbound > i:
                     utils.logger.info(f"{__name__}: the safe-lists lower bound {safe_lists_lowerbound} exceeds k = {i}")
                     self._lowerbound_k = safe_lists_lowerbound
@@ -289,16 +343,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 model.solve()
 
             if model.is_solved():
-                self._solution = model.get_solution()
-                self.set_solved()
-                self.solve_statistics = model.solve_statistics
-                self.solve_statistics.update(getattr(self, "_bounds_statistics", None) or {})
-                automode.record_report(self)
-                self.solve_statistics["mpc_solve_time"] = time.perf_counter() - self.solve_time_start
-                if self._subpath_constraints_dropped is not None:
-                    self.solve_statistics["subpath_constraints_dropped"] = self._subpath_constraints_dropped
-                self.model = model
-                return True
+                return self._accept_cover_model(model)
             elif model.solver.get_model_status() != sw.SolverWrapper.infeasible_status:
                 # If the model is not solved and the status is not infeasible,
                 # it means that the solver stopped because of an unexpected termination,
@@ -314,6 +359,19 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             
         return False
     
+    def _accept_cover_model(self, model) -> bool:
+        # The solution of a solved kPathCover model is the minimum path cover
+        self._solution = model.get_solution()
+        self.set_solved()
+        self.solve_statistics = model.solve_statistics
+        self.solve_statistics.update(getattr(self, "_bounds_statistics", None) or {})
+        automode.record_report(self)
+        self.solve_statistics["mpc_solve_time"] = time.perf_counter() - self.solve_time_start
+        if self._subpath_constraints_dropped is not None:
+            self.solve_statistics["subpath_constraints_dropped"] = self._subpath_constraints_dropped
+        self.model = model
+        return True
+
     def _new_kpathcover_model(self, k: int, optimization_options: dict, solver_options: dict):
         # The kPathCover model with k paths of the loop over k
         return kpathcover.kPathCover(

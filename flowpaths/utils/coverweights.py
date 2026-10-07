@@ -430,8 +430,8 @@ def objective_bound_heuristic(model, upper_bound):
     if len(paths) > model.k:
         return done(f"cover size {len(paths)} > k = {model.k}")
     walks_edge_counts = [{e: 1 for e in p} for p in paths]
-    covering = model._objective_bound_covering_walks([objectivebound.walk_edge_counts(G, path_edges_to_nodes(G, p)) or {}
-                                                      for p in paths])
+    covering = objectivebound.coverings_to_keep(model, model._objective_bound_covering_walks(
+        [objectivebound.walk_edge_counts(G, path_edges_to_nodes(G, p)) or {} for p in paths]))
     solver_options = dict(model.solver_options or {})
     time_limit = _time_limit(model, solver_options)
     weight_type = model.weight_type
@@ -639,7 +639,7 @@ def _fit_paths(model, paths: list, flows: dict, label: str, values: dict):
         walks.append(list(walks[0]))
         counts.append(dict(counts[0]))
         medians.append(0.0)
-    covering = objectivebound.covering_walks_of_subpath_constraints(model, counts)
+    covering = objectivebound.coverings_to_keep(model, objectivebound.covering_walks_of_subpath_constraints(model, counts))
     weight_ub = model._objective_bound_weight_ub()
     if model.weight_type == int:
         weight_ub = math.floor(weight_ub + 1e-9)

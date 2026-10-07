@@ -169,6 +169,57 @@ mfd_model = fp.MinFlowDecomp(
     subpath_constraints_coverage_length=0.6
     )
 ```
+## 4. Using only a fraction of the constraints
+
+When some constraints may be wrong (for example, misassembled contigs of a viral contig variation graph), you can ask
+that only a fraction $p$ of them be *used* (Bedaux 2026, "p-used"): a constraint is used if some solution path of weight
+at least `subpath_constraints_min_weight` contains it (with the required coverage, see Section 3), and the used constraints
+must make up at least a fraction $p$ of
+
+- their number: `subpath_constraints_used = p` (at least $\lceil p\,|S| \rceil$ of the $|S|$ constraints), or
+- their total length: `subpath_constraints_used_length = p` (the length of a constraint is the sum of the lengths
+  `length_attr` of its edges, or of its nodes for node-weighted graphs; missing lengths are 1).
+
+The solver chooses which constraints to leave out. This is available in `kLeastAbsErrors`, `kMinPathError`,
+`kLeastSquares`, `kFlowDecomp`, `MinFlowDecomp`, `kPathCover`, `MinPathCover`, and through
+[NumPathsOptimization](numpathsoptimization.md). The default 1 (and every value with which no constraint can be left out,
+e.g. $p = 0.95$ with 10 constraints) gives the usual model.
+
+``` python
+mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=contigs, subpath_constraints_used=0.9)
+mpc.solve()
+k = len(mpc.get_solution()["paths"])
+model = fp.kLeastAbsErrors(G, flow_attr="flow", flow_attr_origin="node", k=k, subpath_constraints=contigs,
+                           subpath_constraints_used=0.9)
+model.solve()
+```
+
+**Formulation.** On top of the variables $r_{i,j}$ ("path $i$ covers constraint $j$", with $w_i \ge m\,r_{i,j}$), a
+variable $u_j \in [0, 1]$ per constraint, $u_j \le \sum_i r_{i,j}$ instead of $\sum_i r_{i,j} \ge 1$, and
+$\sum_j \omega_j u_j \ge R$ ($\omega_j = 1$ and $R = \lceil p|S| \rceil$, or $\omega_j$ = the length of constraint $j$
+and $R = p \sum_j \omega_j$). The $u_j$ can be continuous: in an integer solution $\sum_i r_{i,j}$ is an integer
+(optimization option `subpath_constraints_used_binary` makes them binary).
+
+**What changes.** A constraint that may be left out is no longer a subpath of every solution, so the optimizations that
+use the constraints as facts are not applied (the constraints as safe sequences, their edges as trusted edges, the lower
+bounds and the minimum-flow covers with the constraints, the split into weakly connected components, the constraint-flow
+check of `MinFlowDecomp`, ...). Two exact optimizations of their own (on by default):
+
+- `optimize_with_forced_used_constraints`: a constraint lying on every path through an edge that every (optimal)
+  solution uses with a path of at least the minimum weight (every edge to cover in `kPathCover`; the edges with flow
+  above $k$ times the largest weight below the minimum weight in `kFlowDecomp`; the edges whose cost alone exceeds an
+  upper bound on the optimum in `kLeastAbsErrors` / `kLeastSquares`) is used anyway, so it becomes a hard constraint and
+  its weight counts towards $R$; if these meet $R$, the other constraints are dropped.
+- `optimize_with_used_constraints_cover_bound` (`MinPathCover`): a cover meeting the requirement, found by dropping the
+  constraints that force an extra path greedily (minimum flows, as in the next section), is an upper bound; the ILPs are
+  solved only for the smaller values of k (often none, when the cover meets the width).
+
+!!! warning "Not a substitute for a good k"
+
+    With `MinPathCover` under the same fraction, k is the minimum number of paths for *some* choice of constraints: on
+    graphs where the cover with all constraints already underestimates the number of true paths (e.g. haplotypes that
+    differ only by a few SNPs), leaving constraints out lowers k further. See notes/40 for measurements.
+
 ## Dropping the constraints that alone force an extra path (erroneous constraints)
 
 When the constraints come from an upstream assembler (e.g. the contigs of a viral contig variation graph), a
@@ -179,9 +230,22 @@ from `MinPathCover` with the constraints then exceeds the true one, and the mode
 before the model is built, round by round (minimum flows, no ILP; see `flowpaths.utils.critical_subpath_constraints`).
 A dict `{"max_support": x}` drops a critical constraint only if the smallest flow value of its elements is below x times
 the largest flow value. This option is **not exact** (it changes the input: a critical constraint may also be a true one)
-and is off by default. On the contig graphs of the Huizenga MSc thesis whose cover exceeds the number of haplotypes, it
-made 9 of 20 held-out graphs solvable in 60 s with the true haplotypes; on graphs whose path cover already underestimates
-the number of paths it removes true constraints.
+and is off by default (it is not part of the auto mode: no feature of the graph tells a misassembled constraint from a
+true one).
+
+!!! tip "Recommended for contig-based viral data"
+
+    When the constraints are contigs of a (viral) contig variation graph, use `subpath_constraints_drop_critical=True` in
+    `MinPathCover` and in the model: on the contig graphs of the Huizenga MSc thesis it made 9 of 20 held-out graphs whose
+    cover with all contigs exceeds the number of haplotypes solvable in 60 s with the true haplotypes (path F1 +0.06 to
+    +0.18), and it changed nothing on the graphs whose cover already equals it. A useful diagnostic is to compare
+    `MinPathCover` with and without the contigs: if the contigs raise the number of paths, some of them likely force
+    extra paths.
+
+    **When not to use it:** when the contigs are correct but the path cover with all of them already *underestimates*
+    the number of paths (e.g. haplotypes differing by a few SNPs, where one path can contain the contigs of two
+    haplotypes): then every critical contig is a true one. On Bedaux's noise-free artificial graphs it lowered the path
+    F1 from 0.662 to 0.606. Partially used constraints (Section 4) are the exact (but slower) alternative.
 
 ``` python
 mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=contigs, subpath_constraints_drop_critical=True)

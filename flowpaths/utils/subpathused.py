@@ -174,3 +174,100 @@ def solution_satisfies(G, constraints: list, paths_edges: list, weights: list, c
     if not relaxed:
         return all(flags)
     return meets_requirement(flags, weights_c, required)
+
+
+# ----------------------------------------------------------------------------------------------- speed-ups (exact)
+# Option "optimize_with_forced_used_constraints": the constraints that every solution of cost at most U (every feasible
+# solution, for the cover and flow decomposition models) uses anyway become hard (see forced_flags)
+optimize_with_forced_used_constraints = True
+# Option "optimize_with_used_constraints_cover_bound" (MinPathCover): a cover meeting the requirement, by dropping the
+# critical constraints greedily (minimum flows), as an upper bound; the ILPs only for the values of k below it
+optimize_with_used_constraints_cover_bound = True
+# The share of the time limit (and the absolute cap, in seconds) of the greedy cover
+used_constraints_cover_bound_time_fraction = 0.25
+used_constraints_cover_bound_time_limit = 30.0
+
+
+def forced_flags(G, constraints: list, positive_edges) -> list:
+    """
+    For every constraint (a list of edges of the stDAG `G`), whether it lies on every source-sink path of `G` through
+    some edge of `positive_edges` (the edges that every considered solution uses with a path of at least the minimum
+    weight): such a constraint is used by every considered solution, so it can be made hard. Computed with the maximal
+    safe sequences via dominators (`safetypathcoverscycles.maximal_safe_sequences_via_dominators`): the extension of an
+    edge e (the edges on all paths through e) is contained in a maximal one, and every maximal one is an extension.
+    """
+    from flowpaths.utils import safetypathcoverscycles
+    if not positive_edges or not constraints:
+        return [False] * len(constraints)
+    seqs = [set(map(tuple, s)) for s in
+            safetypathcoverscycles.maximal_safe_sequences_via_dominators(G, set(map(tuple, positive_edges)))]
+    by_edge = {}
+    for i, s in enumerate(seqs):
+        for e in s:
+            by_edge.setdefault(e, []).append(i)
+    flags = []
+    for c in constraints:
+        edges = set(map(tuple, c))
+        flags.append(len(edges) > 0 and any(edges <= seqs[i] for i in by_edge.get(tuple(c[0]), [])))
+    return flags
+
+
+def greedy_cover(D, required_edges: list, constraints: list, weights: list, required: float, lower_bound: int = 0,
+                 deadline: float = None):
+    """
+    A cover of `required_edges` by source-sink paths of the stDAG `D` containing a subset of the `constraints` that
+    meets the requirement (`weights`, `required`), by dropping critical constraints greedily: while the minimum cover
+    with the kept constraints (one minimum flow, `constrainedcovers.edge_min_cover`) exceeds `lower_bound`, the critical
+    kept constraints (whose removal lowers it; group testing) are dropped, the lightest first, as long as the kept ones
+    still meet the requirement. The constraints must be contiguous (else `None` is returned). Returns `(size, paths,
+    kept indices, statistics)`, paths as lists of edges of D from its source to its sink, or `None`.
+    """
+    import time
+    from flowpaths.utils import constrainedcovers
+    if not all(constrainedcovers.is_contiguous_edge_path(R) for R in constraints):
+        return None
+    calls = [0]
+
+    def cover(indices):
+        calls[0] += 1
+        return constrainedcovers.edge_min_cover(D, required_edges=required_edges,
+                                                constraints=[constraints[j] for j in indices])
+
+    keep = list(range(len(constraints)))
+    size, paths = cover(keep)
+    if size is None:
+        return None
+    total = float(sum(weights))
+    tolerance = LENGTH_TOLERANCE * max(1.0, total)
+    budget = total - required + tolerance
+    stats = {"size_all": size, "rounds": 0, "dropped": 0}
+    while size > lower_bound and (deadline is None or time.perf_counter() < deadline):
+        found, stack = [], [list(keep)]
+        while stack and (deadline is None or time.perf_counter() < deadline):
+            group = stack.pop()
+            if min(weights[j] for j in group) > budget:
+                continue
+            removed = set(group)
+            s, _ = cover([j for j in keep if j not in removed])
+            if s is None or s >= size:
+                continue
+            if len(group) == 1:
+                found.append(group[0])
+            else:
+                stack += [group[:len(group) // 2], group[len(group) // 2:]]
+        found = [j for j in sorted(found, key=lambda j: (weights[j], j)) if weights[j] <= budget]
+        if not found:
+            break
+        # drop the lightest critical constraint (the others may stop being critical without it)
+        j = found[0]
+        new_keep = [x for x in keep if x != j]
+        new_size, new_paths = cover(new_keep)
+        if new_size is None or new_size >= size:
+            break
+        keep, size, paths = new_keep, new_size, new_paths
+        budget -= weights[j]
+        stats["rounds"] += 1
+        stats["dropped"] += 1
+    stats["size"] = size
+    stats["cover_calls"] = calls[0]
+    return size, paths, keep, stats

@@ -188,6 +188,7 @@ CONFIGS = {
     "restarts": {"optimize_with_safety_restarts": True, "safety_restarts_phase_time": 0.05},
     "component": {"optimize_with_component_split": True, "optimize_with_component_dp": True},
     "binary_used": {"subpath_constraints_used_binary": True},
+    "no_forcing": {"optimize_with_forced_used_constraints": False},
     "everything": {**LEX, "optimize_with_unitig_contraction": True, "optimize_with_constraint_gap_filling": True,
                    "optimize_with_product_flow_conservation": True, "optimize_with_given_weights_safety": True,
                    "optimize_with_k_cover_safety": True, "optimize_with_safe_lists_extension": True,
@@ -315,11 +316,13 @@ def test_error_models_subset_oracle(solver, model, config):
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-@pytest.mark.parametrize("config", ["defaults", "auto", "mfc"])
+@pytest.mark.parametrize("config", ["defaults", "auto", "mfc", "no_speedups"])
 def test_min_path_cover_subset_oracle(solver, config):
     opts = {"defaults": {}, "auto": {"mode": "auto"},
             "mfc": {"optimize_with_min_flow_cover": True, "use_safe_lists_lowerbound": True,
-                    "optimize_with_constraint_gap_filling": True}}[config]
+                    "optimize_with_constraint_gap_filling": True},
+            "no_speedups": {"optimize_with_used_constraints_cover_bound": False,
+                            "optimize_with_forced_used_constraints": False}}[config]
     for seed, _, used, used_length in CASES:
         G, cons, _ = random_instance(seed, n_constraints=6)
         ref = _subset_oracle(lambda S: fp.MinPathCover(G, subpath_constraints=S, solver_options=_so(solver)),
@@ -354,9 +357,9 @@ def test_kpathcover_unused_constraint_edges_are_covered(solver):
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-@pytest.mark.parametrize("config", ["defaults", "auto", "bounds"])
+@pytest.mark.parametrize("config", ["defaults", "auto", "bounds", "no_forcing"])
 def test_min_flow_decomp_subset_oracle(solver, config):
-    opts = {"defaults": {}, "auto": {"mode": "auto"},
+    opts = {"defaults": {}, "auto": {"mode": "auto"}, "no_forcing": {"optimize_with_forced_used_constraints": False},
             "bounds": {"use_constrained_width_lowerbound": True, "use_safe_lists_lowerbound": True,
                        "safe_lists_lowerbound_first": True, "check_constraint_flow_feasibility": True,
                        "optimize_with_fdsc_safe_paths": True, "optimize_with_fdsc_heuristic": True,
@@ -632,3 +635,55 @@ def test_validation():
         _klae(G, 2, cons, "highs", used=0.5, used_length=0.5)
     with pytest.raises(ValueError):
         fp.kLeastAbsErrors(G, flow_attr="flow", k=2, subpath_constraints=cons, subpath_constraints_used_length=0.5)
+
+
+# ------------------------------------------------------------------------------------------------ speed-ups
+def test_forced_flags():
+    D = fp.stDAG(nx.DiGraph([("a", "b"), ("b", "c"), ("c", "d"), ("a", "x"), ("x", "d"), ("b", "y"), ("y", "c")]))
+    cons = [[("a", "b"), ("b", "c")], [("a", "x"), ("x", "d")], [("b", "y"), ("y", "c")]]
+    # every path through (b, c) uses (a, b); no path through (a, x) is forced to anything else than (x, d)
+    assert subpathused.forced_flags(D, cons, {("b", "c")}) == [True, False, False]
+    assert subpathused.forced_flags(D, cons, {("a", "x")}) == [False, True, False]
+    assert subpathused.forced_flags(D, cons, set()) == [False, False, False]
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_forced_constraints_become_hard(solver):
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 4), ("a", "b", 4), ("b", "t", 4), ("s", "c", 2), ("c", "d", 2), ("d", "t", 2),
+                    ("a", "d", 0), ("c", "b", 0)]:
+        G.add_edge(u, v, flow=f)
+    # the first two are on every path through (a, b) / (c, d) (forced in a cover of all edges); the last two chimeric
+    cons = [[("s", "a"), ("a", "b"), ("b", "t")], [("s", "c"), ("c", "d"), ("d", "t")],
+            [("a", "b"), ("c", "d")], [("a", "d"), ("c", "b")]]
+    m = fp.kPathCover(G, k=4, subpath_constraints=cons, subpath_constraints_used=0.5, solver_options=_so(solver))
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    st = m.solve_statistics
+    assert st["subpath_constraints_forced"] == 2 and st.get("subpath_constraints_freed") == 2
+    # kFlowDecomp: positive flow edges are used by positive-weight paths
+    f = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, subpath_constraints=cons, subpath_constraints_used=0.5,
+                       optimization_options={"optimize_with_greedy": False}, solver_options=_so(solver))
+    f.solve()
+    assert f.is_solved() and f.is_valid_solution() and f.solve_statistics["subpath_constraints_forced"] >= 2
+    # kLeastAbsErrors: the edges whose flow exceeds U
+    a = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int, subpath_constraints=cons,
+                           subpath_constraints_used=0.5, solver_options=_so(solver))
+    a.solve()
+    assert a.is_solved() and a.get_objective_value() == 0 and a.solve_statistics["subpath_constraints_forced"] >= 2
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_min_path_cover_greedy_bound(solver):
+    G, cons = _two_components()
+    # in the second copy all four combinations: all-used needs 4 paths there
+    cons = cons[:2] + [[("y" + a, "ym"), ("ym", "y" + b)] for a in "ab" for b in "cd"]
+    for opts in ({}, {"mode": "auto"}):
+        m = fp.MinPathCover(G, subpath_constraints=cons, subpath_constraints_used=0.5, optimization_options=opts,
+                            solver_options=_so(solver))
+        m.solve()
+        assert m.get_objective_value() == 4 and m.is_valid_solution()
+        assert m.solve_statistics.get("used_cover_bound_optimal") == 1
+        a = fp.MinPathCover(G, subpath_constraints=cons, optimization_options=opts, solver_options=_so(solver))
+        a.solve()
+        assert a.get_objective_value() == 6

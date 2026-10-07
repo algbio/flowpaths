@@ -522,6 +522,17 @@ def covering_walks_of_subpath_constraints(model, walks_edge_counts: list) -> lis
     return covering_walks
 
 
+def coverings_to_keep(model, coverings: list) -> list:
+    """The covering walks (as returned by `covering_walks_of_subpath_constraints`) that a re-fit of the weights keeps
+    covered with a walk of the minimum weight: all of them, or, with partially used constraints (flowpaths/utils/
+    subpathused.py), only the covered ones (an uncovered soft constraint is left out; the evaluation of the solution
+    checks the requirement)."""
+    hook = getattr(model, "_objective_bound_constraints_requirement", None)
+    if hook is None or hook() is None:
+        return coverings
+    return [c for c in coverings if len(c) > 0]
+
+
 def covering_walks_of_subset_constraints(model, walks_edge_counts: list) -> list:
     """
     For every subset constraint given as input to the model `model` (on a graph with cycles), the indices of the walks
@@ -634,7 +645,8 @@ class ObjectiveBoundTrustedEdgesMixin:
 
     def _objective_bound_constraints_requirement(self):
         """`None` if every constraint given as input must be covered; with partially used constraints (see
-        flowpaths/utils/subpathused.py), `(weights, required)`: the covered constraints must reach `required`."""
+        flowpaths/utils/subpathused.py), `(weights, required, soft)`: the constraints with `soft[j]` False must be covered,
+        and the covered soft ones must reach `required`."""
         return None
 
     def _objective_bound_required_sequences(self) -> list:
@@ -830,8 +842,18 @@ class ObjectiveBoundTrustedEdgesMixin:
             # minimum weight must meet the requirement; if they do not, the other covered constraints are repaired as
             # above (the heaviest of their walks raised to the minimum weight), the heaviest constraints first
             from flowpaths.utils import subpathused
-            constraint_weights, required = requirement
+            constraint_weights, required, soft = requirement
             used = [any(weights[i] >= min_weight for i in covering) for covering in coverings]
+            # the hard constraints (forced, see AbstractPathModelDAG._apply_forced_used_constraints) as above
+            for j, covering in enumerate(coverings):
+                if soft[j] or used[j]:
+                    continue
+                if len(covering) == 0 or min_weight > weight_ub:
+                    return None
+                heaviest = max(covering, key=lambda i: weights[i])
+                weights[heaviest] = int(math.ceil(min_weight)) if self.weight_type == int else float(min_weight)
+            used = [any(weights[i] >= min_weight for i in covering) for covering in coverings]
+            constraint_weights = [w if s else 0.0 for w, s in zip(constraint_weights, soft)]
             order = sorted(range(len(coverings)), key=lambda j: -constraint_weights[j])
             for j in order:
                 if subpathused.meets_requirement(used, constraint_weights, required):
@@ -969,8 +991,32 @@ class ObjectiveBoundTrustedEdgesMixin:
         kept = list(zip(walks, bottlenecks))
         num_constraints = len(self._objective_bound_constraint_sequences()) + len(self._objective_bound_required_sequences())
         detours_allowed = len(self._objective_bound_cycle_edges()) > 0
+        # Partially used constraints (flowpaths/utils/subpathused.py): only the hard ones and enough soft ones are needed;
+        # a soft one that no walk can be added through is skipped
+        requirement = self._objective_bound_constraints_requirement()
+        skipped = set()
         for _ in range(self.k + num_constraints + 1):
-            uncovered = self._objective_bound_uncovered_sequences([w for w, _ in added] + [w for w, _ in kept])
+            current = [w for w, _ in added] + [w for w, _ in kept]
+            soft_sequence = None
+            if requirement is None:
+                uncovered = self._objective_bound_uncovered_sequences(current)
+            else:
+                from flowpaths.utils import subpathused
+                weights_c, required, soft = requirement
+                counts = [walk_edge_counts(self.G, w) for w in current]
+                covered = [len(c) > 0 for c in self._objective_bound_covering_walks(counts)]
+                constraints = self._objective_bound_constraint_sequences()
+                uncovered = [constraints[j] for j in range(len(constraints)) if not covered[j] and not soft[j]]
+                uncovered += [q for q in self._objective_bound_required_sequences()
+                              if not any(all(c.get(e, 0) > 0 for e in q) for c in counts)]
+                soft_weights = [w if s else 0.0 for w, s in zip(weights_c, soft)]
+                if len(uncovered) == 0 and not subpathused.meets_requirement(covered, soft_weights, required):
+                    candidates = sorted((j for j in range(len(constraints)) if soft[j] and not covered[j] and j not in skipped),
+                                        key=lambda j: (-weights_c[j], -len(constraints[j]), j))
+                    if len(candidates) == 0:
+                        return None
+                    soft_sequence = candidates[0]
+                    uncovered = [constraints[soft_sequence]]
             if len(uncovered) == 0:
                 result = added + kept
                 return [w for w, _ in result], [b for _, b in result]
@@ -981,6 +1027,9 @@ class ObjectiveBoundTrustedEdgesMixin:
                 return None
             walk = complete_walk_through(self.G, capacity, sequence)
             if walk is None:
+                if soft_sequence is not None:
+                    skipped.add(soft_sequence)
+                    continue
                 return None
             walk_edges = [e for e in zip(walk[:-1], walk[1:])]
             added.append((walk, max(0, min((capacity.get(e, 0) for e in walk_edges), default=0))))
@@ -1091,7 +1140,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             self._objective_bound_record_heuristic_solution(results[heuristic], padded_walks)
 
             walks_edge_counts = [walk_edge_counts(self.G, walk) for walk in walks]
-            covering = self._objective_bound_covering_walks(walks_edge_counts)
+            covering = coverings_to_keep(self, self._objective_bound_covering_walks(walks_edge_counts))
             try:
                 refitted = refit_weights_least_absolute_errors(
                     walks_edge_counts, flows, self.edge_error_scaling, self.weight_type,
@@ -1653,7 +1702,27 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         from flowpaths.utils import subpathused
         if not subpathused.is_relaxed(self):
             return None
-        return list(self._subpath_constraints_used_weights), self._subpath_constraints_used_required
+        n = self.num_input_subpath_constraints
+        return (list(self._subpath_constraints_used_weights), self._subpath_constraints_used_required,
+                [self._subpath_constraint_is_soft(j) for j in range(n)])
+
+    def _used_constraints_positive_edges(self):
+        # Partially used constraints (flowpaths/utils/subpathused.py): the edges e of T_m(U), whose cost when no path of
+        # weight at least m (the minimum weight of a path covering a constraint) uses them exceeds U >= OPT: then at most
+        # k paths of weight below m explain at most k m' on e (m' = m for float weights, ceil(m) - 1 for integer ones),
+        # so the cost of e alone is at least that of the flow value f_e - k m' (when positive)
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if upper_bound is None or not self._objective_bound_is_supported():
+            return None
+        m = self._get_subpath_constraints_min_weight(self.weight_type)
+        m_below = max(0, math.ceil(m - 1e-9) - 1) if self.weight_type == int else m
+        threshold = objective_upper_bound_with_slack(upper_bound)
+        result = set()
+        for e in self._objective_bound_counted_edges():
+            residual = self.G.edges[e][self.flow_attr] - self.k * m_below
+            if residual > 0 and self._objective_bound_uncovered_edge_cost(e, residual) > threshold:
+                result.add(e)
+        return result
 
     def _objective_bound_required_sequences(self) -> list:
         # The external safe paths are fixed to paths (of any weight)

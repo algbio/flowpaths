@@ -436,8 +436,7 @@ def _required_edges_of_constraint(model, j: int) -> list:
     """The model edges that a path covering constraint j uses: all its edges (with positive coefficient) with full
     coverage, its mandatory edges with C4, otherwise none. None for the input constraints that a solution may leave out
     (partially used constraints, flowpaths/utils/subpathused.py): they are not items."""
-    from flowpaths.utils import subpathused
-    if j < model.num_input_subpath_constraints and subpathused.is_relaxed(model):
+    if model._subpath_constraint_is_soft(j):
         return []
     terms, required = model._get_subpath_constraint_terms(j)
     if _is_full_coverage(model, j):
@@ -821,7 +820,6 @@ def _prune_witnesses(model, res):
     if only layer i can cover it."""
     if len(getattr(model, "subpaths_vars", {}) or {}) == 0:
         return
-    from flowpaths.utils import subpathused
     reach = _reach(model)
     allowed = _layer_allowed(model, reach, res)
     zeros = ones = 0
@@ -837,7 +835,7 @@ def _prune_witnesses(model, res):
             else:
                 layers.append(i)
         # (an input constraint that may be left out, flowpaths/utils/subpathused.py, need not be covered at all)
-        if len(layers) == 1 and not (j < model.num_input_subpath_constraints and subpathused.is_relaxed(model)):
+        if len(layers) == 1 and not model._subpath_constraint_is_soft(j):
             model.solver.add_constraint(model.subpaths_vars[(layers[0], j)] == 1, name=f"c3_1_i={layers[0]}_j={j}")
             ones += 1
     stats = model.solve_statistics

@@ -242,6 +242,11 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
+    def _used_constraints_positive_edges(self):
+        # Partially used constraints (flowpaths/utils/subpathused.py): every edge that is not ignored is covered by a
+        # path (the paths have no weights)
+        return {e for e in self.G.edges() if e not in self.edges_to_ignore}
+
     def _compute_min_flow_cover(self):
         """
         A minimum cover of the edges to cover (all edges of the stDAG except the ignored ones and the source/sink edges)

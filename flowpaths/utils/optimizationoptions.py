@@ -34,8 +34,11 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_symmetry_breaking_cut_order",
     "optimize_with_lp_tightening_constraints",
-    # AbstractPathModelDAG, with partially used subpath constraints (flowpaths/utils/subpathused.py): binary u_j
+    # AbstractPathModelDAG, with partially used subpath constraints (flowpaths/utils/subpathused.py): binary u_j, the
+    # constraints used by every considered solution made hard, and (MinPathCover) the greedy cover as an upper bound
     "subpath_constraints_used_binary",
+    "optimize_with_forced_used_constraints",
+    "optimize_with_used_constraints_cover_bound",
     # AbstractPathModelDAG (the models supporting contraction, see flowpaths/utils/contraction.py)
     "optimize_with_unitig_contraction",
     "optimize_with_y_to_v_contraction",

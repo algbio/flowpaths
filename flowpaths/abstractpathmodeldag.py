@@ -342,6 +342,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 self.G, self.subpath_constraints, self.length_attr, by_length=subpath_constraints_used_length is not None)
             self._subpath_constraints_used_required, self._subpath_constraints_relaxed = subpathused.requirement(
                 self._subpath_constraints_used_weights, subpath_constraints_used, subpath_constraints_used_length)
+        # Which input constraints may be left out (the forced ones become hard, see _apply_forced_used_constraints)
+        self._subpath_constraints_soft = [self._subpath_constraints_relaxed] * len(self.subpath_constraints)
 
         # The gaps of the subpath constraints with a unique bridge are filled (exact, see flowpaths/utils/constraintgaps.py),
         # only with full coverage (with partial coverage, more edges would change the fraction to cover). This is exact
@@ -352,6 +354,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 and self.subpath_constraints_coverage_length in (None, 1) and constraintgaps.has_gaps(self.subpath_constraints):
             self.subpath_constraints, self._constraint_gap_filling_stats = constraintgaps.fill_unique_gaps(
                 self.G, self.subpath_constraints)
+        # The input constraints and their requirement, for the checks of the solutions (_subpath_constraints_used_flags)
+        self._subpath_constraints_original = (list(self.subpath_constraints), list(self._subpath_constraints_used_weights),
+                                              self._subpath_constraints_used_required, self._subpath_constraints_relaxed)
 
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         if self.subpath_constraints_min_weight is not None and self.subpath_constraints_min_weight < 0:
@@ -394,6 +399,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         self.optimize_with_symmetry_breaking_lexicographic_paths = optimization_options.get("optimize_with_symmetry_breaking_lexicographic_paths", AbstractPathModelDAG.optimize_with_symmetry_breaking_lexicographic_paths)
         self.optimize_with_lp_tightening_constraints = optimization_options.get("optimize_with_lp_tightening_constraints", AbstractPathModelDAG.optimize_with_lp_tightening_constraints)
         self.optimization_options_used_binary = bool(optimization_options.get("subpath_constraints_used_binary", subpathused.subpath_constraints_used_binary))
+        self.optimize_with_forced_used_constraints = bool(optimization_options.get(
+            "optimize_with_forced_used_constraints", subpathused.optimize_with_forced_used_constraints))
         self.trusted_edges_for_safety = optimization_options.get("trusted_edges_for_safety", None)
         self.optimize_with_safe_zero_edges = optimization_options.get("optimize_with_safe_zero_edges", AbstractPathModelDAG.optimize_with_safe_zero_edges)
         self.external_solution_paths = optimization_options.get("external_solution_paths", None)
@@ -484,6 +491,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             return
 
         self.solver = sw.SolverWrapper(**objective_cutoff_solver_options(self))
+
+        # Partially used constraints that every considered solution uses anyway become hard (flowpaths/utils/subpathused.py)
+        self._apply_forced_used_constraints()
 
         # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
         self._contract_graph()
@@ -760,6 +770,67 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                     )
             self._encode_subpath_constraints_selection()
 
+    def _used_constraints_positive_edges(self):
+        """
+        Hook for `optimize_with_forced_used_constraints` (partially used constraints, see flowpaths/utils/subpathused.py):
+        the edges of `self.G` that every considered solution (every feasible one, or every one of cost at most an upper
+        bound on the optimum) uses with a path of weight at least the minimum weight of a path covering a constraint.
+        `None` (the default): not known, nothing is forced.
+        """
+        return None
+
+    def _apply_forced_used_constraints(self):
+        """
+        With partially used constraints and `optimize_with_forced_used_constraints` (default True; exact): an input
+        constraint lying on every s-t path through an edge of `_used_constraints_positive_edges()` is used by every
+        considered solution, so it becomes hard (its weight is subtracted from the requirement). If the forced
+        constraints meet the requirement, the others are dropped (they no longer constrain anything); if the others
+        must then all be used, every input constraint is hard (the default model). The feasible set only shrinks to a set
+        containing every optimal solution. Statistics: `subpath_constraints_forced`, `subpath_constraints_forced_weight`.
+        """
+        if not subpathused.is_relaxed(self) or not self.optimize_with_forced_used_constraints or self.is_solved():
+            return
+        start = time.perf_counter()
+        positive = self._used_constraints_positive_edges()
+        n = self.num_input_subpath_constraints
+        stats = self.solve_statistics
+        stats["subpath_constraints_forced"] = 0
+        if not positive:
+            return
+        flags = subpathused.forced_flags(self.G, self.subpath_constraints[:n], positive)
+        stats["subpath_constraints_forced_time"] = time.perf_counter() - start
+        if not any(flags):
+            return
+        weights = self._subpath_constraints_used_weights
+        forced_weight = sum(w for w, f in zip(weights, flags) if f)
+        rest = self._subpath_constraints_used_required - forced_weight
+        total = float(sum(weights))
+        tolerance = subpathused.LENGTH_TOLERANCE * max(1.0, total)
+        hard = [j for j in range(n) if flags[j]]
+        soft = [j for j in range(n) if not flags[j]]
+        stats["subpath_constraints_forced"] = len(hard)
+        stats["subpath_constraints_forced_weight"] = forced_weight
+        if rest <= tolerance:
+            # the forced constraints meet the requirement: the others are free
+            keep, soft_flags, relaxed = hard, [False] * len(hard), False
+            stats["subpath_constraints_freed"] = len(soft)
+        else:
+            soft_weights = [weights[j] for j in soft]
+            keep = hard + soft
+            relaxed = len(soft) > 0 and sum(soft_weights) - min(soft_weights) >= rest - tolerance
+            soft_flags = [False] * len(hard) + [relaxed] * len(soft)
+        self.subpath_constraints = [self.subpath_constraints[j] for j in keep] + self.subpath_constraints[n:]
+        self.num_input_subpath_constraints = len(keep)
+        self._subpath_constraints_used_weights = [weights[j] for j in keep]
+        self._subpath_constraints_used_required = max(0.0, rest)
+        self._subpath_constraints_soft = soft_flags
+        self._subpath_constraints_relaxed = relaxed
+        self.solve_statistics["optimizations_applied"].add("optimize_with_forced_used_constraints")
+
+    def _subpath_constraint_is_soft(self, j: int) -> bool:
+        """Whether the subpath constraint j may be left out by a solution (partially used constraints)."""
+        return subpathused.is_relaxed(self) and j < self.num_input_subpath_constraints and self._subpath_constraints_soft[j]
+
     def _encode_subpath_constraints_selection(self, exactly_one: bool = False):
         """
         The rows 7b: every subpath constraint j is covered by some path (`sum_i r[i, j] >= 1`, or `== 1` with
@@ -770,14 +841,14 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """
         self.subpaths_used_vars = {}
         relaxed = subpathused.is_relaxed(self)
+        soft = [j for j in range(self.num_input_subpath_constraints) if self._subpath_constraint_is_soft(j)]
         if relaxed:
             binary = self.optimization_options_used_binary
             self.subpaths_used_vars = self.solver.add_variables(
-                list(range(self.num_input_subpath_constraints)), name_prefix="used", lb=0, ub=1,
-                var_type="binary" if binary else "continuous")
+                soft, name_prefix="used", lb=0, ub=1, var_type="binary" if binary else "continuous")
         for j in range(len(self.subpath_constraints)):
             total = self.solver.quicksum(self.subpaths_vars[(i, j)] for i in range(self.k))
-            rhs = self.subpaths_used_vars[j] if relaxed and j < self.num_input_subpath_constraints else 1
+            rhs = self.subpaths_used_vars[j] if j in self.subpaths_used_vars else 1
             if exactly_one:
                 self.solver.add_constraint(total == rhs, name=f"7b_j={j}")
             else:
@@ -787,7 +858,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             tolerance = subpathused.LENGTH_TOLERANCE * max(1.0, float(sum(weights))) if self.subpath_constraints_used_length is not None else 0
             self.solver.add_constraint(
                 self.solver.quicksum(self.subpaths_used_vars[j] * weights[j] if weights[j] != 1 else self.subpaths_used_vars[j]
-                                     for j in range(self.num_input_subpath_constraints))
+                                     for j in soft)
                 >= self._subpath_constraints_used_required - tolerance,
                 name="7d_used",
             )
@@ -872,8 +943,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         coverage) by some path of weight at least `_get_subpath_constraints_min_weight(weight_type)`, up to a relative
         `tolerance` and the solver tolerance. `paths_edges` are the sets of edges of `self.G` of the paths.
         """
+        constraints = self._subpath_constraints_original[0]
         return subpathused.used_flags(
-            self.G, self.subpath_constraints[:self.num_input_subpath_constraints], paths_edges, weights,
+            self.G, constraints, paths_edges, weights,
             self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr,
             self._get_subpath_constraints_min_weight(weight_type), tolerance,
             self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
@@ -882,9 +954,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """Whether a solution (paths as sets of edges of `self.G`, and weights) satisfies the input subpath constraints:
         every one is used, or, with partially used constraints, enough of them (see flowpaths/utils/subpathused.py)."""
         flags = self._subpath_constraints_used_flags(paths_edges, weights, weight_type, tolerance)
-        if not subpathused.is_relaxed(self):
+        constraints, weights_c, required, relaxed = self._subpath_constraints_original
+        if not relaxed:
             return all(flags)
-        return subpathused.meets_requirement(flags, self._subpath_constraints_used_weights, self._subpath_constraints_used_required)
+        return subpathused.meets_requirement(flags, weights_c, required)
 
     def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
         """
@@ -897,12 +970,13 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """
         paths_edges = [set(zip(path[:-1], path[1:])) for path in paths]
         flags = self._subpath_constraints_used_flags(paths_edges, weights, weight_type, tolerance)
-        if subpathused.is_relaxed(self):
-            if not subpathused.meets_requirement(flags, self._subpath_constraints_used_weights, self._subpath_constraints_used_required):
-                utils.logger.error(f"{__name__}: The used subpath constraints ({sum(flags)} of {len(flags)}) do not meet the requirement {self._subpath_constraints_used_required}.")
+        constraints, weights_c, required, relaxed = self._subpath_constraints_original
+        if relaxed:
+            if not subpathused.meets_requirement(flags, weights_c, required):
+                utils.logger.error(f"{__name__}: The used subpath constraints ({sum(flags)} of {len(flags)}) do not meet the requirement {required}.")
                 return False
             return True
-        for constraint, flag in zip(self.subpath_constraints[:self.num_input_subpath_constraints], flags):
+        for constraint, flag in zip(constraints, flags):
             if not flag:
                 utils.logger.error(f"{__name__}: The subpath constraint {constraint} is not covered by a solution path of weight at least {self._get_subpath_constraints_min_weight(weight_type)}.")
                 return False
@@ -1071,8 +1145,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.num_input_subpath_constraints,
             self.subpath_constraints_coverage,
             self.subpath_constraints_coverage_length,
-            # partially used constraints are not in the pool (see flowpaths/utils/subpathused.py)
+            # partially used constraints are not in the pool (see flowpaths/utils/subpathused.py); the forced ones
             subpathused.is_relaxed(self),
+            tuple(map(tuple, self.subpath_constraints[:self.num_input_subpath_constraints])) if self._subpath_constraints_original[3] else None,
             # the safe lists are computed on the model graph, so they depend on the contraction
             self.contraction.method,
             # the R_agg safe paths depend on k and on the upper bound (None when they are not computed yet, or off)

@@ -389,6 +389,15 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 )
 
     # ------------------------------------------------------------------ hooks of the core (see flowpaths/utils/safetycuts.py)
+    def _used_constraints_positive_edges(self):
+        # Partially used constraints (flowpaths/utils/subpathused.py): the paths through an edge e with an exact flow
+        # value explain f_e, so if f_e > k m' (m' = the largest weight below the minimum weight m of a path covering a
+        # constraint: ceil(m) - 1 for integer weights, m for real ones), some path of weight >= m uses e
+        import math
+        m = self._get_subpath_constraints_min_weight(self.weight_type)
+        m_below = max(0, math.ceil(m - 1e-9) - 1) if self.weight_type == int else m
+        return {e for e, f in self._exact_flow_edges().items() if f > self.k * m_below}
+
     def _exact_flow_edges(self):
         # Every edge that is not ignored has explained flow equal to its flow value
         return {edge: self.G.edges[edge][self.flow_attr] for edge in self.G.edges() if edge not in self.edges_to_ignore}
