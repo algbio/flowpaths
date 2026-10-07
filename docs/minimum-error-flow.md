@@ -216,6 +216,15 @@ $[f^*(e) - W, f^*(e) + W]$ around the continuous optimum $f^*$, with a tangent o
 piecewise-linear cost flow, whose linear relaxation has an integral optimum). The window starts at $W = 2$ and grows (times 4)
 while the optimum touches its ends; at most, $W = m$, the number of edges with an error term (exact by the proximity theorem of Hochbaum and Shanthikumar, J. ACM 1990, for totally unimodular constraints).
 
+!!! note "HiGHS and the continuous QP (E54, E55)"
+    HiGHS' active-set QP solver can cycle on this QP when the weights are large (on an IsoQuant SIRV intron graph with
+    weights up to $1.5 \cdot 10^4$: millions of iterations without progress, while Gurobi needs 0.01 s). With HiGHS, the
+    first attempt has an iteration limit (100 times the number of rows and columns, at least 10,000); if it is reached,
+    the QP is solved again with the objective scaled by $2^{-4}$ and then $2^{-8}$ (HiGHS option `user_objective_scale`),
+    which breaks the cycling (97 iterations on that graph). The QP and the windows share the `time_limit` of
+    `solver_options`. If the QP is not solved (time limit), `solve()` returns `False`, and
+    `solve_statistics["l2_continuous_status"]` gives the status.
+
 ``` python
 correction_model = fp.MinErrorFlow(graph, flow_attr="flow", error_norm="l2")
 correction_model.solve()

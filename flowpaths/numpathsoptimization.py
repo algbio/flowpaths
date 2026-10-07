@@ -330,7 +330,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 if model_status == "kTimeLimit":
                     solve_status = NumPathsOptimization.timeout_status_name
                     if hasattr(model, "has_incumbent_solution") and model.has_incumbent_solution():
-                        if hasattr(model, "get_incumbent_solution_paths"):
+                        if hasattr(model, "get_incumbent_solution"):
+                            # E58: in the vertex names of the input graph (also with flow_attr_origin="node"), with weights
+                            self._incumbent_solution = {
+                                key: value for key, value in model.get_incumbent_solution(remove_empty_paths=False).items()
+                                if not key.startswith("_")}
+                        elif hasattr(model, "get_incumbent_solution_paths"):
                             self._incumbent_solution = {
                                 "paths": model.get_incumbent_solution_paths(),
                             }
@@ -492,6 +497,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         # Whether the wrapped model gets non-empty subpath (DAG models) or subset (models with cycles) constraints
         return bool(self.kwargs.get("subpath_constraints")) or bool(self.kwargs.get("subset_constraints"))
 
+    # The largest fraction of time_limit spent on the lower bound of the wrapped model (see get_lowerbound_k)
+    lowerbound_time_fraction = 0.25
+
     def get_lowerbound_k(self):
         
         # Returns the lower bound for number of paths/walks using wrapped model's `get_lowerbound_k()`.
@@ -499,7 +507,15 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         if self.lowerbound_k != None:
             return self.lowerbound_k
         
-        tmp_model = self.model_type(**self._add_preprocessing_cache(dict(self.kwargs)), k = 1)
+        kwargs = self._add_preprocessing_cache(dict(self.kwargs))
+        if self.time_limit != float("inf") and self._has_constraints():
+            # E57: the lower bound (e.g. the constrained width of kMinPathError, by MinPathCover) gets at most a fraction of
+            # the time limit of the loop; if it does not finish, the model returns a weaker lower bound
+            options = dict(kwargs.get("solver_options", None) or {})
+            options["time_limit"] = min(options.get("time_limit", float("inf")),
+                                        NumPathsOptimization.lowerbound_time_fraction * self.time_limit)
+            kwargs["solver_options"] = options
+        tmp_model = self.model_type(**kwargs, k = 1)
         self.lowerbound_k = tmp_model.get_lowerbound_k()
 
         return self.lowerbound_k

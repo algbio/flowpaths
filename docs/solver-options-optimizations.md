@@ -7,7 +7,7 @@ All models can receive options for the Mixed Integer Linear Programming solvers 
 Set this options by passing a dictionary `solver_options`, with the following possible keys, and values:
 
 - `"threads"` (int): Number of threads to use. Defaults to 4.
-- `"time_limit"` (int): Time limit for solving in seconds. Defaults to Infinity.
+- `"time_limit"` (int): Time limit for solving in seconds. Defaults to Infinity. For `kLeastAbsErrors`, `kMinPathError` and `kLeastSquares` (on DAGs), it is the budget of the whole model, from its construction: the preprocessing of the constructor (e.g. the constrained width of `k=None`, or of the components of the component split) uses part of it, and the solver gets the time left (E56, `flowpaths/utils/timebudget.py`). A model created long before it is solved therefore has less time.
 - `"presolve"` (str): Presolve option. Defaults to `"choose"`.
 - `"log_to_console"` (str): Log to console option. Defaults to `"false"`.
 - `"external_solver"` (str): External solver to use. Defaults to `"highs"`.

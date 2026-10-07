@@ -6,6 +6,7 @@ from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
+from flowpaths.utils import timebudget
 from flowpaths.utils import preprocessingcache
 import copy
 
@@ -194,6 +195,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         """
 
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
+        # E56: the time limit of solver_options is the budget of the whole model, from here (see utils/timebudget.py)
+        timebudget.start(self, solver_options)
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -309,7 +312,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 subpath_constraints_coverage=self.subpath_constraints_coverage,
                 subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
                 length_attr=self.length_attr,
-                solver_options=solver_options,
+                solver_options=timebudget.solver_options(self, solver_options),
                 # If the constrained width is not found within the time limit: the best cover found, or the width
                 # without the constraints (E27, see stDAG.get_width / stDiGraph.get_width)
                 on_timeout="fallback",
@@ -1038,6 +1041,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             length_attr=self.length_attr,
             solver_options=getattr(self, "solver_options", None),
+            # E57: if MinPathCover does not finish in time, a lower bound instead of an error
+            on_timeout="lower_bound",
         )
 
         return self._lowerbound_k

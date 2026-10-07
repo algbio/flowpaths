@@ -1746,9 +1746,40 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         return self._decode_solution_paths_from_values(self.edge_vars_sol)
 
     def get_incumbent_solution_paths(self) -> list:
+        """
+        The paths of the incumbent stored when the solver stopped at the time limit, as paths of the model's graph
+        (with `flow_attr_origin="node"`, of its node-expanded graph, with vertices `v.0`, `v.1`). To report them, use
+        `get_incumbent_solution()`, which gives them in the names of the input graph, as `get_solution()`.
+        """
         if not self.has_incumbent_solution():
             raise Exception("No incumbent solution stored.")
         return self._decode_solution_paths_from_values(self._incumbent_edge_vars_sol)
+
+    def get_incumbent_solution(self, remove_empty_paths=True) -> dict:
+        """
+        The incumbent stored when the solver stopped at the time limit (see `has_incumbent_solution()`), in the format of
+        `get_solution()`: a dict with the paths (key `"paths"`, in the vertex names of the input graph, also with
+        `flow_attr_origin="node"`) and, if the model has path weights, their values in the incumbent (key `"weights"`).
+        With `remove_empty_paths`, the empty paths and the paths of weight 0 are dropped (E58).
+        """
+        paths = self.get_incumbent_solution_paths()
+        weights = None
+        if getattr(self, "path_weights_vars", None) is not None:
+            try:
+                values = self.solver.get_values(self.path_weights_vars)
+                as_int = getattr(self, "weight_type", float) == int
+                weights = [round(values[i]) if as_int else float(values[i]) for i in range(len(paths))]
+            except Exception as e:
+                utils.logger.debug(f"{__name__}: could not read the path weights of the incumbent: {e}")
+        solution = {"_paths_internal": paths, "paths": paths}
+        if getattr(self, "flow_attr_origin", "edge") == "node" and getattr(self, "G_internal", None) is not None:
+            solution["paths"] = self.G_internal.get_condensed_paths(paths)
+        if weights is not None:
+            solution["weights"] = weights
+        if remove_empty_paths:
+            keep = [i for i, p in enumerate(solution["paths"]) if len(p) > 0 and (weights is None or weights[i] != 0)]
+            solution = {key: [value[i] for i in keep] for key, value in solution.items()}
+        return solution
 
     def _decode_solution_paths_from_values(self, edge_values) -> list:
         """
