@@ -9,6 +9,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import timebudget
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
+from flowpaths.utils import subpathused
 import copy
 
 
@@ -31,6 +32,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
         subpath_constraints_drop_critical: bool | dict = False,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
@@ -112,6 +115,21 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
 
         - `subpath_constraints_min_weight: float`, optional
 
@@ -326,6 +344,14 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.weight_type = weight_type
 
 
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py): whether some may be left out
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
+        constraints_hold = len(self.subpath_constraints) > 0 and not constraints_relaxed and (
+            (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None) or subpath_constraints_coverage_length == 1)
+
         self.k = k
         if self.k is None:
             utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
@@ -338,6 +364,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
                 subpath_constraints_coverage=subpath_constraints_coverage,
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
+                subpath_constraints_used=subpath_constraints_used,
+                subpath_constraints_used_length=subpath_constraints_used_length,
                 length_attr=length_attr,
                 solver_options=timebudget.solver_options(self, solver_options),
                 # If the constrained width is not found within the time limit: the best cover found, or the width
@@ -356,6 +384,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
             full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
         self.cover_every_edge = cover_every_edge        
@@ -397,12 +426,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         
         # If we get subpath constraints, and the coverage fraction is 1
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety
+        # (not if some constraints may be left out, see flowpaths/utils/subpathused.py)
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety or [])
-        if self.subpath_constraints is not None:
-            if (self.subpath_constraints_coverage == 1.0 and self.subpath_constraints_coverage_length is None) \
-                or self.subpath_constraints_coverage_length == 1:
-                for constraint in self.subpath_constraints:
-                    self.optimization_options["trusted_edges_for_safety"].update(constraint)
+        if constraints_hold:
+            for constraint in self.subpath_constraints:
+                self.optimization_options["trusted_edges_for_safety"].update(constraint)
         # If every edge must be covered, then every edge (except the ignored ones, and the additional ones) appears in every solution
         if self.cover_every_edge:
             self.optimization_options["trusted_edges_for_safety"].update(
@@ -418,6 +446,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=subpath_constraints_min_weight,
+            subpath_constraints_used=subpath_constraints_used,
+            subpath_constraints_used_length=subpath_constraints_used_length,
             length_attr=self.length_attr,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
@@ -857,12 +887,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         A lower bound on the number of paths of a feasible solution. With subpath constraints of full coverage, every
         constraint is a subpath of some path, so k is at least the minimum number of source-sink paths containing all of
         them: one minimum flow over their contiguous blocks (a constraint with gaps is split into its blocks, which only
-        relaxes it). Otherwise 1. Used by [NumPathsOptimization](numpathsoptimization.md) to start its loop over k.
+        relaxes it). Otherwise (also with partially used constraints) 1. Used by
+        [NumPathsOptimization](numpathsoptimization.md) to start its loop over k.
         """
         if self._lowerbound_k is not None:
             return self._lowerbound_k
         self._lowerbound_k = 1
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        full_coverage = subpathused.constraints_hold_entirely(self)
         constraints = [list(c) for c in (self.subpath_constraints or [])[:getattr(self, "num_input_subpath_constraints", None)]
                        if len(c) > 0]
         if full_coverage and len(constraints) > 0:

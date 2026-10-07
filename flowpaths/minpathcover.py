@@ -7,6 +7,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.stdag as stdag
 import flowpaths.kpathcover as kpathcover
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import subpathused
 from copy import deepcopy
 from flowpaths.utils import automode
 from flowpaths.utils import constrainedcovers
@@ -27,6 +28,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
         subpath_constraints_drop_critical: bool | dict = False,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
@@ -81,6 +84,21 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
+
         - `length_attr: str`, optional
             
             The attribute name from where to get the edge lengths (or node length, if `flow_attr_origin` is `"node"`). Defaults to `None`.
@@ -128,7 +146,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             node_flow_attr = str(id(G_with_flow_attr)) + "_flow_attr"
             for node in G_with_flow_attr.nodes():
                 G_with_flow_attr.nodes[node][node_flow_attr] = 0 # any dummy value
-            self.G_internal = nedg.NodeExpandedDiGraph(G_with_flow_attr, node_flow_attr=node_flow_attr)
+            # (the node lengths, for subpath_constraints_coverage_length and subpath_constraints_used_length: E61)
+            self.G_internal = nedg.NodeExpandedDiGraph(G_with_flow_attr, node_flow_attr=node_flow_attr, node_length_attr=length_attr)
             subpath_constraints_internal = self.G_internal.get_expanded_subpath_constraints(subpath_constraints)
             
             edges_to_ignore_internal = self.G_internal.edges_to_ignore
@@ -164,6 +183,11 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.length_attr = length_attr
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py)
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        self._constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
         
         self.additional_starts = additional_starts
         self.additional_ends = additional_ends
@@ -187,12 +211,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self._auto_mode_report = None
         if automode.get_mode(self.optimization_options) == "auto":
             full_coverage = subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)
+            relaxed = self._constraints_relaxed
             # The features read the internal constraints (edge lists of self.G): with cover_type="node" the user's
             # constraints are node lists (E59)
             features = {"model": "mpc", "has_constraints": len(self.subpath_constraints) > 0,
                         "num_constraints": len(self.subpath_constraints),
                         "full_coverage": full_coverage,
-                        "contiguous_full_constraints": len(self.subpath_constraints) > 0 and full_coverage and all(
+                        "constraints_relaxed": relaxed,
+                        "contiguous_full_constraints": len(self.subpath_constraints) > 0 and full_coverage and not relaxed and all(
                             constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints)}
             # The gaps of the (internal) constraints, and whether they are contiguous once the gaps with a unique bridge
             # are filled (rule constraint_gap_filling; then the minimum flow cover applies)
@@ -297,6 +323,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self._subpath_constraints_input,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_used=self.subpath_constraints_used,
+            subpath_constraints_used_length=self.subpath_constraints_used_length,
             length_attr=self.length_attr,
             elements_to_ignore=self._elements_to_ignore_input,
             additional_starts=self.additional_starts,

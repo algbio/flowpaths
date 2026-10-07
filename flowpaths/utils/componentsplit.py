@@ -987,6 +987,11 @@ def setup_component_split(model, **hook_args) -> bool:
     use_dp = optimization_options.get("optimize_with_component_dp", ComponentSplitDefaults.optimize_with_component_dp)
     if not (use_split or use_dp):
         return False
+    # With partially used subpath constraints the requirement couples the components (see flowpaths/utils/subpathused.py)
+    from flowpaths.utils import subpathused
+    if subpathused.is_relaxed(model):
+        model.solve_statistics["component_split_status"] = "skipped: partially used subpath constraints"
+        return False
     if not adapter.can_split(model, hook_args):
         return False
     if optimization_options.get("external_solution_paths", None) is not None:

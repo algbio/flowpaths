@@ -23,6 +23,7 @@ from flowpaths.utils import splitweights
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintflow
+from flowpaths.utils import subpathused
 from flowpaths.utils import coverweights
 import copy
 import math
@@ -91,6 +92,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
@@ -143,6 +146,21 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
 
         - `subpath_constraints_min_weight: float`, optional
 
@@ -255,6 +273,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         self.length_attr = length_attr
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py): whether some may be left out (then the
+        # optimizations using every constraint as a fact are skipped; the models of the loop get the same parameters)
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        self._subpath_constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
@@ -264,6 +288,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             constraints=self.subpath_constraints,
             edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
             full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1),
+            constraints_relaxed=self._subpath_constraints_relaxed,
             weight_type_converted=weight_type_converted)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
@@ -489,6 +514,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=self.subpath_constraints_min_weight,
+            **subpathused.option_kwargs(self),
             length_attr=self.length_attr,
             elements_to_ignore=self.edges_to_ignore,
             optimization_options=optimization_options,
@@ -513,13 +539,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                                              lambda: stG.decompose_using_max_bottleneck(self.flow_attr), anchor=stG)
         if len(paths) == 0:
             return None
-        for subpath in self.subpath_constraints:
-            if self.subpath_constraints_coverage_length is None:
-                needed = len(subpath) * self.subpath_constraints_coverage
-            else:
-                needed = sum(stG[u][v].get(self.length_attr, 1) for (u, v) in subpath) * self.subpath_constraints_coverage_length
-            lengths = {(u, v): stG[u][v].get(self.length_attr, 1) for (u, v) in subpath}
-            if gu.max_occurrence(subpath, paths, edge_lengths=lengths) < needed:
+        # (as kFlowDecomp._get_solution_with_greedy: E62, and partially used constraints)
+        if len(self.subpath_constraints) > 0:
+            _, weights = preprocessingcache.cached(self._preprocessing_cache, "greedy_decomposition",
+                                                   lambda: stG.decompose_using_max_bottleneck(self.flow_attr), anchor=stG)
+            min_weight = componentsplit.constraint_min_weight(self.weight_type, self.subpath_constraints_min_weight, self.solver_options)
+            if not subpathused.solution_satisfies(
+                    stG, self.subpath_constraints, [set(zip(P[:-1], P[1:])) for P in paths], list(weights),
+                    self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr,
+                    min_weight, self.subpath_constraints_used, self.subpath_constraints_used_length, tolerance=1e-9):
                 return None
         return len(paths)
 
@@ -582,7 +610,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         `flowpaths/utils/constraintflow.py` (one LP, on the remaining time). Statistics: `constraint_flow_check`,
         `constraint_flow_check_time`.
         """
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        # (not with partially used constraints: the theorem needs every constraint, flowpaths/utils/subpathused.py)
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+            and not self._subpath_constraints_relaxed
         if len(self.subpath_constraints) == 0 or not full_coverage or not self.optimization_options.get(
                 "check_constraint_flow_feasibility", MinFlowDecomp.check_constraint_flow_feasibility):
             return False
@@ -601,7 +631,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _constrained_width_items(self, stG):
         """The required edges and the constraints of the constrained width (see `_constrained_width_lowerbound`), or
         `None` if the polynomial algorithm does not apply (gapped constraints, or not full coverage)."""
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+            and not self._subpath_constraints_relaxed
         if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
             return None
         not_required = set(self.edges_to_ignore) | stG.get_zero_flow_edges(self.flow_attr)
@@ -663,6 +694,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subpath_constraints=self.subpath_constraints,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            **subpathused.option_kwargs(self),
             length_attr=self.length_attr,
             elements_to_ignore=list(set(self.edges_to_ignore) | set(zero_flow_edges)),
             solver_options=solver_options,
@@ -696,6 +728,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         For node-weighted graphs with additional start or end nodes, the global source and sink nodes added by
         `NodeExpandedDiGraph` are not considered as connecting the components (a path uses them only at its ends).
         """
+        # (with partially used constraints the requirement couples the components, flowpaths/utils/subpathused.py)
+        if self._subpath_constraints_relaxed:
+            self._bounds_statistics["component_split_status"] = "skipped: partially used subpath constraints"
+            return None
         hub_nodes = []
         if self.flow_attr_origin == "node":
             for hub in [self.G_internal.global_source_id, self.G_internal.global_sink_id]:
@@ -778,6 +814,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=self.subpath_constraints_min_weight,
+            **subpathused.option_kwargs(self),
             length_attr=self.length_attr,
             elements_to_ignore=self.edges_to_ignore,
             solution_weights_superset=all_weights_list,
@@ -1260,6 +1297,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # - If the constraints must be covered entirely, the edges of a constraint that are in the window are also
         #   covered by the restriction of the path covering the constraint, so we keep them as a constraint.
         # (Previously, the constraints were filtered as lists of nodes, which dropped all of them.)
+        # - With partially used constraints (flowpaths/utils/subpathused.py) none is kept: a constraint may be left out,
+        #   and the requirement refers to all of them.
+        if self._subpath_constraints_relaxed:
+            return []
         coverage = self.subpath_constraints_coverage if self.subpath_constraints_coverage_length is None else self.subpath_constraints_coverage_length
         full_coverage = coverage >= 1
         subgraph_constraints = []

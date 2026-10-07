@@ -363,6 +363,7 @@ def run_probe(mfd, fd_model, k: int):
 def _layered_probe(mfd, k: int, weights: list, encoding: str, free_layers: int, solver_options: dict):
     """The kFlowDecomp model at k of the loop of `mfd`, with the weight domain `weights`."""
     import flowpaths.kflowdecomp as kflowdecomp
+    from flowpaths.utils import subpathused
 
     probe_options = {**mfd._get_optimization_options_with_cache(), "restricted_weights_domain": list(weights),
                      "restricted_weights_encoding": encoding, "optimize_with_greedy": False,
@@ -376,6 +377,7 @@ def _layered_probe(mfd, k: int, weights: list, encoding: str, free_layers: int, 
         subpath_constraints_coverage=mfd.subpath_constraints_coverage,
         subpath_constraints_coverage_length=mfd.subpath_constraints_coverage_length,
         subpath_constraints_min_weight=mfd.subpath_constraints_min_weight,
+        **subpathused.option_kwargs(mfd),
         length_attr=mfd.length_attr,
         elements_to_ignore=mfd.edges_to_ignore,
         optimization_options=probe_options,

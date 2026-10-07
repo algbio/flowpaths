@@ -86,6 +86,7 @@ def compute_features(
     full_coverage: bool = True,
     weight_type_converted: bool = False,
     solver: str = None,
+    constraints_relaxed: bool = False,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -96,7 +97,9 @@ def compute_features(
     - `k`: the number of paths (for the models with a fixed number of paths; `None` means the width).
     - `constraints`: the subpath (or subset) constraints; `edges_to_ignore`: the ignored edges; `error_scaling`: the
       error scaling factors of `kLeastAbsErrors` (missing edges have factor 1); `given_weights`: the given path
-      weights, if any; `full_coverage`: whether the subpath constraints must be covered entirely.
+      weights, if any; `full_coverage`: whether the subpath constraints must be covered entirely;
+      `constraints_relaxed`: whether a solution may leave some constraints out (partially used constraints,
+      flowpaths/utils/subpathused.py: then no rule may use them as safe paths, lower bounds or per-component).
 
     Returns a dict with the features, and their computation time in milliseconds (`"time_ms"`). Every feature that
     could not be computed is `None`.
@@ -113,7 +116,7 @@ def compute_features(
         "num_constraints": len(constraints),
         # the constraints are contiguous paths of edges that must be covered entirely: the polynomial minimum path cover
         # with subpath constraints applies (flowpaths/utils/constrainedcovers.py)
-        "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and all(
+        "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and not constraints_relaxed and all(
             len(R) > 0 and all(isinstance(e, tuple) and len(e) == 2 for e in R)
             and all(a[1] == b[0] for a, b in zip(R, R[1:])) for R in constraints),
         # the gaps of the constraints (consecutive edges not sharing a node), e.g. the node-path constraints of
@@ -121,6 +124,8 @@ def compute_features(
         "constraint_gaps": sum(sum(1 for a, b in zip(R, R[1:]) if isinstance(a, tuple) and isinstance(b, tuple)
                                    and len(a) == 2 and len(b) == 2 and a[1] != b[0]) for R in constraints),
         "full_coverage": bool(full_coverage),
+        # partially used subpath constraints (a solution may leave some out)
+        "constraints_relaxed": bool(constraints_relaxed) and len(constraints) > 0,
         "has_ignored_edges": len(edges_to_ignore) > 0,
         "given_weights": given_weights is not None,
         # float weights requested, but every flow value integral: the model uses integer weights (see
@@ -499,6 +504,9 @@ def _fmt(value):
 
 def _decide_component_split(f):
     c = f["components"]
+    if f.get("constraints_relaxed"):
+        return ({"optimize_with_component_split": False},
+                "partially used subpath constraints: the requirement couples the components", False)
     if c >= 2:
         return {"optimize_with_component_split": True}, f"components = {c} >= 2: every component is solved separately", True
     return {"optimize_with_component_split": True}, f"components = {c}: nothing to split (no-op)", False
@@ -506,6 +514,9 @@ def _decide_component_split(f):
 
 def _decide_component_dp(f):
     c, k, w = f["components"], f["k"], f["width"]
+    if f.get("constraints_relaxed"):
+        return ({"optimize_with_component_dp": False},
+                "partially used subpath constraints: the requirement couples the components", False)
     # kMinPathError must cover every edge, so a component c needs at least width(c) paths: with k = width the
     # allocation is forced, and the DP has nothing to choose. kLeastAbsErrors components can get 0 paths.
     free = f["model"] in ("klae", "klae_cycles") or (k is not None and w is not None and k > w)
@@ -652,7 +663,7 @@ def _decide_safe_lists_lowerbound(f):
     if f["model"] == "mpc":
         # MinPathCover: the cover-safe lists alone give at most the width (its lower bound), only the subpath
         # constraints (with full coverage) can raise it
-        on = bool(f.get("has_constraints")) and bool(f.get("full_coverage", True))
+        on = bool(f.get("has_constraints")) and bool(f.get("full_coverage", True)) and not f.get("constraints_relaxed")
         return ({"use_safe_lists_lowerbound": on},
                 "subpath constraints with full coverage: they can be pairwise incompatible beyond the width" if on else
                 "no subpath constraints with full coverage: the cover-safe lists give at most the width", on)
@@ -715,7 +726,7 @@ def _decide_min_flow_cover(f):
     if f.get("contiguous_full_constraints"):
         return ({key: True}, "contiguous subpath constraints with full coverage: one minimum flow without merging the "
                              "constraints (the minimum is the largest set of pairwise-incompatible items)", True)
-    if f.get("contiguous_after_gap_filling"):
+    if f.get("contiguous_after_gap_filling") and not f.get("constraints_relaxed"):
         return ({key: True}, "subpath constraints contiguous after filling their gaps with unique bridges (rule "
                              "constraint_gap_filling): one minimum flow", True)
     return {key: False}, "gapped subpath constraints or partial coverage (NP-hard in general): the ILPs", False
