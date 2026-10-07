@@ -317,6 +317,33 @@ def flows_are_integral(G, flow_attr: str, edges_to_ignore=(), tolerance: float =
     return seen
 
 
+# Whether the warning of warn_if_integral_float_weights was issued (once per process: the models created internally, e.g.
+# in the loop over k of MinFlowDecomp, would repeat it)
+_integral_float_weights_warned = False
+
+
+def warn_if_integral_float_weights(model_object, G, flow_attr: str, weight_type: type, edges_to_ignore=()) -> bool:
+    """
+    Logs a warning (once per process) when a model uses `weight_type=float` but every flow value is an integer: with
+    `weight_type=int` more optimizations apply (e.g. the MFDW, catfish, restricted-weight and split-weight rules of the
+    auto mode, and R_agg), so the model is usually faster. Returns whether the warning was issued now.
+    """
+    global _integral_float_weights_warned
+    if _integral_float_weights_warned or weight_type is not float or not flow_attr:
+        return False
+    try:
+        if not flows_are_integral(G, flow_attr, edges_to_ignore):
+            return False
+    except Exception:
+        return False
+    _integral_float_weights_warned = True
+    logger.warning(
+        f"{type(model_object).__name__}: weight_type=float, but all flow values are integers. If integer path weights "
+        f"fit your data, pass weight_type=int: more optimizations apply and solving is usually faster. (For the error "
+        f"models, integer weights can give a slightly larger optimum than real weights.) This warning is shown once.")
+    return True
+
+
 def integer_weight_type(model_object, G, flow_attr: str, weight_type: type, edges_to_ignore, optimization_options: dict):
     """
     The weight type a model should use: `int` instead of `float` when the option `optimize_with_integer_weights_for_integral_flows`
@@ -990,6 +1017,8 @@ def apply_auto_mode(model_object, G, optimization_options: dict, **feature_kwarg
     otherwise returns `optimization_options` without the `"mode"` key. `feature_kwargs` are passed to
     `compute_features()` (without `model`, which is taken from the class of `model_object`).
     """
+    warn_if_integral_float_weights(model_object, G, feature_kwargs.get("flow_attr"), feature_kwargs.get("weight_type"),
+                                   feature_kwargs.get("edges_to_ignore"))
     optimization_options = dict(optimization_options or {})
     mode = get_mode(optimization_options)
     optimization_options.pop(MODE_KEY, None)
