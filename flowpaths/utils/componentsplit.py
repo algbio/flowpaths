@@ -772,6 +772,11 @@ class ComponentSplitModel:
 
     def solve(self) -> bool:
         start_time = time.perf_counter()
+        # E56: the components share the time left of the model's budget, which started at its construction
+        from flowpaths.utils import timebudget
+        left = timebudget.remaining(self.model)
+        if left < self.time_limit:
+            self.time_limit = max(timebudget.MIN_TIME_LIMIT, left)
         self.status = "kNotset"
         if self.forced:
             ok = self._solve_forced(start_time)
@@ -1122,7 +1127,10 @@ def _set_constrained_min_paths(model, adapter, components) -> bool:
         elif not cover_all:
             ignored |= st.get_zero_flow_edges(model.flow_attr)
         try:
-            width = adapter.constrained_width(model, st, list(ignored), component.constraints, model.solver_options)
+            # E56: within the time left of the model's budget (see utils/timebudget.py)
+            from flowpaths.utils import timebudget
+            width = adapter.constrained_width(model, st, list(ignored), component.constraints,
+                                              timebudget.solver_options(model, model.solver_options))
         except ValueError:
             return False
         if width is None:

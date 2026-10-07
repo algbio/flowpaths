@@ -210,6 +210,12 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         """Solves the (M)ILP once, within the time limit of the solver (see `solve()`)."""
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()
+        # E56: within the time left of the model's budget, which started at its construction (see utils/timebudget.py)
+        from flowpaths.utils import timebudget
+        if not timebudget.apply_to_solver(self):
+            # the solver still runs, with the smallest time limit, and reports its status
+            utils.logger.warning(f"{__name__}: the time budget of the model was used up before the solve")
+            self.solve_statistics["time_budget_exhausted_before_solve"] = True
         self.solver.optimize()
         self._record_solve_once_statistics(start_time)
 

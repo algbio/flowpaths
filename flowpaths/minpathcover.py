@@ -194,6 +194,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         self.solve_time_start = time.perf_counter()
         self._incumbent_k = None
+        self._proven_lowerbound_k = None
         
         # With use_safe_lists_lowerbound, the loop skips the values of k below the number of pairwise-incompatible safe
         # lists of the first kPathCover model: every list of its pool (safe sequences of the edges to cover, subpath
@@ -212,6 +213,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
                 if i_solver_options["time_limit"] <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
+                    # every k < i is infeasible (or below a valid lower bound): i is a lower bound (E57)
+                    self._proven_lowerbound_k = i
                     return False
 
             model = self._new_kpathcover_model(i, self.optimization_options, i_solver_options)
@@ -257,6 +260,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                 if model.has_incumbent_solution():
                     self._incumbent_k = i
                     self.solve_statistics["mpc_incumbent_k"] = i
+                # every k < i is infeasible (or below a valid lower bound): i is a lower bound (E57)
+                self._proven_lowerbound_k = i
                 return False
             
         return False
@@ -298,6 +303,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         self.check_is_solved()
         return self._solution
     
+    def get_proven_lowerbound_k(self):
+        """
+        If `solve()` stopped without a solution (e.g. at the time limit), the value k of its last iteration: every
+        smaller number of paths was proven infeasible (or is below a valid lower bound), so k is a lower bound on the
+        minimum (E57). `None` if the loop did not stop early.
+        """
+        return getattr(self, "_proven_lowerbound_k", None)
+
     def get_incumbent_k(self):
         """
         If `solve()` stopped at the time limit, and the solver had found a feasible cover with the number k of paths of

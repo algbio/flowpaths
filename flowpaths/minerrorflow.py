@@ -694,17 +694,23 @@ class MinErrorFlow():
             return
 
         # Integer weights: first, the continuous QP, in a separate solver
+        self._l2_start_time = time.perf_counter()
         integer_state = (self.solver, self.edge_vars, self.candidate_vars, self.candidate_used_vars, self._candidate_ub)
         self.weight_type = float
         self._create_solver()
         self._encode_flow()
         self.solver.set_sum_of_squares_objective(
             [(c, self.edge_vars[e], flow[e]) for e, c in terms], linear_expr=self._extra_linear_objective())
-        self.solver.optimize()
-        status = self.solver.get_model_status()
+        status = self._optimize_l2_continuous_qp()
+        self.solve_statistics["l2_continuous_status"] = status
+        self.solve_statistics["l2_continuous_time"] = time.perf_counter() - self._l2_start_time
         if status != "kOptimal":
+            # E54/E55: reported by solve() (returns False), within the time limit, instead of raising here
             utils.logger.error(f"{__name__}: the continuous L2 relaxation was not solved (status {status})")
-            raise ValueError(f"MinErrorFlow: the continuous L2 relaxation (a convex QP) was not solved (status {status}).")
+            self._l2_relaxation_failed = status
+            self.weight_type = int
+            self.solver, self.edge_vars, self.candidate_vars, self.candidate_used_vars, self._candidate_ub = integer_state
+            return
         self._l2_x_star = self.solver.get_values(self._all_flow_vars())
         self.solve_statistics["l2_continuous_objective_value"] = self.solver.get_objective_value()
         self.weight_type = int
@@ -715,6 +721,45 @@ class MinErrorFlow():
         self._l2_window = min(max(1, MinErrorFlow.l2_initial_window), self._l2_max_window)
         self.solve_statistics["l2_windows"] = []
         self._encode_l2_integer_window()
+
+    # E54: HiGHS' active-set QP solver can cycle on these QPs (millions of iterations without progress, e.g. on an IsoQuant
+    # SIRV graph with weights up to 1.5e4, notes/34). The first attempt gets an iteration limit; if it is reached, the QP is
+    # solved again with HiGHS' objective scaled by 2^-4 and then 2^-8 (user_objective_scale), which breaks the cycling.
+    l2_highs_qp_iteration_factor = 100
+    l2_highs_qp_objective_scales = (-4, -8)
+
+    def _optimize_l2_continuous_qp(self) -> str:
+        """Solves the continuous QP of the "l2" norm in self.solver; returns the model status."""
+        if self.solver.external_solver != "highs":
+            self.solver.optimize()
+            return self.solver.get_model_status()
+        highs = self.solver.solver
+        limit = max(10000, MinErrorFlow.l2_highs_qp_iteration_factor * (highs.getNumCol() + highs.getNumRow()))
+        highs.setOptionValue("qp_iteration_limit", int(limit))
+        attempts = [None] + list(MinErrorFlow.l2_highs_qp_objective_scales)
+        status = None
+        for i, scale in enumerate(attempts):
+            if i > 0:
+                remaining = self._l2_remaining_time()
+                if remaining <= 0:
+                    return "kTimeLimit"
+                self.solver.set_time_limit(remaining)
+                highs.setOptionValue("user_objective_scale", int(scale))
+                if i == len(attempts) - 1:
+                    highs.setOptionValue("qp_iteration_limit", 2147483647)
+            self.solver.optimize()
+            status = self.solver.get_model_status()
+            self.solve_statistics["l2_continuous_attempts"] = i + 1
+            if status != "kIterationLimit":
+                return status
+        return status
+
+    def _l2_remaining_time(self) -> float:
+        """The time left of the time limit of solver_options, since the start of the l2 encoding (inf if no limit)."""
+        tl = self.solver_options.get("time_limit", float("inf")) if isinstance(self.solver_options, dict) else float("inf")
+        if tl is None or tl == float("inf"):
+            return float("inf")
+        return tl - (time.perf_counter() - self._l2_start_time)
 
     def _l2_direct_miqp(self) -> bool:
         # Integer weights, "l2" and positive candidate fixed costs: the window method relies on total unimodularity,
@@ -896,15 +941,39 @@ class MinErrorFlow():
         """
         utils.logger.info(f"{__name__}: solving with graph id = {utils.fpid(self.G)}")
         start_time = time.perf_counter()
+        if getattr(self, "_l2_relaxation_failed", None) is not None:
+            # E54: the continuous QP of the "l2" norm was not solved (e.g. time limit): no solution
+            self.solve_statistics["milp_solver_status"] = f"l2_continuous_{self._l2_relaxation_failed}"
+            self._is_solved = False
+            return False
+        windows = self.error_norm == "l2" and self.weight_type == int and not self._l2_direct_miqp()
+        if windows:
+            # E55: the QP and the windows share the time limit of solver_options
+            remaining = self._l2_remaining_time()
+            if remaining <= 0:
+                self.solve_statistics["milp_solver_status"] = "kTimeLimit"
+                self._is_solved = False
+                return False
+            if remaining != float("inf"):
+                self.solver.set_time_limit(remaining)
         self.solver.optimize()
-        if self.error_norm == "l2" and self.weight_type == int and not self._l2_direct_miqp():
+        if windows:
             # Enlarge the window of integer flow values until it is not binding (at most the proximity bound)
             while self.solver.get_model_status() == "kOptimal" and self._l2_window_is_binding():
                 self._l2_window = min(self._l2_max_window, 4 * self._l2_window)
                 utils.logger.info(f"{__name__}: the window is binding, enlarging it to {self._l2_window}")
+                remaining = self._l2_remaining_time()
+                if remaining <= 0:
+                    # the window was still binding: the integer optimum is not certified
+                    self.solve_statistics["milp_solve_time"] = time.perf_counter() - start_time
+                    self.solve_statistics["milp_solver_status"] = "kTimeLimit"
+                    self._is_solved = False
+                    return False
                 self._create_solver()
                 self._encode_flow()
                 self._encode_l2_integer_window()
+                if remaining != float("inf"):
+                    self.solver.set_time_limit(remaining)
                 self.solver.optimize()
         self.solve_statistics[f"milp_solve_time"] = (time.perf_counter() - start_time)
 

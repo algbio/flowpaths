@@ -160,6 +160,9 @@ class stDAG(AbstractSourceSinkGraph):
         If this does not finish within the time limit:
 
         - with `on_timeout="raise"` (the default), a `ValueError` is raised;
+        - with `on_timeout="lower_bound"` (used by `get_lowerbound_k()` of kMinPathError, e.g. in NumPathsOptimization),
+          a lower bound on the constrained width is returned: the larger of the width without the constraints and the k
+          of the last iteration of MinPathCover (all smaller k were proven infeasible), with a warning (E57);
         - with `on_timeout="fallback"` (used by the models when `k=None`), the number of paths of the best cover found
           (the incumbent of the solver, an upper bound on the constrained width) is returned, or, if there is none, the
           width without the constraints (a lower bound: then a model with this k may be infeasible), with a warning.
@@ -192,6 +195,16 @@ class stDAG(AbstractSourceSinkGraph):
             )
             mpc_model.solve()
             if not mpc_model.is_solved():
+                if on_timeout == "lower_bound":
+                    # E57: a lower bound, never an upper bound (the incumbent cover is not used)
+                    width = self.get_width(edges_to_ignore=edges_to_ignore)
+                    proven = mpc_model.get_proven_lowerbound_k()
+                    value = max(width, proven if proven is not None else 0)
+                    utils.logger.warning(
+                        f"{__name__}: MinPathCover did not find the constrained width (time limit reached, or infeasible "
+                        f"constraints); using the lower bound {value} (width without the constraints {width}, last k of MinPathCover {proven}).")
+                    self.constrained_width_statistics = {"constrained_width_status": "lower_bound", "constrained_width_value": value}
+                    return value
                 if on_timeout != "fallback":
                     utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCover.")
                     raise ValueError("Could not compute constrained width with MinPathCover.")
