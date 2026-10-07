@@ -12,6 +12,11 @@ the ignored edges (e.g. the original edges of a node-expanded graph) are free, b
 conserved at every node with in- and out-edges. If no such flow exists (one LP, `constraint_flow_is_infeasible`), then
 no decomposition satisfying the constraints exists, for any number of paths.
 
+**Exactness (notes/37, Theorem 1).** For contiguous constraints (after the gap filling below), integer weights and
+`min_weight` = 1, the condition is also sufficient: a decomposition satisfying the constraints exists iff every edge has
+flow >= mult(e) (the flow values of the free edges chosen by the LP, which has an integral solution if any). Then
+mult(e) is computed exactly for all edges at once by the greedy merge of Williams et al. (`fdscsafety.edge_demands`).
+
 **Gapped constraints.** Constraints are lists of edges, possibly with gaps (e.g. node constraints of a node-weighted
 graph are lists of node edges `(v.0, v.1)`). A constraint goes through its edges and through the edges of the unique
 path filling a gap, if the gap has a unique path in the graph (every path containing the constraint contains it).
@@ -115,21 +120,34 @@ def _max_clique_size(H: nx.Graph, exact_max_nodes: int = 24) -> int:
     return best
 
 
-def edge_multiplicities(G: nx.DiGraph, constraints: list) -> dict:
+def edge_multiplicities(G: nx.DiGraph, constraints: list, statistics: dict = None) -> dict:
     """
     For every edge `e` that every path containing some constraint uses (its edges, and the unique paths filling its
     gaps): a number of pairwise-incompatible constraints through `e` (constraints that no path of the DAG `G` contains
-    together), the maximum one if at most 24 constraints go through `e`. It is a lower bound on the number of paths
-    through `e` of any set of paths containing all the constraints.
+    together). It is a lower bound on the number of paths through `e` of any set of paths containing all the
+    constraints. If every constraint is contiguous once its gaps are filled, it is the maximum number, for every edge,
+    computed exactly by the greedy merge of `flowpaths/utils/fdscsafety.py` (notes/37, Theorem 1); otherwise it is the
+    maximum one if at most 24 constraints go through `e` (a maximum clique of the incompatibility graph), else a greedy
+    clique. `statistics["constraint_flow_multiplicities"]`: "exact (greedy merge)" or "clique".
     """
     order = list(nx.topological_sort(G))
     topo_index = {x: i for i, x in enumerate(order)}
     cache = {}
     distinct = sorted({tuple(tuple(e) for e in c) for c in constraints if len(c) > 0}, key=str)
     elements = [list(c) for c in distinct]
+    forced_lists = [_forced_edges(G, list(c), topo_index, cache) for c in distinct]
+    if all(all(a[1] == b[0] for a, b in zip(F[:-1], F[1:])) for F in forced_lists):
+        # contiguous: the exact maximum, for all edges at once (two contiguous constraints through a common edge lie on
+        # a common path iff they are nested or overlap, which is what the greedy merge uses)
+        from flowpaths.utils import fdscsafety
+        if statistics is not None:
+            statistics["constraint_flow_multiplicities"] = "exact (greedy merge)"
+        return fdscsafety.edge_demands([tuple(F) for F in forced_lists], topo_index)
+    if statistics is not None:
+        statistics["constraint_flow_multiplicities"] = "clique"
     through = defaultdict(list)
     for j, c in enumerate(distinct):
-        for e in set(_forced_edges(G, list(c), topo_index, cache)):
+        for e in set(forced_lists[j]):
             through[e].append(j)
     if all(len(js) <= 1 for js in through.values()):
         return {e: 1 for e in through}
@@ -160,9 +178,9 @@ def edge_multiplicities(G: nx.DiGraph, constraints: list) -> dict:
     return multiplicity
 
 
-def edge_flow_lower_bounds(G: nx.DiGraph, constraints: list, min_weight: float) -> dict:
+def edge_flow_lower_bounds(G: nx.DiGraph, constraints: list, min_weight: float, statistics: dict = None) -> dict:
     """The lower bound `min_weight * mult(e)` on the flow of the edges `e` used by the constraints (see the module)."""
-    return {e: min_weight * m for e, m in edge_multiplicities(G, constraints).items()}
+    return {e: min_weight * m for e, m in edge_multiplicities(G, constraints, statistics).items()}
 
 
 def constraint_flow_is_infeasible(
@@ -204,7 +222,7 @@ def constraint_flow_is_infeasible(
             return done(False, "not decided: missing flow values")
         exact[(u, v)] = data[flow_attr]
     try:
-        lower = edge_flow_lower_bounds(G, constraints, min_weight)
+        lower = edge_flow_lower_bounds(G, constraints, min_weight, statistics)
     except nx.NetworkXUnfeasible:
         return done(False, "not decided: the graph has a cycle")
     tolerance = solver_options.get("tolerance", sw.SolverWrapper.tolerance)

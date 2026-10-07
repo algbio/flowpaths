@@ -9,6 +9,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import flowtigs
 from flowpaths.utils import safeselection
 from flowpaths.utils import safetyproducers
+from flowpaths.utils import fdscsafety
 from flowpaths.utils import safetypropagation
 from flowpaths.utils import constraintgaps
 import flowpaths.utils as utils
@@ -385,6 +386,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             raise ValueError(f"flow_safe_sequences_seeds must be 'antichain' or 'all', not {self.flow_safe_sequences_seeds!r}")
         self.flow_safe_sequences_time_limit = optimization_options.get("flow_safe_sequences_time_limit", type(self).flow_safe_sequences_time_limit)
         safetyproducers.init_options(self, optimization_options)
+        # The FDSC-safe paths (see flowpaths/utils/fdscsafety.py): the paths in every flow decomposition satisfying the
+        # subpath constraints, for the models declaring _exact_flow_edges() (integer weights, contiguous constraints)
+        fdscsafety.init_options(self, optimization_options)
         # Safety propagation after the anchors: A, B, C1, C3, C4, C5, witnesses (see flowpaths/utils/safetypropagation.py)
         safetypropagation.init_options(self, optimization_options)
         
@@ -904,6 +908,11 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 )
                 self.solve_statistics["optimizations_applied"].add("optimize_with_subpath_constraints_as_safe_sequences")
 
+        # FDSC-safe paths: in every flow decomposition satisfying the subpath constraints (see flowpaths/utils/fdscsafety.py);
+        # they contain the flow-safe paths and the constraints, and are added before the flow-safe sequences extend the pool
+        if self.optimize_with_fdsc_safe_paths:
+            safe_lists += fdscsafety.model_safe_lists(self)
+
         # Flow-safe sequences: the lists of the pool extended to maximal flow-safe sequences (research prototype, see
         # flowpaths/research/flowsafesequences.py); sound for the models declaring exact flow edges
         if self.optimize_with_flow_safe_sequences:
@@ -932,7 +941,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         safe_lists = self._get_safe_lists()
         # the statistics of the flow-safe sequences, replayed with the cache of a loop over k
         extra_stats = {key: value for key, value in self.solve_statistics.items()
-                       if key.startswith(("flow_safe_sequences_", "objective_bound_trusted_sequences_"))}
+                       if key.startswith(("flow_safe_sequences_", "objective_bound_trusted_sequences_", "fdsc_safe_paths_"))}
         return safe_lists, self.solve_statistics["optimizations_applied"] - applied_before, extra_stats
 
     def _safety_cache_key(self):
@@ -961,6 +970,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             self.optimize_with_flow_safe_sequences,
             self.flow_safe_sequences_seeds,
             self.flow_safe_sequences_time_limit,
+            fdscsafety.cache_key(self),
             # the U-trusted sequences depend on U and on the solution along which they are extended
             getattr(self, "_objective_bound_sequences_key", None),
             # the k-cover safe lists (k-dependent) and the extension (see flowpaths/utils/safetyproducers.py)
