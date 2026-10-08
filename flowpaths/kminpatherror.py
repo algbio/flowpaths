@@ -207,19 +207,19 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             The decay of the coverage along the solution paths (e.g. the 5' coverage gradient of long reads, notes/41).
             Default `None`: off (the model is exactly the one without the option, with no extra variables or rows).
-            If set, path $i$ explains $w_i \cdot g_i(e)$ at an edge (or node, if `flow_attr_origin` is `"node"`) $e$,
+            If set, path $i$ explains $w_i \\cdot g_i(e)$ at an edge (or node, if `flow_attr_origin` is `"node"`) $e$,
             instead of $w_i$, where $g_i(e)$ is the product of the decay factors of the elements of path $i$ from $e$
             (included) to the anchor end of the path (see `coverage_decay_anchor`). The weight $w_i$ is then the
             abundance at the anchor end. The factors are:
 
-            - a number $\rho \in (0, 1]$: the factor of every edge (or node);
+            - a number $\\rho \\in (0, 1]$: the factor of every edge (or node);
             - a dict `{element: factor}` with factors in $(0, 1]$; the missing elements get factor 1. With
               `flow_attr_origin="node"`, the elements can be nodes or edges.
 
             For example, for an intron graph whose transcripts are on the '+' strand (3' end at the sinks), with
             `coverage_decay={(u, v): rho for every edge (u, v) between two intron vertices}` and
-            `coverage_decay_anchor="sink"`, path $i$ explains $w_i \rho^d$ at a vertex $v$, where $d$ is the number of
-            internal exons of the path between $v$ and its 3' end. With lengths, use the factors $\rho_{bp}^{\ell}$.
+            `coverage_decay_anchor="sink"`, path $i$ explains $w_i \\rho^d$ at a vertex $v$, where $d$ is the number of
+            internal exons of the path between $v$ and its 3' end. With lengths, use the factors $\\rho_{bp}^{\\ell}$.
 
             The encoding is linear and exact (a flow with gains along every path, see `flowpaths/utils/coveragedecay.py`):
             the products $w_i x_{e,i}$ are replaced by $k|E|$ continuous variables, with $k(|E| + |V|)$ rows. With the
