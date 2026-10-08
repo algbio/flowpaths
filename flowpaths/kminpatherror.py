@@ -42,6 +42,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         additional_edges: list = [],
         additional_edges_lambda: float | None = None,
         solution_weights_superset: list = None,
+        coverage_decay: float | dict | None = None,
+        coverage_decay_anchor: str = "sink",
         optimization_options: dict = None,
         solver_options: dict = None,
     ):
@@ -201,6 +203,33 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             If set, the model will use the solution path weights only from this set, with the property that **every weight in this list
             appears at most once in the solution weight**. That is, if you want to have more paths with the same weight, add it more times to `solution_weights_superset`.
 
+        - `coverage_decay: float | dict | None`, optional
+
+            The decay of the coverage along the solution paths (e.g. the 5' coverage gradient of long reads, notes/41).
+            Default `None`: off (the model is exactly the one without the option, with no extra variables or rows).
+            If set, path $i$ explains $w_i \cdot g_i(e)$ at an edge (or node, if `flow_attr_origin` is `"node"`) $e$,
+            instead of $w_i$, where $g_i(e)$ is the product of the decay factors of the elements of path $i$ from $e$
+            (included) to the anchor end of the path (see `coverage_decay_anchor`). The weight $w_i$ is then the
+            abundance at the anchor end. The factors are:
+
+            - a number $\rho \in (0, 1]$: the factor of every edge (or node);
+            - a dict `{element: factor}` with factors in $(0, 1]$; the missing elements get factor 1.
+
+            For example, for an intron graph whose transcripts are on the '+' strand (3' end at the sinks), with
+            `coverage_decay={v: rho for v in introns}` and `coverage_decay_anchor="sink"`, path $i$ explains
+            $w_i \rho^d$ at a vertex $v$, where $d$ is the number of intron vertices of the path from $v$ to its 3' end
+            ($v$ included). With lengths, use the factors $\rho_{bp}^{\ell_v}$.
+
+            The encoding is linear and exact (a flow with gains along every path, see `flowpaths/utils/coveragedecay.py`):
+            the products $w_i x_{e,i}$ are replaced by $k|E|$ continuous variables, with $k(|E| + |V|)$ rows. With the
+            option, the unitig contraction and the given-weights safety are not applied, the weight bounds are divided
+            by the smallest gain, and `solution_weights_superset` is not supported.
+
+        - `coverage_decay_anchor: str`, optional
+
+            `"sink"` (default): the anchor (where $g = 1$ after the last factor) is the sink end of the paths;
+            `"source"`: the source end (e.g. intron graphs of '-' strand transcripts, oriented left to right).
+
         - `optimization_options: dict`, optional
 
             Dictionary with the optimization options. Default is `None`. See [optimization options documentation](solver-options-optimizations.md).
@@ -252,6 +281,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 utils.logger.error(f"{__name__}: additional edge {edge} is already in the original graph")
                 raise ValueError(f"additional edge {edge} is already in the original graph")
 
+        # notes/41: the coverage decay along the paths (off by default; see utils/coveragedecay.py)
+        from flowpaths.utils import coveragedecay
+        coverage_decay_input = coveragedecay.resolve_option(__name__, coverage_decay, coverage_decay_anchor, G, flow_attr_origin)
+        if coverage_decay_input is not None and solution_weights_superset is not None:
+            utils.logger.error(f"{__name__}: coverage_decay is not supported with solution_weights_superset")
+            raise ValueError("coverage_decay is not supported with solution_weights_superset")
+        self.coverage_decay_anchor = coverage_decay_anchor
+
         # notes/38: drop the subpath constraints that alone force an extra path (not exact; off by default)
         from flowpaths.utils import criticalconstraints
         subpath_constraints, self._subpath_constraints_dropped = criticalconstraints.apply_drop_option(
@@ -277,6 +314,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             additional_edges_internal = set([self.G_internal.get_expanded_edge(edge, check_in_graph=False) for edge in self.additional_edges])
 
             error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
+            coverage_decay_internal = None if coverage_decay_input is None else \
+                {self.G_internal.get_expanded_edge(node): f for node, f in coverage_decay_input.items()}
 
         elif self.flow_attr_origin == "edge":
             if G.number_of_edges() == 0:
@@ -292,11 +331,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             additional_ends_internal = additional_ends
             additional_edges_internal = self.additional_edges
             error_scaling_internal = error_scaling
+            coverage_decay_internal = coverage_decay_input
         else:
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
         self.flow_attr = flow_attr
+        # The decay factors of the edges of the internal graph that are not 1 ({} = on, every factor 1), or None (off)
+        self.coverage_decay = coverage_decay_internal
 
         if self.additional_edges_lambda is None and len(self.additional_edges) == 0:
             # No additional edges: the penalty term is empty, so its weight is irrelevant; the default needs the
@@ -375,6 +417,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
 
+        if self.coverage_decay is not None:
+            # notes/41: the options that assume the products w_i x(e, i) as the explained flow, or a model edge with
+            # one gain, are not applied (the gain changes inside a contracted edge)
+            for key in ("optimize_with_unitig_contraction", "optimize_with_y_to_v_contraction",
+                        "optimize_with_given_weights_safety", "optimize_with_cover_weights"):
+                self.optimization_options[key] = False
+
         if self.solution_weights_superset is not None:
             self.k = len(self.solution_weights_superset)
             self.optimization_options["allow_empty_paths"] = True
@@ -401,6 +450,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             raise ValueError("Error scale factors are only allowed for integer weights.")
 
         self.pi_vars = {}
+        self.coverage_decay_vars = {}
         self.path_weights_vars = {}
         self.path_slacks_vars = {}
         self.additional_edges_used_vars = {}
@@ -465,9 +515,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # Upper bound on the path weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
         # (some optimal solution satisfies it, see AbstractPathModelDAG._get_path_weights_ub), otherwise self.w_max.
         # The slacks keep the upper bound self.w_max.
+        if self.coverage_decay is not None:
+            self._setup_coverage_decay()
+        # With coverage_decay, some optimal solution has w_i * g_min <= max_flow_value (see utils/coveragedecay.py)
+        gain = getattr(self, "coverage_decay_gmin", 1.0)
         self.path_weights_ub = self._get_path_weights_ub(
-            max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
+            max_flow_value=self.max_flow_value / gain, weight_type=self.weight_type, default_ub=self.w_max / gain
         )
+        if self.weight_type == int and gain != 1.0:
+            import math
+            self.path_weights_ub = math.ceil(self.path_weights_ub - 1e-9)
 
         # path weights 
         self.path_weights_vars = self.solver.add_variables(
@@ -484,13 +541,23 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
         # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
-        self.pi_vars = self.solver.add_variables(
-            self.edge_indexes,
-            name_prefix="pi",
-            lb=0,
-            ub=self.path_weights_ub,
-            var_type="integer" if self.weight_type == int else "continuous",
-        )
+        # With coverage_decay, the explained flow of path i on (u,v) is instead the decayed product
+        # coverage_decay_vars[(u,v,i)] = w_i * g_i(u,v) * edge_vars[(u,v,i)] (see utils/coveragedecay.py)
+        if self.coverage_decay is None:
+            self.pi_vars = self.solver.add_variables(
+                self.edge_indexes,
+                name_prefix="pi",
+                lb=0,
+                ub=self.path_weights_ub,
+                var_type="integer" if self.weight_type == int else "continuous",
+            )
+            explained = self.pi_vars
+        else:
+            from flowpaths.utils import coveragedecay
+            self.coverage_decay_vars = coveragedecay.encode_decayed_products(
+                self, self.path_weights_vars, self.path_weights_ub, self.coverage_decay_phi, self.coverage_decay_gmax,
+                self.coverage_decay_anchor)
+            explained = self.coverage_decay_vars
         
         # path slacks
         self.path_slacks_vars = self.solver.add_variables(
@@ -564,7 +631,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
-            for i in range(self.k):
+            for i in range(self.k if self.coverage_decay is None else 0):
                 self._encode_weight_product(
                     u, v, i,
                     product_var=self.pi_vars[(u, v, i)],
@@ -601,18 +668,35 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             decreasing_terms, increasing_terms = contraction.undominated_error_lines(error_terms)
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(decreasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k))) 
                     * edge_error_scaling_u_v
                     <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
                     name=f"9aa_u={u}_v={v}_i={i}" if index == 0 else f"9aa_u={u}_v={v}_i={i}_{index}",
                 )
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(increasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k))) 
                     * edge_error_scaling_u_v
                     >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
+
+    def _setup_coverage_decay(self):
+        """
+        notes/41: the decay factors of the edges of the model graph, the largest gain of every edge (for the bounds of
+        the decayed products), and the smallest gain of an edge with an error term (for the weight bounds); see
+        `flowpaths/utils/coveragedecay.py`.
+        """
+        from flowpaths.utils import coveragedecay
+        if not self.contraction.is_identity:
+            utils.logger.error(f"{__name__}: coverage_decay needs the identity contraction")
+            raise RuntimeError("coverage_decay needs the identity contraction")
+        self.coverage_decay_phi = coveragedecay.edge_factors(self.G, self.coverage_decay)
+        self.coverage_decay_gmax, gmin = coveragedecay.gain_bounds(self.G, self.coverage_decay_phi, self.coverage_decay_anchor)
+        with_terms = [e for e in self.G.edges() if e not in self.edges_to_ignore and e not in self.additional_edges]
+        self.coverage_decay_gmin = min((gmin[e] for e in with_terms), default=1.0)
+        self.solve_statistics["coverage_decay_min_gain"] = self.coverage_decay_gmin
+        self.solve_statistics["optimizations_applied"].add("coverage_decay")
 
     def _given_weights_safety_instance(self):
         """
@@ -623,6 +707,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         from flowpaths.utils import givenweightssafety as gws
         if len(self.path_length_factors) > 0:
             return "path_length_factors are not supported"
+        if self.coverage_decay is not None:
+            return "coverage_decay is not supported"
         terms = gws.model_terms(self, lambda e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
         constraints = gws.model_subpath_constraints(self)
         penalties = gws.model_penalties(self)
@@ -991,9 +1077,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         for weight, slack, path in zip(
             solution_weights, solution_slacks, solution_paths_of_edges
         ):
+            if self.coverage_decay is not None and len(path) > 0:
+                # notes/41: path i explains w_i * g_i(e) at e (the gains of the whole source-to-sink path)
+                from flowpaths.utils import coveragedecay
+                full = [(self.G.source, path[0][0])] + path + [(path[-1][1], self.G.sink)]
+                gains = dict(zip(full, coveragedecay.path_gains(full, self.coverage_decay_phi, self.coverage_decay_anchor)))
+            else:
+                gains = {}
             for e in path:
                 if e in weight_from_paths:
-                    weight_from_paths[e] += weight
+                    weight_from_paths[e] += weight * gains.get(e, 1.0)
                     slack_from_paths[e] += slack
                     num_paths_on_edges[e] += 1
 

@@ -113,6 +113,10 @@ def set_mip_start_from_smaller_solution(model, paths: list, weights: list, slack
                 start_values[model.gamma_vars[(u, v, i)]] = slack * x
         if has_weights:
             start_values[model.path_weights_vars[i]] = weight
+        if getattr(model, "coverage_decay_vars", None):
+            # the decayed products w_i g_i(e) x(e, i) of kMinPathError(coverage_decay=...) (see utils/coveragedecay.py)
+            from flowpaths.utils import coveragedecay
+            start_values.update(coveragedecay.start_values(model, i, edges, weight))
         if has_slacks:
             start_values[model.path_slacks_vars[i]] = slack
 
