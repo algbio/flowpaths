@@ -153,6 +153,19 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             self._constraint_reachability_infeasible = True
             return
 
+        # The closure of the subsequence constraints, and the removal of the implied ones (exact; see
+        # flowpaths/utils/constraintclosure.py)
+        self._constraint_closure_statistics = None
+        closure_mode = (optimization_options or {}).get("optimize_with_constraint_closure",
+                                                       MinPathsMinDiscordantNodes.optimize_with_constraint_closure)
+        if closure_mode and subsequence_constraints and not additional_starts and not additional_ends:
+            from flowpaths.utils import constraintclosure
+            closure_start = time.perf_counter()
+            subsequence_constraints, self._constraint_closure_statistics = constraintclosure.close_and_reduce_constraints(
+                G, subsequence_constraints, mode="reduce" if closure_mode == "reduce" else "close")
+            self._constraint_closure_statistics["time"] = time.perf_counter() - closure_start
+            self._model_init_kwargs["subsequence_constraints"] = subsequence_constraints
+
         weak_components = list(nx.weakly_connected_components(G))
         if len(weak_components) > 1:
             self._is_componentized = True
@@ -817,6 +830,88 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
 
     # The largest fraction of the time limit spent on the lower bound over all k (flowpaths/utils/discordancebound.py)
     lexicographic_bound_time_fraction = 0.25
+    # Optimization options read by this class (notes/43 §2): the closure of the constraints (False, "reduce" or
+    # "close"), the heuristic MIP start (the weights of the minimum path cover fitted by a small MILP at the first k;
+    # the solution for k - 1 plus a path of the witness of the lower bound, refitted, later), and the search over k
+    # ("linear": cutoff OPT(k - 1) - 1; "decision": cutoff D, when D is certified)
+    optimize_with_constraint_closure = False
+    optimize_with_discordance_heuristic_start = False
+    discordance_k_search = "linear"
+    heuristic_start_time_limit = 5.0
+
+    def _fit_weights(self, paths: list, time_limit: float):
+        """
+        The weights minimizing the number of discordant nodes for the given paths (in the nodes of the preprocessed
+        graph): a small MILP with one weight per path, one binary per node, and one binary per (path, constraint)
+        covering it (a constraint needs a covering path of the minimum weight). Returns a solution dict (weight-polished)
+        or `None` (a constraint not covered by the paths, or no solution in the time limit).
+        """
+        import flowpaths.utils.solverwrapper as sw
+        kw = self.kwargs
+        graph, flow_attr, weight_type = kw["G"], kw["flow_attr"], kw["weight_type"]
+        constraints = kw.get("subsequence_constraints") or []
+        min_weight = kw.get("subsequence_constraints_min_weight")
+        if min_weight is None:
+            min_weight = 1 if weight_type == int else 100 * (kw.get("solver_options") or {}).get("tolerance", sw.SolverWrapper.tolerance)
+
+        def covers(path, constraint):
+            position = 0
+            for v in path:
+                if position < len(constraint) and v == constraint[position]:
+                    position += 1
+            return position == len(constraint)
+
+        covering = []
+        for c in constraints:
+            cj = [i for i, path in enumerate(paths) if covers(path, c)]
+            if not cj:
+                return None
+            covering.append(cj)
+        flows = {v: float(d[flow_attr]) for v, d in graph.nodes(data=True) if flow_attr in d}
+        w_ub = max(list(flows.values()) + [float(min_weight)]) * (1 + kw["discordance_tolerance"]) + 1
+        options = {key: value for key, value in (kw.get("solver_options") or {}).items()
+                   if key not in ("objective_cutoff", "objective_target", "build_time_limit")}
+        options["time_limit"] = max(0.01, min(options.get("time_limit", float("inf")), time_limit))
+        try:
+            solver = sw.SolverWrapper(**options)
+            indexes = list(range(len(paths)))
+            w = solver.add_variables(indexes, name_prefix="w", lb=0, ub=w_ub,
+                                     var_type="integer" if weight_type == int else "continuous")
+            nodes = list(flows)
+            z = solver.add_variables(nodes, name_prefix="z", lb=0, ub=1, var_type="binary")
+            for j, cj in enumerate(covering):
+                d = solver.add_variables(cj, name_prefix=f"d{j}_", lb=0, ub=1, var_type="binary")
+                solver.add_constraint(solver.quicksum(d[i] for i in cj) >= 1, name=f"cov_{j}")
+                for i in cj:
+                    solver.add_constraint(w[i] >= min_weight * d[i], name=f"minw_{j}_{i}")
+            through = {v: [] for v in nodes}
+            for i, path in enumerate(paths):
+                for v in path:
+                    if v in through:
+                        through[v].append(i)
+            for v in nodes:
+                lb, ub, _, _ = kmindiscordantnodes.discordance_thresholds(flows[v], kw["discordance_tolerance"], weight_type)
+                expr = solver.quicksum(w[i] for i in through[v]) if through[v] else 0
+                big_m = max(0.0, len(through[v]) * w_ub - ub)
+                if not through[v]:
+                    if lb > 0:
+                        solver.add_constraint(z[v] >= 1, name=f"zf_{v}")
+                    continue
+                solver.add_constraint(expr >= lb - lb * z[v], name=f"lb_{v}")
+                solver.add_constraint(expr <= ub + big_m * z[v], name=f"ub_{v}")
+            solver.set_objective(solver.quicksum(z[v] for v in nodes), sense="minimize")
+            solver.optimize()
+            if not solver.has_feasible_solution():
+                return None
+            values = solver.get_values(w)
+            z_values = solver.get_values(z)
+        except Exception as e:  # pragma: no cover - defensive
+            utils.logger.debug(f"{__name__}: weight fit failed ({e!r})")
+            return None
+        weights = [(int(round(values[i])) if weight_type == int else max(0.0, float(values[i]))) for i in indexes]
+        solution = {"paths": [list(p) for p in paths], "weights": weights,
+                    "discordant_nodes": {v: int(round(z_values[v])) for v in nodes}}
+        return self._polish_weights(solution)
 
     def _solve_lexicographic(self) -> bool:
         """
@@ -855,6 +950,19 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         stats.update(lower=lower, upper=upper, certified=certified, witness_k=witness_k,
                      bound_time=bounds.get("time"), bound_stage=bounds.get("stage"))
 
+        opts = kw.get("optimization_options") or {}
+        use_heuristic = bool(opts.get("optimize_with_discordance_heuristic_start",
+                                      MinPathsMinDiscordantNodes.optimize_with_discordance_heuristic_start))
+        k_search = opts.get("discordance_k_search", MinPathsMinDiscordantNodes.discordance_k_search)
+        stats["heuristic_start"] = use_heuristic
+        stats["k_search"] = k_search
+        if getattr(self, "_constraint_closure_statistics", None):
+            stats["constraint_closure"] = self._constraint_closure_statistics
+        witness_paths_by_weight = []
+        if witness is not None:
+            witness_paths_by_weight = [p for _, p in sorted(zip(witness["weights"], witness["paths"]),
+                                                            key=lambda t: -t[0]) if len(p) > 0]
+
         k_history = []
         best_model, best_value, best_k, best_solution = None, None, None, None
         solve_status = None
@@ -882,9 +990,12 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
                     break
             model_kwargs = self._add_preprocessing_cache(deepcopy(kw))
             options = dict(model_kwargs.get("optimization_options") or {})
-            # the discordant-node count is an integer: cutoff OPT(k - 1) - 1, target D (with a margin of 1/2)
+            # the discordant-node count is an integer: cutoff OPT(k - 1) - 1, target D (with a margin of 1/2); in the
+            # decision search (D certified), the cutoff is D: OPT(k) is computed only if it is D
             if best_value is not None:
                 options["objective_cutoff"] = best_value - 0.5
+            if k_search == "decision" and certified:
+                options["objective_cutoff"] = min(options.get("objective_cutoff", float("inf")), lower + 0.5)
             options["objective_target"] = lower + 0.5
             model_kwargs["optimization_options"] = options
             if self.time_limit != float("inf"):
@@ -894,8 +1005,31 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             t_k = time.perf_counter()
             model = self.model_type(**model_kwargs, k=k)
             start_set = False
-            if best_solution is not None:
-                start_set = model.set_mip_start_from_solution(best_solution["_paths_internal"], best_solution["weights"])
+            heuristic = None
+            if use_heuristic:
+                t_h = time.perf_counter()
+                budget = min(self.heuristic_start_time_limit, 0.05 * max(0.0, self.time_limit - self.solve_time_elapsed))
+                if best_solution is None:
+                    seed = [list(p) for p in (self._path_cover_seed_info or {}).get("seed_paths", []) if p]
+                    if 0 < len(seed) <= k:
+                        heuristic = self._fit_weights(seed + [seed[0]] * (k - len(seed)), budget)
+                else:
+                    current = [list(p) for p in best_solution["paths"]]
+                    extra = next((p for p in witness_paths_by_weight if p not in current), None)
+                    if extra is not None and len(current) < k:
+                        heuristic = self._fit_weights(current + [list(extra)] * (k - len(current)), budget)
+                if heuristic is not None:
+                    heuristic_value = self._evaluated_discordance(heuristic)
+                    entry_h = {"value": heuristic_value, "time": time.perf_counter() - t_h}
+                    stats.setdefault("heuristic", []).append([k, heuristic_value, round(entry_h["time"], 3)])
+                    if best_value is not None and heuristic_value >= best_value:
+                        heuristic = None
+            if heuristic is not None:
+                start_set = model.set_mip_start_from_solution(
+                    [model._get_seed_internal_path(p) for p in heuristic["paths"]], heuristic["weights"])
+            elif best_solution is not None:
+                start_set = model.set_mip_start_from_solution(
+                    [model._get_seed_internal_path(p) for p in best_solution["paths"]], best_solution["weights"])
             elif witness is not None and k >= witness_k:
                 # (the paths of the witness, in the node-expanded graph, without the source and sink of its own st-DAG)
                 start_set = model.set_mip_start_from_solution([p[1:-1] for p in witness["_paths_internal_st"]],

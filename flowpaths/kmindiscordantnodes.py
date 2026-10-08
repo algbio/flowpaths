@@ -34,6 +34,9 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
     # A linear objective to minimize (an integer, the number of discordant nodes): the optimization options
     # "objective_cutoff" and "objective_target" apply (see MinPathsMinDiscordantNodes)
     supports_objective_cutoff = True
+    # With Gurobi, the discordance indicators are encoded with indicator constraints (otherwise, and with HiGHS, with
+    # the smallest big-M constants); optimization option "discordance_gurobi_indicators"
+    discordance_gurobi_indicators = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
     supports_symmetry_breaking_weight_order = True
 
@@ -152,6 +155,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
         self.path_cover_mip_start_paths = self.optimization_options.get("path_cover_mip_start_paths", [])
+        self.discordance_gurobi_indicators = bool(self.optimization_options.get(
+            "discordance_gurobi_indicators", kMinDiscordantNodes.discordance_gurobi_indicators))
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -289,7 +294,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                     name=f"disc_side_exclusive_u={a}_v={b}",
                 )
 
-                if self.solver.external_solver == "gurobi":
+                if self.solver.external_solver == "gurobi" and self.discordance_gurobi_indicators:
                     self.solver.add_indicator_constraint(
                         self.discordant_low_vars[(a, b)],
                         0,
@@ -536,6 +541,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             return False
         full_paths = []
         for path in paths:
+            if path is None:
+                return False
             path = list(path)
             if not path or path[0] != self.G.source:
                 path = [self.G.source] + path
@@ -554,6 +561,12 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             return False
         ordered, source_indices = result
         ordered_weights = [weights[j] if j is not None else 0.0 for j in source_indices]
+        if self._uses_symmetry_breaking_weight_order():
+            # the free paths (after the n_fixed paths fixed by safety) have nondecreasing weights in the model
+            n_fixed = min(len(getattr(self, "paths_to_fix", None) or []), self.k)
+            free = sorted(range(n_fixed, self.k), key=lambda i: ordered_weights[i])
+            ordered = ordered[:n_fixed] + [ordered[i] for i in free]
+            ordered_weights = ordered_weights[:n_fixed] + [ordered_weights[i] for i in free]
         self._set_start_values_from_paths(ordered, ordered_weights)
         self.solve_statistics["optimizations_applied"].add("optimize_with_mip_start_from_previous_k")
         return True

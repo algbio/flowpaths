@@ -19,6 +19,11 @@ from flowpaths.utils.logging import logger
 OPTIMIZATION_OPTIONS = {
     # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
     "mode",
+    # kMinDiscordantNodes / MinPathsMinDiscordantNodes (notes/43)
+    "discordance_gurobi_indicators",
+    "optimize_with_constraint_closure",
+    "optimize_with_discordance_heuristic_start",
+    "discordance_k_search",
     # AbstractPathModelDAG (all models on DAGs)
     "optimize_with_safe_paths",
     "optimize_with_safe_sequences",

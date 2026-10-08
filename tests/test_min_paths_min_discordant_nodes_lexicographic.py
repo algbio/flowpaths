@@ -139,3 +139,54 @@ def test_lexicographic_false_keeps_the_plateau_rule():
                                           round_flow_values_to_int=False, lexicographic=False)
     assert model.solve()
     assert "lexicographic" not in model.solve_statistics
+
+
+# ----------------------------------------------------------------------------------------------------------------------
+# The options of notes/43 §2: they change the time, never the lexicographic optimum
+OPTION_VARIANTS = [
+    {"optimize_with_constraint_closure": "reduce"},
+    {"optimize_with_constraint_closure": "close"},
+    {"optimize_with_discordance_heuristic_start": True},
+    {"discordance_k_search": "decision"},
+    {"optimize_with_constraint_gap_filling": True},
+    {"optimize_with_unitig_contraction": True},
+    {"safe_lists_selection": "incompatible_lex"},
+    {"optimize_with_symmetry_breaking_weight_order": True},
+    {"discordance_gurobi_indicators": False},
+    {"mode": "auto"},
+]
+
+
+@pytest.mark.parametrize("solver", _solvers())
+@pytest.mark.parametrize("seed", range(8))
+def test_options_keep_the_lexicographic_optimum(seed, solver):
+    G, constraints = _random_instance(500 + seed, n=9, p=0.4, max_constraints=7)
+    reference = fp.MinPathsMinDiscordantNodes(G=G, flow_attr="flow", subsequence_constraints=constraints,
+                                              round_flow_values_to_int=False,
+                                              solver_options={"external_solver": solver, "threads": 1})
+    assert reference.solve()
+    expected = (reference.solve_statistics["lexicographic"]["best_value"], reference.solve_statistics["lexicographic"]["best_k"])
+    for options in OPTION_VARIANTS:
+        model = fp.MinPathsMinDiscordantNodes(G=G, flow_attr="flow", subsequence_constraints=constraints,
+                                              round_flow_values_to_int=False, optimization_options=dict(options),
+                                              solver_options={"external_solver": solver, "threads": 1})
+        assert model.solve(), options
+        solution = model.get_solution(remove_empty_paths=False)
+        assert (model._evaluated_discordance(solution), len(solution["paths"])) == expected, options
+        # every constraint is covered by a path of weight at least the minimum weight
+        for c in constraints:
+            assert any(set(c) <= set(p) and w >= 1e-4 - 1e-9 for p, w in zip(solution["paths"], solution["weights"]))
+
+
+def test_constraint_closure_is_exact():
+    from flowpaths.utils import constraintclosure
+    # s -> a -> b -> {c, d} -> e -> t: every path through (a, c) contains s, b, e, t; (b, e) is implied by (a, c)
+    G = nx.DiGraph([("s", "a"), ("a", "b"), ("b", "c"), ("b", "d"), ("c", "e"), ("d", "e"), ("e", "t"), ("s", "x"),
+                    ("x", "t")])
+    closed, stats = constraintclosure.close_and_reduce_constraints(G, [["a", "c"], ["b", "e"], ["a", "c"]])
+    assert closed == [["s", "a", "b", "c", "e", "t"]] and stats["constraints_out"] == 1
+    reduced, _ = constraintclosure.close_and_reduce_constraints(G, [["a", "c"], ["b", "e"]], mode="reduce")
+    assert reduced == [["a", "c"]]
+    # (c, d) cannot be on one path: kept as given (infeasible constraints are checked elsewhere)
+    kept, _ = constraintclosure.close_and_reduce_constraints(G, [["b", "d"], ["a", "c"]])
+    assert len(kept) == 2
