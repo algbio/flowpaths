@@ -53,6 +53,15 @@ class NodeExpandedDiGraph(nx.DiGraph):
             The attribute name from where to get the length values on the nodes. Default is `None`. 
             If you specify this attribute, it may be missing from some nodes of the graph.
 
+        - `additional_starts : list`, optional
+
+            Nodes of `G` where paths may also start (besides the sources). They are linked from a new node of the
+            expanded graph, whose edges are ignored. Requires `try_filling_in_missing_flow_attr=True`. Default is `[]`.
+
+        - `additional_ends : list`, optional
+
+            Nodes of `G` where paths may also end (besides the sinks); as `additional_starts`. Default is `[]`.
+
         !!! example "Example"
 
             ```python

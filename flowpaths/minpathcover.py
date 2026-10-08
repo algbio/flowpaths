@@ -277,6 +277,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
     def solve(self) -> bool:
 
+        """Solves the model. Returns `True` if a minimum path cover was found (see `is_solved()`)."""
         self.solve_time_start = time.perf_counter()
         self._incumbent_k = None
         self._proven_lowerbound_k = None
@@ -428,16 +429,23 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
     def get_objective_value(self):
 
+        """The number of paths of the solution (the objective of the model)."""
         self.check_is_solved()
 
         # Number of paths
         return len(self._solution["paths"])
 
     def is_valid_solution(self) -> bool:
+        """Whether the solution satisfies the constraints of the model (e.g. it explains the flow of every edge that is
+        not ignored), up to a numerical tolerance.
+        """
         return self.model.is_valid_solution()
     
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         if self._lowerbound_k is None:
             stG = stdag.stDAG(self.G)
             self._lowerbound_k = stG.get_width(edges_to_ignore=self.edges_to_ignore)

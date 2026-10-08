@@ -72,6 +72,9 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
             Options forwarded to underlying models.
         solver_options : dict, optional
             Solver backend options (HiGHS/Gurobi wrapper options).
+        round_flow_values_to_int : bool, default=True
+            Round the (divided) flow values to the nearest integer before
+            solving (e.g. read counts given as floats).
         flow_values_divisor : float, default=1
             Divides node/edge flow values before solving. Division happens
             before optional rounding.

@@ -19,6 +19,7 @@ nav:
     - Minimum Path Cover: minimum-path-cover.md
     - Optimizing $k$: numpathsoptimization.md
     - Sparsest Least Squares: sparsest-least-squares.md
+    - $k$-Inexact Flow Decomposition: k-inexact-flow-decomposition.md
   - Decomposition Models with Cycles:
     - Minimum Flow Decomposition: minimum-flow-decomposition-cycles.md
     - $k$-Flow Decomposition: k-flow-decomposition-cycles.md

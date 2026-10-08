@@ -818,6 +818,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         return 1
 
     # Hooks of ObjectiveBoundTrustedEdgesMixin (see utils/objectivebound.py)
@@ -831,6 +834,10 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     def get_incumbent_solution_walks(self) -> list:
         # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        """The walks of the incumbent (a feasible, not necessarily optimal solution) stored when the solver stopped at
+        the time limit (see `has_incumbent_solution()`), as walks of the model's graph (with `flow_attr_origin="node"`,
+        of its node-expanded graph).
+        """
         stored = self._objective_bound_stored_incumbent_walks()
         if stored is not None:
             return [list(walk) for walk in stored]

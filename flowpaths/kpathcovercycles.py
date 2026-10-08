@@ -279,12 +279,16 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def get_objective_value(self):
 
+        """The number k of paths (walks) of the model (its objective is feasibility)."""
         self.check_is_solved()
 
         return self.k
     
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         if self._lowerbound_k is None:
             self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
 

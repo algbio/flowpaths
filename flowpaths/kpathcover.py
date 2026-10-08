@@ -285,6 +285,7 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         return [list(paths[i % len(paths)]) for i in range(k)]
 
     def solve(self) -> bool:
+        """Solves the model. Returns `True` if a cover with k paths was found (see `is_solved()`)."""
         if self._min_flow_cover is not None and self._min_flow_cover[0] > self.k:
             utils.logger.info(f"{__name__}: no cover with {self.k} paths (the minimum cover has {self._min_flow_cover[0]})")
             self._is_solved = False
@@ -396,12 +397,16 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
     
     def get_objective_value(self):
         
+        """The number k of paths (walks) of the model (its objective is feasibility)."""
         self.check_is_solved()
 
         return self.k
     
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         if self._lowerbound_k is None:
             self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
         
