@@ -629,7 +629,7 @@ class SolverWrapper:
         This function adds constraints to model the equality: `binary_var` * `continuous_var` = `product_var`.
 
         Assumptions:
-            - `binary_var` $\in [0,1]$
+            - `binary_var` $\\in [0,1]$
             - lb ≤ `continuous_var` ≤ ub
 
         Note:

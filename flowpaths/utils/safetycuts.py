@@ -155,7 +155,7 @@ def excess_safe_walks(G, exact_flow: dict, max_walks: int = None, max_length: in
     the flow values): when a walk $C$ that is a cycle (it ends where it starts) can be extended with its own first edge
     with positive excess, its forced continuation around $C$ is computed arithmetically (as in Lemma 13 of the Flowtigs
     paper, see `flowpaths/utils/flowtigs.py`), and the tuple `(C, r, p, excess)` is appended to `recurring`: the walk
-    $C^r$ followed by the first `p` edges of $C$ ($r \geq 1$, $0 \leq p < |C|$) has positive excess and cannot be extended
+    $C^r$ followed by the first `p` edges of $C$ ($r \\geq 1$, $0 \\leq p < |C|$) has positive excess and cannot be extended
     at the end. These walks are then not in the returned list. With `recurring=None` (the default), the enumeration is
     unchanged.
     """
@@ -235,8 +235,8 @@ def _recurring_cycle(cycle: tuple, excess: float, out_exact: dict, exact_flow: d
     """
     The maximal continuation of the cycle `cycle` (a walk with positive excess `excess` that ends at the tail of its
     first edge) around itself: `(cycle, r, p, final excess)` (see `excess_safe_walks()`). Appending the edge `cycle[j]`
-    lowers the excess by $\lambda_j = \mathrm{out}(\mathrm{tail}(e_j)) - f(e_j) \geq 0$ (all nodes of the cycle are
-    internal, with exact out-edges); a whole round lowers it by $L = \sum_j \lambda_j$, so the number of full rounds is
+    lowers the excess by $\\lambda_j = \\mathrm{out}(\\mathrm{tail}(e_j)) - f(e_j) \\geq 0$ (all nodes of the cycle are
+    internal, with exact out-edges); a whole round lowers it by $L = \\sum_j \\lambda_j$, so the number of full rounds is
     found by division, and the last (at most two) rounds edge by edge.
     """
     ell = len(cycle)

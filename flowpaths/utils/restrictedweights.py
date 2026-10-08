@@ -266,7 +266,7 @@ def run_probe(mfd, fd_model, k: int):
 
     Engines (`restricted_weights_engine`): `"layered"` is the kFlowDecomp model at $k$ with the weight domain (it keeps the
     safe lists, the fixings, the subpath constraints, ...); `"mfdw"` is the MFDW model of `mfdbounds` with
-    $\sum_w |g_w| = k$ (one integer flow $g_w$ per weight; equivalent to the layered probe without subpath constraints,
+    $\\sum_w |g_w| = k$ (one integer flow $g_w$ per weight; equivalent to the layered probe without subpath constraints,
     compact and without symmetry; integer flow values only); `"auto"` (default) is `"mfdw"` if there are no subpath
     constraints, the flow values are integers and no free layer is allowed, and `"layered"` otherwise.
     """

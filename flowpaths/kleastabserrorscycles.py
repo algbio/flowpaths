@@ -149,7 +149,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         - `objective_upper_bound: float`, optional
 
             An upper bound $U$ on the optimal objective value, for example the objective value of a feasible solution. Default is `None`.
-            Every edge $e$ (not ignored) with $c_e \cdot f_e > U$, where $c_e$ is its error scaling factor and $f_e$ its flow value,
+            Every edge $e$ (not ignored) with $c_e \\cdot f_e > U$, where $c_e$ is its error scaling factor and $f_e$ its flow value,
             is covered by a walk of positive weight in every optimal solution (otherwise its error alone would be $c_e f_e > U$),
             so these edges are trusted for safety. If the model also finds a better upper bound (see the optimization option
             `optimize_with_objective_bound_trusted_edges` in the [optimizations documentation](solver-options-optimizations.md#2-optimizations)),

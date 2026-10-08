@@ -69,7 +69,7 @@ class MinGenSet():
 
             If `True`, it removes elements from `a` that are the sum of two other elements in `a`. Default is `False`.
             This is not always correct to do, as it might lead to a smaller generating set. For example, suppose the generating set is $g_1, g_2, g_3, g_4$, with $g_1$ different from $g_4$ 
-            Suppose $x = g_1 + g_2$, $y = g_1 + g_3$ and $x+y \in a$. Then $x+y$ is expressed as $2 g_1 + g_2 + g_3$, 
+            Suppose $x = g_1 + g_2$, $y = g_1 + g_3$ and $x+y \\in a$. Then $x+y$ is expressed as $2 g_1 + g_2 + g_3$, 
             thus it needs repeating $g_1$ **twice**. So $x+y$ cannot be expressed as a sum of elements in the generating set. 
 
             You cannot set this to `True` if `max_multiplicity > 1`.
