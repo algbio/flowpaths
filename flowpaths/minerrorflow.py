@@ -997,7 +997,9 @@ class MinErrorFlow():
     # ------------------------------------------------------------------------------------------------ grid correction
     #: The defaults of `grid_auto_options` (see `grid_unit="auto"`)
     grid_auto_defaults = {
-        "taus": (1, 1.5, 2, 3, 4, 6, 8),
+        # a doubling grid (chosen on held-out-protocol data, flowpaths-paper notes/44: with steps of 1.5 the count
+        # "stops dropping" too early, by chance)
+        "taus": (1, 2, 4, 8),
         "rel_drop": 0.0,
         "mfd_optimization_options": {"mode": "auto"},
     }
