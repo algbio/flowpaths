@@ -383,3 +383,29 @@ def test_unitig_contraction_same_optimum(solver, anchor, seed):
     assert (res[0] is None) == (res[1] is None)
     if res[0] is not None:
         assert abs(res[0] - res[1]) < 1e-6
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("seed", range(4))
+def test_exact_flow_certificate_not_used_with_decay(solver, seed):
+    # On an exact flow, a decomposition of f has zero plain error but not zero error under the decay: the zero-error
+    # certificate (auto rule 24, utils/exactflow.py) must not fire, and the optimum must equal the brute force
+    rng = random.Random(500 + seed)
+    G = random_edge_dag(seed, n=5, max_flow=5)
+    factors = {e: rng.choice([0.5, 0.75]) for e in G.edges()}
+    k = 3
+    m = model(G, k, solver, False, optimization_options={"mode": "auto", "optimize_with_exact_flow_certificate": True},
+              coverage_decay=factors, coverage_decay_anchor="sink")
+    m.solve()
+    assert "optimize_with_exact_flow_certificate" not in m.solve_statistics.get("optimizations_applied", set())
+    paths = st_paths(G)
+    els = [list(zip(p, p[1:])) for p in paths]
+    gmin = min((g for e in els for g in gains_of(e, factors, "sink")), default=1.0)
+    fmax = max(G.edges[e]["flow"] for e in G.edges())
+    ub = min(math.ceil(fmax / gmin - 1e-9), 14)
+    best = brute_force(G, k, factors, "sink", False, ub)
+    if best is None:
+        assert not m.is_solved()
+        return
+    assert m.is_solved()
+    assert abs(m.get_objective_value() - best) < 1e-6

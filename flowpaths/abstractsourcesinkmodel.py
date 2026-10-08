@@ -170,6 +170,10 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         Otherwise, it sets the solved attribute to False and returns False.
         """
         utils.logger.info(f"{__name__}: solving...")
+        # Solved by a zero-error certificate at construction, without an (M)ILP (see flowpaths/utils/exactflow.py)
+        if getattr(self, "_exact_flow_certificate", None) is not None:
+            self._is_solved = True
+            return True
         # (the remaining time budget of the path polishing is measured from here)
         self._polishing_solve_start = time.perf_counter()
 

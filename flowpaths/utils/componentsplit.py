@@ -205,6 +205,10 @@ def component_optimization_options(optimization_options: dict) -> dict:
     options = {key: value for key, value in optimization_options.items() if key not in KEYS_NOT_PASSED_TO_COMPONENTS}
     options["optimize_with_component_split"] = False
     options["optimize_with_component_dp"] = False
+    # The MFD step of the exact flows runs on the whole graph only (see utils/exactflow.py); the component models keep
+    # the certificate by the heuristics
+    if options.get("exact_flow_mfd_time_limit", 0):
+        options["exact_flow_mfd_time_limit"] = 0
     return options
 
 

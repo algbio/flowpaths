@@ -9,6 +9,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 from flowpaths.utils import preprocessingcache
+from flowpaths.utils import exactflow
 import copy
 
 
@@ -416,7 +417,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             constraints=self.subpath_constraints,
             full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
             constraints_relaxed=constraints_relaxed,
-            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
+            solver=(solver_options or {}).get("external_solver", "highs"))
 
         if self.coverage_decay is not None:
             # notes/41: the options that assume the products w_i x(e, i) as the explained flow are not applied (the
@@ -469,6 +471,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         ).difference(self.edges_to_ignore).difference(self.additional_edges)
+
+        # Error models on exact flows (see utils/exactflow.py): the options, and the product flow conservation gate
+        exactflow.init_options(self, self.optimization_options)
+        exactflow.apply_pfc_gate(self, self.optimization_options, type(self).optimize_with_product_flow_conservation)
         
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(
@@ -489,6 +495,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
         )
+
+        # Zero-error certificate on exact flows (see utils/exactflow.py): solved without an (M)ILP
+        if exactflow.try_certificate(self):
+            return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
         if componentsplit.setup_component_split(self):
@@ -967,6 +977,20 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     def _component_split_adapter(self):
         # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
         return componentsplit.kMinPathErrorAdapter()
+
+    def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        """
+        Hook of the zero-error certificate (see `flowpaths/utils/exactflow.py`): the solution `paths` (k paths of
+        `self.G`) with `weights` and slacks 0 becomes the solution of the model, without an (M)ILP. The variables are
+        dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
+        """
+        self.external_solution_paths = [list(p) for p in paths]
+        self.path_weights_vars = {i: w for i, w in enumerate(weights)}
+        zero = 0 if self.weight_type == int else 0.0
+        self.path_slacks_vars = {i: zero for i in range(self.k)}
+        self._compute_additional_edge_groups()
+        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        exactflow.install_solver(self, 0)
 
     def get_solution(self, remove_empty_paths=True):
         """

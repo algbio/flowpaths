@@ -6,6 +6,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import objectivebound
+from flowpaths.utils import exactflow
 from flowpaths.utils import automode
 import copy
 import numpy as np
@@ -331,7 +332,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subset_constraints,
-            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None,
+            solver=(solver_options or {}).get("external_solver", "highs"))
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
@@ -378,6 +380,12 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self.edges_forced_by_objective_upper_bound = self._get_edges_forced_by_objective_upper_bound()
         self.optimization_options["trusted_edges_for_safety"].update(self.edges_forced_by_objective_upper_bound)
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
+
+        # Error models on exact flows (see utils/exactflow.py): the product flow conservation gate (the zero-error
+        # certificate is implemented on DAGs only)
+        exactflow.init_options(self, self.optimization_options)
+        exactflow.apply_pfc_gate(self, self.optimization_options, type(self).optimize_with_product_flow_conservation)
+        exactflow.note_certificate_not_implemented(self)
 
         # Call the constructor of the parent class AbstractWalkModelDiGraph
         super().__init__(

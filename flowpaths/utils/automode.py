@@ -1098,3 +1098,58 @@ def record_report(model_object):
     report = getattr(model_object, "_auto_mode_report", None)
     if report is not None and isinstance(getattr(model_object, "solve_statistics", None), dict):
         model_object.solve_statistics["auto_mode"] = report
+
+
+# Error models on exact flows (research/exact-flow-shortcut, notes/39; flowpaths/utils/exactflow.py)
+EXACT_FLOW_MODELS = frozenset({"klae", "kls", "kmpe"})
+EXACT_FLOW_MFD_TIME_LIMIT = 2.0
+EXACT_FLOW_PFC_GATE_MODELS = frozenset({"klae", "kls"})
+
+
+def _decide_exact_flow_certificate(f):
+    if f.get("given_weights"):
+        return ({"optimize_with_exact_flow_certificate": False, "exact_flow_mfd_time_limit": 0},
+                "given weights: the certificate does not apply", False)
+    return ({"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": EXACT_FLOW_MFD_TIME_LIMIT},
+            f"always (an O(m) flow check; acts only when the flow values are a flow): heuristics, then kFlowDecomp "
+            f"with exactly k paths within {EXACT_FLOW_MFD_TIME_LIMIT:g} s", True)
+
+
+def _decide_exact_flow_pfc_gate(f):
+    if f.get("has_constraints"):
+        return ({"exact_flow_pfc_gate": False},
+                "subpath constraints: off (with constraints the gate was mixed: Bedaux's contigs, Huizenga's perfect "
+                "graphs, notes/39)", False)
+    return ({"exact_flow_pfc_gate": True},
+            "no subpath constraints: product flow conservation off when the flow values are a flow (its LP bound, the "
+            "distance to the nearest flow, is 0)", True)
+
+
+register_auto_rule(AutoRule(
+    name="exact_flow_certificate", keys=("optimize_with_exact_flow_certificate", "exact_flow_mfd_time_limit"),
+    models=EXACT_FLOW_MODELS,
+    mechanism="If the flow values are a flow, the optimum is 0 iff some decomposition of them into at most k paths "
+              "satisfies the model (constraints, ignored and additional edges, weight type); a heuristic decomposition "
+              "(greedy, catfish, FDSC bridge) or one kFlowDecomp with k paths within 2 s certifies it, and the model is solved "
+              "without an (M)ILP.",
+    decide=_decide_exact_flow_certificate,
+    evidence="notes/39 (vs auto, 1 thread, 60 s, HiGHS / Gurobi), exact-flow sets: Huizenga perfect graphs (88 hap, 117 "
+             "len), Bedaux artificial CVGs without / with contigs (120 + 120), TCBB24 sample with its exact flows (105); "
+             "kLAE: zero-optimum instances 2.2-11.8x (hap HiGHS 31 -> 38 solved), positive 0.75-1.0x (+0.1-0.2 s for "
+             "the MFD step, 0.37-0.8x only on millisecond graphs); kLS: hap HiGHS 32 -> 48, len 80 -> 115 solved, "
+             "zero-optimum 4-78x; kMPE: hap HiGHS 47 -> 55 solved, 1.2-9.0x; 0 objective mismatches; no-harm (noisy) "
+             "sets klae2, SIRV, TCBB24, noisy perfect graphs, HCV/HIV: 0.97-1.11x, same solved within noise; kFlowDecomp at "
+             "exactly k instead of the MinFlowDecomp loop: the same certificates, 1.04-1.72x on the undecided graphs"),
+    before="tight_weight_bounds")
+register_auto_rule(AutoRule(
+    name="exact_flow_pfc_gate", keys=("exact_flow_pfc_gate",), models=EXACT_FLOW_PFC_GATE_MODELS,
+    mechanism="On exact flows the LP bound of the product flow conservation (the distance to the nearest flow) is 0, "
+              "so its k*|V| rows only cost; without subpath constraints they are dropped.",
+    decide=_decide_exact_flow_pfc_gate,
+    evidence="notes/39, on top of rule exact_flow_certificate: Bedaux's 120 artificial CVGs without contigs (k = MPC < "
+             "number of haplotypes): kLAE HiGHS 50 -> 75 of 84 positive-optimum graphs solved (1.37x), Gurobi 1.12x; "
+             "kLS +6 / +9 solved (Gurobi / HiGHS); with subpath constraints mixed (Bedaux contigs kLAE HiGHS -3, "
+             "Huizenga len +3 / -3) and kMPE / kLS with constraints 0.6-0.9x: not there; kLeastAbsErrorsCycles / "
+             "kLeastSquaresCycles on exact flows (RECOMB26 perfect 180, viral perfect 29): HiGHS kLAE-cycles 131 -> 124 "
+             "solved (0.89x), kLS-cycles 0.97x, Gurobi 0.93-1.26x: not there (option only)"),
+    before="tight_weight_bounds")

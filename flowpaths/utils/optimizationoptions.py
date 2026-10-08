@@ -227,6 +227,12 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_delta_bounds",
     # MinFlowDecomp: integer weights when the weights are float but every flow value is integral (see utils/automode.py)
     "optimize_with_integer_weights_for_integral_flows",
+    # kLeastAbsErrors, kLeastSquares, kMinPathError (on DAGs): error models on exact flows (see utils/exactflow.py):
+    # the zero-error certificate, the MFD step within a time limit, and the product flow conservation gate
+    "optimize_with_exact_flow_certificate",
+    "exact_flow_mfd_time_limit",
+    "exact_flow_mfd_method",
+    "exact_flow_pfc_gate",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
@@ -254,6 +260,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "min_flow_cover",
     # the objective cutoff of the main (M)ILP (NumPathsOptimization with optimize_with_delta_bounds)
     "objective_cutoff",
+    # MinFlowDecomp: stop the loop over k above this value (the MFD step of flowpaths/utils/exactflow.py)
+    "exact_flow_max_k",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.
