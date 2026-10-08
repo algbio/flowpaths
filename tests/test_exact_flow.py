@@ -227,7 +227,8 @@ def test_pfc_gate_on_exact_flow():
     assert m.solve_statistics["exact_flow"]["pfc_gate"] is True
     assert not m.optimize_with_product_flow_conservation
     m.solve()
-    a = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, optimization_options={"mode": "auto"})
+    a = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int,
+                           optimization_options={"mode": "auto", "exact_flow_pfc_gate": False})
     a.solve()
     assert a.optimize_with_product_flow_conservation
     assert abs(a.get_objective_value() - m.get_objective_value()) <= 1e-6
@@ -384,3 +385,24 @@ def test_flow_status_with_free_edges():
     status_model = fp.kLeastAbsErrors(H, flow_attr="flow", k=1, weight_type=int,
                                       optimization_options={"optimize_with_exact_flow_certificate": True})
     assert status_model.solve_statistics["exact_flow"]["is_flow"] is False
+
+
+def test_auto_rules():
+    G, truth = random_dag_with_paths(18)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=len(truth), weight_type=int, optimization_options={"mode": "auto"})
+    rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
+    assert rules["exact_flow_certificate"]["fired"] and rules["exact_flow_pfc_gate"]["fired"]
+    assert m.solve_statistics["exact_flow"]["certificate"] is not None
+    # with subpath constraints the gate does not fire; kMinPathError has the certificate but no gate rule
+    cons = constraint_of(truth, 18)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, subpath_constraints=cons,
+                           optimization_options={"mode": "auto"})
+    rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
+    assert not rules["exact_flow_pfc_gate"]["fired"] or len(cons) == 0
+    m = fp.kMinPathError(G, flow_attr="flow", k=len(truth), weight_type=int, optimization_options={"mode": "auto"})
+    rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
+    assert rules["exact_flow_certificate"]["fired"] and "exact_flow_pfc_gate" not in rules
+    # explicit options win
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=len(truth), weight_type=int,
+                           optimization_options={"mode": "auto", "optimize_with_exact_flow_certificate": False})
+    assert (m.solve_statistics.get("exact_flow") or {}).get("certificate") is None
