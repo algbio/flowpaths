@@ -1100,8 +1100,8 @@ def _decide_exact_flow_certificate(f):
         return ({"optimize_with_exact_flow_certificate": False, "exact_flow_mfd_time_limit": 0},
                 "given weights: the certificate does not apply", False)
     return ({"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": EXACT_FLOW_MFD_TIME_LIMIT},
-            f"always (an O(m) flow check; acts only when the flow values are a flow): heuristics, then MinFlowDecomp "
-            f"up to k within {EXACT_FLOW_MFD_TIME_LIMIT:g} s", True)
+            f"always (an O(m) flow check; acts only when the flow values are a flow): heuristics, then kFlowDecomp "
+            f"with exactly k paths within {EXACT_FLOW_MFD_TIME_LIMIT:g} s", True)
 
 
 def _decide_exact_flow_pfc_gate(f):
@@ -1119,7 +1119,7 @@ register_auto_rule(AutoRule(
     models=EXACT_FLOW_MODELS,
     mechanism="If the flow values are a flow, the optimum is 0 iff some decomposition of them into at most k paths "
               "satisfies the model (constraints, ignored and additional edges, weight type); a heuristic decomposition "
-              "(greedy, catfish, FDSC bridge) or MinFlowDecomp up to k within 2 s certifies it, and the model is solved "
+              "(greedy, catfish, FDSC bridge) or one kFlowDecomp with k paths within 2 s certifies it, and the model is solved "
               "without an (M)ILP.",
     decide=_decide_exact_flow_certificate,
     evidence="notes/39 (vs auto, 1 thread, 60 s, HiGHS / Gurobi), exact-flow sets: Huizenga perfect graphs (88 hap, 117 "
@@ -1127,7 +1127,8 @@ register_auto_rule(AutoRule(
              "kLAE: zero-optimum instances 2.2-11.8x (hap HiGHS 31 -> 38 solved), positive 0.75-1.0x (+0.1-0.2 s for "
              "the MFD step, 0.37-0.8x only on millisecond graphs); kLS: hap HiGHS 32 -> 48, len 80 -> 115 solved, "
              "zero-optimum 4-78x; kMPE: hap HiGHS 47 -> 55 solved, 1.2-9.0x; 0 objective mismatches; no-harm (noisy) "
-             "sets klae2, SIRV, TCBB24, noisy perfect graphs, HCV/HIV: 0.97-1.11x, same solved within noise"),
+             "sets klae2, SIRV, TCBB24, noisy perfect graphs, HCV/HIV: 0.97-1.11x, same solved within noise; kFlowDecomp at "
+             "exactly k instead of the MinFlowDecomp loop: the same certificates, 1.04-1.72x on the undecided graphs"),
     before="tight_weight_bounds")
 register_auto_rule(AutoRule(
     name="exact_flow_pfc_gate", keys=("exact_flow_pfc_gate",), models=EXACT_FLOW_PFC_GATE_MODELS,

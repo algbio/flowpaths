@@ -50,7 +50,9 @@ FLOW_TOLERANCE = 1e-9
 
 DEFAULT_CERTIFICATE = False
 DEFAULT_MFD_TIME_LIMIT = 0.0
-DEFAULT_MFD_METHOD = "mfd"
+# one kFlowDecomp at exactly k (weight-0 paths allowed): faster than the MinFlowDecomp loop up to k on every exact-flow set
+# (notes/39: the same certificates, median 0.08-0.14 s vs 0.15-0.27 s, max 0.9 s vs 5.2 s)
+DEFAULT_MFD_METHOD = "kfd"
 MFD_METHODS = ("mfd", "kfd")
 DEFAULT_PFC_GATE = False
 # The MFD step uses at most this share of the time left to the model
