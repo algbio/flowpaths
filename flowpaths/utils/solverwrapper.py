@@ -241,6 +241,8 @@ class SolverWrapper:
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
             if self.objective_target is not None:
                 self.solver.setOptionValue("objective_target", self.objective_target)
+            # E63: RENS off (unless highs_run_rens, or highs_options below turn it on)
+            self.solver.setOptionValue("mip_heuristic_run_rens", bool(SolverWrapper.highs_run_rens))
             self.highs_options = SolverWrapper._check_highs_options(kwargs.get("highs_options", None))
             SolverWrapper._apply_highs_options(self.solver, self.highs_options)
         elif self.external_solver == "gurobi":
@@ -564,9 +566,8 @@ class SolverWrapper:
         - HiGHS: the values are passed with ``Highs.setSolution`` (as a sparse, possibly partial, solution) right
           before the next ``optimize()``, so that variables and constraints can still be added after this call.
           HiGHS completes a partial start by solving the model with the given values fixed (an LP if all
-          integer variables have a value, otherwise a MIP), and ignores it if it is infeasible. With a MIP start,
-          HiGHS' RENS heuristic is turned off (option mip_heuristic_run_rens; E63: with an incumbent, the RENS
-          sub-MIP of HiGHS 1.15.1 can run forever, ignoring the time limit; SolverWrapper.highs_rens_with_mip_start).
+          integer variables have a value, otherwise a MIP), and ignores it if it is infeasible. HiGHS' RENS heuristic
+          is off by default (SolverWrapper.highs_run_rens, E63).
         - The start values do not change the optimal objective value, only (possibly) the solving time.
           Several calls accumulate, and later values of the same variable overwrite earlier ones.
         """
@@ -585,8 +586,11 @@ class SolverWrapper:
                 self._pending_start_values[var.index] = float(value)
             utils.logger.debug(f"{__name__}: queued {len(variable_values)} MIP start values for HiGHS.")
 
-    # E63: whether HiGHS may run its RENS heuristic after a MIP start (see _apply_pending_start_values)
-    highs_rens_with_mip_start = False
+    # E63: whether HiGHS runs its RENS heuristic (HiGHS option mip_heuristic_run_rens). HiGHS 1.15.1's RENS sub-MIP can run
+    # forever, ignoring the time limit and cancelSolve(), with an incumbent from a MIP start (kLAE + NumPathsOptimization on
+    # IsoQuant Mouse graphs, > 8 h with time_limit 20) or found by HiGHS itself (after a restart); so it is off by default.
+    # The option highs_options={"mip_heuristic_run_rens": True} turns it on for one model.
+    highs_run_rens = False
 
     def _apply_pending_start_values(self):
         """Pass the queued MIP start values to HiGHS (see ``set_start_values``)."""
@@ -599,11 +603,6 @@ class SolverWrapper:
             utils.logger.warning(f"{__name__}: HiGHS rejected the MIP start values (status {status}).")
         else:
             utils.logger.debug(f"{__name__}: passed {len(indices)} MIP start values to HiGHS (status {status}).")
-            if not SolverWrapper.highs_rens_with_mip_start:
-                # E63: with an incumbent from a MIP start, HiGHS 1.15.1's RENS heuristic (a sub-MIP at the root) can run
-                # forever, ignoring the time limit and cancelSolve() (kLAE + NumPathsOptimization on IsoQuant Mouse
-                # graphs: > 8 h with time_limit 20; reproduced on the dumped model with an objective_bound alone)
-                self.solver.setOptionValue("mip_heuristic_run_rens", False)
         self._pending_start_values = {}
 
     def set_time_limit(self, time_limit: float):
@@ -1582,6 +1581,7 @@ class SolverWrapper:
             copy_solver.setOptionValue("mip_abs_gap", tolerance)
             copy_solver.setOptionValue("mip_feasibility_tolerance", tolerance)
             copy_solver.setOptionValue("primal_feasibility_tolerance", max(tolerance, 1e-7))
+            copy_solver.setOptionValue("mip_heuristic_run_rens", bool(SolverWrapper.highs_run_rens))  # E63
             SolverWrapper._apply_highs_options(copy_solver, {name: value for name, value in self.highs_options.items()
                                                              if name not in ("time_limit", "log_to_console", "output_flag")})
             if len(variables) > 0:
