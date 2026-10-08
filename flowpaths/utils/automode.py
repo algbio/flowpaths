@@ -1138,5 +1138,7 @@ register_auto_rule(AutoRule(
     evidence="notes/39, on top of rule exact_flow_certificate: Bedaux's 120 artificial CVGs without contigs (k = MPC < "
              "number of haplotypes): kLAE HiGHS 50 -> 75 of 84 positive-optimum graphs solved (1.37x), Gurobi 1.12x; "
              "kLS +6 / +9 solved (Gurobi / HiGHS); with subpath constraints mixed (Bedaux contigs kLAE HiGHS -3, "
-             "Huizenga len +3 / -3) and kMPE / kLS with constraints 0.6-0.9x: not there"),
+             "Huizenga len +3 / -3) and kMPE / kLS with constraints 0.6-0.9x: not there; kLeastAbsErrorsCycles / "
+             "kLeastSquaresCycles on exact flows (RECOMB26 perfect 180, viral perfect 29): HiGHS kLAE-cycles 131 -> 124 "
+             "solved (0.89x), kLS-cycles 0.97x, Gurobi 0.93-1.26x: not there (option only)"),
     before="tight_weight_bounds")
