@@ -23,7 +23,7 @@ Set this options by passing a dictionary `solver_options`, with the following po
 !!! warning "Time limit"
     Large or complex graphs may take a long time to solve. If you set a `"time_limit"` and it is reached, then `your_model.is_solved()` will be `False`. For the models with a fixed number of paths, you can also check the model status with `your_model.solver.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
 
-    If the solver found a feasible (not necessarily optimal) solution before the time limit, `your_model.has_incumbent_solution()` is `True`, and the models on DAGs give it with `your_model.get_incumbent_solution()`, in the format of `get_solution()` (the models with cycles: `get_incumbent_solution_walks()`; [NumPathsOptimization](numpathsoptimization.md): `get_incumbent_solution()`). Its objective value is `get_incumbent_objective_value()`.
+    If the solver found a feasible (not necessarily optimal) solution before the time limit, `your_model.has_incumbent_solution()` is `True`, and the models on DAGs give it with `your_model.get_incumbent_solution()`, in the format of `get_solution()` (the models with cycles: `get_incumbent_solution_walks()`, walks of the model's internal graph; [NumPathsOptimization](numpathsoptimization.md): `get_incumbent_solution()`). Its objective value is `get_incumbent_objective_value()`.
 
 !!! warning "Tolerance"
     We do not recommend a `"tolerance"` smaller than the default `1e-6`. With smaller tolerances, we observed HiGHS reporting as optimal some solutions that were not optimal.

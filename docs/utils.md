@@ -1,4 +1,18 @@
-Flowpaths implements various helper functions on graphs. They can be access with the prefix `flowpaths.utils.`
+Flowpaths implements various helper functions on graphs. They can be accessed with the prefix `flowpaths.utils.`
+
+| Function | What it does |
+|---|---|
+| `draw` | Draws a graph and a solution (paths and weights), with graphviz or as a Sankey diagram; see below. |
+| `read_intron_graph`, `read_intron_graphs` | Read one (all) node-weighted intron graphs of long-read transcript data from a folder in the TSV format of `vertices.tsv`, `edges.tsv` and, optionally, `read_subpaths.tsv` (the read paths, as subpath constraints) and `paths.tsv` (ground-truth transcripts). |
+| `junction_ratio_filter`, `filter_subpath_constraints_by_support`, `filter_paths_by_relative_weight` | Filters for noisy inputs and outputs; see [below](#filters-for-noisy-inputs). |
+| `critical_subpath_constraints` | The subpath constraints that alone force an extra path; see [below](#critical-subpath-constraints). |
+| `check_flow_conservation` | Whether the edge values are a flow (conserved at every node that is not a source or a sink). |
+| `max_bottleneck_path` | The source-to-sink path whose smallest edge value is largest (the step of the greedy decomposition). |
+| `min_cost_flow` | A minimum-cost flow with lower bounds and capacities on the edges (networkx network simplex). |
+| `auto_additional_edges_lambda` | The default penalty of the [additional edges](additional-edges-penalty.md) of `kMinPathError`, used when `additional_edges_lambda=None`. |
+| `fpid` | The identifier of a graph (`G.graph["id"]` if set), used in the log messages. |
+| `configure_logging`, `logger` | The log of flowpaths; see [Logging](#logging). |
+| `register_optimization_options` | Registers the `optimization_options` keys of your own model, see [How to add a new model](adding-a-model.md). |
 
 ## Graph visualization and drawing
 

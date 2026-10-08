@@ -444,7 +444,8 @@ def get(name: str, model_type: str = None) -> Preset:
 def run(preset, G, flow_attr: str = "flow", **kwargs) -> dict:
     """
     Run the pipeline of a preset (a `Preset`, or a name for `get()`) on `G`: pre-processing, the model (or
-    `NumPathsOptimization`), the post-processing. The keyword arguments are those of `Preset.run()`
+    `NumPathsOptimization`), the post-processing. `flow_attr` is the node (or edge) attribute with the weights
+    (default `"flow"`). The keyword arguments are those of `Preset.run()`
     (`subpath_constraints`, `subpath_constraints_support`, `k`, `solver_options`, `time_limit`, and overrides of the
     model's keyword arguments).
     """
