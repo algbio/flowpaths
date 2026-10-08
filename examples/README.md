@@ -125,6 +125,7 @@ These examples work with general directed graphs that may contain cycles and dec
 
 ## Utility and Advanced Examples
 
+- [**presets_by_data_type.py**](presets_by_data_type.py) - The presets by data type (`fp.presets`): recommended settings for long-read intron graphs, viral contig graphs, noisy and exact flows, used with the classes or as a one-call pipeline
 - [**sankey_demo.py**](sankey_demo.py) - Interactive Sankey diagram visualization (generates both HTML and static images)
 - [**sankey_demo.ipynb**](sankey_demo.ipynb) - Jupyter notebook demonstrating interactive Sankey diagrams with inline display
 - [**condensation.py**](condensation.py) - Working with strongly connected components and graph condensation

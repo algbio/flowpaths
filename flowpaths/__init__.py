@@ -28,6 +28,7 @@ from .kpathcover import kPathCover
 from .kpathcovercycles import kPathCoverCycles
 from .minpathcover import MinPathCover
 from .minpathcovercycles import MinPathCoverCycles
+from . import presets as presets
 
 __all__ = [
     "AbstractPathModelDAG",
@@ -60,4 +61,5 @@ __all__ = [
     "kPathCoverCycles",
     "MinPathCover",
     "MinPathCoverCycles",
+    "presets",
 ]

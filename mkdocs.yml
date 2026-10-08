@@ -4,6 +4,7 @@ repo_url: https://github.com/algbio/flowpaths
 nav:
   - Home: 
     - About: index.md
+    - Presets by data type: presets.md
     - FAQ: faq.md
     - Benchmarks: benchmarks.md
     - References: references.md

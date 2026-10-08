@@ -51,6 +51,10 @@ instead of 10–11, since the lower bound valid for every k already stops the lo
 graphs without constraints the loop stops earlier and can miss true minor paths (path F1 −0.027 over 105 graphs with
 Gurobi); if recall matters more than precision there, use 0.1.
 
+The [presets by data type](presets.md) set this threshold (and the other options) for long-read intron graphs, viral
+contig graphs and noisy RNA-seq flows: e.g. `fp.NumPathsOptimization(model_type=p.model_class, G=graph,
+flow_attr="flow", **p.npo_kwargs, **p.model_kwargs)` with `p = fp.presets.get("noisy_rnaseq_flows")`.
+
 ## Lower bound, time limit and objective bounds
 
 The loop starts at the larger of `min_num_paths` and the lower bound `get_lowerbound_k()` of the model (for

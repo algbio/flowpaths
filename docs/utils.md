@@ -129,6 +129,15 @@ fp.utils.draw(G, "diagram.svg", paths=paths, weights=weights,
 
 See [examples/sankey_demo.py](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.py) and [examples/sankey_demo.ipynb](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.ipynb) for complete examples.
 
+## Filters for noisy inputs
+
+`junction_ratio_filter` (remove the nodes / edges much lighter than an adjacent one, and the subpath constraints through
+them), `filter_subpath_constraints_by_support` (keep the constraints with enough support, relative to the total) and
+`filter_paths_by_relative_weight` (drop light solution paths) are the pre- and post-processing steps of the
+[presets by data type](presets.md); their documentation is in the module `flowpaths.utils.graphutils` below and on
+the presets page. `read_intron_graph` stores the read count of each read path (`G.graph["constraints_read_counts"]`)
+and their total (`G.graph["read_count_total"]`) for the support filter.
+
 ## Critical subpath constraints
 
 With subpath constraints (for example the contigs of a viral contig variation graph), the number of paths is often
