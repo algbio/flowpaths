@@ -374,7 +374,9 @@ def _noisy_rnaseq_flows() -> Preset:
         npo_kwargs={"stop_on_delta_rel": 0.3},
         preprocessing=[],
         postprocessing=[],
-        variants={"kLeastSquares": {}, "kMinPathError": {"npo_kwargs": None}},
+        variants={"kLeastSquares": {}, "kMinPathError": {"npo_kwargs": None},
+                  "CorrectedMinFlowDecomp": {"npo_kwargs": None,
+                                             "model_kwargs": {"error_norm": "l1", "grid_unit": "auto"}}},
         summary=("Edge-weighted splice graphs whose weights do not form a flow (simulated RNA-seq with errors, "
                  "TCBB 2024 type), without subpath constraints: kLeastAbsErrors (or kLeastSquares) with "
                  "NumPathsOptimization(stop_on_delta_rel=0.3), auto mode. Variant kMinPathError: k = None (the "
