@@ -164,8 +164,9 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         # The closure of the subsequence constraints, and the removal of the implied ones (exact; see
         # flowpaths/utils/constraintclosure.py)
         self._constraint_closure_statistics = None
-        closure_mode = (optimization_options or {}).get("optimize_with_constraint_closure",
-                                                       MinPathsMinDiscordantNodes.optimize_with_constraint_closure)
+        optimization_options = dict(optimization_options or {})
+        closure_mode = optimization_options.get("optimize_with_constraint_closure",
+                                                MinPathsMinDiscordantNodes.optimize_with_constraint_closure)
         if closure_mode and subsequence_constraints and not additional_starts and not additional_ends:
             from flowpaths.utils import constraintclosure
             closure_start = time.perf_counter()
@@ -990,10 +991,10 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         stats.update(lower=lower, upper=upper, certified=certified, witness_k=witness_k,
                      bound_time=bounds.get("time"), bound_stage=bounds.get("stage"))
 
-        opts = kw.get("optimization_options") or {}
-        use_heuristic = bool(opts.get("optimize_with_discordance_heuristic_start",
-                                      MinPathsMinDiscordantNodes.optimize_with_discordance_heuristic_start))
-        k_search = opts.get("discordance_k_search", MinPathsMinDiscordantNodes.discordance_k_search)
+        optimization_options = kw.get("optimization_options") or {}
+        use_heuristic = bool(optimization_options.get("optimize_with_discordance_heuristic_start",
+                                                      MinPathsMinDiscordantNodes.optimize_with_discordance_heuristic_start))
+        k_search = optimization_options.get("discordance_k_search", MinPathsMinDiscordantNodes.discordance_k_search)
         stats["heuristic_start"] = use_heuristic
         stats["k_search"] = k_search
         if getattr(self, "_constraint_closure_statistics", None):
