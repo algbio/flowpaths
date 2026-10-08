@@ -50,7 +50,13 @@ MODEL_KINDS_BY_CLASS = {
     "kLeastAbsErrorsCycles": "klae_cycles",
     "kLeastSquaresCycles": "kls_cycles",
     "kMinPathErrorCycles": "kmpe_cycles",
+    # the discordant-nodes models (node-weighted DAGs; MinPathsMinDiscordantNodes resolves the rules once and passes the
+    # resolved options to its kMinDiscordantNodes models; notes/43)
+    "kMinDiscordantNodes": "dn",
+    "MinPathsMinDiscordantNodes": "dn",
 }
+# The discordant-nodes models: their features come from the node-weighted graph (compute_dn_features)
+DN_MODELS = {"dn"}
 ERROR_MODELS = {"klae", "kmpe", "klae_cycles", "kmpe_cycles"}
 MFD_MODELS = {"mfd", "mfd_cycles"}
 # The least-squares models: objective sum_e c_e (f_e - phi_e)^2 (plus the penalty of the used additional edges)
@@ -60,6 +66,33 @@ LS_MODELS = {"kls", "kls_cycles"}
 # --------------------------------------------------------------------------------------------------------------------
 # 1. Features
 # --------------------------------------------------------------------------------------------------------------------
+
+def compute_dn_features(G: nx.DiGraph, flow_attr: str = None, constraints: list = None, solver: str = None,
+                        additional_starts: list = None, additional_ends: list = None, **unused) -> dict:
+    """
+    The features of the discordant-nodes models (`"dn"`), on the node-weighted DAG `G`: its size, the number of
+    subsequence constraints and of those left after the removal of the implied ones (flowpaths/utils/constraintclosure.py,
+    milliseconds), the number of weakly connected components, the fraction of edges (u, v) with out-degree(u) = 1 =
+    in-degree(v) (the chains that a unitig contraction would merge), and the solver.
+    """
+    start = time.perf_counter()
+    constraints = [list(c) for c in (constraints or [])]
+    f = {"model": "dn", "n": G.number_of_nodes(), "m": G.number_of_edges(), "constraints": len(constraints),
+         "solver": solver, "additional_terminals": bool(additional_starts or additional_ends)}
+    f["components"] = nx.number_weakly_connected_components(G) if G.number_of_nodes() else 0
+    f["chain_edge_fraction"] = (sum(1 for u, v in G.edges() if G.out_degree(u) == 1 and G.in_degree(v) == 1)
+                                / G.number_of_edges()) if G.number_of_edges() else 0.0
+    f["constraints_after_reduction"] = None
+    if constraints and not f["additional_terminals"]:
+        try:
+            from flowpaths.utils import constraintclosure
+            reduced, _ = constraintclosure.close_and_reduce_constraints(G, constraints, mode="reduce")
+            f["constraints_after_reduction"] = len(reduced)
+        except Exception:  # pragma: no cover - defensive (e.g. a constraint with a node not in G)
+            f["constraints_after_reduction"] = None
+    f["time_ms"] = 1000 * (time.perf_counter() - start)
+    return f
+
 
 def _st_graph(G, cyclic: bool):
     # The models on DAGs and on graphs with cycles augment G with a global source and sink
@@ -1081,6 +1114,13 @@ def apply_auto_mode(model_object, G, optimization_options: dict, **feature_kwarg
         model_object._auto_mode_report = {"mode": "auto", "model": type(model_object).__name__, "features": None,
                                           "rules": [], "note": "no rules for this model: the static defaults are used"}
         return optimization_options
+    if model in DN_MODELS:
+        features = compute_dn_features(G, **feature_kwargs)
+        options, report = resolve_options(model, features, optimization_options)
+        model_object._auto_mode_report = report
+        logger.info(f"{__name__}: auto mode for {model}: " + "; ".join(
+            f"{r['rule']}={'on' if r['fired'] else 'off'} ({r['reason']})" for r in report["rules"]))
+        return options
     # The st-graph of the features is kept: MinFlowDecomp reuses it (with its width and greedy decomposition) in the
     # cache of its loop over k, instead of recomputing them
     st_graph = _st_graph(G, model.endswith("_cycles"))

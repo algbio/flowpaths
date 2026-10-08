@@ -143,7 +143,12 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         self.k = k
         self.original_k = k
-        self.optimization_options = dict(optimization_options or {})
+        # The auto mode (see utils/automode.py, model kind "dn"); MinPathsMinDiscordantNodes passes resolved options
+        from flowpaths.utils import automode
+        self.optimization_options = automode.apply_auto_mode(
+            self, G, optimization_options, flow_attr=flow_attr, constraints=subsequence_constraints,
+            solver=(solver_options or {}).get("external_solver", "highs"),
+            additional_starts=additional_starts, additional_ends=additional_ends)
         self.discordance_tolerance = discordance_tolerance
         
         self.flow_attr = flow_attr
@@ -201,6 +206,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         # If available, seed the MILP with a structural path-cover witness.
         self._apply_path_cover_mip_start()
 
+        automode.record_report(self)
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
     def _get_discordance_thresholds(self, f_u_v):

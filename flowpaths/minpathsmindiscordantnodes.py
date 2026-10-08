@@ -106,6 +106,14 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             ``False``, the former rule: the search stops at the first k where
             the optimum does not improve, and returns the previous k.
         """
+        # The auto mode (optimization_options={"mode": "auto"}, see utils/automode.py, model kind "dn"): the options
+        # that the user did not set are chosen once from features of G, and passed (without "mode") to the models
+        from flowpaths.utils import automode
+        self._auto_mode_report = None
+        optimization_options = automode.apply_auto_mode(
+            self, G, optimization_options, flow_attr=flow_attr, constraints=subsequence_constraints or [],
+            solver=(solver_options or {}).get("external_solver", "highs"),
+            additional_starts=additional_starts or [], additional_ends=additional_ends or [])
         self._is_componentized = False
         self._component_graphs = []
         self._component_labels = []
@@ -628,6 +636,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
 
             solved = self._solve_lexicographic() if self._lexicographic else super().solve()
             self._merge_path_cover_seed_info_into_statistics()
+            self._record_auto_mode_report()
             if not solved:
                 self._log_single_component_failure()
             return solved
@@ -720,6 +729,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
                 "certified": all((st or {}).get("certified", True) for st in component_stats),
                 "certified_optimal": all((st or {}).get("certified_optimal", True) for st in component_stats),
             }
+        self._record_auto_mode_report()
         utils.logger.info(
             f"{__name__}: Multi-component solve completed. Total objective={self._component_objective_value}, solve_time={self.solve_time_elapsed:.3f}s.",
         )
@@ -838,6 +848,11 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
     optimize_with_discordance_heuristic_start = False
     discordance_k_search = "linear"
     heuristic_start_time_limit = 5.0
+
+    def _record_auto_mode_report(self):
+        report = getattr(self, "_auto_mode_report", None)
+        if report is not None and isinstance(self.solve_statistics, dict):
+            self.solve_statistics["auto_mode"] = report
 
     def _fit_weights(self, paths: list, time_limit: float):
         """
