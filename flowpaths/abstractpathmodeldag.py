@@ -2041,7 +2041,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             except Exception as e:
                 utils.logger.debug(f"{__name__}: could not read the path weights of the incumbent: {e}")
         solution = {"_paths_internal": paths, "paths": paths}
-        if getattr(self, "flow_attr_origin", "edge") == "node" and getattr(self, "G_internal", None) is not None:
+        from flowpaths.nodeexpandeddigraph import NodeExpandedDiGraph
+        # (kMinDiscordantNodes is always on its node-expanded graph, without flow_attr_origin)
+        if (getattr(self, "flow_attr_origin", "edge") == "node" and getattr(self, "G_internal", None) is not None) \
+                or isinstance(getattr(self, "G_internal", None), NodeExpandedDiGraph):
             solution["paths"] = self.G_internal.get_condensed_paths(paths)
         if weights is not None:
             solution["weights"] = weights
