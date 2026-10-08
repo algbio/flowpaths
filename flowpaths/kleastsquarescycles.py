@@ -332,7 +332,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subset_constraints,
-            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None)
+            edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=None,
+            solver=(solver_options or {}).get("external_solver", "highs"))
 
         self.subset_constraints_coverage = subset_constraints_coverage
 

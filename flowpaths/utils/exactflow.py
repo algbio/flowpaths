@@ -53,6 +53,8 @@ DEFAULT_MFD_TIME_LIMIT = 0.0
 DEFAULT_MFD_METHOD = "mfd"
 MFD_METHODS = ("mfd", "kfd")
 DEFAULT_PFC_GATE = False
+# The MFD step uses at most this share of the time left to the model
+MFD_MAX_SHARE_OF_TIME_LEFT = 0.25
 # The greedy decomposition used to decide "f is a flow" with ignored edges stops after this many paths per edge
 GREEDY_MAX_PATHS_FACTOR = 1
 
@@ -715,7 +717,8 @@ def _try_mfd(model, record: dict, stats: dict):
     budget = float(model.exact_flow_mfd_time_limit)
     left = timebudget.remaining(model)
     if left != float("inf"):
-        budget = min(budget, max(0.0, left - 1.0))
+        # at most a quarter of the time left to the model (the error model may still need the rest)
+        budget = min(budget, MFD_MAX_SHARE_OF_TIME_LEFT * left)
     if budget <= 0:
         stats["mfd_status"] = "skipped: no time left"
         return None
