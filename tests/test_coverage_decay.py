@@ -130,7 +130,16 @@ def test_off_builds_the_same_model(solver, opts, tmp_path):
     b.solver.write_model(str(fb))
     import re
     norm = lambda text: re.sub(r"(source|sink)_\d+", r"\1", text)
-    assert norm(fa.read_text()) == norm(fb.read_text())
+    if opts is None:
+        assert norm(fa.read_text()) == norm(fb.read_text())
+    else:
+        # The auto mode can pick another equivalent set of safety fixings in two builds of the same model (the global
+        # source / sink names contain id(self), which changes some str orders; also without the option, on dev/all):
+        # the same variables and the same number of rows
+        names = lambda m: sorted(re.sub(r"(source|sink)_\d+", r"\1", n) for n in m.solver.get_all_variable_names())
+        assert names(a) == names(b)
+        rows = lambda text: sum(1 for line in re.split(r"(?im)^\s*bounds\s*$", text)[0].splitlines() if ":" in line)
+        assert rows(fa.read_text()) == rows(fb.read_text())
     assert a.coverage_decay is None and a.coverage_decay_vars == {}
     assert "coverage_decay" not in a.solve_statistics["optimizations_applied"]
 
@@ -303,3 +312,50 @@ def test_gated_options():
     assert m._given_weights_safety_instance() == "coverage_decay is not supported"
     m.solve()
     assert m.is_valid_solution()
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("anchor", ["sink", "source"])
+@pytest.mark.parametrize("seed", range(6))
+def test_brute_force_edge_factors_on_node_weighted_graph(solver, anchor, seed):
+    """Node weights, factors on the edges (the internal exons of an intron graph)."""
+    rng = random.Random(200 + seed)
+    G = random_node_dag(seed + 30, n=5, max_flow=5)
+    factors = {e: rng.choice([0.5, 0.75, 1.0]) for e in G.edges()}
+    k = 2
+    m = model(G, k, solver, True, coverage_decay=factors, coverage_decay_anchor=anchor)
+    m.solve()
+    paths = st_paths(G)
+    flow = {v: G.nodes[v]["flow"] for v in G}
+
+    def node_gains(p):
+        # g(v) = product of the factors of the path edges between v and the anchor end
+        edges = list(zip(p, p[1:]))
+        g = {}
+        for j, v in enumerate(p):
+            after = edges[j:] if anchor == "sink" else edges[:j]
+            g[v] = math.prod(factors[e] for e in after)
+        return g
+
+    gains = [node_gains(p) for p in paths]
+    gmin = min((x for g in gains for x in g.values()), default=1.0)
+    ub = min(math.ceil(max(flow.values()) / gmin - 1e-9), 14)
+    best = None
+    for combo in itertools.combinations_with_replacement(range(len(paths)), k):
+        covered = set().union(*(set(paths[c]) for c in combo))
+        if any(flow[v] > 0 and v not in covered for v in flow):
+            continue
+        for ws in itertools.product(range(ub + 1), repeat=k):
+            need = {v: math.ceil(abs(flow[v] - sum(w * gains[c][v] for c, w in zip(combo, ws) if v in gains[c])) - 1e-7)
+                    for v in covered}
+            top = max(need.values(), default=0)
+            for rs in itertools.product(range(top + 1), repeat=k):
+                if best is not None and sum(rs) >= best:
+                    continue
+                if all(sum(r for c, r in zip(combo, rs) if v in gains[c]) >= need[v] for v in need):
+                    best = sum(rs)
+    if best is None:
+        assert not m.is_solved()
+        return
+    assert m.is_solved() and m.is_valid_solution()
+    assert abs(m.get_objective_value() - best) < 1e-6

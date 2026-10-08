@@ -213,12 +213,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             abundance at the anchor end. The factors are:
 
             - a number $\rho \in (0, 1]$: the factor of every edge (or node);
-            - a dict `{element: factor}` with factors in $(0, 1]$; the missing elements get factor 1.
+            - a dict `{element: factor}` with factors in $(0, 1]$; the missing elements get factor 1. With
+              `flow_attr_origin="node"`, the elements can be nodes or edges.
 
             For example, for an intron graph whose transcripts are on the '+' strand (3' end at the sinks), with
-            `coverage_decay={v: rho for v in introns}` and `coverage_decay_anchor="sink"`, path $i$ explains
-            $w_i \rho^d$ at a vertex $v$, where $d$ is the number of intron vertices of the path from $v$ to its 3' end
-            ($v$ included). With lengths, use the factors $\rho_{bp}^{\ell_v}$.
+            `coverage_decay={(u, v): rho for every edge (u, v) between two intron vertices}` and
+            `coverage_decay_anchor="sink"`, path $i$ explains $w_i \rho^d$ at a vertex $v$, where $d$ is the number of
+            internal exons of the path between $v$ and its 3' end. With lengths, use the factors $\rho_{bp}^{\ell}$.
 
             The encoding is linear and exact (a flow with gains along every path, see `flowpaths/utils/coveragedecay.py`):
             the products $w_i x_{e,i}$ are replaced by $k|E|$ continuous variables, with $k(|E| + |V|)$ rows. With the
@@ -315,7 +316,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
             coverage_decay_internal = None if coverage_decay_input is None else \
-                {self.G_internal.get_expanded_edge(node): f for node, f in coverage_decay_input.items()}
+                {self.G_internal.get_expanded_edge(element): f for element, f in coverage_decay_input.items()}
 
         elif self.flow_attr_origin == "edge":
             if G.number_of_edges() == 0:

@@ -10,9 +10,10 @@ the product of the decay factors $\\varphi \\in (0, 1]$ of the elements of path 
 of the path (the sink side with `coverage_decay_anchor="sink"`, the source side with `"source"`). The weight $w_i$ is thus
 the abundance at the anchor end (the 3' end of a transcript: the anchor is the sink side for the transcripts of the '+'
 strand of an intron graph oriented left to right, and the source side for the '-' strand). With a single factor $\\rho$
-on every intron vertex and 1 on the terminal vertices, $g_i(v) = \\rho^{d}$, where $d$ is the number of intron vertices of
-path $i$ from $v$ to its 3' end ($v$ included): a fraction $\\rho$ of the molecules covering an exon also cover the
-junction on its 5' side. Exonic lengths give $\\varphi_v = \\rho_{bp}^{\\ell_v}$.
+on every edge between two intron vertices of an intron graph (an internal exon), $g_i(v) = \\rho^{d}$, where $d$ is the
+number of internal exons of path $i$ between $v$ and its 3' end: a fraction $\\rho$ of the reads covering a junction also
+cover the next junction towards the 5' end (the terminal vertices have the weight of their intron, the reads ending
+there). Exonic lengths give $\\varphi = \\rho_{bp}^{\\ell}$.
 
 **Encoding (no position variables).** Since $g$ is multiplicative along the path, the decayed products
 $y_{e,i} = w_i \\, g_i(e) \\, x_{e,i}$ form a *flow with gains* along path $i$: for the anchor at the sink, at every node $b$
@@ -48,7 +49,8 @@ def resolve_option(caller: str, coverage_decay, coverage_decay_anchor: str, G, f
 
     - `None` (the default): off.
     - a number $\\rho \\in (0, 1]$: the factor of every element (every node of a node-weighted graph, every edge otherwise);
-    - a dict `{element: factor}`, factors in $(0, 1]$, missing elements get 1.
+    - a dict `{element: factor}`, factors in $(0, 1]$, missing elements get 1. For a node-weighted graph, the elements
+      are nodes or edges of `G`.
 
     An option with every factor equal to 1 is still on (the model then has the same optimum as without it).
     """
@@ -58,17 +60,18 @@ def resolve_option(caller: str, coverage_decay, coverage_decay_anchor: str, G, f
         logger.error(f"{caller}: coverage_decay_anchor must be one of {ANCHORS}, not {coverage_decay_anchor!r}")
         raise ValueError(f"coverage_decay_anchor must be one of {ANCHORS}, not {coverage_decay_anchor!r}")
     elements = list(G.nodes()) if flow_attr_origin == "node" else list(G.edges())
+    # node-weighted graphs: the factors can also be on the edges (e.g. the exons between two introns of an intron graph)
+    allowed = set(elements) | (set(G.edges()) if flow_attr_origin == "node" else set())
     if isinstance(coverage_decay, bool):
         raise ValueError("coverage_decay must be None, a number in (0, 1] or a dict {element: factor}")
     if isinstance(coverage_decay, (int, float)):
         factors = {e: float(coverage_decay) for e in elements}
     elif isinstance(coverage_decay, dict):
         factors = {}
-        element_set = set(elements)
         for e, f in coverage_decay.items():
-            if flow_attr_origin != "node" and isinstance(e, list):
+            if isinstance(e, list):
                 e = tuple(e)
-            if e not in element_set:
+            if e not in allowed:
                 logger.error(f"{caller}: coverage_decay has the element {e!r}, which is not a "
                                    f"{'node' if flow_attr_origin == 'node' else 'edge'} of the graph")
                 raise ValueError(f"coverage_decay has the element {e!r}, which is not a "
