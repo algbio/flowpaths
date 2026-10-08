@@ -553,6 +553,10 @@ class kMinPathErrorAdapter(FixedKModelAdapter):
     def submodel_kwargs(self, model, component):
         kwargs = self.common_kwargs(model, component)
         kwargs.update(path_length_ranges=model.path_length_ranges, path_length_factors=model.path_length_factors)
+        if getattr(model, "coverage_decay", None) is not None:
+            # notes/41: the decay factors of the edges of the component (in the names of the internal graph)
+            kwargs.update(coverage_decay={e: f for e, f in model.coverage_decay.items() if component.graph_full.has_edge(*e)},
+                          coverage_decay_anchor=model.coverage_decay_anchor)
         return kwargs
 
 
