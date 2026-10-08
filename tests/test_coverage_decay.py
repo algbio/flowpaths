@@ -307,7 +307,6 @@ def test_gated_options():
     m = fp.kMinPathError(G, "flow", k=2, flow_attr_origin="node", weight_type=int, coverage_decay=0.8,
                          optimization_options={"optimize_with_unitig_contraction": True,
                                                "optimize_with_given_weights_safety": True})
-    assert m.contraction.is_identity
     assert m.optimization_options["optimize_with_given_weights_safety"] is False
     assert m._given_weights_safety_instance() == "coverage_decay is not supported"
     m.solve()
@@ -359,3 +358,28 @@ def test_brute_force_edge_factors_on_node_weighted_graph(solver, anchor, seed):
         return
     assert m.is_solved() and m.is_valid_solution()
     assert abs(m.get_objective_value() - best) < 1e-6
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("anchor", ["sink", "source"])
+@pytest.mark.parametrize("seed", range(10))
+def test_unitig_contraction_same_optimum(solver, anchor, seed):
+    """The unitig contraction (chains of a node-expanded graph) with term coefficients = no contraction."""
+    rng = random.Random(300 + seed)
+    G = random_node_dag(seed + 60, n=9, p=0.3, max_flow=9)
+    factors = {v: rng.choice([0.5, 0.8, 1.0]) for v in G}
+    factors.update({e: rng.choice([0.6, 0.9, 1.0]) for e in G.edges()})
+    res = []
+    for contract in (False, True):
+        m = fp.kMinPathError(G, "flow", k=3, flow_attr_origin="node", weight_type=int, solver_options=sopts(solver),
+                             coverage_decay=factors, coverage_decay_anchor=anchor,
+                             optimization_options={"optimize_with_unitig_contraction": contract})
+        m.solve()
+        if contract and m.is_solved():
+            assert "optimize_with_unitig_contraction" in m.solve_statistics["optimizations_applied"]
+        res.append(m.get_objective_value() if m.is_solved() else None)
+        if m.is_solved():
+            assert m.is_valid_solution()
+    assert (res[0] is None) == (res[1] is None)
+    if res[0] is not None:
+        assert abs(res[0] - res[1]) < 1e-6

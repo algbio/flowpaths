@@ -223,8 +223,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             The encoding is linear and exact (a flow with gains along every path, see `flowpaths/utils/coveragedecay.py`):
             the products $w_i x_{e,i}$ are replaced by $k|E|$ continuous variables, with $k(|E| + |V|)$ rows. With the
-            option, the unitig contraction and the given-weights safety are not applied, the weight bounds are divided
-            by the smallest gain, and `solution_weights_superset` is not supported.
+            option, the given-weights safety and the cover-weights MIP start are not applied, the weight bounds are
+            divided by the smallest gain, and `solution_weights_superset` is not supported.
 
         - `coverage_decay_anchor: str`, optional
 
@@ -419,10 +419,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
 
         if self.coverage_decay is not None:
-            # notes/41: the options that assume the products w_i x(e, i) as the explained flow, or a model edge with
-            # one gain, are not applied (the gain changes inside a contracted edge)
-            for key in ("optimize_with_unitig_contraction", "optimize_with_y_to_v_contraction",
-                        "optimize_with_given_weights_safety", "optimize_with_cover_weights"):
+            # notes/41: the options that assume the products w_i x(e, i) as the explained flow are not applied (the
+            # unitig contraction is supported: see coveragedecay.term_coefficients)
+            for key in ("optimize_with_y_to_v_contraction", "optimize_with_given_weights_safety", "optimize_with_cover_weights"):
                 self.optimization_options[key] = False
 
         if self.solution_weights_superset is not None:
@@ -629,6 +628,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             error_terms = self._get_error_terms_of_model_edge((u, v))
             if len(error_terms) == 0:
                 continue
+            if self.coverage_decay is not None:
+                # notes/41: the term of an original edge t is c_t * |f_t - c_t y| <= ..., i.e. the pair (f_t / c_t, s_t c_t)
+                coefficients = self.coverage_decay_coefficients[(u, v)]
+                error_terms = [(f / c, s * c) for (f, s), c in zip(error_terms, self._get_error_term_edges_of_model_edge((u, v), coefficients))]
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
@@ -689,13 +692,20 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         `flowpaths/utils/coveragedecay.py`.
         """
         from flowpaths.utils import coveragedecay
-        if not self.contraction.is_identity:
-            utils.logger.error(f"{__name__}: coverage_decay needs the identity contraction")
-            raise RuntimeError("coverage_decay needs the identity contraction")
-        self.coverage_decay_phi = coveragedecay.edge_factors(self.G, self.coverage_decay)
-        self.coverage_decay_gmax, gmin = coveragedecay.gain_bounds(self.G, self.coverage_decay_phi, self.coverage_decay_anchor)
-        with_terms = [e for e in self.G.edges() if e not in self.edges_to_ignore and e not in self.additional_edges]
-        self.coverage_decay_gmin = min((gmin[e] for e in with_terms), default=1.0)
+        if self.contraction.method not in ("identity", "unitigs"):
+            utils.logger.error(f"{__name__}: coverage_decay supports only the unitig contraction")
+            raise RuntimeError("coverage_decay supports only the unitig contraction")
+        # the factors of the edges of self.G (validation) and of the model graph (encoding, MIP starts)
+        self.coverage_decay_phi_G = coveragedecay.edge_factors(self.G, self.coverage_decay)
+        self.coverage_decay_phi = coveragedecay.model_edge_factors(self.contraction, self.coverage_decay_phi_G)
+        self.coverage_decay_gmax, gmin = coveragedecay.gain_bounds(self.G_model, self.coverage_decay_phi, self.coverage_decay_anchor)
+        # the coefficient of every error term relative to the decayed product of its model edge
+        self.coverage_decay_coefficients = {
+            E: coveragedecay.term_coefficients(self.contraction, E, self.coverage_decay_phi_G, self.coverage_decay_anchor)
+            for E in self.G_model.edges()}
+        self.coverage_decay_gmin = min(
+            (gmin[E] * c for E, cs in self.coverage_decay_coefficients.items() for t, c in cs.items()
+             if t not in self.edges_to_ignore and t not in self.additional_edges), default=1.0)
         self.solve_statistics["coverage_decay_min_gain"] = self.coverage_decay_gmin
         self.solve_statistics["optimizations_applied"].add("coverage_decay")
 
@@ -733,6 +743,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             for original_edge in self.contraction.get_terms(edge)
             if original_edge not in self.edges_to_ignore and original_edge not in self.additional_edges
         ]
+
+    def _get_error_term_edges_of_model_edge(self, edge, coefficients: dict) -> list:
+        """The coefficients c_t (see coveragedecay.term_coefficients) of the terms of `_get_error_terms_of_model_edge`, in order."""
+        return [coefficients[original_edge] for original_edge in self.contraction.get_terms(edge)
+                if original_edge not in self.edges_to_ignore and original_edge not in self.additional_edges]
 
     def _encode_minpatherror_decomposition_with_given_weights(self):
 
@@ -1082,7 +1097,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 # notes/41: path i explains w_i * g_i(e) at e (the gains of the whole source-to-sink path)
                 from flowpaths.utils import coveragedecay
                 full = [(self.G.source, path[0][0])] + path + [(path[-1][1], self.G.sink)]
-                gains = dict(zip(full, coveragedecay.path_gains(full, self.coverage_decay_phi, self.coverage_decay_anchor)))
+                gains = dict(zip(full, coveragedecay.path_gains(full, self.coverage_decay_phi_G, self.coverage_decay_anchor)))
             else:
                 gains = {}
             for e in path:

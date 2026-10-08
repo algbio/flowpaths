@@ -33,7 +33,12 @@ with the weights) is needed only for a decay that is not a product of per-elemen
 path $i$ is over-explained, and lowering $w_i$ does not increase any error), so the weight bounds of the model are divided
 by the smallest gain $g_{\\min}$ of an element with an error term.
 
-The model graph must be the input graph itself (no unitig contraction: the gain changes inside a contracted edge).
+**Unitig contraction.** A model edge $E$ stands for a chain of edges that every path through $E$ uses entirely. Its
+factor is the product of the factors of its expansion, $y_{E,i}$ is the decayed product of a reference edge of the chain
+(the first edge of the expansion for the anchor at the sink, the last one for the source), and the term of an original
+edge $t$ of the chain is that of $c_t \\, y_{E,i}$, with the constant $c_t$ of `term_coefficients()`. The error row
+$s_t |f_t - c_t Y| \\le \\Gamma$ is the row of the pair $(f_t / c_t, s_t c_t)$, so the undominated rows are kept as without
+the option. The Y-to-V contraction is not supported (kMinPathError does not use it).
 """
 
 import networkx as nx
@@ -136,7 +141,7 @@ def encode_decayed_products(model, weight_vars: dict, weight_ub: float, phi: dic
                             name_prefix: str = "cdecay") -> dict:
     """
     Encodes $y_{e,i} = w_i g_i(e) x_{e,i}$ for every edge e of the model graph and path i (see the module documentation),
-    and returns the dict `{(u, v, i): y}`. The model graph must be `model.G` (identity contraction).
+    and returns the dict `{(u, v, i): y}` on the edges of the model graph `model.G_model` (`phi` and `gmax` on its edges).
     """
     G = model.G_model
     solver = model.solver
@@ -195,3 +200,43 @@ def start_values(model, i: int, edges, weight) -> dict:
     ordered = ordered_path_edges(G, edges)
     gains = dict(zip(ordered, path_gains(ordered, model.coverage_decay_phi, model.coverage_decay_anchor)))
     return {y[(u, v, i)]: (weight * gains[(u, v)] if (u, v) in gains else 0.0) for (u, v) in G.edges()}
+
+
+def model_edge_factors(contraction, phi_G: dict) -> dict:
+    """The factor of every model edge: the product of the factors of the original edges of its expansion."""
+    out = {}
+    for E in contraction.graph.edges():
+        f = 1.0
+        for e in contraction.get_expansion(E):
+            f *= phi_G.get(e, 1.0)
+        out[E] = f
+    return out
+
+
+def term_coefficients(contraction, model_edge, phi_G: dict, anchor: str) -> dict:
+    """
+    With a contraction, the decayed product $y_{E,i}$ of a model edge E is the one of a reference original edge (the first
+    edge of its expansion for the anchor at the sink, the last one for the source), and every original edge t whose term
+    is attached to E (on the chain of E, which every path through E uses entirely) has $y_t = c_t \\, y_E$. Returns
+    `{t: c_t}`. Without contraction, `{E: 1}`.
+    """
+    chain = list(contraction.get_unitig_edges(model_edge))
+    expansion = contraction.get_expansion(model_edge)
+    ref = chain.index(expansion[0] if anchor == "sink" else expansion[-1])
+    phis = [phi_G.get(e, 1.0) for e in chain]
+    out = {}
+    for t in contraction.get_terms(model_edge):
+        p = chain.index(t)
+        c = 1.0
+        if anchor == "sink":
+            # the gain grows towards the sink: y_p = y_ref / prod(phi[ref..p-1]) for p >= ref
+            for l in range(min(p, ref), max(p, ref)):
+                c *= phis[l]
+            c = 1.0 / c if p >= ref else c
+        else:
+            # the gain grows towards the source: y_p = y_ref / prod(phi[p+1..ref]) for p <= ref
+            for l in range(min(p, ref) + 1, max(p, ref) + 1):
+                c *= phis[l]
+            c = 1.0 / c if p <= ref else c
+        out[t] = c
+    return out
