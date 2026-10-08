@@ -150,6 +150,7 @@ This class implements a more general version, as follows:
 
 5. The correction can also **add edges absent from the input graph** (e.g. missed splice junctions), given as candidate edges
    (parameter `candidate_edges`), each with a cost per unit of flow and a fixed cost. See [Candidate edges](#candidate-edges) below.
+6. With **subpath constraints** (`subpath_constraints`, e.g. the read paths that a later `MinFlowDecomp(..., subpath_constraints=...)` must satisfy), every constrained node or edge keeps a corrected flow of at least `subpath_constraints_min_flow` (default 1, one read), so the correction cannot remove it and make the constrained decomposition infeasible. On DAGs, an edge shared by $p$ constraints that no path can contain together keeps at least $p$ times this value. Default `None` (no such requirement).
 
 ### Candidate edges
 
