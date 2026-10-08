@@ -351,9 +351,13 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         return self._is_solved
 
     def has_incumbent_solution(self) -> bool:
+        """Whether the solver stopped at the time limit with a feasible, not necessarily optimal, solution (the incumbent),
+        stored although the model is not solved (`is_solved()` is `False`).
+        """
         return self._has_incumbent_solution
 
     def get_incumbent_objective_value(self):
+        """The objective value of the incumbent (see `has_incumbent_solution()`)."""
         if not self.has_incumbent_solution():
             raise Exception("No incumbent solution stored.")
         return self._incumbent_objective_value

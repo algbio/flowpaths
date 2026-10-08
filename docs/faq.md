@@ -63,6 +63,16 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
   - For MFD, search-space and dimensionality reductions speed up ILPs up to 34× on hard instances, and even higher on variants [Grigorjew et al., SEA 2024].
 - These are turned on by default. You can further configure them with `optimization_options` (see “[Solver options and optimizations](solver-options-optimizations.md)”).
 
+## Should I use `weight_type=int` or `float`?
+
+- Use `weight_type=int` when the weights are counts (e.g. reads) and integer path weights (abundances) fit your data: more optimizations apply and solving is usually faster. If you pass `weight_type=float` (the default of most models) but all flow values are integers, flowpaths logs a warning once suggesting `int`.
+- For the error models (k-LAE, k-MPE, k-LS), integer weights can give a slightly larger optimum than real weights.
+
+## Which settings should I use for my data?
+
+- Start with `optimization_options={"mode": "auto"}`: the models choose their (exact) optimizations from features of the input graph, see [Auto mode](solver-options-optimizations.md#27-auto-mode-optimizations-chosen-from-features-of-the-input).
+- For long-read intron graphs, viral contig graphs, noisy RNA-seq flows and exact flows, the [presets by data type](presets.md) give a model, its options, the choice of k and the pre- and post-processing that worked best in our measurements.
+
 ## Which papers back the formulations and performance?
 
 - See “[References](references.md)” for links.
@@ -70,7 +80,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 ## Why do I get `is_solved() == False`?
 
 - Common causes:
-  - Time limit too low. Increase `solver_options["time_limit"]`.
+  - Time limit too low. Increase `solver_options["time_limit"]`. If the solver found a feasible solution before the limit, `has_incumbent_solution()` is `True` and `get_incumbent_solution()` returns it (not proven optimal); see [Solver options](solver-options-optimizations.md#1-milp-solver-options).
   - Infeasible model (e.g., flow not conserved for MFD on DAGs; incompatible constraints). Check `get_model_status()` and input assumptions.
   - Using additional start/end nodes with `flow_attr_origin='edge'` in cycle models (unsupported in some APIs).
 
@@ -81,7 +91,8 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 ## Are the results exact or heuristic?
 
-- The core models are solved via ILP/MILP and return optimal solutions subject to the model and time limits. If time-limited, `is_solved()` will be false and no solution is returned.
+- The core models are solved via ILP/MILP and return optimal solutions subject to the model and time limits. If time-limited, `is_solved()` will be false and `get_solution()` raises an error; a feasible but not proven optimal solution may still be available as the incumbent (see above).
+- All optimizations switched on by default, or by `optimization_options={"mode": "auto"}`, are exact. A few opt-in options change the problem, e.g. `subpath_constraints_drop_critical` (drops constraints) or the [presets](presets.md) filters; their pages say so.
 
 ## How do I validate a solution?
 

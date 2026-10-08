@@ -79,10 +79,13 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 - [**min_path_error_ignore_edges.py**](min_path_error_ignore_edges.py) - Excluding specific edges from error calculation using `elements_to_ignore`
 - [**min_path_error_extension.py**](min_path_error_extension.py) - Using edge lengths in path error calculation
 - [**min_path_error_additional_starts.py**](min_path_error_additional_starts.py) - Using `additional_starts` and `additional_ends` for node-weighted graphs
+- [**min_path_error_additional_edges.py**](min_path_error_additional_edges.py) - $k$-Minimum Path Error with additional candidate edges, penalized in the objective (`additional_edges`, `additional_edges_lambda`)
+- [**kmin_path_error_intron_graphs.py**](kmin_path_error_intron_graphs.py) - $k$-Minimum Path Error on the long-read intron graphs of the SIRV test set, read with `fp.utils.read_intron_graph`, with the read paths as subpath constraints
 
 ### Other DAG Solvers
 
 - [**least_abs_errors.py**](least_abs_errors.py) - Basic usage of $k$-Least Absolute Errors solver to minimize sum of absolute errors
+- [**least_abs_errors_cover_every_edge.py**](least_abs_errors_cover_every_edge.py) - $k$-Least Absolute Errors with `cover_every_edge=True` (every edge is used by some path)
 - [**min_error_flow.py**](min_error_flow.py) - Minimum Error Flow solver for finding minimal flow corrections
 - [**min_error_flow_candidate_edges.py**](min_error_flow_candidate_edges.py) - Minimum Error Flow that may also add absent (candidate) edges, e.g. missed splice junctions
 - [**min_path_cover.py**](min_path_cover.py) - Minimum Path Cover solver to cover all edges with minimum paths
@@ -94,10 +97,14 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 - [**node_weights_mfd.py**](node_weights_mfd.py) - MFD on node-weighted graphs using `NodeExpandedDiGraph`
 - [**node_weights_flow_correction.py**](node_weights_flow_correction.py) - Flow correction for node-weighted graphs
 - [**internal_node_weights.py**](internal_node_weights.py) - Comprehensive examples of decomposition models on node-weighted graphs
+- [**node_weights_least_abs_errors.py**](node_weights_least_abs_errors.py) - $k$-Least Absolute Errors on node-weighted graphs (`flow_attr_origin="node"`)
+- [**min_paths_min_discordant_nodes_multitrans82.py**](min_paths_min_discordant_nodes_multitrans82.py) - Minimum-Paths Minimum Discordant Nodes on a node-weighted test graph (`multitrans.82.ngraph`)
 
 ### Extending the Package
 
-- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows)
+- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows); the library's own version, with the optimizations of the core, is [`fp.kInexactFlowDecomp`](https://algbio.github.io/flowpaths/k-inexact-flow-decomposition.html)
+- [**new_model_template.py**](new_model_template.py) - A minimal new model (k-Flow Decomposition maximizing the smallest weight), written as in [How to add a new model](https://algbio.github.io/flowpaths/adding-a-model.html)
+- [**avoid_subpaths.py**](avoid_subpaths.py) - A custom model on `AbstractPathModelDAG`: one path that avoids a given set of subpaths
 
 ## Examples for General Graphs (with Cycles)
 
@@ -115,6 +122,7 @@ These examples work with general directed graphs that may contain cycles and dec
 
 - [**min_path_error_cycles.py**](min_path_error_cycles.py) - $k$-Minimum Path Error solver on graphs with cycles
 - [**least_abs_errors_cycles.py**](least_abs_errors_cycles.py) - $k$-Least Absolute Errors solver on graphs with cycles
+- [**labmix.py**](labmix.py) - `MinFlowDecompCycles` and `kLeastAbsErrorsCycles` on the cyclic test graphs (`tests/cyclic_graphs`)
 - [**min_error_flow_cycles.py**](min_error_flow_cycles.py) - Minimum Error Flow on graphs with cycles
 
 ### Other Cycle Solvers

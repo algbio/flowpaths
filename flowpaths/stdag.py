@@ -20,6 +20,16 @@ class stDAG(AbstractSourceSinkGraph):
         additional_starts: Optional[list] = None,
         additional_ends: Optional[list] = None,
     ):
+        """
+        - `base_graph : nx.DiGraph`: the input DAG; its nodes must be strings.
+        - `additional_starts : list`, optional: nodes of `base_graph` where paths may also start; the global source is
+          linked to them (besides the sources). Default `None`.
+        - `additional_ends : list`, optional: nodes of `base_graph` where paths may also end; they are linked to the
+          global sink (besides the sinks). Default `None`.
+
+        Raises `ValueError` if `base_graph` has a cycle, a node that is not a string, or an additional start or end
+        that is not one of its nodes.
+        """
         super().__init__(
             base_graph=base_graph,
             additional_starts=additional_starts,

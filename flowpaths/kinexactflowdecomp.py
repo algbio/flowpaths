@@ -124,6 +124,11 @@ def inexact_flow_safe_paths(G: nx.DiGraph, lb: dict, ub: dict, stop_nodes: set =
 
 
 class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
+    """
+    k-Inexact Flow Decomposition (research prototype): k source-to-sink paths with non-negative weights whose sum on
+    every edge lies in the interval `[lb(e), ub(e)]` of the edge, in one or several scenarios (samples) that share the
+    paths and have their own weights. See the module documentation above.
+    """
     supports_symmetry_breaking_weight_order = True
     supports_contraction = True
     optimize_with_inexact_flow_safe_paths = True
@@ -150,7 +155,14 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         - `scenarios`: a list of pairs `(lowerbound_attr, upperbound_attr)`; default `[(lowerbound_attr, upperbound_attr)]`.
         - `weight_type`: `int` (default, as in the paper) or `float`.
         - `objective`: `"weight_sum"` (minimize the largest total weight of a scenario) or `"none"` (feasibility).
+        - `lowerbound_attr`, `upperbound_attr`: the edge attributes of the interval ends, with one scenario (default
+          `"lb"`, `"ub"`).
         - `edges_to_ignore`: edges without intervals (explained flow unconstrained).
+        - `subpath_constraints`: lists of edges, each of which must be a subpath of some solution path (see
+          [Subpath constraints](subpath-constraints.md)).
+        - `optimization_options`: see [Solver options and optimizations](solver-options-optimizations.md), and the
+          options of this model in the module documentation above.
+        - `solver_options`: see [Solver options and optimizations](solver-options-optimizations.md).
         """
         self.G_input = G
         self.stG = stdag.stDAG(G)
@@ -320,6 +332,9 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
 
     # ------------------------------------------------------------------ the four methods of every model
     def get_solution(self):
+        """The solution: a dict with the `"paths"` (lists of nodes), their `"weights"` (one list per scenario if there are
+        several), and `"scenario_weights"` (always one list per scenario).
+        """
         if self._solution is None:
             self.check_is_solved()
             paths = self.get_solution_paths()
@@ -334,12 +349,16 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         return self._solution
 
     def get_objective_value(self):
+        """The largest total weight of the paths in a scenario (`objective="weight_sum"`), or 0 (`objective="none"`)."""
         sol = self.get_solution()
         if self.objective == "none":
             return 0
         return max(sum(ws) for ws in sol["scenario_weights"])
 
     def is_valid_solution(self, tolerance: float = 1e-3) -> bool:
+        """Whether the solution satisfies the constraints of the model (e.g. it explains the flow of every edge that is
+        not ignored), up to a numerical tolerance.
+        """
         sol = self.get_solution()
         for s in range(self.S):
             explained = {e: 0 for e in self.lb[s]}

@@ -885,6 +885,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
     def get_objective_value(self):
 
+        """The objective value of the solution (see the definition of the model above)."""
         if getattr(self, "_component_split", None) is not None:
             return self._component_split.get_objective_value()
 
@@ -979,6 +980,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
     def get_incumbent_solution_paths(self) -> list:
         # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        """The paths of the incumbent (a feasible, not necessarily optimal solution) stored when the solver stopped at
+        the time limit, as paths of the model's graph; this incumbent can also be the solution of a heuristic. To
+        report it, use `get_incumbent_solution()`, which gives the paths in the names of the input graph, with weights.
+        """
         stored = self._objective_bound_stored_incumbent_walks()
         if stored is not None:
             return [list(walk) for walk in stored]

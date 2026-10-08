@@ -534,14 +534,19 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         return self._remove_empty_sequences(self._solution) if remove_empty_paths else self._solution
 
     def has_incumbent_solution(self) -> bool:
+        """Whether no model of the loop over k was solved, but one stopped at the time limit with a feasible solution (the incumbent)."""
         return self._incumbent_solution is not None
 
     def get_incumbent_solution(self, remove_empty_paths=False):
+        """The incumbent (see `has_incumbent_solution()`), in the format of `get_solution()`: paths in the vertex names of the
+        input graph, with their weights (E58). With `remove_empty_paths`, the empty paths are dropped.
+        """
         if not self.has_incumbent_solution():
             raise Exception("No incumbent solution stored.")
         return self._remove_empty_sequences(self._incumbent_solution) if remove_empty_paths else self._incumbent_solution
 
     def get_incumbent_objective_value(self):
+        """The objective value of the incumbent (see `has_incumbent_solution()`)."""
         if not self.has_incumbent_solution():
             raise Exception("No incumbent solution stored.")
         return self._incumbent_objective_value
@@ -603,8 +608,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
     def get_lowerbound_k(self):
         
-        # Returns the lower bound for number of paths/walks using wrapped model's `get_lowerbound_k()`.
-
+        """The lower bound on the number of paths (walks) of the wrapped model (its `get_lowerbound_k()`), where the loop
+        over k starts (with `min_num_paths`, the larger of the two; see "Lower bound, time limit and objective bounds").
+        """
         if self.lowerbound_k != None:
             return self.lowerbound_k
         

@@ -523,6 +523,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     
     def get_objective_value(self):
 
+        """The number of walks of the solution (the objective of the model)."""
         self.check_is_solved()
 
         # Number of walks
@@ -530,12 +531,18 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def is_valid_solution(self) -> bool:
 
+        """Whether the solution satisfies the constraints of the model (e.g. it explains the flow of every edge that is
+        not ignored), up to a numerical tolerance.
+        """
         if self._component_models is not None:
             return self.is_solved() and all(model.is_valid_solution() for model in self._component_models)
         return self.fd_model.is_valid_solution()
     
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         utils.logger.info(f"{__name__}: computing lowerbound_k")
 
         if self._lowerbound_k != None:

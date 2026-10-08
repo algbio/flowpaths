@@ -1089,6 +1089,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         return 1
 
     def _component_split_adapter(self):
@@ -1128,6 +1131,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
     def get_incumbent_solution_paths(self) -> list:
         # An incumbent can also be a heuristic solution, stored by ObjectiveBoundTrustedEdgesMixin
+        """The paths of the incumbent (a feasible, not necessarily optimal solution) stored when the solver stopped at
+        the time limit, as paths of the model's graph; this incumbent can also be the solution of a heuristic. To
+        report it, use `get_incumbent_solution()`, which gives the paths in the names of the input graph, with weights.
+        """
         stored = self._objective_bound_stored_incumbent_walks()
         if stored is not None:
             return [list(walk) for walk in stored]

@@ -719,6 +719,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
     def get_objective_value(self):
 
+        """The objective value of the solution (see the definition of the model above)."""
         self.check_is_solved()
 
         if self.discordant_edges_sol is None:
@@ -729,6 +730,9 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
     
     def get_lowerbound_k(self):
 
+        """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        """
         if self._lowerbound_k != None:
             return self._lowerbound_k
 

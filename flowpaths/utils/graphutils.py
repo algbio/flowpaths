@@ -59,19 +59,20 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
       - extra metadata copied from the row (`type`, `chr`, `start`, `end`)
     - `edges.tsv`: directed graph edges. The `u` and `v` columns define edges.
       If a third `weight` column is present, it is stored on the edge as `flow`.
-        - `read_subpaths.tsv` (optional): subpath constraints. Each non-empty `path_simple`
+    - `read_subpaths.tsv` (optional): subpath constraints (the read paths). Each non-empty `path_simple`
       value is parsed as a comma-separated node list and appended to
       `G.graph["constraints"]` (once per distinct node list). The `read_count` values of the rows with the same
       node list are summed into `G.graph["constraints_read_counts"]` (aligned with `G.graph["constraints"]`).
-        - `paths.tsv` (optional): ground-truth transcript paths. For each row,
-            `path_simple` is parsed as a node list and stored in:
-            - `G.graph["groundtruth_paths_nodes"]` (list of node lists)
-            - `G.graph["groundtruth_paths_edges"]` (list of edge lists between consecutive nodes)
-            and `count_scaled` is stored in `G.graph["groundtruth_weights"]`.
-        - `ref_edges.tsv` (optional): reference edge metadata. Rows with concrete
-            `u_id`, `v_id` values are collected in two groups:
-            - `status == "in_graph"` -> `G.graph["reference_edges"]`
-            - `status == "missing_edge"` -> `G.graph["additional_edges"]`
+    - `paths.tsv` (optional): ground-truth transcript paths. For each row,
+      `path_simple` is parsed as a node list and stored in:
+        - `G.graph["groundtruth_paths_nodes"]` (list of node lists)
+        - `G.graph["groundtruth_paths_edges"]` (list of edge lists between consecutive nodes)
+
+      and `count_scaled` is stored in `G.graph["groundtruth_weights"]`.
+    - `ref_edges.tsv` (optional): reference edge metadata. Rows with concrete
+      `u_id`, `v_id` values are collected in two groups:
+        - `status == "in_graph"` -> `G.graph["reference_edges"]`
+        - `status == "missing_edge"` -> `G.graph["additional_edges"]`
 
     The returned graph uses node weights (`flow`) in the same spirit as `read_ngraph`.
     It also stores:
@@ -926,6 +927,19 @@ def read_ngraphs(filename):
 
 
 def min_cost_flow(G: nx.DiGraph, s, t, demands_attr = 'l', capacities_attr = 'u', costs_attr = 'c') -> tuple:
+    """
+    A minimum-cost flow from `s` to `t` (of any value) in which every edge carries at least its demand (lower bound)
+    and at most its capacity (with networkx's network simplex).
+
+    - `G`: a directed graph; every edge has the attributes `demands_attr`, `capacities_attr` (`None` or a very large
+      value for no capacity) and `costs_attr`.
+    - `s`, `t`: the source and the sink.
+    - `demands_attr`, `capacities_attr`, `costs_attr`: the attribute names (defaults `'l'`, `'u'`, `'c'`).
+
+    Returns `(cost, flow)`, where `flow[u][v]` is the flow on the edge `(u, v)`; `(None, None)` if no such flow exists.
+    For example, with demand 1 on every edge, cost 1 on the edges out of `s` and 0 elsewhere, the cost is the minimum
+    number of `s`-`t` paths covering all edges.
+    """
 
     flowNetwork = nx.DiGraph()
 

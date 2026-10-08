@@ -991,6 +991,10 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         return self._decode_solution_walks_from_values(self.edge_vars_sol)
 
     def get_incumbent_solution_walks(self) -> list:
+        """The walks of the incumbent (a feasible, not necessarily optimal solution) stored when the solver stopped at
+        the time limit (see `has_incumbent_solution()`), as walks of the model's graph (with `flow_attr_origin="node"`,
+        of its node-expanded graph).
+        """
         if not self.has_incumbent_solution():
             raise Exception("No incumbent solution stored.")
         return self._decode_solution_walks_from_values(self._incumbent_edge_vars_sol)
