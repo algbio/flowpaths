@@ -375,7 +375,7 @@ def test_rule_safe_lists_selection():
     # incompatible_lex for the models on DAGs (results/feeling/auto_selection); the walk models keep the default
     # antichain selection
     expected = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
-                "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
+                "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex", "dn": "incompatible_lex"}
     assert automode.SAFE_LISTS_SELECTION_BY_MODEL == expected
     for model in sorted(automode.ALL_MODELS):
         options, rules = _decisions(model)
@@ -481,3 +481,18 @@ def test_rule_given_weights_safety_min_size():
         assert "given_weights_safety_min_size" not in options
     options, _ = automode.resolve_options("klae", _features(model="klae"), {"mode": "auto", "given_weights_safety_min_size": 0})
     assert options["given_weights_safety_min_size"] == 0
+
+
+def test_rules_discordant_nodes():
+    # the discordant-nodes models (kind "dn", notes/43): only their own rules apply (constraint closure, selection)
+    import networkx as nx
+    assert "dn" not in automode.ALL_MODELS
+    G = nx.DiGraph([("a", "b"), ("b", "c"), ("a", "c"), ("c", "d")])
+    f = automode.compute_dn_features(G, constraints=[["a", "c"], ["a", "d"]], solver="highs")
+    assert f["constraints"] == 2 and f["constraints_after_reduction"] == 1
+    options, report = automode.resolve_options("dn", f, {"mode": "auto"})
+    assert options == {"optimize_with_constraint_closure": "close", "safe_lists_selection": "incompatible_lex"}
+    assert {r["rule"] for r in report["rules"]} == {"constraint_closure", "safe_lists_selection"}
+    f0 = automode.compute_dn_features(G, constraints=[], solver="highs")
+    options, _ = automode.resolve_options("dn", f0, {"mode": "auto", "safe_lists_selection": "antichain"})
+    assert options == {"optimize_with_constraint_closure": False, "safe_lists_selection": "antichain"}

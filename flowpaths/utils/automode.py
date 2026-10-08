@@ -451,7 +451,8 @@ UNITIG_KEPT_FRACTION_MAX = 0.99   # contract when the unitig contraction removes
 MFDW_MIN_GAP = 1                  # solve MFDW when the greedy decomposition is not certified by the lower bound
 COMPONENT_DP_MIN_COMPONENTS = 2   # allocate the paths to the components by the DP when there are >= 2 components
 
-ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values())
+# (the discordant-nodes models have their own rules, below)
+ALL_MODELS = frozenset(MODEL_KINDS_BY_CLASS.values()) - DN_MODELS
 # The models for which the product flow conservation is on in the auto mode (results/feeling/pfc_ext/summary.md)
 PRODUCT_FLOW_CONSERVATION_MODELS = frozenset({"klae", "klae_cycles", "kls", "kls_cycles"})
 # ... and for kMinPathError on DAGs only when k > width (research/integration2, results/feeling/integration2)
@@ -459,7 +460,9 @@ PRODUCT_FLOW_CONSERVATION_KPLUS_MODELS = frozenset({"kmpe"})
 # The safe-list selection of the auto mode, per model (flowpaths/utils/safeselection.py, notes/05 §O11;
 # results/feeling/auto_selection/summary.md); the other models keep the default "antichain"
 SAFE_LISTS_SELECTION_BY_MODEL = {"mfd": "incompatible_lex", "kfd": "incompatible_lex", "klae": "incompatible_lex",
-                                 "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex"}
+                                 "kmpe": "incompatible_lex", "mfd_cycles": "incompatible_lex",
+                                 # discordant nodes (notes/43 §4): HiGHS 97 -> 99 solved, 1.14x on top of the closure
+                                 "dn": "incompatible_lex"}
 # The models for which the safe-lists lower bound on the number of paths is on in the auto mode
 SAFE_LISTS_LOWERBOUND_MODELS = frozenset({"mfd", "mpc"})
 SAFE_LISTS_SELECTION_EVIDENCE = (
@@ -471,7 +474,9 @@ SAFE_LISTS_SELECTION_EVIDENCE = (
     "kLAE. Walk models and kLS (research/integration2, the 419 of 1,316 dev graphs where the fixings differ): MFD with "
     "cycles (87 of 209 RECOMB26 / viral perfect): HiGHS 80 -> 83 solved (1.04x; 1.30x > 1 s), Gurobi 81 -> 83 (1.10x; "
     "1.72x > 1 s), no graph lost: enabled; kMPE-cycles HiGHS 53 -> 52 (0.96x), Gurobi 67 -> 70 (1.14x); kLS DAGs HiGHS "
-    "56 -> 57 (1.08x, 4 lost), Gurobi 61 -> 65 (1.13x); kLS-cycles 2 -> 2 of 38: not enabled")
+    "56 -> 57 (1.08x, 4 lost), Gurobi 61 -> 65 (1.13x); kLS-cycles 2 -> 2 of 38: not enabled"
+    "; discordant nodes (MinPathsMinDiscordantNodes on MultiTrans graphs, 104 dev instances, HiGHS, on top of the "
+    "constraint closure): 97 -> 99 solved, 1.14x (notes/43 §4)")
 SAFE_LISTS_LOWERBOUND_EVIDENCE = (
     "on top of incompatible_lex, 248 MFD instances: HiGHS 145 -> 145 solved (1.04x), Gurobi 159 -> 162 (1.00x); k "
     "raised on 29; never above the optimum on 2,252 dev instances with a known optimum. MinPathCover with subpath "
@@ -672,6 +677,22 @@ def _decide_split_weights(f):
 
 def _always(key, reason):
     return lambda f: ({key: True}, reason, True)
+
+
+CONSTRAINT_CLOSURE_EVIDENCE = (
+    "MultiTrans splicing graphs (TransLiG, SRR5133163 10%), MinPathsMinDiscordantNodes, 104 dev instances (91 small "
+    "graphs, 13 components with > 500 paths), HiGHS, 2 threads, 300 s: 95 -> 98 solved, 1.26x geo-mean (33 faster, 4 "
+    "slower); 6,081 pair constraints -> 1,077 (82% implied), at most 0.11 s; 0 objective differences (notes/43 §4)")
+
+
+def _decide_constraint_closure(f):
+    if f.get("additional_terminals"):
+        return {"optimize_with_constraint_closure": False}, "additional starts or ends: the closure assumes sources "             "and sinks as terminals", False
+    if not f.get("constraints"):
+        return {"optimize_with_constraint_closure": False}, "no subsequence constraints", False
+    return ({"optimize_with_constraint_closure": "close"},
+            f"{f['constraints']} constraints, {f.get('constraints_after_reduction')} after removing the implied ones "
+            "(their closures: dominators, nodes between, post-dominators)", True)
 
 
 def _decide_safe_lists_selection(f):
@@ -878,6 +899,13 @@ def _define_rules():
                   "variables) instead of the lists through a maximum-weight edge antichain fixes more layers.",
         decide=_decide_safe_lists_selection,
         evidence=SAFE_LISTS_SELECTION_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="constraint_closure", keys=("optimize_with_constraint_closure",), models=frozenset(DN_MODELS),
+        mechanism="Every path containing a subsequence constraint contains its closure (the dominators of its first "
+                  "node, the nodes on every path between consecutive nodes, the post-dominators of its last node); a "
+                  "constraint whose closure lies in another's is implied and removed, the others are replaced by "
+                  "their closures (longer safe sequences).",
+        decide=_decide_constraint_closure, evidence=CONSTRAINT_CLOSURE_EVIDENCE))
     register_auto_rule(AutoRule(
         name="safe_lists_lowerbound", keys=("use_safe_lists_lowerbound",), models=SAFE_LISTS_LOWERBOUND_MODELS,
         mechanism="Every list of the pool of kFlowDecomp lies in a path of every feasible solution, so c pairwise-"
