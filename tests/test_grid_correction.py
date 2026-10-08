@@ -175,9 +175,21 @@ def test_auto_scan(so):
     # the rule: the chosen q is followed by one with no fewer paths, and the counts drop before it
     i = [r["q"] for r in scan].index(m.grid_unit_value)
     counts = [r["num_paths"] for r in scan]
-    if i + 1 < len(scan):
+    assert counts[i] is not None
+    if i + 1 < len(scan) and counts[i + 1] is not None:
         assert counts[i + 1] >= counts[i]
     assert all(counts[j + 1] is None or counts[j] is None or counts[j + 1] < counts[j] for j in range(i))
+
+
+@pytest.mark.parametrize("so", SOLVERS)
+def test_auto_never_picks_a_zero_flow(so):
+    G = nx.DiGraph()
+    for u, v, w in [("s", "a", 9), ("a", "t", 11), ("s", "b", 2), ("b", "t", 1)]:
+        G.add_edge(u, v, flow=w)
+    m = fp.MinErrorFlow(G, "flow", grid_unit="auto", solver_options=so)
+    assert m.solve()
+    H = m.get_solution()["graph"]
+    assert any(H.edges[e]["flow"] > 0 for e in H.edges())
 
 
 @pytest.mark.parametrize("so", SOLVERS)

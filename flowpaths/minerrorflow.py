@@ -1169,10 +1169,14 @@ class MinErrorFlow():
             record["error"] = inner.get_solution()["error"] * self._grid_scale(q)
             t0 = time.perf_counter()
             num_paths, mfd = float("inf"), None
+            Y = prune_zero_flow(inner.get_solution()["graph"], self.flow_attr, self.flow_attr_origin)
+            if Y.number_of_edges() == 0:
+                # q is so large that the corrected flow is zero (and so for every larger q): not a candidate
+                record["num_paths"], record["mfd_time"], record["zero_flow"] = None, 0.0, True
+                break
             if remaining() > 0:
                 try:
-                    mfd = self._grid_mfd(prune_zero_flow(inner.get_solution()["graph"], self.flow_attr, self.flow_attr_origin),
-                                         with_limit(remaining() / (len(candidates) - i)))
+                    mfd = self._grid_mfd(Y, with_limit(remaining() / (len(candidates) - i)))
                     if mfd.solve():
                         num_paths = sum(1 for w in mfd.get_solution()["weights"] if w > 0)
                     else:

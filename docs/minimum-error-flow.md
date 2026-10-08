@@ -266,11 +266,13 @@ grid_graph = solution["grid_graph"]   # values y (integers)
 
 With `grid_unit="auto"`, $q$ is chosen from the data, without a ground truth. Let $\bar e$ be the mean absolute error per
 weighted element of the plain `"l1"` correction (a measure of the noise level). For $q_\tau = \tau \bar e$ (rounded to an integer $\geq 1$ for integer
-weights), with $\tau$ in `grid_auto_options["taus"]` = (1, 1.5, 2, 3, 4, 6, 8) in increasing order, the grid
+weights), with $\tau$ in `grid_auto_options["taus"]` = (1, 2, 4, 8) in increasing order, the grid
 correction is decomposed with `MinFlowDecomp`; the chosen $q$ is the smallest $q_\tau$ after which the number of
 paths stops dropping. The idea is that of an elbow: while $q$ is below the noise level, a larger $q$ removes absorber paths
 and the number of paths drops; once the noise is absorbed by the grid, it stays the same until $q$ is large enough
-to merge or remove true paths. The values tried are in `solve_statistics["grid_auto_scan"]`. The scan shares the
+to merge or remove true paths. The factors double, so that "the same number of paths" after a step is a real plateau
+(with steps of 1.5, it happens too early by chance). If the count never stops dropping, the largest $q_\tau$ with a
+solved decomposition (and a nonzero corrected flow) is chosen. The values tried are in `solve_statistics["grid_auto_scan"]`. The scan shares the
 `time_limit` of `solver_options`.
 
 ### Correct, then decompose
