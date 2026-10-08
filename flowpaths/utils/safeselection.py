@@ -347,6 +347,8 @@ def max_weight_clique_ilp(adj: list, weights: list, initial: list = None, deadli
         return [], True
     cliques = _clique_cover_of_compatibility(adj)
     h = highspy.Highs()
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    h.setOptionValue("mip_heuristic_run_rens", bool(SolverWrapper.highs_run_rens))  # E63
     h.setOptionValue("output_flag", False)
     h.setOptionValue("threads", 1)
     h.setOptionValue("random_seed", 0)
