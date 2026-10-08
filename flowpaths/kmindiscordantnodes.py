@@ -7,9 +7,33 @@ import math
 import copy
 
 
+def discordance_thresholds(f_u_v, discordance_tolerance: float, weight_type: type):
+    """
+    Returns `(concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb)` for an element of flow value `f_u_v`:
+    the flow explained by a solution is concordant if it is in `[concordant_lb, concordant_ub]`, discordant (below)
+    if it is at most `discordant_low_ub`, and discordant (above) if it is at least `discordant_high_lb`, where
+    `[concordant_lb, concordant_ub]` is `[(1 - discordance_tolerance) * f_u_v, (1 + discordance_tolerance) * f_u_v]`.
+
+    With integer weights the explained flow is an integer, so these are rounded to the integers inside the interval,
+    and to the nearest integers outside it. (With a strict margin of 1 around a fractional interval end, some
+    integer values were neither concordant nor discordant, which excluded them from the solutions.)
+    """
+    interval_lb = (1 - discordance_tolerance) * f_u_v
+    interval_ub = (1 + discordance_tolerance) * f_u_v
+    if weight_type == int:
+        concordant_lb = math.ceil(interval_lb - 1e-9)
+        concordant_ub = math.floor(interval_ub + 1e-9)
+        return concordant_lb, concordant_ub, concordant_lb - 1, concordant_ub + 1
+    strict_eps = 1e-6
+    return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
+
+
 class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # A linear objective to minimize (an integer, the number of discordant nodes): the optimization options
+    # "objective_cutoff" and "objective_target" apply (see MinPathsMinDiscordantNodes)
+    supports_objective_cutoff = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
     supports_symmetry_breaking_weight_order = True
 
@@ -175,24 +199,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
     def _get_discordance_thresholds(self, f_u_v):
-        """
-        Returns `(concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb)` for an element of flow value `f_u_v`:
-        the flow explained by the solution is concordant if it is in `[concordant_lb, concordant_ub]`, discordant (below) 
-        if it is at most `discordant_low_ub`, and discordant (above) if it is at least `discordant_high_lb`, where 
-        `[concordant_lb, concordant_ub]` is `[(1 - discordance_tolerance) * f_u_v, (1 + discordance_tolerance) * f_u_v]`. 
-
-        With integer weights the explained flow is an integer, so these are rounded to the integers inside the interval, 
-        and to the nearest integers outside it. (With a strict margin of 1 around a fractional interval end, some 
-        integer values were neither concordant nor discordant, which excluded them from the solutions.)
-        """
-        interval_lb = (1 - self.discordance_tolerance) * f_u_v
-        interval_ub = (1 + self.discordance_tolerance) * f_u_v
-        if self.weight_type == int:
-            concordant_lb = math.ceil(interval_lb - 1e-9)
-            concordant_ub = math.floor(interval_ub + 1e-9)
-            return concordant_lb, concordant_ub, concordant_lb - 1, concordant_ub + 1
-        strict_eps = 1e-6
-        return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
+        """The thresholds of `discordance_thresholds()` for this model (its tolerance and weight type)."""
+        return discordance_thresholds(f_u_v, self.discordance_tolerance, self.weight_type)
 
     def _encode_discordance_decomposition(self):
 
@@ -411,12 +419,13 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         return expanded_path
 
-    def _order_seed_paths_by_fixed_edges(self, seed_paths):
+    def _order_seed_paths_by_fixed_edges(self, seed_paths, return_source_indices: bool = False):
         """
         Returns `self.k` seed paths, where the i-th contains the edges fixed to 1 in path i of the model and avoids 
         the edges fixed to 0 in it (by the safety optimizations), so that the MIP start is consistent with these fixings: 
         every seed path is assigned to a different model path (a bipartite matching), and the remaining model paths get 
-        copies of compatible seed paths. Returns `None` if this is not possible.
+        copies of compatible seed paths. Returns `None` if this is not possible. With `return_source_indices`, also
+        returns, for every model path, the index of its seed path if it is the matched one, and `None` for the copies.
         """
         ones = {i: set() for i in range(self.k)}
         zeros = {i: set() for i in range(self.k)}
@@ -441,14 +450,18 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             return None
 
         ordered = [None] * self.k
+        source_indices = [None] * self.k
         for j in range(len(seed_paths)):
             ordered[matching[("seed", j)][1]] = list(seed_paths[j])
+            source_indices[matching[("seed", j)][1]] = j
         for i in range(self.k):
             if ordered[i] is None:
                 j = next((j for j in range(len(seed_paths)) if i in compatible[j]), None)
                 if j is None:
                     return None
                 ordered[i] = list(seed_paths[j])
+        if return_source_indices:
+            return ordered, source_indices
         return ordered
 
     def _apply_path_cover_mip_start(self):
@@ -489,6 +502,64 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             )
             return
 
+        # The seeded paths have weight 0, except for those covering subsequence constraints,
+        # which must have weight at least the minimum weight (see _encode_subpath_constraints_min_weight)
+        min_weight = float(self._get_subpath_constraints_min_weight(self.weight_type))
+        seeded_weights = []
+        for path in seeded_paths:
+            model_path = self.contraction.contract_path(path)
+            path_edges = set(zip(model_path[:-1], model_path[1:]))
+            seeded_weights.append(min_weight if any(self._covers_input_constraint(path_edges, j)
+                                                    for j in range(self.num_input_subpath_constraints)) else 0.0)
+        self._set_start_values_from_paths(seeded_paths, seeded_weights)
+        self.solve_statistics["optimizations_applied"].add("optimize_with_path_cover_mip_start")
+        self.solve_statistics["path_cover_mip_start_path_count"] = len(self.path_cover_mip_start_paths)
+        utils.logger.info(
+            f"{__name__}: Seeded Gurobi with a feasible path-cover MIP start using {len(self.path_cover_mip_start_paths)} structural paths.",
+        )
+
+    def _covers_input_constraint(self, model_path_edges: set, j: int) -> bool:
+        """Whether a path (its set of edges in the model graph) covers the j-th subpath constraint."""
+        terms, required = self._get_subpath_constraint_terms(j)
+        return sum(coefficient for (edge, coefficient) in terms if edge in model_path_edges) + 1e-9 >= required
+
+    def set_mip_start_from_solution(self, paths: list, weights: list) -> bool:
+        """
+        Passes to the solver a MIP start made of the given paths (lists of nodes of `self.G`, with or without its
+        global source and sink; at most `self.k` of them) with the given weights, plus paths of weight 0 (copies of
+        the first one) up to `self.k`: with the same explained flow, the same nodes are discordant, so this is a
+        solution with k paths of the same objective value (the solution for fewer paths, see
+        MinPathsMinDiscordantNodes). All variables get a value (paths, weights, products, discordance indicators,
+        constraint covers), on both solvers. Returns `True` if a start was set.
+        """
+        if self.is_solved() or len(paths) == 0 or len(paths) > self.k or len(paths) != len(weights):
+            return False
+        full_paths = []
+        for path in paths:
+            path = list(path)
+            if not path or path[0] != self.G.source:
+                path = [self.G.source] + path
+            if path[-1] != self.G.sink:
+                path = path + [self.G.sink]
+            if any(not self.G.has_edge(u, v) for u, v in zip(path[:-1], path[1:])):
+                return False
+            full_paths.append(path)
+        weights = [float(w) for w in weights]
+        # weights above the bound of the model are lowered to it: this does not change the discordant nodes when the
+        # bound is at least the maximum flow value (see _encode_discordance_decomposition)
+        weights = [min(w, float(self.path_weights_ub)) for w in weights]
+        # (the paths of weight 0 added up to k are copies of paths compatible with the fixings of their layers)
+        result = self._order_seed_paths_by_fixed_edges(full_paths, return_source_indices=True)
+        if result is None:
+            return False
+        ordered, source_indices = result
+        ordered_weights = [weights[j] if j is not None else 0.0 for j in source_indices]
+        self._set_start_values_from_paths(ordered, ordered_weights)
+        self.solve_statistics["optimizations_applied"].add("optimize_with_mip_start_from_previous_k")
+        return True
+
+    def _set_start_values_from_paths(self, seeded_paths: list, seeded_weights: list):
+        """The start values of all variables, for `self.k` source-to-sink paths of `self.G` with the given weights."""
         path_edge_sets = [
             set(zip(path[:-1], path[1:]))
             for path in seeded_paths
@@ -508,18 +579,12 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                     continue
                 start_values[self.edge_vars[(u, v, path_index)]] = 1.0 if (u, v) in path_edges else 0.0
 
-        # The seeded paths have weight 0, except for those covering subsequence constraints, 
-        # which must have weight at least the minimum weight (see _encode_subpath_constraints_min_weight)
+        min_weight = float(self._get_subpath_constraints_min_weight(self.weight_type))
         covers = dict()
         for j in range(len(self.subpath_constraints)):
-            terms, required = self._get_subpath_constraint_terms(j)
             for i, path_edges in enumerate(model_path_edge_sets):
-                covers[(i, j)] = sum(coefficient for (edge, coefficient) in terms if edge in path_edges) + 1e-9 >= required
-        min_weight = float(self._get_subpath_constraints_min_weight(self.weight_type))
-        seeded_weights = [
-            min_weight if any(covers[(i, j)] for j in range(self.num_input_subpath_constraints)) else 0.0
-            for i in range(self.k)
-        ]
+                covers[(i, j)] = self._covers_input_constraint(path_edges, j) and (
+                    j >= self.num_input_subpath_constraints or seeded_weights[i] + 1e-12 >= min_weight)
 
         for i in self.path_indexes:
             start_values[self.path_weights_vars[i]] = seeded_weights[i]
@@ -534,20 +599,15 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
                 start_values[self.discordant_high_vars[(u, v)]] = 0.0
             else:
                 # the same thresholds as in the model (integers, with integer weights)
-                _, _, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(self.G[u][v][self.flow_attr])
-                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v <= discordant_low_ub else 0.0
-                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v >= discordant_high_lb else 0.0
+                concordant_lb, concordant_ub, _, _ = self._get_discordance_thresholds(self.G[u][v][self.flow_attr])
+                start_values[self.discordant_low_vars[(u, v)]] = 1.0 if total_pi_u_v < concordant_lb - 1e-9 else 0.0
+                start_values[self.discordant_high_vars[(u, v)]] = 1.0 if total_pi_u_v > concordant_ub + 1e-9 else 0.0
 
         if len(self.subpath_constraints) > 0:
             for (i, j), covered in covers.items():
                 start_values[self.subpaths_vars[(i, j)]] = 1.0 if covered else 0.0
 
         self.solver.set_start_values(start_values)
-        self.solve_statistics["optimizations_applied"].add("optimize_with_path_cover_mip_start")
-        self.solve_statistics["path_cover_mip_start_path_count"] = len(self.path_cover_mip_start_paths)
-        utils.logger.info(
-            f"{__name__}: Seeded Gurobi with a feasible path-cover MIP start using {len(self.path_cover_mip_start_paths)} structural paths.",
-        )
 
     def _remove_empty_paths(self, solution):
         """

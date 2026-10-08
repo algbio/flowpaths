@@ -260,6 +260,9 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "min_flow_cover",
     # the objective cutoff of the main (M)ILP (NumPathsOptimization with optimize_with_delta_bounds)
     "objective_cutoff",
+    # the objective target of the main (M)ILP (stop at a solution within it; MinPathsMinDiscordantNodes, the lower
+    # bound on the number of discordant nodes over all k)
+    "objective_target",
     # MinFlowDecomp: stop the loop over k above this value (the MFD step of flowpaths/utils/exactflow.py)
     "exact_flow_max_k",
 }
