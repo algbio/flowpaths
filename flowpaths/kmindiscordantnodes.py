@@ -160,6 +160,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
         self.path_cover_mip_start_paths = self.optimization_options.get("path_cover_mip_start_paths", [])
+        self._discordance_margins = dict(self.optimization_options.get("discordance_margins", None) or {})
         self.discordance_gurobi_indicators = bool(self.optimization_options.get(
             "discordance_gurobi_indicators", kMinDiscordantNodes.discordance_gurobi_indicators))
 
@@ -294,6 +295,12 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             for (a, b) in edges_with_terms:
                 f_a_b = self.G.edges[(a, b)][self.flow_attr]
                 concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_a_b)
+                # A margin inside the concordance interval of this node (set by MinPathsMinDiscordantNodes when a
+                # solution counted the node as concordant only within the tolerances of the solver, see there)
+                margin = self._discordance_margins.get(self.G_internal.get_condensed_node((a, b)), 0.0)
+                if margin > 0:
+                    margin = min(margin, (concordant_ub - concordant_lb) / 4)
+                    concordant_lb, concordant_ub = concordant_lb + margin, concordant_ub - margin
 
                 self.solver.add_constraint(
                     self.discordant_low_vars[(a, b)] + self.discordant_high_vars[(a, b)] <= 1,

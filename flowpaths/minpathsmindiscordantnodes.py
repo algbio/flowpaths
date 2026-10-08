@@ -849,6 +849,31 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
     discordance_k_search = "linear"
     heuristic_start_time_limit = 5.0
 
+    # The number of re-solves of the same k with margins inside the intervals of the nodes counted as concordant only
+    # within the tolerances of the solver (see _solve_lexicographic)
+    margin_retries = 3
+
+    def _offending_nodes(self, solution: dict) -> list:
+        """The nodes that the model counted as concordant (`solution["discordant_nodes"]`) but whose explained flow
+        is outside their interval in the evaluation (`_evaluated_discordance`)."""
+        kw = self.kwargs
+        graph, flow_attr = kw["G"], kw["flow_attr"]
+        explained = {v: 0.0 for v in graph.nodes()}
+        for path, weight in zip(solution.get("paths", []), solution.get("weights", [])):
+            for v in path:
+                if v in explained:
+                    explained[v] += weight
+        offending = []
+        for v, data in graph.nodes(data=True):
+            if flow_attr not in data or (solution.get("discordant_nodes") or {}).get(v, 0):
+                continue
+            lb, ub, _, _ = kmindiscordantnodes.discordance_thresholds(data[flow_attr], kw["discordance_tolerance"],
+                                                                     kw["weight_type"])
+            tol = self.lexicographic_evaluation_tolerance * max(1.0, abs(float(data[flow_attr])))
+            if explained[v] < lb - tol or explained[v] > ub + tol:
+                offending.append(v)
+        return offending
+
     def _record_auto_mode_report(self):
         report = getattr(self, "_auto_mode_report", None)
         if report is not None and isinstance(self.solve_statistics, dict):
@@ -979,6 +1004,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
                                                             key=lambda t: -t[0]) if len(p) > 0]
 
         k_history = []
+        margins = {}
         best_model, best_value, best_k, best_solution = None, None, None, None
         solve_status = None
         incumbent = None
@@ -1018,54 +1044,80 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
                 so["time_limit"] = min(so.get("time_limit", float("inf")), remaining)
                 model_kwargs["solver_options"] = so
             t_k = time.perf_counter()
-            model = self.model_type(**model_kwargs, k=k)
-            start_set = False
-            heuristic = None
-            if use_heuristic:
-                t_h = time.perf_counter()
-                budget = min(self.heuristic_start_time_limit, 0.05 * max(0.0, self.time_limit - self.solve_time_elapsed))
-                if best_solution is None:
-                    seed = [list(p) for p in (self._path_cover_seed_info or {}).get("seed_paths", []) if p]
-                    if 0 < len(seed) <= k:
-                        heuristic = self._fit_weights(seed + [seed[0]] * (k - len(seed)), budget)
-                else:
-                    current = [list(p) for p in best_solution["paths"]]
-                    extra = next((p for p in witness_paths_by_weight if p not in current), None)
-                    if extra is not None and len(current) < k:
-                        heuristic = self._fit_weights(current + [list(extra)] * (k - len(current)), budget)
+            for attempt in range(self.margin_retries + 1):
+                if margins:
+                    options["discordance_margins"] = dict(margins)
+                    model_kwargs["optimization_options"] = options
+                model = self.model_type(**model_kwargs, k=k)
+                start_set = False
+                heuristic = None
+                if use_heuristic:
+                    t_h = time.perf_counter()
+                    budget = min(self.heuristic_start_time_limit, 0.05 * max(0.0, self.time_limit - self.solve_time_elapsed))
+                    if best_solution is None:
+                        seed = [list(p) for p in (self._path_cover_seed_info or {}).get("seed_paths", []) if p]
+                        if 0 < len(seed) <= k:
+                            heuristic = self._fit_weights(seed + [seed[0]] * (k - len(seed)), budget)
+                    else:
+                        current = [list(p) for p in best_solution["paths"]]
+                        extra = next((p for p in witness_paths_by_weight if p not in current), None)
+                        if extra is not None and len(current) < k:
+                            heuristic = self._fit_weights(current + [list(extra)] * (k - len(current)), budget)
+                    if heuristic is not None:
+                        heuristic_value = self._evaluated_discordance(heuristic)
+                        entry_h = {"value": heuristic_value, "time": time.perf_counter() - t_h}
+                        stats.setdefault("heuristic", []).append([k, heuristic_value, round(entry_h["time"], 3)])
+                        if best_value is not None and heuristic_value >= best_value:
+                            heuristic = None
                 if heuristic is not None:
-                    heuristic_value = self._evaluated_discordance(heuristic)
-                    entry_h = {"value": heuristic_value, "time": time.perf_counter() - t_h}
-                    stats.setdefault("heuristic", []).append([k, heuristic_value, round(entry_h["time"], 3)])
-                    if best_value is not None and heuristic_value >= best_value:
-                        heuristic = None
-            if heuristic is not None:
-                start_set = model.set_mip_start_from_solution(
-                    [model._get_seed_internal_path(p) for p in heuristic["paths"]], heuristic["weights"])
-            elif best_solution is not None:
-                start_set = model.set_mip_start_from_solution(
-                    [model._get_seed_internal_path(p) for p in best_solution["paths"]], best_solution["weights"])
-            elif witness is not None and k >= witness_k:
-                # (the paths of the witness, in the node-expanded graph, without the source and sink of its own st-DAG)
-                start_set = model.set_mip_start_from_solution([p[1:-1] for p in witness["_paths_internal_st"]],
-                                                              witness["weights"])
-            model.solve()
-            status = model.solver.get_model_status()
-            entry = {"k": k, "model_status": status, "solved": bool(model.is_solved()), "mip_start": start_set,
-                     "time": time.perf_counter() - t_k}
-            k_history.append(entry)
-            if model.is_solved():
-                found_any = True
+                    start_set = model.set_mip_start_from_solution(
+                        [model._get_seed_internal_path(p) for p in heuristic["paths"]], heuristic["weights"])
+                elif best_solution is not None:
+                    start_set = model.set_mip_start_from_solution(
+                        [model._get_seed_internal_path(p) for p in best_solution["paths"]], best_solution["weights"])
+                elif witness is not None and k >= witness_k:
+                    # (the paths of the witness, in the node-expanded graph, without the source and sink of its own st-DAG)
+                    start_set = model.set_mip_start_from_solution([p[1:-1] for p in witness["_paths_internal_st"]],
+                                                                  witness["weights"])
+                model.solve()
+                status = model.solver.get_model_status()
+                entry = {"k": k, "model_status": status, "solved": bool(model.is_solved()), "mip_start": start_set,
+                         "time": time.perf_counter() - t_k}
+                k_history.append(entry)
+                solution, value = None, None
+                if not model.is_solved():
+                    break
                 # The number of discordant nodes of the solution, evaluated from its paths and weights (a true upper
-                # bound on OPT(k)): within the feasibility tolerance, the solver can take a node as concordant whose
-                # explained flow is slightly outside the interval (e.g. a path of the minimum weight 1e-4 through a
-                # node of flow 0, with integrality tolerance 1e-6 times a big-M of the weight bound)
+                # bound on OPT(k)), after the weight polish. Within the tolerances, the solver can count a node as
+                # concordant whose explained flow is outside its interval: by up to the integrality tolerance times the
+                # weight bound in the products w x(e) (1e-4 on a node of flow 3.28 with weights up to 121, graph 565;
+                # the min weight 1e-4 through a node of flow 0). Then the same k is solved again with a margin inside
+                # the interval of these nodes (4 tolerance x weight bound x k, at most a quarter of the interval).
                 solution = self._polish_weights(model.get_solution(remove_empty_paths=False))
                 value = self._evaluated_discordance(solution)
+                model_value = model.get_objective_value()
+                if value <= model_value:
+                    break
+                stats["numerical_discrepancies"] = stats.get("numerical_discrepancies", 0) + 1
+                offending = self._offending_nodes(solution)
+                if attempt == self.margin_retries or not offending or self.solve_time_elapsed >= self.time_limit:
+                    break
+                tol = float((kw.get("solver_options") or {}).get("tolerance", 1e-6))
+                base = 4 * tol * float(getattr(model, "path_weights_ub", 1.0)) * k
+                for v in offending:
+                    margins[v] = max(base, 4 * margins.get(v, 0.0))
+                stats["margin_retries"] = stats.get("margin_retries", 0) + 1
+                entry.update(model_status="margin_retry", objective=value, model_objective=model_value)
+                t_k = time.perf_counter()
+                if self.time_limit != float("inf"):
+                    so = dict(model_kwargs.get("solver_options") or {})
+                    so["time_limit"] = max(0.01, self.time_limit - self.solve_time_elapsed)
+                    model_kwargs["solver_options"] = so
+            if model.is_solved():
+                found_any = True
                 entry["objective"] = value
                 if value != model.get_objective_value():
                     entry["model_objective"] = model.get_objective_value()
-                    stats["numerical_discrepancies"] = stats.get("numerical_discrepancies", 0) + 1
                 if best_value is None or value < best_value:
                     best_model, best_value, best_k = model, value, k
                     best_solution = solution

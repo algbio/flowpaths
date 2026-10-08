@@ -268,6 +268,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     # the objective target of the main (M)ILP (stop at a solution within it; MinPathsMinDiscordantNodes, the lower
     # bound on the number of discordant nodes over all k)
     "objective_target",
+    # kMinDiscordantNodes: margins inside the concordance intervals of some nodes (MinPathsMinDiscordantNodes, notes/43)
+    "discordance_margins",
     # MinFlowDecomp: stop the loop over k above this value (the MFD step of flowpaths/utils/exactflow.py)
     "exact_flow_max_k",
 }
