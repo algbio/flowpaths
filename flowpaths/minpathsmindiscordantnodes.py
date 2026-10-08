@@ -46,6 +46,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         min_num_paths: int = None,
         max_num_paths: int = 2**64,
         time_limit: float = float("inf"),
+        lexicographic: bool = True,
     ):
         """
         Build a MinPathsMinDiscordantNodes optimizer.
@@ -88,6 +89,22 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         time_limit : float, default=inf
             Global time limit in seconds. For multi-component graphs, each
             component receives the remaining budget.
+        lexicographic : bool, default=True
+            The objective: with ``True``, the minimum number of discordant
+            nodes over all numbers of paths k, and then the smallest k with it
+            (MultiTrans' objective, exactly). A lower bound D on the number of
+            discordant nodes over all k (one minimum-discordance flow MILP,
+            see ``flowpaths/utils/discordancebound.py``) stops the search over
+            k at the first k whose optimum is D; the model for k + 1 gets the
+            objective cutoff OPT(k) - 1 and the solution for k (plus a path of
+            weight 0) as MIP start. If D is not certified as attainable (with
+            subsequence constraints, rarely), the search stops at the first k
+            with OPT(k) <= D (optimal), or at the first k whose optimum equals
+            that of k - 1 once it is at most the attainable value of the
+            bound's witness (the fallback rule, reported in
+            ``solve_statistics["lexicographic"]["certified"] = False``). With
+            ``False``, the former rule: the search stops at the first k where
+            the optimum does not improve, and returns the previous k.
         """
         self._is_componentized = False
         self._component_graphs = []
@@ -102,6 +119,8 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         self._round_flow_values_to_int = round_flow_values_to_int
         self._flow_values_divisor = self._validate_flow_values_divisor(flow_values_divisor)
         self._original_graph = G.copy()
+        self._lexicographic = bool(lexicographic)
+        self._lexicographic_statistics = None
 
         self._model_init_kwargs = {
             "flow_attr": flow_attr,
@@ -117,6 +136,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             "min_num_paths": min_num_paths,
             "max_num_paths": max_num_paths,
             "time_limit": time_limit,
+            "lexicographic": lexicographic,
         }
 
         G = self._get_preprocessed_graph_with_scaled_flows(
@@ -314,7 +334,10 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             G=ne_graph,
             cover_type="edge",
             subpath_constraints=expanded_subpath_constraints,
-            elements_to_ignore=ne_graph.edges_to_ignore,
+            # E30: kMinDiscordantNodes covers every node and every edge (the edges (u.1, v.0) too), so the paths must
+            # cover all edges of the node-expanded graph; ignoring the edges (u.1, v.0) gave a lower bound that could
+            # be infeasible for the model (a cover of the nodes and the constraints needing fewer paths)
+            elements_to_ignore=[],
             # the path cover is on the node-expanded graph, so the additional starts (ends) are the nodes v.0 (v.1)
             additional_starts=ne_graph.get_expanded_additional_starts(additional_starts or []),
             additional_ends=ne_graph.get_expanded_additional_ends(additional_ends or []),
@@ -425,6 +448,10 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             "path_cover_seed_solved": True,
             "solve_mode": "trivial_single_node",
         }
+        self._lexicographic_statistics = {"best_value": 0, "best_k": 1, "lower": 0, "certified": True,
+                                          "certified_optimal": True}
+        if self._lexicographic:
+            self.solve_statistics["lexicographic"] = self._lexicographic_statistics
         self.set_solved()
         utils.logger.info(
             f"{__name__}: Solved isolated single-node graph via direct shortcut.",
@@ -537,6 +564,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             min_num_paths=self._model_init_kwargs["min_num_paths"],
             max_num_paths=self._model_init_kwargs["max_num_paths"],
             time_limit=remaining_time,
+            lexicographic=self._model_init_kwargs["lexicographic"],
         )
 
     def _merge_component_solutions(self, solutions):
@@ -585,7 +613,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             if self._solve_trivial_single_node_graph(graph):
                 return True
 
-            solved = super().solve()
+            solved = self._solve_lexicographic() if self._lexicographic else super().solve()
             self._merge_path_cover_seed_info_into_statistics()
             if not solved:
                 self._log_single_component_failure()
@@ -667,11 +695,292 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             "solve_status": numpathsoptimization.NumPathsOptimization.solved_status_name,
             "solve_time": self.solve_time_elapsed,
         }
+        if self._lexicographic:
+            # the lexicographic optimum of the graph is the sum of those of its components (they are independent)
+            component_stats = [getattr(m, "_lexicographic_statistics", None) or
+                               (m.solve_statistics or {}).get("lexicographic") for m in self._component_models]
+            self.solve_statistics["lexicographic"] = {
+                "components": len(self._component_solutions),
+                "best_value": sum((st or {}).get("best_value") or 0 for st in component_stats),
+                "best_k": sum(len(sol.get("paths", [])) for sol in self._component_solutions),
+                "lower": sum((st or {}).get("lower") or 0 for st in component_stats),
+                "certified": all((st or {}).get("certified", True) for st in component_stats),
+                "certified_optimal": all((st or {}).get("certified_optimal", True) for st in component_stats),
+            }
         utils.logger.info(
             f"{__name__}: Multi-component solve completed. Total objective={self._component_objective_value}, solve_time={self.solve_time_elapsed:.3f}s.",
         )
         self.set_solved()
         return True
+
+    # The tolerance of the evaluation of the discordant nodes in the lexicographic loop: relative to the flow value of
+    # the node, with an absolute floor of the same value (as the independent evaluator of the MultiTrans comparison)
+    lexicographic_evaluation_tolerance = 1e-6
+
+    def _evaluated_discordance(self, solution: dict) -> int:
+        """The number of nodes of the (preprocessed) graph whose explained flow in `solution` (in the original nodes,
+        with the weights of the model) is outside its concordance interval (`kmindiscordantnodes.discordance_thresholds`),
+        up to `lexicographic_evaluation_tolerance` (relative, with the same absolute floor)."""
+        kw = self.kwargs
+        graph, flow_attr = kw["G"], kw["flow_attr"]
+        explained = {v: 0.0 for v in graph.nodes()}
+        for path, weight in zip(solution.get("paths", []), solution.get("weights", [])):
+            for v in path:
+                if v in explained:
+                    explained[v] += weight
+        count = 0
+        for v, data in graph.nodes(data=True):
+            if flow_attr not in data:
+                continue
+            lb, ub, _, _ = kmindiscordantnodes.discordance_thresholds(data[flow_attr], kw["discordance_tolerance"],
+                                                                     kw["weight_type"])
+            tol = self.lexicographic_evaluation_tolerance * max(1.0, abs(float(data[flow_attr])))
+            if explained[v] < lb - tol or explained[v] > ub + tol:
+                count += 1
+        return count
+
+    # The weight polish (_polish_weights): the target margin inside the concordance intervals, relative to the flow
+    # value of the node
+    weight_polish_margin = 1e-5
+
+    def _polish_weights(self, solution: dict) -> dict:
+        """
+        The same paths, with weights moved inside the concordance intervals of the nodes that the model counted as
+        concordant (one LP over the k weights: maximize the margin t <= 1, with the explained flow of every such node
+        in [lb + t s, ub - t s], s = `weight_polish_margin` max(1, f), at most a quarter of the interval; a path covering
+        a subsequence constraint keeps its minimum weight). Within the feasibility tolerance, the solvers return
+        explained flows up to about 1e-6 outside the intervals (Gurobi puts them exactly there); after the polish, the
+        evaluation does not depend on the tolerance. Returns `solution` unchanged if the LP fails or does not lower
+        the evaluated number of discordant nodes or the margin.
+        """
+        import flowpaths.utils.solverwrapper as sw
+        kw = self.kwargs
+        graph, flow_attr, weight_type = kw["G"], kw["flow_attr"], kw["weight_type"]
+        paths, weights = solution.get("paths", []), solution.get("weights", [])
+        model_discordant = solution.get("discordant_nodes", {})
+        if weight_type == int or not paths:
+            return solution
+        concordant = [v for v, data in graph.nodes(data=True) if flow_attr in data and not model_discordant.get(v, 0)]
+        constraints = kw.get("subsequence_constraints") or []
+        min_weight = kw.get("subsequence_constraints_min_weight")
+        if min_weight is None:
+            min_weight = 100 * (kw.get("solver_options") or {}).get("tolerance", sw.SolverWrapper.tolerance)
+
+        def covers(path, constraint):
+            position = 0
+            for v in path:
+                if position < len(constraint) and v == constraint[position]:
+                    position += 1
+            return position == len(constraint)
+
+        try:
+            options = {key: value for key, value in (kw.get("solver_options") or {}).items()
+                       if key not in ("objective_cutoff", "objective_target", "build_time_limit")}
+            options["time_limit"] = min(options.get("time_limit", float("inf")), 10.0)
+            solver = sw.SolverWrapper(**options)
+            w_ub = max([float(w) for w in weights] + [0.0]) + 1.0
+            indexes = list(range(len(paths)))
+            w = solver.add_variables(indexes, name_prefix="w", lb=0, ub=w_ub, var_type="continuous")
+            t = solver.add_variables([0], name_prefix="t", lb=0, ub=1, var_type="continuous")[0]
+            for i, path in enumerate(paths):
+                if weights[i] >= 0.5 * min_weight and any(covers(path, c) for c in constraints):
+                    solver.add_constraint(w[i] >= min_weight, name=f"minw_{i}")
+            through = {v: [] for v in graph.nodes()}
+            for i, path in enumerate(paths):
+                for v in path:
+                    if v in through:
+                        through[v].append(i)
+            for v in concordant:
+                f = float(graph.nodes[v][flow_attr])
+                lb, ub, _, _ = kmindiscordantnodes.discordance_thresholds(f, kw["discordance_tolerance"], weight_type)
+                margin = min(self.weight_polish_margin * max(1.0, abs(f)), (ub - lb) / 4)
+                expr = solver.quicksum(w[i] for i in through[v]) if through[v] else 0
+                if not through[v]:
+                    continue
+                solver.add_constraint(expr - margin * t >= lb, name=f"lb_{v}")
+                solver.add_constraint(expr + margin * t <= ub, name=f"ub_{v}")
+            solver.set_objective(t, sense="maximize")
+            solver.optimize()
+            if solver.get_model_status() != "kOptimal":
+                return solution
+            values = solver.get_values(w)
+        except Exception as e:  # pragma: no cover - defensive
+            utils.logger.debug(f"{__name__}: weight polish failed ({e!r})")
+            return solution
+        polished = dict(solution)
+        polished["weights"] = [max(0.0, float(values[i])) for i in indexes]
+        if self._evaluated_discordance(polished) > self._evaluated_discordance(solution):
+            return solution
+        polished["discordant_nodes"] = dict(model_discordant)
+        polished["_weights_polished"] = True
+        return polished
+
+    # The largest fraction of the time limit spent on the lower bound over all k (flowpaths/utils/discordancebound.py)
+    lexicographic_bound_time_fraction = 0.25
+
+    def _solve_lexicographic(self) -> bool:
+        """
+        The loop over k for the lexicographic objective (see `lexicographic` in __init__; notes/43 §1).
+
+        OPT(k), the minimum number of discordant nodes with k paths, is non-increasing in k: a solution with k paths
+        plus a path of weight 0 (which covers no constraint, as subpath_vars may stay 0 for it) is a solution with
+        k + 1 paths with the same explained flow, hence the same discordant nodes. So the loop goes up from the first
+        feasible k (the minimum path cover of all edges and the constraints) until OPT(k) reaches the lower bound D
+        over all k; the model for k + 1 only looks for solutions with at most OPT(k) - 1 discordant nodes (objective
+        cutoff), stops as soon as it finds one with D (objective target), and starts from the solution for k.
+        """
+        from flowpaths.utils import discordancebound
+
+        self.solve_time_start = time.perf_counter()
+        kw = self.kwargs
+        solver_options = dict(kw.get("solver_options") or {})
+        stats = {"lower": None, "upper": None, "certified": False, "witness_k": None, "decisions": []}
+        self._lexicographic_statistics = stats
+
+        bound_time = self.lexicographic_bound_time_fraction * self.time_limit if self.time_limit != float("inf") \
+            else float("inf")
+        try:
+            bounds = discordancebound.compute_discordance_bounds(
+                G=kw["G"], flow_attr=kw["flow_attr"], discordance_tolerance=kw["discordance_tolerance"],
+                weight_type=kw["weight_type"], subsequence_constraints=kw.get("subsequence_constraints") or [],
+                additional_starts=kw.get("additional_starts") or [], additional_ends=kw.get("additional_ends") or [],
+                min_weight=kw.get("subsequence_constraints_min_weight"),
+                solver_options=solver_options, time_limit=bound_time)
+        except Exception as e:  # pragma: no cover - defensive: without a bound, the fallback rule applies
+            utils.logger.warning(f"{__name__}: the lower bound on the discordant nodes failed ({e!r}); fallback rule")
+            bounds = {"lower": 0, "upper": None, "certified": False, "witness": None, "time": 0.0}
+        lower, upper, certified = bounds["lower"], bounds["upper"], bounds["certified"]
+        witness = bounds.get("witness")
+        witness_k = len(witness["paths"]) if witness else None
+        stats.update(lower=lower, upper=upper, certified=certified, witness_k=witness_k,
+                     bound_time=bounds.get("time"), bound_stage=bounds.get("stage"))
+
+        k_history = []
+        best_model, best_value, best_k, best_solution = None, None, None, None
+        solve_status = None
+        incumbent = None
+        k_start = max(self.min_num_paths, self.get_lowerbound_k())
+        stats["k_start"] = k_start
+        found_any = False
+        for k in range(k_start, self.max_num_paths + 1):
+            if best_value is not None and best_value <= lower:
+                solve_status = "solved"
+                stats["decisions"].append({"k": k, "decision": "lower bound reached"})
+                break
+            remaining = self.time_limit - self.solve_time_elapsed
+            if remaining <= 0:
+                solve_status = "timeout"
+                break
+            if witness is not None and k >= witness_k and (best_value is None or best_value > upper):
+                if certified:
+                    # the witness has the minimum number of discordant nodes over all k, and no smaller k has it
+                    best_model, best_k = None, witness_k
+                    best_solution = {"paths": [list(p) for p in witness["paths"]], "weights": list(witness["weights"])}
+                    best_value = self._evaluated_discordance(best_solution)
+                    stats["decisions"].append({"k": k, "decision": "witness"})
+                    solve_status = "solved"
+                    break
+            model_kwargs = self._add_preprocessing_cache(deepcopy(kw))
+            options = dict(model_kwargs.get("optimization_options") or {})
+            # the discordant-node count is an integer: cutoff OPT(k - 1) - 1, target D (with a margin of 1/2)
+            if best_value is not None:
+                options["objective_cutoff"] = best_value - 0.5
+            options["objective_target"] = lower + 0.5
+            model_kwargs["optimization_options"] = options
+            if self.time_limit != float("inf"):
+                so = dict(model_kwargs.get("solver_options") or {})
+                so["time_limit"] = min(so.get("time_limit", float("inf")), remaining)
+                model_kwargs["solver_options"] = so
+            t_k = time.perf_counter()
+            model = self.model_type(**model_kwargs, k=k)
+            start_set = False
+            if best_solution is not None:
+                start_set = model.set_mip_start_from_solution(best_solution["_paths_internal"], best_solution["weights"])
+            elif witness is not None and k >= witness_k:
+                # (the paths of the witness, in the node-expanded graph, without the source and sink of its own st-DAG)
+                start_set = model.set_mip_start_from_solution([p[1:-1] for p in witness["_paths_internal_st"]],
+                                                              witness["weights"])
+            model.solve()
+            status = model.solver.get_model_status()
+            entry = {"k": k, "model_status": status, "solved": bool(model.is_solved()), "mip_start": start_set,
+                     "time": time.perf_counter() - t_k}
+            k_history.append(entry)
+            if model.is_solved():
+                found_any = True
+                # The number of discordant nodes of the solution, evaluated from its paths and weights (a true upper
+                # bound on OPT(k)): within the feasibility tolerance, the solver can take a node as concordant whose
+                # explained flow is slightly outside the interval (e.g. a path of the minimum weight 1e-4 through a
+                # node of flow 0, with integrality tolerance 1e-6 times a big-M of the weight bound)
+                solution = self._polish_weights(model.get_solution(remove_empty_paths=False))
+                value = self._evaluated_discordance(solution)
+                entry["objective"] = value
+                if value != model.get_objective_value():
+                    entry["model_objective"] = model.get_objective_value()
+                    stats["numerical_discrepancies"] = stats.get("numerical_discrepancies", 0) + 1
+                if best_value is None or value < best_value:
+                    best_model, best_value, best_k = model, value, k
+                    best_solution = solution
+                    continue
+                # (the cutoff makes an equal value impossible; kept for safety, e.g. a solver ignoring the cutoff)
+                plateau = True
+            elif status == "kInfeasible" and best_value is not None:
+                # no solution with fewer discordant nodes than for k - 1: OPT(k) = OPT(k - 1)
+                entry["model_status"] = "cutoff"
+                plateau = True
+            elif status == "kInfeasible" and not found_any:
+                # (not expected after E30: the first k is the minimum cover of all edges and the constraints)
+                continue
+            else:
+                if status == "kTimeLimit":
+                    solve_status = "timeout"
+                    if model.has_incumbent_solution():
+                        value = model.get_incumbent_objective_value()
+                        if best_value is None or value < best_value:
+                            incumbent = ({key: val for key, val in model.get_incumbent_solution(remove_empty_paths=False).items()
+                                          if not key.startswith("_")}, value)
+                else:
+                    solve_status = "infeasible" if not found_any else "timeout"
+                break
+            if plateau and not certified and (upper is None or best_value <= upper):
+                # the fallback rule: the bound is not certified, and the optimum has reached the attainable value of
+                # the witness (if any) and does not improve from k - 1 to k
+                stats["decisions"].append({"k": k, "decision": "fallback plateau"})
+                solve_status = "solved"
+                break
+            if self.solve_time_elapsed >= self.time_limit:
+                solve_status = "timeout"
+                break
+        else:
+            solve_status = "solved" if best_value is not None else "infeasible"
+        if solve_status is None:
+            solve_status = "solved" if best_value is not None else "infeasible"
+
+        stats.update(best_value=best_value, best_k=best_k, certified_optimal=bool(
+            best_value is not None and solve_status == "solved" and (best_value <= lower or (certified and best_value == upper))))
+        self.solve_statistics = {
+            "solve_status": solve_status,
+            "solve_time": self.solve_time_elapsed,
+            "k_history": k_history,
+            "lexicographic": stats,
+        }
+        if solve_status == "solved" and best_solution is not None:
+            if best_model is not None:
+                self.solve_statistics.update(best_model.solve_statistics)
+                self.solve_statistics["solve_status"] = "solved"
+                self.solve_statistics["solve_time"] = self.solve_time_elapsed
+                self.solve_statistics["k_history"] = k_history
+                self.solve_statistics["lexicographic"] = stats
+            self.model = best_model if best_model is not None else SimpleNamespace(k=best_k, solve_statistics={})
+            self._solution = {key: val for key, val in best_solution.items() if not key.startswith("_") or key == "_paths_internal"}
+            self.set_solved()
+            return True
+        if solve_status == "timeout":
+            if incumbent is not None:
+                self._incumbent_solution, self._incumbent_objective_value = incumbent
+            elif best_solution is not None:
+                self._incumbent_solution = {key: val for key, val in best_solution.items() if not key.startswith("_")}
+                self._incumbent_objective_value = best_value
+        return False
 
     def get_solution(self, remove_empty_paths=True):
         """Return merged solution, optionally removing empty paths."""

@@ -601,7 +601,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
     def _has_constraints(self) -> bool:
         # Whether the wrapped model gets non-empty subpath (DAG models) or subset (models with cycles) constraints
-        return bool(self.kwargs.get("subpath_constraints")) or bool(self.kwargs.get("subset_constraints"))
+        return bool(self.kwargs.get("subpath_constraints")) or bool(self.kwargs.get("subset_constraints")) \
+            or bool(self.kwargs.get("subsequence_constraints"))
 
     # The largest fraction of time_limit spent on the lower bound of the wrapped model (see get_lowerbound_k)
     lowerbound_time_fraction = 0.25
