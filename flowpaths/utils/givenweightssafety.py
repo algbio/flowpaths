@@ -287,13 +287,17 @@ class ModelGivenWeightsSafety:
     - `exact_quadratic`: ls: whether the budget is the exact quadratic one.
     - `objective_integral`: whether X's objective value is always an integer (for the early stop).
     - `improve_upper_bound`: lae, ls: also run the restricted master heuristic, and use its solution if it is better.
+    - `solution_check`: `None`, or a function `(paths, weights) -> bool` (paths as lists of nodes of `D` from its source
+      to its sink) telling whether a solution of the restricted master heuristic is feasible for the model (E60: when the
+      model's subpath constraints are not all passed as `subpath_constraints`, e.g. with partial coverage or partially
+      used constraints, the restricted master does not enforce them, and its solutions are used only if they pass).
     - `solver_options`, `time_limit`.
     """
 
     def __init__(self, D, k, kind, terms, t, U=None, heuristic=None, penalties=None, subpath_constraints=(),
                  min_weight=1, known_safe_lists=(), required_edges=(), cover_edges=None, weight_ub=None, slack_ub=None, slack_factor=1.0,
                  exact_quadratic=False, objective_integral=False, improve_upper_bound=True, solver_options=None,
-                 time_limit=DEFAULT_TIME_LIMIT):
+                 time_limit=DEFAULT_TIME_LIMIT, solution_check=None):
         if kind not in KINDS:
             raise ValueError(f"kind must be one of {KINDS}, not {kind}")
         self.D = D
@@ -317,6 +321,7 @@ class ModelGivenWeightsSafety:
         self.exact_quadratic = bool(exact_quadratic)
         self.objective_integral = bool(objective_integral)
         self.improve_upper_bound = bool(improve_upper_bound)
+        self.solution_check = solution_check
         self.solver_options = {key: value for key, value in (solver_options or {}).items() if key != "time_limit"}
         self.time_limit = float(time_limit)
         self.tolerance = float(self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
@@ -787,10 +792,15 @@ class ModelGivenWeightsSafety:
     # ------------------------------------------------------------------ main entry point
     def _run_heuristic(self, deadline, extra_candidates=()):
         try:
-            return self._restricted_master(deadline, extra_candidates=extra_candidates)
+            result = self._restricted_master(deadline, extra_candidates=extra_candidates)
         except Exception as exception:  # a heuristic only
             utils.logger.warning(f"{__name__}: the restricted master heuristic failed: {exception}")
             return None
+        # E60: a solution violating constraints of the model that X does not contain is not an upper bound
+        if result is not None and self.solution_check is not None and not self.solution_check(result[1], result[2]):
+            self.stats["heuristic_rejected_by_model_check"] = self.stats.get("heuristic_rejected_by_model_check", 0) + 1
+            return None
+        return result
 
     def _set_upper_bound(self, U):
         self.U = float(U)
@@ -973,11 +983,27 @@ def model_penalties(model) -> dict:
 
 
 def model_subpath_constraints(model) -> list:
-    """The input subpath constraints as lists of model edges, if they must be fully covered (otherwise none: dropping
-    constraints keeps R_agg a relaxation)."""
-    if model.subpath_constraints_coverage != 1 or model.subpath_constraints_coverage_length not in (None, 1):
+    """The input subpath constraints as lists of model edges, if every solution covers each of them entirely (otherwise
+    none: dropping constraints keeps R_agg a relaxation; partial coverage, or partially used constraints, see
+    flowpaths/utils/subpathused.py). Then the model passes `model_solution_check(model)` to the engine (E60)."""
+    from flowpaths.utils import subpathused
+    if not subpathused.constraints_hold_entirely(model):
         return []
     return [[edge for (edge, _, _) in triples] for triples in model._subpath_constraints_model]
+
+
+def model_solution_check(model):
+    """E60: if the model has input subpath constraints that `model_subpath_constraints` does not pass to R_agg, the
+    check of the solutions of the restricted master heuristic against them (paths as lists of nodes of the model graph
+    from its source to its sink); otherwise `None`."""
+    if model.num_input_subpath_constraints == 0 or len(model_subpath_constraints(model)) > 0:
+        return None
+    weight_type = getattr(model, "weight_type", int)
+
+    def check(paths, weights):
+        paths_edges = [set(e for me in _path_edges(P) for e in model.contraction.get_expansion(me)) for P in paths]
+        return model._subpath_constraints_satisfied_by_edges(paths_edges, list(weights), weight_type, tolerance=1e-9)
+    return check
 
 
 def weight_bound(max_flow_value: float, model, constraints: list) -> int:

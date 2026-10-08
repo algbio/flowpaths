@@ -141,6 +141,8 @@ class stDAG(AbstractSourceSinkGraph):
         length_attr: str = None,
         solver_options: dict = None,
         on_timeout: str = "raise",
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
     ) -> int:
         """
         Calculate and return the width of the graph.
@@ -156,7 +158,9 @@ class stDAG(AbstractSourceSinkGraph):
 
         With `subpath_constraints`, the width is the minimum number of paths covering the edges and satisfying the constraints
         (computed with [`MinPathCover`](minimum-path-cover.md): by one minimum flow if the constraints are contiguous
-        with full coverage, otherwise by its ILPs within the time limit of `solver_options`).
+        with full coverage, otherwise by its ILPs within the time limit of `solver_options`). With
+        `subpath_constraints_used` / `subpath_constraints_used_length` < 1, only that fraction of them must be used (see
+        flowpaths/utils/subpathused.py).
         If this does not finish within the time limit:
 
         - with `on_timeout="raise"` (the default), a `ValueError` is raised;
@@ -185,6 +189,8 @@ class stDAG(AbstractSourceSinkGraph):
                 subpath_constraints=subpath_constraints,
                 subpath_constraints_coverage=subpath_constraints_coverage,
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
+                subpath_constraints_used=subpath_constraints_used,
+                subpath_constraints_used_length=subpath_constraints_used_length,
                 length_attr=length_attr,
                 elements_to_ignore=edges_to_ignore_list,
                 additional_starts=list(self.additional_starts),

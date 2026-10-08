@@ -67,7 +67,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
             The relative threshold for change (in absolute value) in objective value between iterations to determine stopping the optimization. 
             This is computed as the difference in objective value between iterations divided by the objective value of the previous iteration.
-            Default is `None`.
+            Default is `None`. For [k-Least Absolute Errors](k-least-absolute-errors.md) and
+            [k-Least Squares](k-least-squares.md) we recommend 0.3 (see
+            [choosing the stopping threshold](numpathsoptimization.md#choosing-the-stopping-threshold)).
 
             !!! warning "Pass at least one stopping criterion"
                 At least one of the stopping criterion must be set: `stop_on_first_feasible`, `stop_on_delta_abs`, `stop_on_delta_rel`.

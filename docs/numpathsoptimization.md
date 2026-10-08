@@ -27,6 +27,32 @@ mfd_model = fp.NumPathsOptimization(
         )
 ```
 
+## Choosing the stopping threshold
+
+The library has no default threshold: you must pass `stop_on_first_feasible`, `stop_on_delta_abs` or `stop_on_delta_rel`.
+For [k-Least Absolute Errors](k-least-absolute-errors.md) and [k-Least Squares](k-least-squares.md) we recommend
+`stop_on_delta_rel=0.3` (stop when one more path improves the objective by less than 30%):
+
+``` python
+model = fp.NumPathsOptimization(
+        model_type=fp.kLeastAbsErrors,
+        stop_on_delta_rel=0.3,
+        G=graph,
+        flow_attr="flow",
+        optimization_options={"mode": "auto"},
+        )
+```
+
+In our measurements (1 thread, 60 s for the whole loop) it gave the same number of paths and the same paths as 0.1
+where the data are clean (viral contig variation graphs with the true number of haplotypes: 36–37 of 46 graphs solved
+instead of 10–11, since the lower bound valid for every k already stops the loop; SIRV intron graphs: the same results,
+1.05–1.26× faster), and solved more graphs with higher precision on noisy simulated transcript graphs (kLeastAbsErrors
++17 / +18 of 105, kLeastSquares +22; path precision 0.68–0.71 → 0.82–0.86 where both solve). The cost: on wide noisy
+graphs without constraints the loop stops earlier and can miss true minor paths (path F1 −0.027 over 105 graphs with
+Gurobi); if recall matters more than precision there, use 0.1.
+
+## Lower bound, time limit and objective bounds
+
 The loop starts at the larger of `min_num_paths` and the lower bound `get_lowerbound_k()` of the model (for
 [k-Min Path Error](k-min-path-error.md) with subpath constraints, the constrained width, computed with
 [MinPathCover](minimum-path-cover.md)). With a finite `time_limit`, this lower bound gets at most a quarter of it

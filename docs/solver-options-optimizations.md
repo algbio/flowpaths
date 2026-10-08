@@ -275,6 +275,13 @@ and error scaling factor belongs to the component of its edges. The following op
 
 For `NumPathsOptimization`, pass the last three keys in the `optimization_options` of the model (they are read by `NumPathsOptimization`).
 
+!!! tip "Stopping threshold of NumPathsOptimization"
+
+    `NumPathsOptimization` has no default stopping threshold. With `kLeastAbsErrors` and `kLeastSquares` we recommend
+    `stop_on_delta_rel=0.3`: on clean data it gave the same paths as 0.1 and is much faster (the lower bound valid for
+    every k stops the loop early), on noisy data it solved more graphs with higher precision, at a small recall cost on
+    wide graphs without constraints. See [choosing the stopping threshold](numpathsoptimization.md#choosing-the-stopping-threshold).
+
 When a model is solved on its components, its `solve_statistics` merge those of the models of the components (times and counts are added, sets are united), with the additional keys `"component_split_components"` (the number of components), `"component_split_components_solved"`, and, for the models with a fixed number of paths, `"component_split_mode"` (`"forced"` or `"dp"`). For these models, `model.solver.get_model_status()` and `model.solver.get_objective_value()` still work, but the other methods of the solver are not available.
 
 ### 2.6 k-Least Absolute Errors: objective-bound trusted edges
@@ -511,7 +518,27 @@ T(U) needs only 0.3&ndash;0.65 k paths and the fit is 4&ndash;15&times; the gree
 `kLeastAbsErrors`. The MIP start of the existing heuristic solution helps `kLeastAbsErrors` with subpath constraints,
 and is in the auto mode there (rule "heuristic MIP start", &sect;2.7).
 
-### 2.14 Internal keys
+### 2.14 Partially used subpath constraints
+
+With `subpath_constraints_used` < 1 or `subpath_constraints_used_length` < 1 (see
+[subpath constraints](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints)), a solution may leave some
+constraints out. The optimizations that use the constraints as facts are then skipped automatically (the constraints as
+safe sequences, their edges as trusted edges, the lower bounds and minimum-flow covers with the constraints, the
+component split, the constraint-flow check of `MinFlowDecomp`, ...), and the following keys apply. All are exact.
+
+| Key | Default | What it does |
+|---|---|---|
+| `"optimize_with_forced_used_constraints"` | `True` | A constraint lying on every path through an edge that every (optimal) solution uses with a path of at least the minimum weight is used anyway: it becomes hard and counts towards the requirement; if the forced constraints meet the requirement, the others are dropped. The edges: those to cover (`kPathCover`), those with flow above k times the largest weight below the minimum weight (`kFlowDecomp`), those whose error alone exceeds the objective upper bound (`kLeastAbsErrors`, `kLeastSquares`). |
+| `"optimize_with_used_constraints_cover_bound"` | `True` | `MinPathCover`: the critical constraints (those whose removal lowers the minimum path cover, found by minimum flows) are dropped greedily while the requirement allows; the cover with the kept ones is an upper bound, and the ILPs are solved only for the smaller values of k. |
+| `"optimize_with_constraint_clique_cuts"` | `False` | For greedy cliques of pairwise-incompatible constraints (no path contains two of them), every path covers at most one: $\sum_{j \in A} r_{i,j} \le 1$. |
+| `"subpath_constraints_used_binary"` | `False` | The variables $u_j$ ("constraint j is used") binary instead of continuous in [0, 1] (the same integer solutions). |
+
+When some constraint may be left out, two exact options of other sections get a different default (an explicit value
+wins): `"optimize_with_disaggregated_subpath_constraints"` (§2.12, C1: $x_{e,i} \ge r_{i,j}$) and
+`"optimize_with_symmetry_breaking_weight_order"` (the free paths ordered by weight) are on. Together they were 1.76×
+faster with Gurobi and solved 3 more of 21 graphs with HiGHS on contig graphs (notes/40 §3).
+
+### 2.15 Internal keys
 
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"preprocessing_cache"` (the cache of `"optimize_with_cache_across_k"`), `"min_flow_cover"` (the minimum cover computed by the first `kPathCover` model of `MinPathCover`), `"restricted_weights_domain"` (the weight domain of the restricted-weight probe), `"positive_path_weights"` (set by the search over k of `MinFlowDecomp`: every solution of its `kFlowDecomp` models has only paths of positive weight), `"objective_upper_bound_source"` and `"objective_upper_bound_solution"` (the paths and weights of the solution giving `objective_upper_bound`, passed to a model rebuilt by the safety restarts). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

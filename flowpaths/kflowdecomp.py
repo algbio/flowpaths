@@ -8,6 +8,7 @@ from flowpaths.utils import automode
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import restrictedweights
+from flowpaths.utils import subpathused
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
@@ -28,6 +29,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
@@ -83,6 +86,21 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             and the coverage constraint is expressed in terms of the subpath constraint length. 
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
 
         - `subpath_constraints_min_weight : float`, optional
 
@@ -197,6 +215,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.length_attr = length_attr
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py): whether some may be left out
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -213,10 +236,15 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
             full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=solution_weights_superset)
         automode.record_report(self)
 
         greedy_solution_paths = None
+        # (the minimum weight of a path covering a subpath constraint, for the check of the greedy decomposition)
+        from flowpaths.utils import componentsplit
+        self._greedy_constraint_min_weight = componentsplit.constraint_min_weight(
+            self.weight_type, subpath_constraints_min_weight, solver_options)
         self.optimize_with_greedy = self.optimization_options.get("optimize_with_greedy", kFlowDecomp.optimize_with_greedy)
         self.optimize_with_flow_safe_paths = self.optimization_options.get("optimize_with_flow_safe_paths", kFlowDecomp.optimize_with_flow_safe_paths)
         
@@ -257,6 +285,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=subpath_constraints_min_weight,
+            subpath_constraints_used=subpath_constraints_used,
+            subpath_constraints_used_length=subpath_constraints_used_length,
             length_attr=self.length_attr, 
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
@@ -359,6 +389,15 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 )
 
     # ------------------------------------------------------------------ hooks of the core (see flowpaths/utils/safetycuts.py)
+    def _used_constraints_positive_edges(self):
+        # Partially used constraints (flowpaths/utils/subpathused.py): the paths through an edge e with an exact flow
+        # value explain f_e, so if f_e > k m' (m' = the largest weight below the minimum weight m of a path covering a
+        # constraint: ceil(m) - 1 for integer weights, m for real ones), some path of weight >= m uses e
+        import math
+        m = self._get_subpath_constraints_min_weight(self.weight_type)
+        m_below = max(0, math.ceil(m - 1e-9) - 1) if self.weight_type == int else m
+        return {e for e, f in self._exact_flow_edges().items() if f > self.k * m_below}
+
     def _exact_flow_edges(self):
         # Every edge that is not ignored has explained flow equal to its flow value
         return {edge: self.G.edges[edge][self.flow_attr] for edge in self.G.edges() if edge not in self.edges_to_ignore}
@@ -455,20 +494,16 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # (copies, since we add paths below)
         paths, weights = [list(path) for path in paths], list(weights)
 
-        # Check if the greedy decomposition satisfies the subpath constraints
+        # Check if the greedy decomposition satisfies the subpath constraints (all of them, or enough of them with
+        # partially used constraints, see flowpaths/utils/subpathused.py), with paths of at least the minimum weight.
+        # (E62: with length_attr set and coverage by number of edges, the edges used to be counted by their lengths.)
         if self.subpath_constraints:
-            for subpath in self.subpath_constraints:
-                if self.subpath_constraints_coverage_length is None:
-                    # By default, the length of the constraints is its number of edges 
-                    constraint_length = len(subpath)
-                    # And the fraction of edges that we need to cover is self.subpath_constraints_coverage
-                    coverage_fraction = self.subpath_constraints_coverage
-                else:
-                    constraint_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath)
-                    coverage_fraction = self.subpath_constraints_coverage_length
-                # If the subpath is not covered enough by the greedy decomposition, we return False
-                if gu.max_occurrence(subpath, paths, edge_lengths={(u,v): self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath}) < constraint_length * coverage_fraction:
-                    return False
+            if not subpathused.solution_satisfies(
+                    self.G, self.subpath_constraints, [set(zip(P[:-1], P[1:])) for P in paths], weights,
+                    self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr,
+                    self._greedy_constraint_min_weight, self.subpath_constraints_used, self.subpath_constraints_used_length,
+                    tolerance=1e-9):
+                return False
         
         # If all flow values are zero, the greedy finds no path to repeat below, so we leave this case to the ILP.
         if len(paths) == 0:

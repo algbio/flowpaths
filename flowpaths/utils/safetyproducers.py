@@ -677,8 +677,9 @@ def k_cover_safe_lists(model, deadline: float = None) -> list:
 
 def _full_coverage_constraints(model) -> list:
     """The subpath constraints that every solution contains entirely (coverage 1), as lists of model-graph edges."""
-    if len(model.subpath_constraints) == 0 or model.subpath_constraints_coverage != 1 \
-            or model.subpath_constraints_coverage_length not in [1, None]:
+    from flowpaths.utils import subpathused
+    # (partially used constraints may be left out by a solution, see flowpaths/utils/subpathused.py)
+    if len(model.subpath_constraints) == 0 or not subpathused.constraints_hold_entirely(model):
         return []
     return [list(R) for R in model._get_input_subpath_constraints_model() if len(R) > 0]
 

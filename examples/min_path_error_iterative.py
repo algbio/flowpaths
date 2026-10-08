@@ -24,6 +24,8 @@ def main():
     # We create a Minimum Path Error solver with default settings, 
     # by specifying that the flow value of each edge is in the attribute `flow` of the edges,
     # and that the number of paths to consider is 3.
+    # (stop_on_delta_rel: the relative improvement below which adding a path stops; with kLeastAbsErrors and
+    # kLeastSquares we recommend 0.3, see docs/numpathsoptimization.md)
     min_mpe_model = fp.NumPathsOptimization(
         model_type = fp.kMinPathError,
         stop_on_delta_rel=0.2,

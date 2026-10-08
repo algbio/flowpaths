@@ -5,6 +5,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import subpathused
 from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintgaps
 from copy import deepcopy
@@ -24,6 +25,8 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
         additional_starts: list = [],
@@ -72,6 +75,21 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
+
         - `length_attr: str`, optional
             
             The attribute name from where to get the edge lengths (or node length, if `flow_attr_origin` is `"node"`). Defaults to `None`.
@@ -113,7 +131,8 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             node_flow_attr = str(id(G_with_flow_attr)) + "_flow_attr"
             for node in G_with_flow_attr.nodes():
                 G_with_flow_attr.nodes[node][node_flow_attr] = 0 # any dummy value
-            self.G_internal = nedg.NodeExpandedDiGraph(G_with_flow_attr, node_flow_attr=node_flow_attr)
+            # (the node lengths, for subpath_constraints_coverage_length and subpath_constraints_used_length: E61)
+            self.G_internal = nedg.NodeExpandedDiGraph(G_with_flow_attr, node_flow_attr=node_flow_attr, node_length_attr=length_attr)
             subpath_constraints_internal = self.G_internal.get_expanded_subpath_constraints(subpath_constraints)
             
             edges_to_ignore_internal = self.G_internal.edges_to_ignore
@@ -151,6 +170,12 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.length_attr = length_attr
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py): some may be left out, so they are not
+        # covered by themselves, and the minimum flow cover does not apply
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        self._constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
 
         self._solution = None
         self._lowerbound_k = None
@@ -164,7 +189,7 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         # class fills them otherwise; here they are already filled)
         if self.optimization_options.get("optimize_with_constraint_gap_filling", False) \
                 and self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
-                and constraintgaps.has_gaps(self.subpath_constraints):
+                and not self._constraints_relaxed and constraintgaps.has_gaps(self.subpath_constraints):
             self.subpath_constraints, gap_stats = constraintgaps.fill_unique_gaps(self.G, self.subpath_constraints)
             self._constraint_gap_filling_stats_kpc = gap_stats
         else:
@@ -189,6 +214,8 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             subpath_constraints=self.subpath_constraints, 
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+            subpath_constraints_used=subpath_constraints_used,
+            subpath_constraints_used_length=subpath_constraints_used_length,
             length_attr=self.length_attr, 
             optimization_options=self.optimization_options,
             solver_options=solver_options,
@@ -215,6 +242,11 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
+    def _used_constraints_positive_edges(self):
+        # Partially used constraints (flowpaths/utils/subpathused.py): every edge that is not ignored is covered by a
+        # path (the paths have no weights)
+        return {e for e in self.G.edges() if e not in self.edges_to_ignore}
+
     def _compute_min_flow_cover(self):
         """
         A minimum cover of the edges to cover (all edges of the stDAG except the ignored ones and the source/sink edges)
@@ -227,6 +259,9 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         import time
         full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
         if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
+            return None
+        # (partially used constraints: NP-hard in general, the ILP is used)
+        if self._constraints_relaxed:
             return None
         start = time.perf_counter()
         G = self.G
@@ -262,8 +297,8 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         # entirely (E45: this set used to hold pairs of consecutive edges, so it never matched an edge, and the cover
         # rows of these edges were always added; they are redundant, so this changed no solution)
         subpath_constraint_edges = set()
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
-        if full_coverage:
+        # (not if some constraints may be left out, see flowpaths/utils/subpathused.py)
+        if subpathused.constraints_hold_entirely(self):
             for subpath_constraint in self.subpath_constraints:
                 subpath_constraint_edges.update(tuple(edge) for edge in subpath_constraint)
 
@@ -351,6 +386,11 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             if (u,v) not in self.edges_to_ignore:
                 if covered_by_paths[(u, v)] == 0: 
                     return False
+
+        # The subpath constraints (all, or enough of them with partially used constraints); the paths have no weights
+        if self.num_input_subpath_constraints > 0 and not self._subpath_constraints_satisfied_by_edges(
+                [set(path) for path in solution_paths_of_edges], [1] * len(solution_paths_of_edges), int):
+            return False
 
         return True
     

@@ -434,7 +434,10 @@ def _is_full_coverage(model, j: int) -> bool:
 
 def _required_edges_of_constraint(model, j: int) -> list:
     """The model edges that a path covering constraint j uses: all its edges (with positive coefficient) with full
-    coverage, its mandatory edges with C4, otherwise none."""
+    coverage, its mandatory edges with C4, otherwise none. None for the input constraints that a solution may leave out
+    (partially used constraints, flowpaths/utils/subpathused.py): they are not items."""
+    if model._subpath_constraint_is_soft(j):
+        return []
     terms, required = model._get_subpath_constraint_terms(j)
     if _is_full_coverage(model, j):
         return [e for (e, c) in terms if c > 0]
@@ -790,8 +793,9 @@ def encode_subpath_constraints(model) -> bool:
                 for (u, v) in mandatory_edges(model, j):
                     solver.add_constraint(model.edge_vars[(u, v, i)] >= r, name=f"7a4_i={i}_j={j}_u={u}_v={v}")
                     n_mandatory += 1 if i == 0 else 0
-        total = solver.quicksum(model.subpaths_vars[(i, j)] for i in range(model.k))
-        solver.add_constraint(total == 1 if c1 else total >= 1, name=f"7b_j={j}")
+    # 7b (sum_i r[i, j] = 1 with C1, >= 1 otherwise), and with partially used constraints 7b' and 7d (see
+    # AbstractPathModelDAG._encode_subpath_constraints_selection)
+    model._encode_subpath_constraints_selection(exactly_one=bool(c1))
     if c1 and n_disaggregated:
         stats["optimizations_applied"].add("optimize_with_disaggregated_subpath_constraints")
     if c4 and n_mandatory:
@@ -830,7 +834,8 @@ def _prune_witnesses(model, res):
                 zeros += 1
             else:
                 layers.append(i)
-        if len(layers) == 1:
+        # (an input constraint that may be left out, flowpaths/utils/subpathused.py, need not be covered at all)
+        if len(layers) == 1 and not model._subpath_constraint_is_soft(j):
             model.solver.add_constraint(model.subpaths_vars[(layers[0], j)] == 1, name=f"c3_1_i={layers[0]}_j={j}")
             ones += 1
     stats = model.solve_statistics

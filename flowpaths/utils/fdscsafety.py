@@ -722,6 +722,9 @@ def model_instance(model):
         return None, "subpath_constraints_min_weight not in (0, 1]"
     if not (model.subpath_constraints_coverage == 1 and model.subpath_constraints_coverage_length in (None, 1)):
         return None, "partial coverage of the constraints"
+    from flowpaths.utils import subpathused
+    if subpathused.is_relaxed(model):
+        return None, "partially used subpath constraints"
     if getattr(model, "given_weights", None) is not None or getattr(model, "solution_weights_superset", None) is not None:
         return None, "given weights"
     exact_hook = getattr(model, "_exact_flow_edges", None)

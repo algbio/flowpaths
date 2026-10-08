@@ -9,6 +9,7 @@ from flowpaths.utils import objectivebound
 from flowpaths.utils import automode
 from flowpaths.utils import contraction
 from flowpaths.utils import componentsplit
+from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 import copy
 
@@ -29,6 +30,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_used: float = 1.0,
+        subpath_constraints_used_length: float = None,
         subpath_constraints_min_weight: float = None,
         length_attr: str = None,
         elements_to_ignore: list = [],
@@ -108,6 +111,21 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             and the coverage constraint is expressed in terms of the subpath constraint length.
             `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subpath_constraints_used: float`, optional
+
+            The fraction of the subpath constraints (by number) that must be *used*: each covered, with the required
+            coverage, by some solution path of weight at least `subpath_constraints_min_weight` ("p-used", Bedaux 2026).
+            Default `1.0` (every constraint). With a smaller value the solver chooses which constraints to leave out (e.g.
+            misassembled contigs); the optimizations that assume that every constraint holds are then not applied. See
+            [subpath constraints documentation](subpath-constraints.md#4-using-only-a-fraction-of-the-constraints).
+
+        - `subpath_constraints_used_length: float`, optional
+
+            The same, by length: the used constraints must make up at least this fraction of the total length of the
+            constraints (the length of a constraint is the sum of the lengths `length_attr` of its edges, or of its nodes
+            for node-weighted graphs; missing lengths are 1). Default `None`. If set, `length_attr` must be set, and
+            `subpath_constraints_used` cannot be set.
 
         - `subpath_constraints_min_weight: float`, optional
 
@@ -348,6 +366,13 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
         self.weight_type = weight_type
 
+        # Partially used subpath constraints (see flowpaths/utils/subpathused.py): whether some may be left out
+        self.subpath_constraints_used = subpath_constraints_used
+        self.subpath_constraints_used_length = subpath_constraints_used_length
+        constraints_relaxed = subpathused.relaxed_for(
+            self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
+        constraints_hold = len(self.subpath_constraints) > 0 and not constraints_relaxed and (
+            (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None) or subpath_constraints_coverage_length == 1)
 
         self.k = k
         if self.k is None:
@@ -361,6 +386,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                 subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
                 subpath_constraints_coverage=subpath_constraints_coverage,
                 subpath_constraints_coverage_length=subpath_constraints_coverage_length,
+                subpath_constraints_used=subpath_constraints_used,
+                subpath_constraints_used_length=subpath_constraints_used_length,
                 length_attr=length_attr,
                 solver_options=timebudget.solver_options(self, solver_options),
                 # If the constrained width is not found within the time limit: the best cover found, or the width
@@ -378,6 +405,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
             full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset)
         self.cover_every_edge = cover_every_edge
 
@@ -437,12 +465,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # If we get subpath constraints, and the coverage fraction is 1
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety
+        # (not if some constraints may be left out, see flowpaths/utils/subpathused.py)
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety or [])
-        if self.subpath_constraints is not None:
-            if (self.subpath_constraints_coverage == 1.0 and self.subpath_constraints_coverage_length is None) \
-                or self.subpath_constraints_coverage_length == 1:
-                for constraint in self.subpath_constraints:
-                    self.optimization_options["trusted_edges_for_safety"].update(constraint)
+        if constraints_hold:
+            for constraint in self.subpath_constraints:
+                self.optimization_options["trusted_edges_for_safety"].update(constraint)
         # If we get an upper bound U on the optimal objective value, then every edge e with c_e * f_e^2 > U
         # must be covered by every optimal solution (leaving it uncovered costs c_e * f_e^2 > U >= OPT)
         self.edges_forced_by_objective_upper_bound = self._get_edges_forced_by_objective_upper_bound()
@@ -457,6 +484,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             subpath_constraints_min_weight=subpath_constraints_min_weight,
+            subpath_constraints_used=subpath_constraints_used,
+            subpath_constraints_used_length=subpath_constraints_used_length,
             length_attr=self.length_attr,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
