@@ -196,6 +196,7 @@ KEYS_NOT_PASSED_TO_COMPONENTS = (
     "objective_upper_bound_source",
     # The cutoff of NumPathsOptimization refers to the objective of the whole graph
     "objective_cutoff",
+    "objective_target",
 )
 
 

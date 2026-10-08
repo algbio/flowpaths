@@ -36,6 +36,12 @@ def objective_cutoff_solver_options(model) -> dict:
         options["objective_cutoff"] = float(cutoff)
         if isinstance(getattr(model, "solve_statistics", None), dict):
             model.solve_statistics["objective_cutoff"] = float(cutoff)
+    # The objective target (stop at the first solution within it, a lower bound valid for the model), same conditions
+    target = optimization_options.get("objective_target", None)
+    if target is not None and getattr(model, "supports_objective_cutoff", False):
+        options["objective_target"] = float(target)
+        if isinstance(getattr(model, "solve_statistics", None), dict):
+            model.solve_statistics["objective_target"] = float(target)
     return options
 
 
@@ -2035,7 +2041,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             except Exception as e:
                 utils.logger.debug(f"{__name__}: could not read the path weights of the incumbent: {e}")
         solution = {"_paths_internal": paths, "paths": paths}
-        if getattr(self, "flow_attr_origin", "edge") == "node" and getattr(self, "G_internal", None) is not None:
+        from flowpaths.nodeexpandeddigraph import NodeExpandedDiGraph
+        # (kMinDiscordantNodes is always on its node-expanded graph, without flow_attr_origin)
+        if (getattr(self, "flow_attr_origin", "edge") == "node" and getattr(self, "G_internal", None) is not None) \
+                or isinstance(getattr(self, "G_internal", None), NodeExpandedDiGraph):
             solution["paths"] = self.G_internal.get_condensed_paths(paths)
         if weights is not None:
             solution["weights"] = weights

@@ -328,7 +328,8 @@ mode changes the running time, never the optimal objective value.
 | split weights | `use_split_weights_lowerbound`, `optimize_with_split_weights` | as MFDW: `MinFlowDecomp`, integer weights, no subpath constraints, and greedy &minus; lower bound &ge; 1 | at k = width + j the path weights refine the flow values of every one-crossing cut with exactly k &minus; t extra parts: k is excluded without an ILP when no multiset does (lower bound), and at k &le; width + 2 the search decides k by MFDW over the candidate weights or by the split model. 370 hard MFD DAGs, 60 s: HiGHS 164 &rarr; 172 solved (1.22&times;), Gurobi 169 &rarr; 181 (1.40&times;); with subpath constraints the bound was 0.90&ndash;0.96&times; (`notes/28`) |
 | antichain weights | `optimize_with_antichain_weights` | `MinFlowDecomp` or `kFlowDecomp` on a DAG, and k = the width of the positive, non-ignored edges (k of `kFlowDecomp`; for MFD the lower bound, the first k tried) | every path contains exactly one edge of a maximum antichain, so the path weights are its flow values, and the model becomes the linear given-weights model; for MFD, maximum antichains with different values raise the lower bound (see [2.9](#29-safety-beyond-fixing-excess-flow-cuts-weight-determining-cuts-restarts)); this replaces the former trigger "a level cut with k positive edges" of `optimize_with_exact_cut_weights` |
 | flow-safe sequences | `optimize_with_flow_safe_sequences` | always (`MinFlowDecomp`, `kFlowDecomp` on DAGs) | a sequence with positive sequence excess lies in a path of every decomposition; the safe lists extended to maximal such sequences are longer and more often pairwise incompatible, so more layers are fixed (see [Flow-safe sequences](#flow-safe-sequences-models-with-exact-flows-on-dags)) |
-| safe-list selection | `safe_lists_selection` (overridden also by `optimize_with_safety_from_largest_antichain`) | always `"incompatible_lex"` (`MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`, `kMinPathError` on DAGs, and `MinFlowDecompCycles`; the other walk models and `kLeastSquares` keep `"antichain"`) | pairwise-incompatible safe lists lie in different paths of every solution; the largest such set (then the one fixing the most variables) fixes more layers than the lists through a maximum-weight edge antichain (milliseconds, never fewer lists) |
+| safe-list selection | `safe_lists_selection` (overridden also by `optimize_with_safety_from_largest_antichain`) | always `"incompatible_lex"` (`MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`, `kMinPathError` on DAGs, `MinFlowDecompCycles`, and the discordant-nodes models `kMinDiscordantNodes` / `MinPathsMinDiscordantNodes`; the other walk models and `kLeastSquares` keep `"antichain"`) | pairwise-incompatible safe lists lie in different paths of every solution; the largest such set (then the one fixing the most variables) fixes more layers than the lists through a maximum-weight edge antichain (milliseconds, never fewer lists) |
+| constraint closure | `optimize_with_constraint_closure` | the discordant-nodes models with subsequence constraints and without additional starts or ends: `"close"` | every path containing a constraint contains its closure (the dominators of its first node, the nodes on every path between consecutive nodes, the post-dominators of its last node), so a constraint whose closure lies in another's is implied and removed, and the others become their (longer) closures (MultiTrans read-pair constraints: 82% implied; HiGHS 95 &rarr; 98 of 104 solved, 1.26&times;; `notes/43`) |
 | safe-lists lower bound | `use_safe_lists_lowerbound` | always (MFD); `MinPathCover` with subpath constraints of full coverage | c pairwise-incompatible lists of the kFlowDecomp (kPathCover) pool prove k &ge; c, which can exceed the width; with `"incompatible_lex"` c is the number of fixed lists (free) |
 | min-flow path cover | `optimize_with_min_flow_cover` | `MinPathCover` without subpath constraints, or with contiguous ones of full coverage | after removing the constraints contained in others, "lie on a common path and start earlier" is a partial order, so a minimum path cover with subpath constraints is one minimum flow, without any ILP (400 btad640 / SEA24 graphs: all solved by both, 4.8&times; / 6.7&times; faster with HiGHS / Gurobi) |
 | constraint gap filling | `optimize_with_constraint_gap_filling` | the subpath constraints have gaps (consecutive edges not sharing a node), with full coverage; `MinFlowDecomp`, `kFlowDecomp`, `kLeastAbsErrors`, `kMinPathError`, `kLeastSquares` on DAGs, `MinPathCover` (whose minimum flow cover then also applies when the filled constraints are contiguous) | a gap with a unique bridge is crossed by that bridge in every solution, so filling it is exact; contiguous constraints avoid one scan of the graph per gap (safety fixings, objective-bound walk completions) and allow the minimum flow cover (contig variation graphs of the Huizenga thesis, notes/33: kLAE 1.7&ndash;1.8&times; geo-mean and +2 solved, `MinPathCover` 3.6&ndash;3.8&times;, with both solvers) |
@@ -357,7 +358,10 @@ solved clearly more, with both HiGHS and Gurobi (1 thread, 60 s). Further rules 
 flowchart TD
     IN(["model + graph + options"]) --> MODE{"optimization_options<br/>mode = 'auto'?"}
     MODE -- "no: static defaults" --> OUT
-    MODE -- "yes: features in ms" --> C{"components ≥ 2?<br/>(not kLS)"}
+    MODE -- "yes: features in ms" --> DN{"discordant nodes?<br/>(kMinDiscordantNodes,<br/>MinPathsMinDiscordantNodes)"}
+    DN -- "yes" --> DNR["subsequence constraints (no extra<br/>starts/ends) → constraint closure:<br/>implied ones removed, the others<br/>closed (dominators, post-dominators);<br/>always: safe-list selection incompatible_lex"]
+    DNR --> OUT
+    DN -- "no" --> C{"components ≥ 2?<br/>(not kLS)"}
     C -- "yes: a path lies in one component,<br/>so several small models replace one" --> SPLIT["component split"]
     C -- "no: nothing to split" --> U
     SPLIT --> D{"error model and allocation<br/>not forced? (kLAE, or k > width)"}
@@ -380,6 +384,26 @@ flowchart TD
     ALW --> OUT(["solve; rules and reasons in<br/>solve_statistics['auto_mode']"])
     RAGG --> OUT
 ```
+
+### 2.7b Discordant nodes: the lexicographic loop and its options
+
+`MinPathsMinDiscordantNodes` minimizes the number of discordant nodes over all numbers of paths k, and then k
+(`lexicographic=True`, the default; MultiTrans' objective). A lower bound D over all k (the minimum number of
+discordant nodes of a nonnegative flow, one MILP with one binary per node, `flowpaths/utils/discordancebound.py`,
+certified by a witness solution) stops the loop over k at the first k whose optimum is D; the model for k + 1 gets the
+objective cutoff OPT(k) &minus; 1, the objective target D and the solution for k as MIP start. The values are
+evaluated from the paths and weights (relative tolerance 1e-6) after a weight polish LP, and a k is solved again with
+margins inside the intervals of the nodes counted as concordant only within the solver tolerances. Statistics:
+`solve_statistics["lexicographic"]` (`lower`, `upper`, `certified`, `best_value`, `best_k`, `certified_optimal`,
+`numerical_discrepancies`, `margin_retries`). `lexicographic=False` keeps the former rule (stop at the first k where
+the optimum does not improve).
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_constraint_closure"` | `False` (auto: `"close"`) | `"reduce"`: removes the subsequence constraints implied by another (closure inclusion); `"close"`: also replaces the others by their closures (`flowpaths/utils/constraintclosure.py`). Not with additional starts or ends. | yes |
+| `"optimize_with_discordance_heuristic_start"` | `False` | MIP start at the first k from the minimum path cover with weights fitted by a small MILP; at later k, the solution for k &minus; 1 plus a path of the witness of D, refitted. Not in the auto mode (0.96&ndash;1.06&times;). | yes |
+| `"discordance_k_search"` | `"linear"` | `"decision"`: when D is certified, every k gets the cutoff D (only "is OPT(k) = D?"); no intermediate solutions. Not in the auto mode (1.00&ndash;1.12&times;, within the noise). | yes |
+| `"discordance_gurobi_indicators"` | `True` | `kMinDiscordantNodes` with Gurobi: indicator constraints for the discordance (else the big-M rows, as with HiGHS; 1.01&times;). | yes |
 
 ### 2.8 Given-weights safety (experimental)
 

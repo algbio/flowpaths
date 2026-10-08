@@ -19,6 +19,11 @@ from flowpaths.utils.logging import logger
 OPTIMIZATION_OPTIONS = {
     # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
     "mode",
+    # kMinDiscordantNodes / MinPathsMinDiscordantNodes (notes/43)
+    "discordance_gurobi_indicators",
+    "optimize_with_constraint_closure",
+    "optimize_with_discordance_heuristic_start",
+    "discordance_k_search",
     # AbstractPathModelDAG (all models on DAGs)
     "optimize_with_safe_paths",
     "optimize_with_safe_sequences",
@@ -260,6 +265,11 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "min_flow_cover",
     # the objective cutoff of the main (M)ILP (NumPathsOptimization with optimize_with_delta_bounds)
     "objective_cutoff",
+    # the objective target of the main (M)ILP (stop at a solution within it; MinPathsMinDiscordantNodes, the lower
+    # bound on the number of discordant nodes over all k)
+    "objective_target",
+    # kMinDiscordantNodes: margins inside the concordance intervals of some nodes (MinPathsMinDiscordantNodes, notes/43)
+    "discordance_margins",
     # MinFlowDecomp: stop the loop over k above this value (the MFD step of flowpaths/utils/exactflow.py)
     "exact_flow_max_k",
 }
