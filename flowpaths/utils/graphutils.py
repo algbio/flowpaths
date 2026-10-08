@@ -33,6 +33,21 @@ def _nodes_to_edges(nodes: list) -> list:
     return [(u, v) for u, v in zip(nodes, nodes[1:])]
 
 
+def _parse_number(value):
+    """An int or float from a TSV cell, or None if it is missing or not a number."""
+    if value is None:
+        return None
+    value = value.strip()
+    try:
+        return int(value)
+    except ValueError:
+        pass
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
 def read_intron_graph(graph_dir) -> nx.DiGraph:
     """
     Read one node-weighted graph from a folder produced in the intron-graph TSV format.
@@ -46,7 +61,8 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
       If a third `weight` column is present, it is stored on the edge as `flow`.
         - `read_subpaths.tsv` (optional): subpath constraints. Each non-empty `path_simple`
       value is parsed as a comma-separated node list and appended to
-      `G.graph["constraints"]`.
+      `G.graph["constraints"]` (once per distinct node list). The `read_count` values of the rows with the same
+      node list are summed into `G.graph["constraints_read_counts"]` (aligned with `G.graph["constraints"]`).
         - `paths.tsv` (optional): ground-truth transcript paths. For each row,
             `path_simple` is parsed as a node list and stored in:
             - `G.graph["groundtruth_paths_nodes"]` (list of node lists)
@@ -62,6 +78,9 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
     - `G.graph["id"]`: folder name
     - `G.graph["source_folder"]`: absolute folder path
     - `G.graph["constraints"]`: list of node lists from `read_subpaths.tsv:path_simple`
+    - `G.graph["constraints_read_counts"]`: for each constraint, the number of reads whose `path_simple` it is
+      (only if `read_subpaths.tsv` has a `read_count` column), and `G.graph["read_count_total"]`, their sum (the
+      reads of the gene). See `filter_subpath_constraints_by_support()`.
     - `G.graph["groundtruth_paths_nodes"]`: list of node lists from `paths.tsv:path_simple`
     - `G.graph["groundtruth_paths_edges"]`: list of edge lists induced by `groundtruth_paths_nodes`
     - `G.graph["groundtruth_weights"]`: list of `count_scaled` values from `paths.tsv`
@@ -134,7 +153,9 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
         G.add_edge(u, v, **edge_attrs)
 
     constraints = []
-    constraints_seen = set()
+    constraints_index = dict()
+    constraints_read_counts = []
+    has_read_counts = True
     if read_subpaths_path.is_file():
         for row in _read_tsv_rows(read_subpaths_path):
             nodes = _parse_path_simple_nodes(row.get("path_simple", ""))
@@ -147,12 +168,23 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
                 )
                 raise ValueError(f"Constraint references unknown nodes {missing_nodes} in {graph_path}")
 
+            read_count = _parse_number(row.get("read_count"))
+            if read_count is None:
+                has_read_counts = False
             key = tuple(nodes)
-            if key in constraints_seen:
+            if key in constraints_index:
+                if has_read_counts:
+                    constraints_read_counts[constraints_index[key]] += read_count
                 continue
-            constraints_seen.add(key)
+            constraints_index[key] = len(constraints)
             constraints.append(nodes)
+            constraints_read_counts.append(read_count if has_read_counts else None)
     G.graph["constraints"] = constraints
+    # The reads behind each constraint (the sum of `read_count` over the rows with this `path_simple`), used by
+    # `filter_subpath_constraints_by_support`; absent if the file has no (valid) `read_count` column.
+    if has_read_counts:
+        G.graph["constraints_read_counts"] = constraints_read_counts
+        G.graph["read_count_total"] = sum(constraints_read_counts)
 
     groundtruth_paths_nodes = []
     groundtruth_paths_edges = []
@@ -246,6 +278,284 @@ def read_intron_graphs(foldername) -> list:
         child for child in folder_path.iterdir() if child.is_dir() and (child / "vertices.tsv").is_file()
     )
     return [read_intron_graph(graph_dir) for graph_dir in graph_dirs]
+
+
+def _subpath_constraint_in_graph(G: nx.DiGraph, constraint, constraint_type: str) -> bool:
+    if constraint_type == "edge":
+        return all(G.has_edge(*e) for e in constraint)
+    return all(v in G for v in constraint)
+
+
+def junction_ratio_filter(
+    G: nx.DiGraph,
+    min_ratio: float,
+    flow_attr: str = "flow",
+    flow_attr_origin: str = "node",
+    node_type_attr: str = None,
+    node_types: list = None,
+    subpath_constraints: list = None,
+    remove_isolated_nodes: bool = True,
+) -> tuple:
+    """
+    Remove the elements (nodes or edges) whose weight is below `min_ratio` times the largest weight of an adjacent
+    element, and the subpath constraints through them.
+
+    This is the "junction ratio" filter of transcript assemblers, made relative and general: a weak element next to a
+    much stronger one is likely noise (for example, an intron vertex supported by a few reads next to an intron vertex
+    supported by thousands). All the elements are tested on the input graph, and removed at once.
+
+    Parameters
+    ----------
+    - `G : nx.DiGraph`
+
+        The weighted graph (not modified).
+
+    - `min_ratio : float`
+
+        An element with weight `w` is removed if `w < min_ratio * W`, where `W` is the largest weight of an adjacent
+        element (see below). For example, `0.01` removes the elements with less than 1% of the weight of a neighbour.
+
+    - `flow_attr : str`, optional
+
+        The weight attribute (default `"flow"`, as set by `read_intron_graph()`).
+
+    - `flow_attr_origin : str`, optional
+
+        - `"node"` (default): the weights are on the nodes; the adjacent elements of a node `v` are its predecessors and
+          successors.
+        - `"edge"`: the weights are on the edges; the adjacent elements of an edge `(u, v)` are the other edges with an
+          endpoint `u` or `v` (in- and out-edges of both endpoints).
+
+    - `node_type_attr : str`, optional, and `node_types : list`, optional (`flow_attr_origin="node"` only)
+
+        If set, only the nodes `v` with `G.nodes[v][node_type_attr]` in `node_types` are tested, and only these count
+        as adjacent elements. For the IsoQuant intron graphs of `read_intron_graph()`, `node_type_attr="type"` and
+        `node_types=["intron"]` test the intron vertices against their adjacent intron vertices, and never remove the
+        start / end vertices directly. Default: all nodes.
+
+    - `subpath_constraints : list`, optional
+
+        The subpath constraints (lists of nodes if `flow_attr_origin="node"`, lists of edges `(u, v)` otherwise). The
+        returned list keeps those whose elements are all in the filtered graph. Default: `G.graph["constraints"]` if
+        present, otherwise none.
+
+    - `remove_isolated_nodes : bool`, optional
+
+        If True (default), the nodes left without any edge by the removal (and that had edges before) are removed
+        too, together with the constraints through them.
+
+    Returns
+    -------
+    A tuple `(H, kept_subpath_constraints)`:
+
+    - `H`: a copy of `G` without the removed elements. `H.graph["junction_ratio_removed"]` lists the removed nodes
+      (or edges, then the nodes made isolated). If `G.graph` has `"constraints"` (and the aligned
+      `"constraints_read_counts"` of `read_intron_graph()`), they are filtered in `H.graph` in the same way; `"n"`,
+      `"m"` and `"w"` are updated if present.
+    - `kept_subpath_constraints`: the constraints (given, or from `G.graph`) whose elements are all in `H`.
+
+    Examples
+    --------
+    The rule of the [long-read intron graph preset](presets.md) (1%, intron vertices only):
+
+    ``` python
+    G = fp.utils.read_intron_graph("path/to/gene_dir")
+    H, constraints = fp.utils.junction_ratio_filter(G, min_ratio=0.01, node_type_attr="type", node_types=["intron"])
+    ```
+    """
+    if flow_attr_origin not in ("node", "edge"):
+        utils.logger.error(f"{__name__}: flow_attr_origin must be 'node' or 'edge', not {flow_attr_origin}")
+        raise ValueError(f"flow_attr_origin must be 'node' or 'edge', not {flow_attr_origin}")
+    if (node_type_attr is None) != (node_types is None):
+        utils.logger.error(f"{__name__}: node_type_attr and node_types must be set together")
+        raise ValueError("node_type_attr and node_types must be set together")
+    if node_type_attr is not None and flow_attr_origin != "node":
+        utils.logger.error(f"{__name__}: node_type_attr / node_types apply only to flow_attr_origin='node'")
+        raise ValueError("node_type_attr / node_types apply only to flow_attr_origin='node'")
+    if min_ratio < 0:
+        utils.logger.error(f"{__name__}: min_ratio must be >= 0, not {min_ratio}")
+        raise ValueError(f"min_ratio must be >= 0, not {min_ratio}")
+
+    def weight(data, element):
+        if flow_attr not in data:
+            utils.logger.error(f"{__name__}: element {element} has no attribute '{flow_attr}'")
+            raise ValueError(f"element {element} has no attribute '{flow_attr}'")
+        return data[flow_attr]
+
+    removed = []
+    if flow_attr_origin == "node":
+        types = None if node_types is None else set(node_types)
+
+        def eligible(v):
+            return types is None or G.nodes[v].get(node_type_attr) in types
+
+        for v in G.nodes():
+            if not eligible(v):
+                continue
+            neighbours = [weight(G.nodes[u], u) for u in list(G.predecessors(v)) + list(G.successors(v)) if eligible(u)]
+            if neighbours and weight(G.nodes[v], v) < min_ratio * max(neighbours):
+                removed.append(v)
+        H = G.copy()
+        H.remove_nodes_from(removed)
+    else:
+        for u, v, data in G.edges(data=True):
+            neighbours = [weight(d, (a, b)) for a, b, d in
+                          list(G.in_edges(u, data=True)) + list(G.out_edges(u, data=True)) +
+                          list(G.in_edges(v, data=True)) + list(G.out_edges(v, data=True)) if (a, b) != (u, v)]
+            if neighbours and weight(data, (u, v)) < min_ratio * max(neighbours):
+                removed.append((u, v))
+        H = G.copy()
+        H.remove_edges_from(removed)
+
+    if remove_isolated_nodes and removed:
+        isolated = [v for v in list(H.nodes()) if H.degree(v) == 0 and G.degree(v) > 0]
+        H.remove_nodes_from(isolated)
+        removed += isolated
+    H.graph["junction_ratio_removed"] = removed
+
+    constraint_type = "node" if flow_attr_origin == "node" else "edge"
+    graph_constraints = G.graph.get("constraints")
+    if graph_constraints is not None:
+        keep = [i for i, c in enumerate(graph_constraints) if _subpath_constraint_in_graph(H, c, constraint_type)]
+        H.graph["constraints"] = [graph_constraints[i] for i in keep]
+        counts = G.graph.get("constraints_read_counts")
+        if counts is not None and len(counts) == len(graph_constraints):
+            H.graph["constraints_read_counts"] = [counts[i] for i in keep]
+    if "n" in H.graph:
+        H.graph["n"] = H.number_of_nodes()
+    if "m" in H.graph:
+        H.graph["m"] = H.number_of_edges()
+    if "w" in H.graph:
+        try:
+            from flowpaths import stdigraph as _stdigraph  # type: ignore
+            H.graph["w"] = _stdigraph.stDiGraph(H).get_width() if H.number_of_nodes() > 0 else 0
+        except Exception:  # the width is metadata only: never fail the filter because of it
+            del H.graph["w"]
+
+    if subpath_constraints is None:
+        subpath_constraints = graph_constraints if graph_constraints is not None else []
+    kept = [c for c in subpath_constraints if _subpath_constraint_in_graph(H, c, constraint_type)]
+    return H, kept
+
+
+def filter_subpath_constraints_by_support(
+    subpath_constraints: list,
+    support: list,
+    min_relative_support: float = 0.0,
+    min_support: float = None,
+    total_support: float = None,
+) -> tuple:
+    """
+    Keep only the subpath constraints with enough support (for example, the number of reads behind each constraint),
+    relative to the total.
+
+    A constraint is kept if its support is at least `min_relative_support * total_support`, and at least
+    `min_support` (if set). With long reads, a read path observed a few times in a gene sequenced at a high depth is
+    likely an artefact, but as a subpath constraint it forces a path of its own; a threshold relative to the depth of
+    the gene removes such constraints at every depth.
+
+    Parameters
+    ----------
+    - `subpath_constraints : list`
+
+        The constraints (in any format: node lists, edge lists).
+
+    - `support : list`
+
+        The support of each constraint, aligned with `subpath_constraints` (for an intron graph read with
+        `read_intron_graph()`, `G.graph["constraints_read_counts"]`).
+
+    - `min_relative_support : float`, optional
+
+        The relative threshold, e.g. `0.001` (0.1% of the total). Default 0 (no relative threshold).
+
+    - `min_support : float`, optional
+
+        An absolute lower bound on the threshold (for read counts, `1`). Default None.
+
+    - `total_support : float`, optional
+
+        The total the relative threshold refers to. Default: `sum(support)`. For an intron graph, pass
+        `G.graph["read_count_total"]` (the reads of the whole gene), so that the threshold does not depend on other
+        filters applied before (e.g. `junction_ratio_filter()`).
+
+    Returns
+    -------
+    A tuple `(kept_subpath_constraints, kept_support)`, in the input order.
+
+    Examples
+    --------
+    The rule of the [long-read intron graph preset](presets.md) (0.1% of the gene's reads, at least 1 read):
+
+    ``` python
+    G = fp.utils.read_intron_graph("path/to/gene_dir")
+    constraints, counts = fp.utils.filter_subpath_constraints_by_support(
+        G.graph["constraints"], G.graph["constraints_read_counts"],
+        min_relative_support=0.001, min_support=1, total_support=G.graph["read_count_total"])
+    ```
+    """
+    if support is None or len(support) != len(subpath_constraints):
+        utils.logger.error(f"{__name__}: support must be a list aligned with subpath_constraints")
+        raise ValueError("support must be a list aligned with subpath_constraints")
+    if min_relative_support < 0:
+        utils.logger.error(f"{__name__}: min_relative_support must be >= 0, not {min_relative_support}")
+        raise ValueError(f"min_relative_support must be >= 0, not {min_relative_support}")
+    total = sum(support) if total_support is None else total_support
+    threshold = min_relative_support * total
+    if min_support is not None:
+        threshold = max(threshold, min_support)
+    keep = [i for i, s in enumerate(support) if s >= threshold]
+    return [subpath_constraints[i] for i in keep], [support[i] for i in keep]
+
+
+def filter_paths_by_relative_weight(
+    paths: list,
+    weights: list,
+    min_relative_weight: float,
+    reference: str = "total",
+) -> tuple:
+    """
+    Drop the solution paths whose weight is below a fraction of the total (or of the largest) weight.
+
+    A post-processing step for the error models (e.g. [k-Min Path Error](k-min-path-error.md)): with noisy weights, the
+    optimum may contain light paths that only absorb errors. Paths of weight 0 (or less) are always dropped.
+
+    Parameters
+    ----------
+    - `paths : list`, `weights : list`
+
+        The paths and their weights (e.g. `solution["paths"]` and `solution["weights"]` of a model).
+
+    - `min_relative_weight : float`
+
+        A path of weight `w` is kept if `w > 0` and `w >= min_relative_weight * R`, e.g. `0.01` (1%).
+
+    - `reference : str`, optional
+
+        `R` is the sum of all `weights` (`"total"`, default) or the largest weight (`"max"`).
+
+    Returns
+    -------
+    A tuple `(kept_paths, kept_weights)`, in the input order.
+
+    Examples
+    --------
+    ``` python
+    sol = model.get_solution()
+    paths, weights = fp.utils.filter_paths_by_relative_weight(sol["paths"], sol["weights"], min_relative_weight=0.01)
+    ```
+    """
+    if len(paths) != len(weights):
+        utils.logger.error(f"{__name__}: paths and weights must have the same length")
+        raise ValueError("paths and weights must have the same length")
+    if reference not in ("total", "max"):
+        utils.logger.error(f"{__name__}: reference must be 'total' or 'max', not {reference}")
+        raise ValueError(f"reference must be 'total' or 'max', not {reference}")
+    ws = list(weights)
+    ref = sum(ws) if reference == "total" else max(ws, default=0)
+    keep = [i for i, w in enumerate(ws) if w > 0 and w >= min_relative_weight * ref]
+    return [paths[i] for i in keep], [weights[i] for i in keep]
+
 
 def fpid(G) -> str:
     """

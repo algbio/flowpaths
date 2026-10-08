@@ -78,6 +78,8 @@ if mfd_solver.is_solved():
 
 5. **Flexible inputs**: The models support graphs with flows/weights on either edges or nodes, and additional real use-case input features, such as [subpathconstraints](https://algbio.github.io/flowpaths/subpath-constraints.html) or [subset constraints](https://algbio.github.io/flowpaths/subset-constraints.html).
 
+6. **Presets by data type**: `fp.presets` has the settings that worked best in our measurements for some common data types (long-read intron graphs, viral contig graphs, noisy RNA-seq flows, exact flows): the model, its keyword arguments, the number-of-paths optimization, and pre-/post-processing filters. They are opt-in, plain data you can inspect and override, and versioned. See [Presets by data type](https://algbio.github.io/flowpaths/presets.html).
+
 ### Models currently implemented
 - [**Minimum Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-flow-decomposition.html): Given a graph with flow values on its edges (i.e. at every node different from source or sink the flow entering the node is equal to the flow exiting the node), find the minimum number of weighted paths / walks such that, for every edge, the sum of the weights of the paths going through the edge equals the flow value of the edge.
     

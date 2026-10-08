@@ -247,6 +247,18 @@ true one).
     haplotypes): then every critical contig is a true one. On Bedaux's noise-free artificial graphs it lowered the path
     F1 from 0.662 to 0.606. Partially used constraints (Section 4) are the exact (but slower) alternative.
 
+    The preset [`viral_contig_graphs`](presets.md#viral-contig-graphs) sets this option together with the other
+    settings recommended for these graphs.
+
+!!! tip "Read paths of long reads as constraints"
+
+    When the constraints are the read paths of long reads (e.g. IsoQuant intron graphs), a read path seen a few times
+    in a gene sequenced at a high depth still forces a path of its own. Keeping only the read paths with at least 0.1%
+    of the gene's reads (`fp.utils.filter_subpath_constraints_by_support`), and removing the intron vertices with less
+    than 1% of the weight of an adjacent intron (`fp.utils.junction_ratio_filter`), raised the intron-chain F1 by 0.2
+    on simulated Mouse ONT data and by 0.4–0.55 on full-depth SIRV ONT data (held out); see the preset
+    [`long_read_intron_graphs`](presets.md#long-read-intron-graphs).
+
 ``` python
 mpc = fp.MinPathCover(G, cover_type="node", subpath_constraints=contigs, subpath_constraints_drop_critical=True)
 mpc.solve()
