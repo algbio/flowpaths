@@ -102,7 +102,7 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 
 ### Extending the Package
 
-- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows); the library's own, faster version is [`fp.kInexactFlowDecomp`](https://algbio.github.io/flowpaths/k-inexact-flow-decomposition.html)
+- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows); the library's own version, with the optimizations of the core, is [`fp.kInexactFlowDecomp`](https://algbio.github.io/flowpaths/k-inexact-flow-decomposition.html)
 - [**new_model_template.py**](new_model_template.py) - A minimal new model (k-Flow Decomposition maximizing the smallest weight), written as in [How to add a new model](https://algbio.github.io/flowpaths/adding-a-model.html)
 - [**avoid_subpaths.py**](avoid_subpaths.py) - A custom model on `AbstractPathModelDAG`: one path that avoids a given set of subpaths
 
