@@ -374,7 +374,9 @@ def _noisy_rnaseq_flows() -> Preset:
         npo_kwargs={"stop_on_delta_rel": 0.3},
         preprocessing=[],
         postprocessing=[],
-        variants={"kLeastSquares": {}, "kMinPathError": {"npo_kwargs": None}},
+        variants={"kLeastSquares": {}, "kMinPathError": {"npo_kwargs": None},
+                  "CorrectedMinFlowDecomp": {"npo_kwargs": None,
+                                             "model_kwargs": {"error_norm": "l1", "grid_unit": "auto"}}},
         summary=("Edge-weighted splice graphs whose weights do not form a flow (simulated RNA-seq with errors, "
                  "TCBB 2024 type), without subpath constraints: kLeastAbsErrors (or kLeastSquares) with "
                  "NumPathsOptimization(stop_on_delta_rel=0.3), auto mode. Variant kMinPathError: k = None (the "
@@ -384,7 +386,10 @@ def _noisy_rnaseq_flows() -> Preset:
                          "stop_on_delta_rel=0.1 keeps more minor paths (path F1 -0.027 overall with 0.3, Gurobi). "
                          "kLeastSquares is exact with Gurobi; with HiGHS it uses a piecewise-linear approximation "
                          "(slower)."),
-        hints=["Pass weight_type=int if the weights are read counts and you want integer path weights."],
+        hints=["Pass weight_type=int if the weights are read counts and you want integer path weights.",
+               "Fast alternative: fp.presets.get('noisy_rnaseq_flows', 'CorrectedMinFlowDecomp') (grid correction "
+               "with an automatic unit, then MinFlowDecomp): never fails, ~10x faster with HiGHS, path F1 about that "
+               "of kLeastAbsErrors with NumPathsOptimization, below kMinPathError (flowpaths-paper notes/44)."],
         evidence=("flowpaths-paper notes/38 part A (105 graphs of the TCBB 2024 imperfect-flow data, 15 per width "
                   "bin, 60 s for the whole loop): delta 0.1 -> 0.3 kLAE solved 84 -> 101 (Gurobi) / 71 -> 89 "
                   "(HiGHS), path precision 0.66 -> 0.80, F1 on the graphs both solve 0.604 -> 0.617 / 0.629 -> "

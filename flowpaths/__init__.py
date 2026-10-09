@@ -24,6 +24,7 @@ from .utils import graphutils as graphutils
 from .mingenset import MinGenSet
 from .minsetcover import MinSetCover
 from .minerrorflow import MinErrorFlow
+from .correctedminflowdecomp import CorrectedMinFlowDecomp
 from .kpathcover import kPathCover
 from .kpathcovercycles import kPathCoverCycles
 from .minpathcover import MinPathCover
@@ -57,6 +58,7 @@ __all__ = [
     "MinGenSet",
     "MinSetCover",
     "MinErrorFlow",
+    "CorrectedMinFlowDecomp",
     "kPathCover",
     "kPathCoverCycles",
     "MinPathCover",

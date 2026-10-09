@@ -241,7 +241,56 @@ corrected_graph = correction_model.get_corrected_graph()
     distance about $10^{-6}$), while it differs from the projection `"l2"` (median relative distance $2 \cdot 10^{-3}$,
     and squared error larger by $0.2\%$ in the median, up to $8\%$).
 
-## 5. References
+## 5. Grid correction
+
+An exact minimum flow decomposition of a corrected *noisy* flow often needs many more paths than the truth: the
+correction removes the conservation errors, but the corrected values still carry the noise, and decomposing them exactly
+needs extra low-weight "absorber" paths. With `grid_unit=q`, every corrected value must be a multiple of the grid unit:
+$$
+f(u,v) = q \cdot y(u,v), \qquad y(u,v) \in \mathbb{Z}_{\geq 0},
+$$
+and the objective is the same (`"l1"` or `"l2"`). In $y$, this is the same correction problem for the weights
+$w(u,v) / q$ with integer flow values (a network flow problem, whose linear relaxation has an integral optimum: the
+absolute and squared errors of an integer value are convex piecewise-linear functions with integer breakpoints), so it is
+as fast as the plain correction. Any flow decomposition of $y$ gives one of $f = q \cdot y$ with the same paths and the
+weights multiplied by $q$, with small integers. The price is an error of up to about $q/2$ per element, and true paths of
+weight below about $q/2$ can be lost.
+
+``` python
+correction_model = fp.MinErrorFlow(graph, flow_attr="flow", grid_unit=5)
+correction_model.solve()
+solution = correction_model.get_solution()
+corrected_graph = solution["graph"]   # values 5 * y
+grid_graph = solution["grid_graph"]   # values y (integers)
+```
+
+With `grid_unit="auto"`, $q$ is chosen from the data, without a ground truth. Let $\bar e$ be the mean absolute error per
+weighted element of the plain `"l1"` correction (a measure of the noise level). For $q_\tau = \tau \bar e$ (rounded to an integer $\geq 1$ for integer
+weights), with $\tau$ in `grid_auto_options["taus"]` = (1, 2, 4, 8) in increasing order, the grid
+correction is decomposed with `MinFlowDecomp`; the chosen $q$ is the smallest $q_\tau$ after which the number of
+paths stops dropping. The idea is that of an elbow: while $q$ is below the noise level, a larger $q$ removes absorber paths
+and the number of paths drops; once the noise is absorbed by the grid, it stays the same until $q$ is large enough
+to merge or remove true paths. The factors double, so that "the same number of paths" after a step is a real plateau
+(with steps of 1.5, it happens too early by chance). If the count never stops dropping, the largest $q_\tau$ with a
+solved decomposition (and a nonzero corrected flow) is chosen. The values tried are in `solve_statistics["grid_auto_scan"]`. The scan shares the
+`time_limit` of `solver_options`.
+
+### Correct, then decompose
+
+`CorrectedMinFlowDecomp` runs both stages: `MinErrorFlow` (by default `error_norm="l1"`, `grid_unit="auto"`), then
+`MinFlowDecomp` (auto mode) on the corrected values $y$ without their zero-flow elements, and maps the weights back by
+$q$. The `time_limit` of `solver_options` is that of the whole pipeline. It is also the `CorrectedMinFlowDecomp` variant
+of the preset [`noisy_rnaseq_flows`](presets.md#noisy-rna-seq-flows).
+
+``` python
+model = fp.CorrectedMinFlowDecomp(graph, flow_attr="flow", solver_options={"threads": 1, "time_limit": 60})
+model.solve()
+solution = model.get_solution()
+print(solution["paths"], solution["weights"], solution["grid_unit"])
+print(model.solve_statistics["correction_time"], model.solve_statistics["decomposition_time"])
+```
+
+## 6. References
 
 1. Alexandru I. Tomescu, Anna Kuosmanen, Romeo Rizzi, Veli Mäkinen
 [**A novel min-cost flow method for estimating transcript expression with RNA-Seq**](http://www.biomedcentral.com/1471-2105/14/S5/S15) BMC Bioinformatics 14(S-5), S15, 2013 [(preprint)](http://cs.helsinki.fi/u/tomescu/papers/RECOMB-Seq-2013.pdf)
@@ -251,3 +300,5 @@ corrected_graph = correction_model.get_corrected_graph()
 [**Efficient Sparse Flow Decomposition Methods for RNA Multi-Assembly**](https://arxiv.org/abs/2501.14662), ECAI 2025
 
 ::: flowpaths.minerrorflow
+
+::: flowpaths.correctedminflowdecomp

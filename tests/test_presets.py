@@ -128,7 +128,7 @@ def test_kwargs_accepted_by_classes(name):
         else:
             G, cons = _edge_graph(), []
         kw = dict(p.model_kwargs, subpath_constraints=cons, solver_options={"threads": 1})
-        if p.model_type == "MinFlowDecomp":
+        if p.model_type in ("MinFlowDecomp", "CorrectedMinFlowDecomp"):
             p.model_class(G, flow_attr="flow", **kw)
         else:
             p.model_class(G, flow_attr="flow", k=3, **kw)

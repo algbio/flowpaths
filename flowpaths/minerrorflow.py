@@ -32,6 +32,8 @@ class MinErrorFlow():
             allow_candidate_cycles: bool = False,
             subpath_constraints: list = None,
             subpath_constraints_min_flow: float = 1,
+            grid_unit=None,
+            grid_auto_options: dict = None,
             ):
         """
         This class implements a method to optimally correct the weights of a directed acyclic graph, so that:
@@ -188,7 +190,48 @@ class MinErrorFlow():
         - `subpath_constraints_min_flow: float`, optional
 
             The minimum corrected flow of the constrained elements (default `1`, e.g. one read).
+
+        - `grid_unit: float | str`, optional
+
+            Grid correction (see [the documentation](minimum-error-flow.md#5-grid-correction)): every corrected flow value
+            must be a multiple $q \\cdot y_e$ of the grid unit $q > 0$, with $y_e$ a non-negative integer. Default `None`
+            (no grid). Options:
+
+            - a number $q > 0$: the correction is solved for $y$ (a network flow problem on the weights divided by $q$,
+              with integer flow values, whatever `weight_type`), and the corrected values are $q \\cdot y_e$ (integers
+              if $q$ is an integer). With `weight_type=int` and integer weights, `grid_unit=1` is the plain correction.
+            - `"auto"`: $q$ is chosen from the data (no ground truth): $q_\\tau = \\tau \\cdot \\bar e$, where $\\bar e$
+              is the mean absolute error per weighted element of the plain `"l1"` correction (rounded to an integer
+              $\\geq 1$ if the weights are integers), for the factors $\\tau$ of `grid_auto_options["taus"]` in
+              increasing order; for each $q_\\tau$, the grid correction is decomposed by `MinFlowDecomp`, and the
+              chosen $q$ is the smallest $q_\\tau$ after which the number of paths stops dropping (the next one has
+              at least $(1 - \\delta)$ times as many paths, $\\delta$ = `grid_auto_options["rel_drop"]`). If the
+              number of paths never stops dropping, the largest $q_\\tau$ whose decomposition was solved. If
+              $\\bar e = 0$ (the weights already form a flow), the plain correction (with $q = 1$ for integer weights).
+
+            With a grid, `error_norm` must be `"l1"` or `"l2"`, and `few_flow_values_epsilon` is not supported. The
+            solution has the keys `grid_unit` ($q$) and `grid_graph` (the corrected graph with the values $y_e$),
+            and with `"auto"` `solve_statistics["grid_auto_scan"]` lists the values tried.
+
+        - `grid_auto_options: dict`, optional
+
+            Options of `grid_unit="auto"` (missing keys take the defaults of `MinErrorFlow.grid_auto_defaults`):
+            `taus` (the factors $\\tau$), `rel_drop` ($\\delta$), `mfd_optimization_options` (the `optimization_options`
+            of the `MinFlowDecomp` models of the scan). The scan shares the `time_limit` of `solver_options`; each
+            decomposition gets at most an equal share of the remaining time, and a decomposition that is not solved in
+            it counts as "still dropping".
         """
+        self._grid = None
+        if grid_unit is not None:
+            self._init_grid(G, grid_unit, grid_auto_options, weight_type, dict(
+                flow_attr=flow_attr, flow_attr_origin=flow_attr_origin, sparsity_lambda=sparsity_lambda,
+                few_flow_values_epsilon=few_flow_values_epsilon, elements_to_ignore=elements_to_ignore,
+                error_scaling=error_scaling, additional_starts=additional_starts, additional_ends=additional_ends,
+                solver_options=solver_options, error_norm=error_norm, candidate_edges=candidate_edges,
+                candidate_edge_unit_cost=candidate_edge_unit_cost, candidate_edge_fixed_cost=candidate_edge_fixed_cost,
+                allow_candidate_cycles=allow_candidate_cycles, subpath_constraints=subpath_constraints,
+                subpath_constraints_min_flow=subpath_constraints_min_flow))
+            return
 
         # Handling node-weighted graphs
         self.flow_attr_origin = flow_attr_origin
@@ -365,6 +408,9 @@ class MinErrorFlow():
         self._candidate_objective_bound = self._zero_flow_objective() if self.candidate_indexes else None
         # The candidate edges get a "used" binary only if they have a positive fixed cost (see _encode_flow)
         self._candidate_indicators_for_all = False
+        self._integral_weights = all(
+            float(data[self.flow_attr]).is_integer() for u, v, data in self.G.edges(data=True)
+            if (u, v) not in self.edges_to_ignore and self.flow_attr in data)
 
         self._create_solver()
 
@@ -567,12 +613,14 @@ class MinErrorFlow():
                     utils.logger.error(f"{__name__}: Flow attribute '{self.flow_attr}' not found in edge data for edge {str((u, v))}, and this edge is not in the edges_to_ignore list.")
                     raise ValueError(f"Flow attribute '{self.flow_attr}' not found in edge data for edge {str((u, v))}, and this edge is not in the edges_to_ignore list.")
         else:
+            # Integer error variables only if the flow values and the weights are integers (with fractional weights, e.g.
+            # those of a grid correction, the error |x - f| of an integer x is fractional)
             self.edge_error_vars = self.solver.add_variables(
                 self.edge_indexes,
                 name_prefix="edge_error_vars",
                 lb=0,
                 ub=self.ub,
-                var_type="integer" if self.weight_type == int else "continuous",
+                var_type="integer" if self.weight_type == int and self._integral_weights else "continuous",
             )
 
         # The elements of the subpath constraints keep a positive corrected flow, and the edges used by several
@@ -642,6 +690,17 @@ class MinErrorFlow():
                 self.edge_vars[(u, v)] - f_u_v <= self.edge_error_vars[(u, v)],
                 name=f"edge_error_u={u}_v={v}",
             )
+
+            if self.weight_type == int and f_u_v != math.floor(f_u_v):
+                # Integer flow values and a fractional weight f (e.g. a grid correction): |x - f| on the integers is
+                # convex with integer breakpoints; its convex hull adds the chord between a = floor(f) and a + 1. With it,
+                # the linear relaxation has an integral optimum (a piecewise-linear convex cost flow with integer breakpoints).
+                a = math.floor(f_u_v)
+                r = f_u_v - a
+                self.solver.add_constraint(
+                    self.edge_error_vars[(u, v)] >= r + (1 - 2 * r) * (self.edge_vars[(u, v)] - a),
+                    name=f"edge_error_chord_u={u}_v={v}",
+                )
 
     def _encode_min_sum_errors_objective(self):
         
@@ -935,10 +994,263 @@ class MinErrorFlow():
             sense="minimize",
         )
 
+    # ------------------------------------------------------------------------------------------------ grid correction
+    #: The defaults of `grid_auto_options` (see `grid_unit="auto"`)
+    grid_auto_defaults = {
+        # a doubling grid (chosen on held-out-protocol data, flowpaths-paper notes/44: with steps of 1.5 the count
+        # "stops dropping" too early, by chance)
+        "taus": (1, 2, 4, 8),
+        "rel_drop": 0.0,
+        "mfd_optimization_options": {"mode": "auto"},
+    }
+
+    def _init_grid(self, G, grid_unit, grid_auto_options, weight_type, kwargs):
+        """Grid correction (see `grid_unit`): validates the options; the models are built by `solve()`."""
+        if isinstance(grid_unit, str):
+            if grid_unit != "auto":
+                utils.logger.error(f"{__name__}: grid_unit must be a number > 0 or 'auto', not {grid_unit!r}")
+                raise ValueError(f"grid_unit must be a number > 0 or 'auto', not {grid_unit!r}")
+        elif isinstance(grid_unit, bool) or not isinstance(grid_unit, (int, float)) or not math.isfinite(grid_unit) or grid_unit <= 0:
+            utils.logger.error(f"{__name__}: grid_unit must be a number > 0 or 'auto', not {grid_unit!r}")
+            raise ValueError(f"grid_unit must be a number > 0 or 'auto', not {grid_unit!r}")
+        if kwargs["error_norm"] not in ("l1", "l2"):
+            utils.logger.error(f"{__name__}: grid_unit requires error_norm 'l1' or 'l2', not {kwargs['error_norm']!r}")
+            raise ValueError(f"grid_unit requires error_norm 'l1' or 'l2', not {kwargs['error_norm']!r}")
+        if kwargs["few_flow_values_epsilon"] not in (None, 0):
+            utils.logger.error(f"{__name__}: few_flow_values_epsilon is not supported with grid_unit")
+            raise ValueError("few_flow_values_epsilon is not supported with grid_unit")
+        if weight_type not in [int, float]:
+            utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
+            raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        options = dict(MinErrorFlow.grid_auto_defaults)
+        unknown = set(grid_auto_options or {}) - set(options)
+        if unknown:
+            utils.logger.error(f"{__name__}: unknown grid_auto_options {sorted(unknown)}")
+            raise ValueError(f"unknown grid_auto_options {sorted(unknown)}; known: {sorted(options)}")
+        options.update(grid_auto_options or {})
+        if not options["taus"] or any(t <= 0 for t in options["taus"]) or not 0 <= options["rel_drop"] < 1:
+            raise ValueError("grid_auto_options: taus must be positive numbers and 0 <= rel_drop < 1")
+        flow_attr, origin = kwargs["flow_attr"], kwargs["flow_attr_origin"]
+        if origin not in ("node", "edge"):
+            utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {origin}")
+            raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {origin}")
+        items = G.nodes(data=True) if origin == "node" else ((u, v, d) for u, v, d in G.edges(data=True))
+        values = [data[flow_attr] for *_, data in items if flow_attr in data]
+        self._grid = {"G": G, "unit": grid_unit, "options": options, "kwargs": kwargs,
+                      "integer_weights": all(float(w).is_integer() for w in values)}
+        self.G_input = G
+        self.flow_attr = flow_attr
+        self.flow_attr_origin = origin
+        self.error_norm = kwargs["error_norm"]
+        self.weight_type = weight_type
+        self.solver_options = kwargs["solver_options"]
+        self.solve_statistics = dict()
+        self._solution = None
+        self._is_solved = None
+        self.grid_unit_value = None
+        self._grid_inner = None
+        self._grid_auto_mfd = None
+
+    def _grid_scale(self, q) -> float:
+        # The factor between the objective in x = q * y and the objective of the model in y
+        return q if self.error_norm == "l1" else q * q
+
+    def _grid_model(self, q, solver_options) -> "MinErrorFlow":
+        """The correction model in y = x / q: the weights divided by q, integer flow values, and the costs scaled so that
+        its objective is the objective in x divided by `_grid_scale(q)`."""
+        kw = dict(self._grid["kwargs"])
+        s = self._grid_scale(q)
+        G = self._grid["G"].copy()
+        items = G.nodes(data=True) if self.flow_attr_origin == "node" else ((u, v, d) for u, v, d in G.edges(data=True))
+        for *_, data in items:
+            if self.flow_attr in data:
+                data[self.flow_attr] = data[self.flow_attr] / q
+        kw["sparsity_lambda"] = kw["sparsity_lambda"] * q / s
+        kw["candidate_edge_unit_cost"] = kw["candidate_edge_unit_cost"] * q / s
+        kw["candidate_edge_fixed_cost"] = kw["candidate_edge_fixed_cost"] / s
+        if isinstance(kw["candidate_edges"], dict):
+            scaled = {}
+            for e, costs in kw["candidate_edges"].items():
+                costs = dict(costs or {})
+                if "unit_cost" in costs:
+                    costs["unit_cost"] = costs["unit_cost"] * q / s
+                if "fixed_cost" in costs:
+                    costs["fixed_cost"] = costs["fixed_cost"] / s
+                scaled[e] = costs
+            kw["candidate_edges"] = scaled
+        m = kw["subpath_constraints_min_flow"]
+        kw["subpath_constraints_min_flow"] = math.ceil(m / q - 1e-9) if m > 0 else 0
+        kw["solver_options"] = solver_options
+        return MinErrorFlow(G, weight_type=int, **kw)
+
+    def _grid_mfd(self, Y, solver_options):
+        """MinFlowDecomp of the (pruned) grid graph Y (integer values y), as in `grid_unit="auto"`."""
+        from flowpaths.minflowdecomp import MinFlowDecomp
+        kw = self._grid["kwargs"]
+        if self.flow_attr_origin == "node":
+            present = lambda x: x in Y
+        else:
+            present = lambda x: Y.has_edge(*x)
+        return MinFlowDecomp(
+            Y, self.flow_attr, flow_attr_origin=self.flow_attr_origin, weight_type=int,
+            subpath_constraints=list(kw["subpath_constraints"] or []),
+            elements_to_ignore=[x for x in kw["elements_to_ignore"] if present(x)],
+            additional_starts=[v for v in kw["additional_starts"] if v in Y],
+            additional_ends=[v for v in kw["additional_ends"] if v in Y],
+            optimization_options=dict(self._grid["options"]["mfd_optimization_options"] or {}),
+            solver_options=solver_options)
+
+    def _grid_solve(self) -> bool:
+        start = time.perf_counter()
+        so = dict(self.solver_options or {})
+        time_limit = so.get("time_limit", float("inf"))
+        time_limit = float("inf") if time_limit is None else time_limit
+        remaining = lambda: time_limit - (time.perf_counter() - start)
+        with_limit = lambda t: dict(so, time_limit=max(t, 1e-3)) if time_limit != float("inf") else dict(so)
+        stats = self.solve_statistics
+        stats["grid_mfd_time"] = 0.0
+        self._is_solved = False
+        if self._grid["unit"] != "auto":
+            q = self._grid["unit"]
+            inner = self._grid_model(q, with_limit(remaining()))
+            ok = inner.solve()
+            stats["grid_correction_time"] = time.perf_counter() - start
+            stats["milp_solver_status"] = inner.solve_statistics.get("milp_solver_status")
+            if ok:
+                self._grid_inner, self.grid_unit_value, self._is_solved = inner, q, True
+            stats["grid_unit"] = self.grid_unit_value
+            return self._is_solved
+
+        options = self._grid["options"]
+        integer = self._grid["integer_weights"]
+        kw = dict(self._grid["kwargs"], error_norm="l1", solver_options=with_limit(remaining()))
+        plain = MinErrorFlow(self._grid["G"], weight_type=int if integer else float, **kw)
+        if not plain.solve():
+            stats["grid_correction_time"] = time.perf_counter() - start
+            stats["milp_solver_status"] = plain.solve_statistics.get("milp_solver_status")
+            return False
+        weighted = [e for e in plain.G.edges() if e not in plain.edges_to_ignore and self.flow_attr in plain.G.edges[e]]
+        error = plain.get_solution()["error"]
+        mean_error = error / len(weighted) if weighted else 0.0
+        stats["grid_auto_plain_l1_error"] = error
+        stats["grid_auto_mean_error"] = mean_error
+        scan = stats["grid_auto_scan"] = []
+        correction_time = time.perf_counter() - start
+        if mean_error <= 1e-9:
+            # The weights already form a flow: the plain correction (q = 1 for integer weights)
+            if integer:
+                inner = self._grid_model(1, with_limit(remaining()))
+                if inner.solve():
+                    self._grid_inner, self.grid_unit_value, self._is_solved = inner, 1, True
+            else:
+                self._grid_inner, self.grid_unit_value, self._is_solved = plain, None, True
+            stats["grid_correction_time"] = time.perf_counter() - start
+            stats["grid_unit"] = self.grid_unit_value
+            return self._is_solved
+
+        candidates = []
+        for tau in sorted(options["taus"]):
+            q = max(1, round(tau * mean_error)) if integer else tau * mean_error
+            if all(q != c[1] for c in candidates):
+                candidates.append((tau, q))
+        # chosen / previous / last_solved / last_corrected: (tau, q, model, MinFlowDecomp or None, number of paths)
+        chosen, previous, last_solved, last_corrected = None, None, None, None
+        for i, (tau, q) in enumerate(candidates):
+            if remaining() <= 0:
+                break
+            t0 = time.perf_counter()
+            inner = self._grid_model(q, with_limit(remaining()))
+            ok = inner.solve()
+            record = {"tau": tau, "q": q, "corrected": bool(ok), "correction_time": time.perf_counter() - t0}
+            correction_time += record["correction_time"]
+            scan.append(record)
+            if not ok:
+                break
+            record["error"] = inner.get_solution()["error"] * self._grid_scale(q)
+            t0 = time.perf_counter()
+            num_paths, mfd = float("inf"), None
+            Y = prune_zero_flow(inner.get_solution()["graph"], self.flow_attr, self.flow_attr_origin)
+            if Y.number_of_edges() == 0:
+                # q is so large that the corrected flow is zero (and so for every larger q): not a candidate
+                record["num_paths"], record["mfd_time"], record["zero_flow"] = None, 0.0, True
+                break
+            if remaining() > 0:
+                try:
+                    mfd = self._grid_mfd(Y, with_limit(remaining() / (len(candidates) - i)))
+                    if mfd.solve():
+                        num_paths = sum(1 for w in mfd.get_solution()["weights"] if w > 0)
+                    else:
+                        mfd = None
+                except Exception as exc:  # e.g. a time limit while building the model
+                    utils.logger.warning(f"{__name__}: grid_unit='auto': MinFlowDecomp at q = {q} failed: {exc}")
+                    mfd = None
+            record["mfd_time"] = time.perf_counter() - t0
+            record["num_paths"] = num_paths if mfd is not None else None
+            stats["grid_mfd_time"] += record["mfd_time"]
+            current = (tau, q, inner, mfd, num_paths)
+            last_corrected = current
+            if mfd is not None:
+                last_solved = current
+            # stop: the number of paths stops dropping after the previous q (a decomposition not solved in its share
+            # of the time counts as still dropping)
+            if mfd is not None and previous is not None and previous[3] is not None and num_paths >= (1 - options["rel_drop"]) * previous[4]:
+                chosen = previous
+                break
+            previous = current
+        if chosen is None:
+            # never stopped dropping: the largest q whose decomposition was solved, else the last corrected one
+            chosen = last_solved if last_solved is not None else last_corrected
+        stats["grid_correction_time"] = correction_time
+        if chosen is None:
+            stats["grid_unit"] = None
+            return False
+        tau, q, inner, mfd = chosen[:4]
+        self._grid_inner, self.grid_unit_value, self._grid_auto_mfd, self._is_solved = inner, q, mfd, True
+        stats["grid_unit"] = q
+        stats["grid_auto_tau"] = tau
+        stats["milp_solver_status"] = inner.solve_statistics.get("milp_solver_status")
+        return True
+
+    def _grid_get_solution(self):
+        if self._solution is not None:
+            return self._solution
+        self._check_is_solved()
+        inner_solution = self._grid_inner.get_solution()
+        q = self.grid_unit_value
+        if q is None:
+            self._solution = dict(inner_solution, grid_unit=None, grid_graph=None)
+            return self._solution
+        s = self._grid_scale(q)
+        integral = float(q).is_integer()
+        value = (lambda y: int(round(y)) * int(q)) if integral else (lambda y: q * y)
+        graph = deepcopy(inner_solution["graph"])
+        original = self._grid["G"]
+        if self.flow_attr_origin == "node":
+            for v, data in graph.nodes(data=True):
+                if self.flow_attr in data:
+                    data[self.flow_attr] = value(data[self.flow_attr])
+        else:
+            for u, v, data in graph.edges(data=True):
+                if self.flow_attr in data:
+                    data[self.flow_attr] = value(data[self.flow_attr])
+        added = {e: value(y) for e, y in inner_solution["added_edges"].items()}
+        self._solution = {
+            "graph": graph,
+            "error": inner_solution["error"] * s,
+            "objective_value": inner_solution["objective_value"] * s,
+            "added_edges": added,
+            "candidate_edges_cost": inner_solution["candidate_edges_cost"] * s,
+            "grid_unit": q,
+            "grid_graph": inner_solution["graph"],
+        }
+        return self._solution
+
     def solve(self):
         """
         Solves the problem. Returns `True` if the model was solved, `False` otherwise.
         """
+        if self._grid is not None:
+            return self._grid_solve()
         utils.logger.info(f"{__name__}: solving with graph id = {utils.fpid(self.G)}")
         start_time = time.perf_counter()
         if getattr(self, "_l2_relaxation_failed", None) is not None:
@@ -1076,6 +1388,8 @@ class MinErrorFlow():
         !!! warning "Warning"
             Call the `solve` method first.
         """
+        if self._grid is not None:
+            return self._grid_get_solution()
         if self._solution is not None:
             return self._solution
         
@@ -1183,3 +1497,17 @@ class MinErrorFlow():
         solution = self.get_solution()
         return solution["error"]
         
+
+def prune_zero_flow(G: nx.DiGraph, flow_attr: str, flow_attr_origin: str = "edge") -> nx.DiGraph:
+    """
+    A copy of the corrected graph `G` without its elements of zero flow: with `flow_attr_origin="edge"`, the edges whose
+    `flow_attr` is 0 (and the nodes left without edges); with `"node"`, the nodes whose `flow_attr` is 0 (with their edges).
+    Elements without the attribute are kept. Used before decomposing a corrected flow (e.g. by `CorrectedMinFlowDecomp`).
+    """
+    H = G.copy()
+    if flow_attr_origin == "node":
+        H.remove_nodes_from([v for v, data in G.nodes(data=True) if flow_attr in data and data[flow_attr] == 0])
+    else:
+        H.remove_edges_from([(u, v) for u, v, data in G.edges(data=True) if flow_attr in data and data[flow_attr] == 0])
+        H.remove_nodes_from([v for v in list(H.nodes()) if H.degree(v) == 0])
+    return H
