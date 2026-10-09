@@ -146,6 +146,11 @@ abundances with errors, as in the TCBB 2024 imperfect-flow data), without subpat
 - **Model:** `kLeastAbsErrors(optimization_options={"mode": "auto"})` in `NumPathsOptimization(stop_on_delta_rel=0.3)`.
   Variants: `kLeastSquares` (the same; exact with Gurobi, and with HiGHS through a piecewise-linear approximation),
   `kMinPathError` with `k=None` (the width rule, no `NumPathsOptimization`).
+- **Variant `CorrectedMinFlowDecomp`** (fast, never fails): the grid correction of `MinErrorFlow` with an automatic
+  unit, then `MinFlowDecomp` (see [grid correction](minimum-error-flow.md#5-grid-correction)). On 990 held-out TCBB 2024
+  graphs (width ≥ 2, 60 s, auto mode): path F1 0.583 / 0.587 (HiGHS / Gurobi), 0 failures, mean 1.8 / 1.2 s;
+  kLeastAbsErrors with δ = 0.3: 0.566 / 0.577 (10.7 / 1.3 s); kMinPathError with k = width: 0.699 / 0.710; the plain
+  correction followed by MinFlowDecomp: 0.383 / 0.410 with 249 / 162 time-outs.
 - **Do not use it** for exact flows (use `exact_flows`). On wide graphs where recall matters most, δ = 0.1 keeps more
   minor paths (see [choosing the stopping threshold](numpathsoptimization.md#choosing-the-stopping-threshold)).
 - **Evidence** (version 2026-10-07; 105 graphs of the TCBB 2024 data, 15 per width bin, 60 s for the whole loop): δ =
