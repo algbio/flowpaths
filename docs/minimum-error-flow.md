@@ -273,7 +273,11 @@ and the number of paths drops; once the noise is absorbed by the grid, it stays 
 to merge or remove true paths. The factors double, so that "the same number of paths" after a step is a real plateau
 (with steps of 1.5, it happens too early by chance). If the count never stops dropping, the largest $q_\tau$ with a
 solved decomposition (and a nonzero corrected flow) is chosen. The values tried are in `solve_statistics["grid_auto_scan"]`. The scan shares the
-`time_limit` of `solver_options`.
+`time_limit` of `solver_options`. By default (`grid_auto_options["scan"] = "bounds"`) each comparison of two consecutive
+counts is first decided by the lower bound of `MinFlowDecomp` and the greedy decomposition (an upper bound), and only if
+they do not suffice by one decomposition of the larger $q$ and one capped at the number of paths that decides (it stops above it);
+the choice is that of one decomposition per $q$ (`"scan": "full"`) whenever these are solved, at a fraction of the time on
+wide graphs.
 
 ### Correct, then decompose
 

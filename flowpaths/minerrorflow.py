@@ -217,9 +217,12 @@ class MinErrorFlow():
 
             Options of `grid_unit="auto"` (missing keys take the defaults of `MinErrorFlow.grid_auto_defaults`):
             `taus` (the factors $\\tau$), `rel_drop` ($\\delta$), `mfd_optimization_options` (the `optimization_options`
-            of the `MinFlowDecomp` models of the scan). The scan shares the `time_limit` of `solver_options`; each
-            decomposition gets at most an equal share of the remaining time, and a decomposition that is not solved in
-            it counts as "still dropping".
+            of the `MinFlowDecomp` models of the scan), `scan` (`"bounds"`, the default: each comparison of two
+            consecutive counts is decided by the MFD lower bound and the greedy decomposition when they suffice, else by
+            one MFD and one MFD capped at the deciding number of paths, with the same result as `"full"` when they are
+            solved; `"full"`: one MFD per value of $q$). The scan shares the `time_limit` of `solver_options`; each
+            decomposition (each comparison, with `"bounds"`) gets at most an equal share of the remaining time, and a
+            decomposition that is not solved in it counts as "still dropping".
         """
         self._grid = None
         if grid_unit is not None:
@@ -1002,6 +1005,10 @@ class MinErrorFlow():
         "taus": (1, 2, 4, 8),
         "rel_drop": 0.0,
         "mfd_optimization_options": {"mode": "auto"},
+        # "bounds": decide each comparison of the scan with MFD lower / upper bounds when they suffice, else with one
+        # MFD and one capped MFD (same rule as "full", cheaper; flowpaths-paper notes/44 Follow-up); "full": one MFD
+        # per value of q
+        "scan": "bounds",
     }
 
     def _init_grid(self, G, grid_unit, grid_auto_options, weight_type, kwargs):
@@ -1030,6 +1037,8 @@ class MinErrorFlow():
         options.update(grid_auto_options or {})
         if not options["taus"] or any(t <= 0 for t in options["taus"]) or not 0 <= options["rel_drop"] < 1:
             raise ValueError("grid_auto_options: taus must be positive numbers and 0 <= rel_drop < 1")
+        if options["scan"] not in ("bounds", "full"):
+            raise ValueError(f"grid_auto_options: scan must be 'bounds' or 'full', not {options['scan']!r}")
         flow_attr, origin = kwargs["flow_attr"], kwargs["flow_attr_origin"]
         if origin not in ("node", "edge"):
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {origin}")
@@ -1083,10 +1092,15 @@ class MinErrorFlow():
         kw["solver_options"] = solver_options
         return MinErrorFlow(G, weight_type=int, **kw)
 
-    def _grid_mfd(self, Y, solver_options):
-        """MinFlowDecomp of the (pruned) grid graph Y (integer values y), as in `grid_unit="auto"`."""
+    def _grid_mfd(self, Y, solver_options, max_k=None):
+        """MinFlowDecomp of the (pruned) grid graph Y (integer values y), as in `grid_unit="auto"`. With `max_k`, it only
+        decides whether a decomposition into at most `max_k` paths exists (its loop over k stops above `max_k`; if
+        solved, the decomposition is still a minimum one, since the loop goes upwards from a lower bound)."""
         from flowpaths.minflowdecomp import MinFlowDecomp
         kw = self._grid["kwargs"]
+        optimization_options = dict(self._grid["options"]["mfd_optimization_options"] or {})
+        if max_k is not None:
+            optimization_options["exact_flow_max_k"] = max_k
         if self.flow_attr_origin == "node":
             present = lambda x: x in Y
         else:
@@ -1097,7 +1111,7 @@ class MinErrorFlow():
             elements_to_ignore=[x for x in kw["elements_to_ignore"] if present(x)],
             additional_starts=[v for v in kw["additional_starts"] if v in Y],
             additional_ends=[v for v in kw["additional_ends"] if v in Y],
-            optimization_options=dict(self._grid["options"]["mfd_optimization_options"] or {}),
+            optimization_options=optimization_options,
             solver_options=solver_options)
 
     def _grid_solve(self) -> bool:
@@ -1153,6 +1167,8 @@ class MinErrorFlow():
             q = max(1, round(tau * mean_error)) if integer else tau * mean_error
             if all(q != c[1] for c in candidates):
                 candidates.append((tau, q))
+        if options["scan"] == "bounds":
+            return self._grid_scan_with_bounds(candidates, remaining, with_limit, correction_time)
         # chosen / previous / last_solved / last_corrected: (tau, q, model, MinFlowDecomp or None, number of paths)
         chosen, previous, last_solved, last_corrected = None, None, None, None
         for i, (tau, q) in enumerate(candidates):
@@ -1209,6 +1225,179 @@ class MinErrorFlow():
         stats["grid_unit"] = q
         stats["grid_auto_tau"] = tau
         stats["milp_solver_status"] = inner.solve_statistics.get("milp_solver_status")
+        return True
+
+    def _grid_scan_with_bounds(self, candidates, remaining, with_limit, correction_time) -> bool:
+        """The scan of `grid_unit="auto"` with `grid_auto_options["scan"] = "bounds"`: the same rule as the full scan
+        (the smallest q_i with n(q_{i+1}) >= (1 - rel_drop) n(q_i), n = number of paths of an MFD), but each comparison
+        is decided as cheaply as possible:
+
+        1. by the lower bound of `MinFlowDecomp` (`get_lowerbound_k()`) and the greedy decomposition (an upper bound):
+           stop if lb(q_{i+1}) >= (1 - rel_drop) ub(q_i), drop if ub(q_{i+1}) < (1 - rel_drop) lb(q_i);
+        2. else by an MFD of the larger q (the easier one), then, if still undecided, by an MFD of q_i capped at the
+           largest number of paths for which the scan stops (if it exceeds it, the count drops); if n(q_i) is known
+           (the previous comparison), only the MFD of q_{i+1} capped at the largest number of paths that drops.
+
+        Every decision is the one of the full scan when the decompositions are solved; as there, a decomposition that is
+        not solved in its share of the time counts as "still dropping". If the count never stops dropping: the largest
+        q whose decomposition is solved (tried from the largest q downwards)."""
+        stats = self.solve_statistics
+        options = self._grid["options"]
+        factor = 1 - options["rel_drop"]
+        eps = 1e-9
+        scan = stats["grid_auto_scan"]
+        # per candidate: record, model, pruned graph Y, lb, ub, n (MFD paths), mfd (solved MinFlowDecomp), failed
+        states = []
+
+        def correct(i):
+            """The grid correction of candidate i; False if not solved or zero (the scan ends there)."""
+            if i < len(states):
+                return states[i] is not None
+            tau, q = candidates[i]
+            if remaining() <= 0:
+                states.append(None)
+                return False
+            t0 = time.perf_counter()
+            inner = self._grid_model(q, with_limit(remaining()))
+            ok = inner.solve()
+            record = {"tau": tau, "q": q, "corrected": bool(ok), "correction_time": time.perf_counter() - t0,
+                      "num_paths": None, "mfd_time": 0.0}
+            nonlocal correction_time
+            correction_time += record["correction_time"]
+            scan.append(record)
+            if not ok:
+                states.append(None)
+                return False
+            record["error"] = inner.get_solution()["error"] * self._grid_scale(q)
+            Y = prune_zero_flow(inner.get_solution()["graph"], self.flow_attr, self.flow_attr_origin)
+            if Y.number_of_edges() == 0:
+                # q is so large that the corrected flow is zero (and so for every larger q): not a candidate
+                record["zero_flow"] = True
+                states.append(None)
+                return False
+            states.append({"record": record, "model": inner, "Y": Y, "lb": None, "ub": None, "n": None, "mfd": None,
+                           "failed": False, "index": i})
+            return True
+
+        def timed(state, function):
+            t0 = time.perf_counter()
+            try:
+                return function()
+            finally:
+                elapsed = time.perf_counter() - t0
+                state["record"]["mfd_time"] += elapsed
+                stats["grid_mfd_time"] += elapsed
+
+        def bounds(state):
+            if state["lb"] is not None:
+                return
+            def compute():
+                lb, ub = 1, float("inf")
+                try:
+                    model = self._grid_mfd(state["Y"], with_limit(remaining()))
+                    lb = model.get_lowerbound_k()
+                    greedy = model._greedy_num_paths()
+                    if greedy is not None:
+                        ub = greedy
+                except Exception as exc:  # e.g. a time limit while computing a bound
+                    utils.logger.warning(f"{__name__}: grid_unit='auto': MFD bounds at q = {state['record']['q']} failed: {exc}")
+                return lb, ub
+            state["lb"], state["ub"] = timed(state, compute)
+            state["record"]["lb"], state["record"]["ub"] = state["lb"], state["ub"]
+
+        def solve(state, parts, max_k=None):
+            """MFD of the state (capped at max_k if given): 'solved' (n known), 'exceeded' (n > max_k) or 'unsolved'."""
+            if state["failed"] or remaining() <= 0:
+                return "unsolved"
+            def run():
+                try:
+                    mfd = self._grid_mfd(state["Y"], with_limit(remaining() / max(1, parts)), max_k=max_k)
+                    if mfd.solve():
+                        return "solved", mfd
+                    # (with the component split, each component is capped at max_k: one above it means more than max_k)
+                    models = [mfd] + list(getattr(mfd, "_component_models", None) or [])
+                    if max_k is not None and any(m.solve_statistics.get("exact_flow_max_k_exceeded") for m in models):
+                        return "exceeded", None
+                except Exception as exc:  # e.g. a time limit while building the model
+                    utils.logger.warning(f"{__name__}: grid_unit='auto': MinFlowDecomp at q = {state['record']['q']} failed: {exc}")
+                return "unsolved", None
+            outcome, mfd = timed(state, run)
+            if outcome == "solved":
+                n = sum(1 for w in mfd.get_solution()["weights"] if w > 0)
+                state["n"] = state["lb"] = state["ub"] = n
+                state["mfd"] = mfd
+                state["record"]["num_paths"] = n
+                if max_k is not None and n > max_k:
+                    # (e.g. a certificate of the lower bound, or the components capped separately: still a minimum)
+                    outcome = "exceeded"
+            elif outcome == "exceeded":
+                state["lb"] = max(state["lb"] or 1, max_k + 1)
+            else:
+                state["failed"] = True
+            state["record"].setdefault("mfd_runs", []).append({"max_k": max_k, "outcome": outcome})
+            return outcome
+
+        def by_bounds(p, c):
+            if c["lb"] >= factor * p["ub"] - eps:
+                return "stop"
+            if c["ub"] < factor * p["lb"] - eps:
+                return "drop"
+            return None
+
+        def decide(p, c):
+            """'stop' if n(c) >= factor * n(p), else 'drop' (also when a needed decomposition is not solved)."""
+            bounds(p)
+            bounds(c)
+            decision = by_bounds(p, c)
+            if decision is not None:
+                return decision, "bounds"
+            # (each comparison gets an equal share of the remaining time, as each decomposition of the full scan)
+            parts = len(candidates) - c["index"]
+            if p["n"] is not None:
+                # drop iff n(c) <= max_k
+                max_k = math.ceil(factor * p["n"] - eps) - 1
+                outcome = solve(c, parts, max_k=max_k)
+                return ("drop" if outcome != "exceeded" else "stop"), f"capped mfd ({outcome})"
+            if solve(c, parts) != "solved":
+                return "drop", "mfd unsolved"
+            decision = by_bounds(p, c)
+            if decision is not None:
+                return decision, "mfd + bounds"
+            # stop iff n(p) <= max_k
+            max_k = math.floor(c["n"] / factor + eps)
+            outcome = solve(p, parts, max_k=max_k)
+            return ("stop" if outcome == "solved" else "drop"), f"mfd + capped mfd ({outcome})"
+
+        if not correct(0):
+            stats["grid_correction_time"] = correction_time
+            stats["grid_unit"] = None
+            return False
+        chosen, i = None, 0
+        while i + 1 < len(candidates) and correct(i + 1):
+            decision, how = decide(states[i], states[i + 1])
+            states[i + 1]["record"]["decision"] = decision
+            states[i + 1]["record"]["decided_by"] = how
+            if decision == "stop":
+                chosen = states[i]
+                break
+            i += 1
+        if chosen is None:
+            # never stopped dropping: the largest q whose decomposition is solved (tried from the largest q downwards),
+            # else the largest corrected q
+            corrected = [s for s in states if s is not None]
+            for position in range(len(corrected) - 1, -1, -1):
+                state = corrected[position]
+                if state["n"] is not None or solve(state, position + 1) == "solved":
+                    chosen = state
+                    break
+            if chosen is None:
+                chosen = corrected[-1]
+        stats["grid_correction_time"] = correction_time
+        q, tau = chosen["record"]["q"], chosen["record"]["tau"]
+        self._grid_inner, self.grid_unit_value, self._grid_auto_mfd, self._is_solved = chosen["model"], q, chosen["mfd"], True
+        stats["grid_unit"] = q
+        stats["grid_auto_tau"] = tau
+        stats["milp_solver_status"] = chosen["model"].solve_statistics.get("milp_solver_status")
         return True
 
     def _grid_get_solution(self):

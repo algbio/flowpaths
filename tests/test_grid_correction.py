@@ -6,7 +6,8 @@
 - Brute force on small DAGs: the optimum over the integer flows y (all integer combinations of the source-to-sink
   paths) of sum |q y - f| (l1) or sum (q y - f)^2 (l2) equals the error of the grid correction.
 - Integer flow values with fractional weights: the l1 error is the exact sum of |x - f| (not of its ceilings).
-- grid_unit="auto": the scan is recorded, the chosen q is one of its values, an exact flow gives q = 1 and error 0.
+- grid_unit="auto": the scan is recorded, the chosen q is one of its values, an exact flow gives q = 1 and error 0; the
+  bounded scan (default) picks the q of the full scan.
 - CorrectedMinFlowDecomp: the path weights (q times those of the decomposition of y) explain the corrected flow exactly,
   edge- and node-weighted, with a fixed or automatic unit, or without a grid; the preset variant.
 """
@@ -164,7 +165,8 @@ def test_fractional_weights_integer_values_l1(so):
 @pytest.mark.parametrize("so", SOLVERS)
 def test_auto_scan(so):
     G = random_dag(7, n=9, wmax=60)
-    m = fp.MinErrorFlow(G, "flow", grid_unit="auto", solver_options=dict(so, time_limit=60))
+    m = fp.MinErrorFlow(G, "flow", grid_unit="auto", grid_auto_options={"scan": "full"},
+                        solver_options=dict(so, time_limit=60))
     assert m.solve()
     st = m.solve_statistics
     scan = st["grid_auto_scan"]
@@ -179,6 +181,65 @@ def test_auto_scan(so):
     if i + 1 < len(scan) and counts[i + 1] is not None:
         assert counts[i + 1] >= counts[i]
     assert all(counts[j + 1] is None or counts[j] is None or counts[j + 1] < counts[j] for j in range(i))
+
+
+def noisy_paths_dag(seed, n=12, num_paths=6, noise=0.3):
+    """A DAG with the flow of random weighted paths, each edge value perturbed by up to +-noise (relative)."""
+    rng = random.Random(seed)
+    G = nx.DiGraph()
+    nodes = list(range(n))
+    for _ in range(num_paths):
+        inner = sorted(rng.sample(nodes[1:-1], rng.randint(1, 4)))
+        path, w = [0] + inner + [n - 1], rng.randint(5, 200)
+        for u, v in zip(path[:-1], path[1:]):
+            G.add_edge(f"v{u}", f"v{v}", flow=G.edges[f"v{u}", f"v{v}"]["flow"] + w if G.has_edge(f"v{u}", f"v{v}") else w)
+    for e in G.edges():
+        f = G.edges[e]["flow"]
+        G.edges[e]["flow"] = max(0, round(f * (1 + rng.uniform(-noise, noise))))
+    return G
+
+
+@pytest.mark.parametrize("so", SOLVERS)
+@pytest.mark.parametrize("norm", ["l1", "l2"])
+@pytest.mark.parametrize("rel_drop", [0.0, 0.2])
+def test_auto_scan_bounds_same_q(so, norm, rel_drop):
+    """The bounded scan (the default) picks the q of the full scan (one MFD per q) when everything is solved; the
+    comparisons it decides are recorded, and the counts it computes are those of the full scan."""
+    decided_by = set()
+    for seed in range(12):
+        G = noisy_paths_dag(seed) if seed % 2 else random_dag(seed, n=9, wmax=60)
+        units = {}
+        for scan in ("full", "bounds"):
+            m = fp.MinErrorFlow(G, "flow", error_norm=norm, grid_unit="auto",
+                                grid_auto_options={"scan": scan, "rel_drop": rel_drop}, solver_options=dict(so, time_limit=60))
+            assert m.solve()
+            units[scan] = (m.grid_unit_value, m.solve_statistics["grid_auto_scan"])
+        assert units["bounds"][0] == units["full"][0], seed
+        full = {r["q"]: r["num_paths"] for r in units["full"][1]}
+        for r in units["bounds"][1]:
+            if r.get("num_paths") is not None and r["q"] in full:
+                assert r["num_paths"] == full[r["q"]]
+            if r.get("lb") is not None and full.get(r["q"]) is not None:
+                assert r["lb"] <= full[r["q"]] <= r["ub"]
+            if "decided_by" in r:
+                decided_by.add(r["decided_by"].split(" (")[0])
+    assert "bounds" in decided_by
+
+
+@pytest.mark.parametrize("so", SOLVERS)
+def test_auto_scan_bounds_corrected_mfd(so):
+    """CorrectedMinFlowDecomp with the bounded scan: the decomposition of the chosen q is computed when the scan
+    decided by bounds alone, and it explains the corrected flow."""
+    G = noisy_paths_dag(3)
+    m = fp.CorrectedMinFlowDecomp(G, "flow", grid_unit="auto", solver_options=dict(so, time_limit=60))
+    assert m.solve()
+    sol = m.get_solution()
+    load = {}
+    for path, w in zip(sol["paths"], sol["weights"]):
+        for e in zip(path[:-1], path[1:]):
+            load[e] = load.get(e, 0) + w
+    H = sol["corrected_graph"]
+    assert all(abs(load.get(e, 0) - H.edges[e]["flow"]) < 1e-6 for e in H.edges())
 
 
 @pytest.mark.parametrize("so", SOLVERS)
@@ -213,6 +274,8 @@ def test_invalid_options():
         fp.MinErrorFlow(G, "flow", grid_unit=2, few_flow_values_epsilon=0.1)
     with pytest.raises(ValueError):
         fp.MinErrorFlow(G, "flow", grid_unit="auto", grid_auto_options={"tau": (1,)})
+    with pytest.raises(ValueError):
+        fp.MinErrorFlow(G, "flow", grid_unit="auto", grid_auto_options={"scan": "fast"})
 
 
 def explained(G, paths, weights, origin="edge"):
