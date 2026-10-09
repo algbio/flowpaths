@@ -1382,12 +1382,12 @@ class MinErrorFlow():
                 break
             i += 1
         if chosen is None:
-            # never stopped dropping: the largest q whose decomposition is solved (tried from the largest q downwards),
-            # else the largest corrected q
+            # never stopped dropping: the largest q whose decomposition is solved (from the largest q downwards; one not
+            # tried yet gets all the remaining time, since the largest q is the easiest to decompose), else the largest
+            # corrected q
             corrected = [s for s in states if s is not None]
-            for position in range(len(corrected) - 1, -1, -1):
-                state = corrected[position]
-                if state["n"] is not None or solve(state, position + 1) == "solved":
+            for state in reversed(corrected):
+                if state["n"] is not None or solve(state, 1) == "solved":
                     chosen = state
                     break
             if chosen is None:
