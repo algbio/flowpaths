@@ -199,3 +199,28 @@ def test_component_split(so):
         assert m.is_valid_solution()
         objs.append(m.solve_statistics["pwl_objective_value"])
     assert max(objs) - min(objs) <= 1e-5 * max(1, max(objs))
+
+
+@pytest.mark.parametrize("so", SOLVERS)
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares, kPoissonDeviance])
+def test_cover_every_edge_lowerbound_k(so, cls):
+    """notes/48: with cover_every_edge, get_lowerbound_k() is the width of all the (non-ignored) edges, zero-flow ones
+    included, so NumPathsOptimization starts at a feasible k; the solution covers every edge."""
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 6), ("s", "b", 4), ("a", "t", 5), ("b", "t", 5), ("a", "b", 0), ("s", "t", 1)]:
+        G.add_edge(u, v, flow=f)
+    kw = dict(weight_type=int, cover_every_edge=True, solver_options=dict(so))
+    if cls is fp.kLeastSquares:
+        kw["exact"] = False
+    m = cls(G, "flow", k=4, **kw)
+    assert m.get_lowerbound_k() == 4
+    assert m.solve()
+    sol = m.get_solution(remove_empty_paths=False)
+    covered = {e for p in sol["paths"] for e in zip(p[:-1], p[1:])}
+    assert covered == set(G.edges())
+    m3 = cls(G, "flow", k=3, **kw)
+    m3.solve()
+    assert not m3.is_solved()
+    npo = fp.NumPathsOptimization(model_type=cls, stop_on_delta_rel=0.3, G=G, flow_attr="flow", **kw)
+    assert npo.solve()
+    assert len(npo.get_solution(remove_empty_paths=False)["paths"]) >= 4

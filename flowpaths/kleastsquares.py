@@ -1100,9 +1100,24 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     def get_lowerbound_k(self):
 
         """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
-        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
+        covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it. With `cover_every_edge`
+        (notes/48): the width of the non-ignored, non-additional edges (with the subpath constraints); otherwise 1.
         """
-        return 1
+        if not getattr(self, "cover_every_edge", False):
+            return 1
+        if self._lowerbound_k is None:
+            self._lowerbound_k = max(1, self.G.get_width(
+                edges_to_ignore=set(self.edges_to_ignore) | set(self.additional_edges),
+                subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
+                subpath_constraints_coverage=self.subpath_constraints_coverage,
+                subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+                subpath_constraints_used=self.subpath_constraints_used,
+                subpath_constraints_used_length=self.subpath_constraints_used_length,
+                length_attr=self.length_attr,
+                solver_options=getattr(self, "solver_options", None),
+                on_timeout="lower_bound",
+            ))
+        return self._lowerbound_k
 
     def _component_split_adapter(self):
         # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)

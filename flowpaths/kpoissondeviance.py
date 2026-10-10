@@ -143,11 +143,13 @@ class kPoissonDeviance(kLeastSquares):
         return "the given-weights safety (R_agg) is for the squared errors, not for the Poisson deviance"
 
     def get_lowerbound_k(self):
-        """The width of the non-ignored edges of positive flow (every solution covers them), with the subpath constraints."""
+        """The width of the non-ignored edges of positive flow (every solution covers them; all of them with
+        `cover_every_edge`), with the subpath constraints."""
         if self._lowerbound_k is not None:
             return self._lowerbound_k
         self._lowerbound_k = max(1, self.G.get_width(
-            edges_to_ignore=set(self.edges_to_ignore) | set(self.additional_edges) | self.G.get_zero_flow_edges(self.flow_attr),
+            edges_to_ignore=set(self.edges_to_ignore) | set(self.additional_edges) |
+            (set() if self.cover_every_edge else self.G.get_zero_flow_edges(self.flow_attr)),
             subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,

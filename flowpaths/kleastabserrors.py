@@ -913,7 +913,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         A lower bound on the number of paths of a feasible solution. With subpath constraints of full coverage, every
         constraint is a subpath of some path, so k is at least the minimum number of source-sink paths containing all of
         them: one minimum flow over their contiguous blocks (a constraint with gaps is split into its blocks, which only
-        relaxes it). Otherwise (also with partially used constraints) 1. Used by
+        relaxes it). With `cover_every_edge`, the cover must also contain every non-ignored, non-additional edge (the
+        width of these edges). Otherwise (also with partially used constraints) 1. Used by
         [NumPathsOptimization](numpathsoptimization.md) to start its loop over k.
         """
         if self._lowerbound_k is not None:
@@ -922,11 +923,16 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         full_coverage = subpathused.constraints_hold_entirely(self)
         constraints = [list(c) for c in (self.subpath_constraints or [])[:getattr(self, "num_input_subpath_constraints", None)]
                        if len(c) > 0]
-        if full_coverage and len(constraints) > 0:
+        # notes/48: with cover_every_edge, every non-ignored, non-additional edge is a required item of the cover
+        required = [e for e in self.G.edges() if e not in self.edges_to_ignore and e not in self.additional_edges] \
+            if getattr(self, "cover_every_edge", False) else []
+        if (full_coverage and len(constraints) > 0) or required:
+            if not full_coverage:
+                constraints = []
             try:
                 from flowpaths.utils import constrainedcovers
                 blocks = [block for c in constraints for block in constrainedcovers.contiguous_blocks(c)]
-                size, _ = constrainedcovers.edge_min_cover(self.G, required_edges=(), constraints=blocks)
+                size, _ = constrainedcovers.edge_min_cover(self.G, required_edges=required, constraints=blocks)
                 if size is not None:
                     self._lowerbound_k = max(1, int(size))
             except Exception as e:  # a lower bound only
