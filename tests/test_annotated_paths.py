@@ -159,7 +159,7 @@ def test_annotated_bruteforce(seed, node_weighted, model):
     cls = fp.kLeastAbsErrors if model == "lae" else fp.kMinPathError
     rng = random.Random(1000 + seed)
     for k in (0, 1, 2):
-        for penalty, rho in ((0.0, 0.0), (2.5, 0.0), (0.0, 0.3), (1.5, 0.2)):
+        for penalty, rho in ((0.0, 0.0), (2.5, 0.0), (0.0, 0.3), (1.5, 0.2), (0.0, 0.9)):
             for weight_type in ((int, float) if model == "lae" else (int,)):
                 expected = oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted)
                 cfg = rng.choice(list(CONFIGS))

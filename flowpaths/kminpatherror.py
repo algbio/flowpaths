@@ -484,6 +484,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.annotated_total_flow = annotatedpaths.total_flow(self)
             if len(path_length_factors) > 0:
                 raise ValueError("annotated_paths cannot be combined with path_length_factors")
+            # The bound of the slacks (and of their products): a slack never needs to exceed the largest error of an
+            # edge, which is at most (k + number of annotated paths) * max(max flow, rho F) (bounds of the weights)
+            import math
+            bound = (self.k + len(annotated_expanded)) * max(float(self.max_flow_value),
+                                                             self.novel_path_min_relative_weight * self.annotated_total_flow)
+            self.w_max = max(self.w_max, self.weight_type(math.ceil(bound)) if self.weight_type == int else bound)
 
         self.path_length_ranges = path_length_ranges
         self.path_length_factors = path_length_factors
