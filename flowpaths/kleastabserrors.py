@@ -59,6 +59,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         novel_path_required_subpaths: list = None,
         novel_path_forbidden_nodes: list = None,
         novel_path_exclusive_node_sets: list = None,
+        novel_path_reference_flow: float = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -267,6 +268,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             With `annotated_paths`: a free path of positive weight goes through nodes of at most one of these sets.
             These three rules restrict only the free paths of positive weight (see `flowpaths/utils/annotatedpaths.py`).
 
+        - `novel_path_reference_flow: float`, optional
+
+            With `annotated_paths`: the flow F of `novel_path_min_relative_weight` (default: the total flow of `G`). Set
+            by the residual reformulation and the component split, whose graphs are not the input graph.
+
         Raises
         ------
         - `ValueError`
@@ -303,6 +309,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             annotatedpaths.check_weights_and_rules(annotated_paths, annotated_paths_weights, novel_path_required_subpaths,
                                                    novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
             self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
+            # The options as given (the residual reformulation passes them to its model, see annotatedpaths.setup_residual)
+            self._annotated_user_options = dict(optimization_options) if optimization_options else {}
+            self.novel_path_reference_flow = novel_path_reference_flow
             # The objective-bound machinery evaluates solutions without the annotated term: not used
             # (except T(U) restricted to the free paths, annotatedpaths.apply_objective_bound_trusted_edges)
             self.annotated_objective_upper_bound = self.objective_upper_bound
@@ -479,7 +488,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
         if self.annotated_mode:
-            annotatedpaths.restrict_options(self.optimization_options)
+            # (without annotated paths, the component split stays: see annotatedpaths.can_split)
+            annotatedpaths.restrict_options(self.optimization_options,
+                                            keep_component_split=len(self.annotated_paths_input) == 0)
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -504,7 +515,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)
-            self.annotated_total_flow = annotatedpaths.total_flow(self)
+            self.annotated_total_flow = annotatedpaths.total_flow(self) if novel_path_reference_flow is None \
+                else float(novel_path_reference_flow)
             annotatedpaths.setup_rules(self, G, novel_path_required_subpaths, novel_path_forbidden_nodes,
                                        novel_path_exclusive_node_sets, self.flow_attr_origin)
 
@@ -563,8 +575,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         if not self.annotated_mode and exactflow.try_certificate(self):
             return
 
+        # Annotated mode with fixed annotated weights: the free paths decompose the residual f - sum_a w_a a, as a model
+        # of its own with the usual optimizations (see annotatedpaths.setup_residual)
+        if self.annotated_mode and annotatedpaths.setup_residual(self):
+            return
+
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
-        if not self.annotated_mode and componentsplit.setup_component_split(self):
+        if (not self.annotated_mode or annotatedpaths.can_split(self)) and componentsplit.setup_component_split(self):
             return
 
         # Adds to the trusted edges those forced by an upper bound on the objective value (see ObjectiveBoundTrustedEdgesMixin).
@@ -890,6 +907,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         """
 
         if self._solution is not None:
+            if self.annotated_mode and "annotated" not in self._solution:
+                # solved on the components (annotated mode without annotated paths, see annotatedpaths.can_split)
+                self._solution["annotated"] = {"paths": [], "weights": []}
             return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
         self.check_is_solved()

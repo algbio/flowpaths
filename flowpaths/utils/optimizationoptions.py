@@ -19,6 +19,8 @@ from flowpaths.utils.logging import logger
 OPTIMIZATION_OPTIONS = {
     # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
     "mode",
+    # kLeastAbsErrors with fixed annotated weights: the residual reformulation (flowpaths/utils/annotatedpaths.py)
+    "optimize_with_annotated_residual",
     # kMinDiscordantNodes / MinPathsMinDiscordantNodes (notes/43)
     "discordance_gurobi_indicators",
     "optimize_with_constraint_closure",
@@ -243,6 +245,7 @@ OPTIMIZATION_OPTIONS = {
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
 # They are legitimate, but users of the concrete models normally do not set them.
 INTERNAL_OPTIMIZATION_OPTIONS = {
+    "annotated_paths",   # set by the annotated mode (flowpaths/utils/annotatedpaths.py)
     "trusted_edges_for_safety",
     "external_safe_paths",
     "external_solution_paths",

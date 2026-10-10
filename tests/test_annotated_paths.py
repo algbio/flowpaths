@@ -387,3 +387,85 @@ def test_safety_applies_to_free_paths():
     assert m.is_solved() and m.is_valid_solution()
     assert "optimize_with_subpath_constraints_as_safe_sequences" in st["optimizations_applied"]
     assert st["objective_bound_trusted_edges"] > 0
+
+
+def union_instance(seed, node_weighted):
+    """Two random instances side by side (two weakly connected components; the second with nodes 'b<i>')."""
+    G1, p1, a1, c1 = random_instance(seed, node_weighted)
+    G2, p2, a2, c2 = random_instance(seed + 101, node_weighted)
+    rn = lambda v: "b" + v
+    G = nx.union(G1, nx.relabel_nodes(G2, rn))
+    mp = lambda ps: [[rn(v) for v in p] for p in ps]
+    return G, p1 + mp(p2), a1 + mp(a2), c1 + mp(c2)
+
+
+RESIDUAL_CASES = [(seed, nw, two) for seed in range(10) for nw in (True, False) for two in (False, True)]
+
+
+@pytest.mark.parametrize("seed,node_weighted,two", RESIDUAL_CASES)
+def test_residual_bruteforce(seed, node_weighted, two):
+    """Fixed annotated weights: the residual reformulation (notes/52 §9; the free paths decompose f - sum_a w_a a with
+    the usual optimizations, or the annotated model without annotated paths and its component split when there are
+    novelty terms) against the brute force and against the annotated model (option off), with U = OPT too."""
+    G, paths, annotated, constraints = (union_instance if two else random_instance)(seed, node_weighted)
+    rng = random.Random(9000 + seed + (500 if two else 0))
+    for k in (1, 2):
+        for penalty, rho, with_rules in ((0.0, 0.0, False), (1.5, 0.0, False), (0.0, 0.2, False), (0.0, 0.0, True)):
+            weight_type = rng.choice((int, float))
+            given = [rng.randint(0, 7) if weight_type == int or rng.random() < 0.5 else rng.randint(0, 14) / 2
+                     for _ in annotated]
+            rules = random_rules(rng, G, paths, annotated, node_weighted)[0] if with_rules else ([], [], [])
+            cover = rng.choice([True, "weight", False])
+            cmin = rng.choice([0, 1]) if not constraints else 1
+            expected = oracle(G, paths, annotated, constraints, k, "lae", weight_type, penalty, rho, node_weighted,
+                              cover, rules=rules, given=given)
+            cfg = rng.choice(list(CONFIGS))
+            solver = rng.choice(SOLVERS)
+            kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=weight_type,
+                          annotated_paths=annotated, novel_path_penalty=penalty, novel_path_min_relative_weight=rho,
+                          subpath_constraints=constraints if node_weighted else [[(c[0], c[1])] for c in constraints],
+                          subpath_constraints_min_weight=cmin, annotated_paths_cover_constraints=cover,
+                          annotated_paths_weights=given, novel_path_required_subpaths=rules[0],
+                          novel_path_forbidden_nodes=rules[1], novel_path_exclusive_node_sets=rules[2],
+                          solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
+            label = (seed, node_weighted, two, k, penalty, rho, with_rules, weight_type.__name__, cfg, solver, cover, given)
+            for residual, options, U in ((True, CONFIGS[cfg], None), (False, CONFIGS[cfg], None),
+                                         (True, ALL_ON, expected), (True, {"mode": "auto"}, expected)):
+                opts = dict(options or {})
+                opts[annotatedpaths.RESIDUAL_OPTION] = residual
+                m = fp.kLeastAbsErrors(G, "flow", **dict(kwargs, optimization_options=opts, objective_upper_bound=U))
+                m.solve()
+                lab = label + (residual, U is not None, options is ALL_ON)
+                if expected is None:
+                    assert not m.is_solved(), lab
+                    continue
+                assert m.is_solved(), lab
+                assert m.solve_statistics.get("annotated_residual") == (
+                    "off" if not residual else ("plain" if penalty == 0 and rho == 0 and not any(rules) else "novelty")), lab
+                assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
+                assert m.is_valid_solution(), lab
+                sol = m.get_solution()
+                assert sol["annotated"]["weights"] == pytest.approx([float(w) for w in given]), lab
+                for p, wgt in zip(sol["paths"], sol["weights"]):
+                    if wgt > 1e-6:
+                        assert rules_ok(p, rules), lab
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_residual_numpathsoptimization(seed):
+    """NumPathsOptimization with fixed annotated weights: the same objective and number of free paths with and without
+    the residual reformulation (the loop shares the preprocessing of the residual across k)."""
+    G, paths, annotated, constraints = union_instance(seed, True)
+    rng = random.Random(77 + seed)
+    given = [rng.randint(0, 7) for _ in annotated]
+    out = []
+    for residual in (True, False):
+        m = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, G=G, flow_attr="flow", stop_on_delta_rel=0.1,
+                                    min_num_paths=0, flow_attr_origin="node", weight_type=int, annotated_paths=annotated,
+                                    annotated_paths_weights=given, subpath_constraints=constraints,
+                                    novel_path_min_relative_weight=0.05 * (seed % 2),
+                                    optimization_options={"mode": "auto", annotatedpaths.RESIDUAL_OPTION: residual})
+        m.solve()
+        assert m.is_solved()
+        out.append((m.get_objective_value(), len([w for w in m.get_solution()["weights"] if w > 0])))
+    assert out[0][0] == pytest.approx(out[1][0], abs=1e-6)

@@ -99,11 +99,16 @@ OPTIMIZATION_SWITCHES = [
 ]
 
 
-def restrict_options(options: dict) -> dict:
+COMPONENT_SPLIT_OPTIONS = {"optimize_with_component_split", "optimize_with_component_dp"}
+
+
+def restrict_options(options: dict, keep_component_split: bool = False) -> dict:
     """Switches off (in place) every optimization not in `SOUND_OPTIONS`; returns `options`. The sound ones keep the
-    value chosen by the user or by the auto mode (the class default if unset)."""
+    value chosen by the user or by the auto mode (the class default if unset). With `keep_component_split` (no annotated
+    paths, see `can_split`), the component split options are kept too."""
+    keep = SOUND_OPTIONS | (COMPONENT_SPLIT_OPTIONS if keep_component_split else set())
     for key in OPTIMIZATION_SWITCHES:
-        if key not in SOUND_OPTIONS:
+        if key not in keep:
             options[key] = False
     options.pop("external_safe_paths", None)
     options.pop("external_solution_paths", None)
@@ -613,3 +618,244 @@ def apply_objective_bound_trusted_edges(model):
     stats["objective_bound_trusted_edges"] = len(trusted)
     if trusted:
         stats["optimizations_applied"].add("optimize_with_objective_bound_trusted_edges")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Residual reformulation with fixed annotated weights, and the component split without annotated paths (notes/52 §9)
+# ---------------------------------------------------------------------------------------------------------------------
+#
+# With every annotated weight fixed (w_a = lb_a = ub_a), the annotated flow c(e) = sum_{a contains e} w_a is a constant,
+# and the error of a counted edge e is lambda_e |r(e) - y(e)|, with r = f - c and y(e) >= 0 the flow of the free paths
+# on e. For r < 0 <= y, |r - y| = y + |r| = |0 - y| + |r|; so |r - y| = |r+ - y| + r-, with r+ = max(r, 0) and
+# r- = max(-r, 0). Hence the objective equals that of the free paths alone on the graph with flow values r+, plus the
+# constant C = sum_e lambda_e r-(e), for every choice of free paths and weights; the other terms (additional edges,
+# novelty costs) and every constraint (subpath constraints not contained in an annotated path, minimum relative weight,
+# rules) concern the free paths only, and the rows of annotated_paths_cover_constraints="weight" are constants (checked).
+# So the free paths solve kLeastAbsErrors on (G, r+) with the remaining constraints, with the same optimal solutions,
+# and the optimum is OPT(r+) + C. `setup_residual` builds that model on the internal graph (as the component split
+# does for its components) and solves it instead of the annotated model:
+#
+# - without novelty costs and rules (lambda = rho = 0, no rules), it is an ordinary kLeastAbsErrors: every optimization
+#   of the library applies with its existing proof (safety, objective-bound trusted edges with U - C, heuristics, the
+#   exact-flow certificate, the component split, ...);
+# - otherwise it is the annotated model without annotated paths (the novelty costs and rules on the free paths, rho
+#   with the F of the input graph), with the optimizations of SOUND_OPTIONS and the component split (`can_split`).
+#
+# The component split without annotated paths: every free path lies in one weakly connected component, the novelty cost
+# is per path, rho F is a constant, the rules restrict single paths (restricted to the nodes of the component: a group
+# with no subpath in the component forbids every used free path there), and a free path of weight 0 is unused (no cost,
+# no rule), so the objective is the sum over the components of their optima with k_c paths, non-increasing in k_c, and
+# a component without paths costs the sum of its scaled flow values: the conditions of utils/componentsplit.py.
+
+RESIDUAL_OPTION = "optimize_with_annotated_residual"
+
+
+def has_novelty_terms(model) -> bool:
+    return model.novel_path_penalty > 0 or model.novel_path_min_relative_weight > 0 or getattr(model, "has_novel_rules", False)
+
+
+def can_split(model) -> bool:
+    """The component split applies in annotated mode when there are no annotated paths (and k >= 1)."""
+    return model.num_annotated_paths == 0 and not model.annotated_k_zero
+
+
+def rules_as_nodes(model, nodes=None) -> dict:
+    """The rules of `model` (edges of `model.G`) as the rule arguments of a model on the edge-weighted internal graph
+    (whose nodes are those of `model.G_internal`): a required subpath (consecutive edges) becomes its node list; a
+    forbidden or exclusive edge (u, v) becomes the node u (in an edge-weighted model a node stands for all its out-edges,
+    and the edges of a rule node are all the out-edges of its tail: (v_in, v_out) for node-weighted graphs, all the out-
+    edges of v for edge-weighted ones). With `nodes`, only the parts inside this node set (a component)."""
+    def inside(p):
+        return nodes is None or all(v in nodes for v in p)
+    groups = []
+    for g in model.rule_groups:
+        members = [[edges[0][0]] + [e[1] for e in edges] for edges in g]
+        groups.append([p for p in members if inside(p)])
+    forbidden = sorted({u for (u, _) in model.rule_forbidden if inside([u])}, key=str)
+    exclusive = [sorted({u for (u, _) in s if inside([u])}, key=str) for s in model.rule_exclusive]
+    return dict(novel_path_required_subpaths=groups, novel_path_forbidden_nodes=forbidden,
+                novel_path_exclusive_node_sets=[s for s in exclusive if s])
+
+
+def novelty_kwargs(model, nodes=None) -> dict:
+    """The arguments of the novelty terms for a model on (a part of) the internal graph: no annotated paths."""
+    kwargs = dict(annotated_paths=[], novel_path_penalty=model.novel_path_penalty,
+                  novel_path_min_relative_weight=model.novel_path_min_relative_weight,
+                  novel_path_reference_flow=model.annotated_total_flow)
+    if getattr(model, "has_novel_rules", False):
+        kwargs.update(rules_as_nodes(model, nodes))
+    return kwargs
+
+
+def _residual_inner_options(model) -> dict:
+    from flowpaths.utils import componentsplit, preprocessingcache
+    options = {key: value for key, value in model._annotated_user_options.items()
+               if key not in componentsplit.KEYS_NOT_PASSED_TO_COMPONENTS and key != RESIDUAL_OPTION}
+    # In a loop over k (NumPathsOptimization), the residual graph is the same for every k: its preprocessing is shared
+    cache = preprocessingcache.cache_for_st_graph(model.optimization_options, model.G)
+    if cache is not None:
+        options["preprocessing_cache"] = cache.get("annotated_residual_cache", preprocessingcache.PreprocessingCache,
+                                                   anchor=model.G)
+    return options
+
+
+def setup_residual(model) -> bool:
+    """Called by the constructor of kLeastAbsErrors in annotated mode, before the component split. If every annotated
+    weight is fixed (and k >= 1, and the cover rows hold), builds the model of the free paths on the residual (see
+    above), installs it as `model._component_split` (the hook through which the model is solved), and returns True."""
+    stats = model.solve_statistics
+    if not model._annotated_user_options.get(RESIDUAL_OPTION, True):
+        stats["annotated_residual"] = "off"
+        return False
+    if model.annotated_k_zero or model.num_annotated_paths == 0:
+        return False
+    if any(lb != ub for lb, ub in zip(model.annotated_weight_lb, model.annotated_weight_ub)):
+        return False
+    weights = list(model.annotated_weight_lb)
+    if not check_constraint_cover(model, weights, 1e-9):
+        return False   # infeasible: the annotated model reports it
+    import networkx as nx
+    from flowpaths.kleastabserrors import kLeastAbsErrors
+
+    flow_attr = model.flow_attr
+    annotated_flow = annotated_flow_of_edges(model, weights)
+    additional = set(model.additional_edges)
+    H = nx.DiGraph()
+    H.add_nodes_from(model.G_internal.nodes(data=True))
+    H.add_edges_from((u, v, dict(d)) for u, v, d in model.G_internal.edges(data=True) if (u, v) not in additional)
+    negative, constant = {}, 0.0
+    for u, v, data in H.edges(data=True):
+        if flow_attr not in data or (u, v) in model.edges_to_ignore or (u, v) not in annotated_flow:
+            continue
+        r = data[flow_attr] - annotated_flow[(u, v)]
+        if r < 0:
+            negative[(u, v)] = -r
+            constant += model.edge_error_scaling.get((u, v), 1) * (-r)
+        r = max(r, 0)
+        data[flow_attr] = int(r) if float(r).is_integer() else float(r)
+
+    solver_options = dict(model.solver_options)
+    from flowpaths.utils import timebudget
+    left = timebudget.remaining(model)
+    if left != float("inf"):
+        solver_options["time_limit"] = max(timebudget.MIN_TIME_LIMIT, left)
+    U = getattr(model, "annotated_objective_upper_bound", None)
+    kwargs = dict(
+        G=H, flow_attr=flow_attr, k=model.k, flow_attr_origin="edge", weight_type=model.weight_type,
+        subpath_constraints=[list(c) for c in model.subpath_constraints],
+        subpath_constraints_coverage=model.subpath_constraints_coverage,
+        subpath_constraints_coverage_length=model.subpath_constraints_coverage_length,
+        subpath_constraints_min_weight=model.subpath_constraints_min_weight,
+        subpath_constraints_used=model.subpath_constraints_used,
+        subpath_constraints_used_length=model.subpath_constraints_used_length,
+        length_attr=model.length_attr,
+        elements_to_ignore=[e for e in model.edges_to_ignore if H.has_edge(*e)],
+        error_scaling={e: f for e, f in model.edge_error_scaling.items()
+                       if isinstance(e, tuple) and len(e) == 2 and H.has_edge(*e)},
+        additional_starts=list(model.G.additional_starts), additional_ends=list(model.G.additional_ends),
+        additional_edges=list(model.additional_edges), additional_edges_lambda=model.additional_edges_lambda,
+        optimization_options=_residual_inner_options(model), solver_options=solver_options,
+        objective_upper_bound=None if U is None else max(0.0, float(U) - constant),
+    )
+    extras = has_novelty_terms(model)
+    if extras:
+        kwargs.update(novelty_kwargs(model))
+    inner = kLeastAbsErrors(**kwargs)
+    model._component_split = ResidualModel(model, inner, weights, negative, constant, "novelty" if extras else "plain")
+    model.solver = _ResidualSolverStatus(model._component_split)
+    stats["annotated_residual"] = model._component_split.mode
+    stats["annotated_residual_constant"] = constant
+    utils.logger.info(f"{__name__}: graph id = {utils.fpid(model.G)}: fixed annotated weights, the free paths decompose "
+                      f"the residual ({model._component_split.mode} model, constant {constant})")
+    return True
+
+
+class ResidualModel:
+    """The model of the free paths on the residual (see `setup_residual`), installed as `model._component_split`: the
+    model calls its `solve()`, `get_objective_value()` and `is_valid_solution()`."""
+
+    def __init__(self, model, inner, weights, negative, constant, mode):
+        self.model, self.inner, self.weights = model, inner, weights
+        self.negative, self.constant, self.mode = negative, constant, mode
+
+    def solve(self) -> bool:
+        model, inner = self.model, self.inner
+        ok = inner.solve()
+        stats = dict(model.solve_statistics)
+        stats.update(inner.solve_statistics or {})
+        stats["annotated_residual"] = self.mode
+        stats["annotated_residual_constant"] = self.constant
+        model.solve_statistics = stats
+        if not ok or not inner.is_solved():
+            model._is_solved = False
+            return False
+        sol = inner.get_solution(remove_empty_paths=False)
+        paths = [list(p) for p in sol["paths"]]
+        to_type = (lambda x: round(x)) if model.weight_type == int else float
+        # (an edge of a component without flow left is not in the solution of the component split: error 0 there)
+        inner_errors = sol["edge_errors"]
+        errors = {(u, v): to_type(inner_errors.get((u, v), 0) + self.negative.get((u, v), 0))
+                  for u, v, data in model.G.edges(data=True)
+                  if model.flow_attr in data and (u, v) not in model.edges_to_ignore and (u, v) not in model.additional_edges}
+        solution = {}
+        if model.flow_attr_origin == "node":
+            solution["_paths_internal"] = paths
+            solution["paths"] = model.G_internal.get_condensed_paths(paths)
+        else:
+            solution["paths"] = paths
+        solution["weights"] = list(sol["weights"])
+        solution["edge_errors"] = errors
+        solution["annotated"] = {"paths": [list(p) for p in model.annotated_paths_input],
+                                 "weights": [float(w) for w in self.weights]}
+        model._solution = solution
+        model._is_solved = True
+        return True
+
+    def get_objective_value(self):
+        self.model.check_is_solved()
+        return self.inner.get_objective_value() + self.constant
+
+    def is_valid_solution(self, tolerance: float = 0.001) -> bool:
+        """The model of the residual is valid, and, on the graph of the model: every counted edge is explained up to
+        its error by the annotated and free paths, the used free paths satisfy the minimum weight and the rules."""
+        model = self.model
+        if not model.is_solved() or not self.inner.is_valid_solution():
+            return False
+        sol = model._solution
+        paths = sol.get("_paths_internal", sol["paths"])
+        s, t = model.G.source, model.G.sink
+        paths_edges = [[(s, p[0])] + [(p[i], p[i + 1]) for i in range(len(p) - 1)] + [(p[-1], t)] if p else []
+                       for p in paths]
+        explained = annotated_flow_of_edges(model, self.weights)
+        count = {}
+        for edges, w in zip(paths_edges, sol["weights"]):
+            for e in edges:
+                explained[e] = explained.get(e, 0) + w
+                count[e] = count.get(e, 0) + 1
+        for u, v, data in model.G.edges(data=True):
+            if model.flow_attr in data and (u, v) not in model.edges_to_ignore and (u, v) not in model.additional_edges:
+                slack = tolerance * (1 + count.get((u, v), 0) + len(model.annotated_of_edge.get((u, v), ())))
+                if abs(data[model.flow_attr] - explained.get((u, v), 0)) > sol["edge_errors"][(u, v)] + slack:
+                    return False
+        min_w = model.novel_path_min_relative_weight * model.annotated_total_flow
+        if any(tolerance < w < min_w - tolerance for w in sol["weights"]):
+            return False
+        return check_rules(model, paths_edges, sol["weights"], tolerance) and check_constraint_cover(model, self.weights, tolerance)
+
+
+class _ResidualSolverStatus:
+    """Stands in for `model.solver` (as for the component split): the status and objective of the residual model."""
+
+    def __init__(self, residual: ResidualModel):
+        self._residual = residual
+        self.external_solver = residual.model.solver_options.get("external_solver", "highs")
+
+    def get_model_status(self, raw=False):
+        return self._residual.inner.solver.get_model_status()
+
+    def get_objective_value(self):
+        return self._residual.inner.solver.get_objective_value() + self._residual.constant
+
+    def has_feasible_solution(self) -> bool:
+        has = getattr(self._residual.inner.solver, "has_feasible_solution", None)
+        return bool(has()) if callable(has) else False
