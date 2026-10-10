@@ -705,20 +705,30 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             representatives,
             name_prefix="sqres",
             lb=0,
-            ub={edge: max(residual_ranges[edge][0] ** 2, residual_ranges[edge][1] ** 2) for edge in representatives},
+            ub={edge: self._edge_loss_upper_bound(edge, residual_ranges[edge]) for edge in representatives},
             var_type="continuous",
         )
         num_tangents = 0
         for (u, v) in representatives:
             breakpoints = self._get_residual_breakpoints(u, v, residual_ranges[(u, v)])
-            num_tangents += self.solver.add_square_outer_approximation_constraints(
-                x=self.residual_vars[(u, v)],
-                t=self.squared_residual_vars[(u, v)],
-                breakpoints=breakpoints,
-                name_prefix=f"pwl_u={u}_v={v}",
-            )
+            num_tangents += self._add_edge_loss_tangents(
+                (u, v), x=self.residual_vars[(u, v)], t=self.squared_residual_vars[(u, v)], breakpoints=breakpoints,
+                name_prefix=f"pwl_u={u}_v={v}")
         self.solve_statistics["pwl_tangents"] = num_tangents
         utils.logger.debug(f"{__name__}: added {num_tangents} tangent constraints for the piecewise-linear approximation of {len(representatives)} squares")
+
+    # The per-edge loss of the residual d = f_e - phi_e (hooks, see kPoissonDeviance): d^2 here
+    def _edge_loss(self, edge, residual: float) -> float:
+        """The loss of `edge` (without its error scaling factor) when its residual is `residual`."""
+        return residual * residual
+
+    def _edge_loss_upper_bound(self, edge, residual_range) -> float:
+        """An upper bound on the loss of `edge` over its residual range (the loss is convex: its maximum is at an end)."""
+        return max(self._edge_loss(edge, residual_range[0]), self._edge_loss(edge, residual_range[1]))
+
+    def _add_edge_loss_tangents(self, edge, x, t, breakpoints, name_prefix) -> int:
+        """Adds the tangents of the loss of `edge` at the residuals `breakpoints`: t >= the loss of x (outer approximation)."""
+        return self.solver.add_square_outer_approximation_constraints(x=x, t=t, breakpoints=breakpoints, name_prefix=name_prefix)
 
     def _get_residual_breakpoints(self, u, v, residual_range) -> list:
         """The breakpoints of the piecewise-linear approximation of the square of the residual of the edge (u, v)."""
@@ -895,7 +905,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # sum of scaled squared edge errors
         edge_errors_obj = sum(
-            self.edge_error_scaling.get((u, v), 1) * (self.G[u][v][self.flow_attr] - explained_flows[(u, v)]) ** 2
+            self.edge_error_scaling.get((u, v), 1) * self._edge_loss((u, v), self.G[u][v][self.flow_attr] - explained_flows[(u, v)])
             for (u, v) in self.edge_indexes_basic
         )
 
