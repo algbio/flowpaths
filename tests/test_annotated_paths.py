@@ -1,0 +1,222 @@
+"""
+Annotation-aware decomposition (flowpaths/utils/annotatedpaths.py, flowpaths-paper notes/51): brute force on small DAGs.
+
+The oracle enumerates every multiset of k free source-sink paths, and for each solves the rest (free weights, "used"
+binaries, annotated weights and slacks, constraint coverage) as a small MILP written directly with highspy (not with
+flowpaths), with looser bounds than the model's (so the model's weight bounds are tested too). The model's optimum
+must equal the best over the multisets, for kLeastAbsErrors and kMinPathError, node- and edge-weighted graphs, k = 0, 1,
+2, with / without the novelty penalty and the minimum relative weight, int / float weights, with optimization options
+None, the auto mode, and "every optimization switched on" (which the annotated mode must restrict), on both solvers.
+"""
+import itertools
+import os
+import math
+import random
+
+import networkx as nx
+import pytest
+
+import flowpaths as fp
+from flowpaths.utils import annotatedpaths
+
+highspy = pytest.importorskip("highspy")
+
+SOLVERS = ["highs"]
+try:  # Gurobi, if licensed
+    import gurobipy  # noqa: F401
+    gurobipy.Model().dispose()
+    SOLVERS.append("gurobi")
+except Exception:
+    pass
+
+ALL_ON = {key: True for key in annotatedpaths.OPTIMIZATION_SWITCHES}
+CONFIGS = {"none": None, "auto": {"mode": "auto"}, "all_on": ALL_ON}
+
+
+def random_instance(seed, node_weighted):
+    rng = random.Random(seed)
+    while True:
+        n = rng.randint(5, 7)
+        G = nx.DiGraph()
+        G.add_nodes_from(str(i) for i in range(n))
+        for i in range(n):
+            for j in range(i + 1, n):
+                if rng.random() < 0.35:
+                    G.add_edge(str(i), str(j))
+        G.remove_nodes_from([v for v in list(G.nodes()) if G.degree(v) == 0])
+        if G.number_of_nodes() < 4:
+            continue
+        sources = [v for v in G.nodes() if G.in_degree(v) == 0]
+        sinks = [v for v in G.nodes() if G.out_degree(v) == 0]
+        paths = [p for s in sources for t in sinks for p in nx.all_simple_paths(G, s, t)]
+        if not 3 <= len(paths) <= 9:
+            continue
+        if node_weighted:
+            for v in G.nodes():
+                G.nodes[v]["flow"] = rng.randint(0, 9)
+        else:
+            for e in G.edges():
+                G.edges[e]["flow"] = rng.randint(0, 9)
+        annotated = rng.sample(paths, rng.randint(1, 2))
+        constraints = []
+        for _ in range(rng.randint(0, 2)):
+            p = rng.choice(paths)
+            if len(p) >= 2:
+                a = rng.randint(0, len(p) - 2)
+                constraints.append(p[a:a + 2])
+        return G, paths, annotated, constraints
+
+
+def elements(path, node_weighted):
+    return list(path) if node_weighted else [(path[i], path[i + 1]) for i in range(len(path) - 1)]
+
+
+def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted):
+    if node_weighted:
+        flow = {v: G.nodes[v]["flow"] for v in G.nodes()}
+        F = sum(flow[v] for v in G.nodes() if G.in_degree(v) == 0)
+    else:
+        flow = {e: G.edges[e]["flow"] for e in G.edges()}
+        F = sum(flow[e] for e in G.edges() if G.in_degree(e[0]) == 0)
+    ann_sets = [set(elements(a, node_weighted)) for a in annotated]
+    # constraints contained in an annotated path are dropped (default annotated_paths_cover_constraints=True)
+    cons_el = [set(c) if node_weighted else {(c[j], c[j + 1]) for j in range(len(c) - 1)} for c in constraints]
+    remaining = [c for c in cons_el if not any(c <= a for a in ann_sets)]
+    W = 2 * max(flow.values()) + math.ceil(rho * F) + 5
+    best = None
+    for free in itertools.combinations_with_replacement(range(len(paths)), k):
+        free_sets = [set(elements(paths[i], node_weighted)) for i in free]
+        # each remaining constraint must be in a free path of weight >= 1
+        cover = [[i for i in range(k) if c <= free_sets[i]] for c in remaining]
+        if any(len(cv) == 0 for cv in cover):
+            continue
+        h = highspy.Highs()
+        h.setOptionValue("output_flag", False)
+        h.setOptionValue("mip_rel_gap", 0.0)
+        inf = highspy.kHighsInf
+        col = [0]
+
+        def var(lb, ub, cost, integer=False):
+            h.addVar(lb, ub)
+            j = col[0]
+            col[0] += 1
+            if cost:
+                h.changeColCost(j, cost)
+            if integer:
+                h.changeColIntegrality(j, highspy.HighsVarType.kInteger)
+            return j
+
+        def row(lb, ub, idx, val):
+            h.addRow(lb, ub, len(idx), idx, val)
+
+        integer = weight_type == int
+        w = [var(0, W, 0, integer) for _ in range(k)]
+        wa = [var(0, inf, 0) for _ in annotated]
+        if model == "mpe":
+            s = [var(0, inf, 1, integer) for _ in range(k)]
+            sa = [var(0, inf, 1) for _ in annotated]
+        if penalty > 0 or rho > 0:
+            u = [var(0, 1, penalty, True) for _ in range(k)]
+            for i in range(k):
+                row(-inf, 0, [w[i], u[i]], [1, -W])
+                if rho > 0:
+                    row(0, inf, [w[i], u[i]], [1, -rho * F])
+        for c_idx, cv in enumerate(cover):
+            ys = [var(0, 1, 0, True) for _ in cv]
+            row(1, inf, ys, [1] * len(ys))
+            for y, i in zip(ys, cv):
+                row(0, inf, [w[i], y], [1, -1])
+        # products: free paths are fixed, so the explained flow is linear in the weights
+        for x, f in flow.items():
+            idx = [w[i] for i in range(k) if x in free_sets[i]] + [wa[a] for a in range(len(annotated)) if x in ann_sets[a]]
+            if model == "lae":
+                e = var(0, inf, 1)
+                row(f, inf, idx + [e], [1] * len(idx) + [1])        # f - expl <= e
+                row(-inf, f, idx + [e], [1] * len(idx) + [-1])      # expl - f <= e
+            else:
+                sidx = [s[i] for i in range(k) if x in free_sets[i]] + [sa[a] for a in range(len(annotated)) if x in ann_sets[a]]
+                row(f, inf, idx + sidx, [1] * len(idx) + [1] * len(sidx))
+                row(-inf, f, idx + sidx, [1] * len(idx) + [-1] * len(sidx))
+        h.run()
+        if h.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+            continue
+        value = h.getInfo().objective_function_value
+        if best is None or value < best:
+            best = value
+    return best
+
+
+CASES = []
+for seed in range(14):
+    for node_weighted in (True, False):
+        CASES.append((seed, node_weighted))
+
+
+@pytest.mark.parametrize("seed,node_weighted", CASES)
+@pytest.mark.parametrize("model", ["lae", "mpe"])
+def test_annotated_bruteforce(seed, node_weighted, model):
+    G, paths, annotated, constraints = random_instance(seed, node_weighted)
+    cls = fp.kLeastAbsErrors if model == "lae" else fp.kMinPathError
+    rng = random.Random(1000 + seed)
+    for k in (0, 1, 2):
+        for penalty, rho in ((0.0, 0.0), (2.5, 0.0), (0.0, 0.3), (1.5, 0.2)):
+            for weight_type in ((int, float) if model == "lae" else (int,)):
+                expected = oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted)
+                cfg = rng.choice(list(CONFIGS))
+                cfg = os.environ.get("ANNOTATED_TEST_CONFIG", cfg)  # e.g. all_on for every case
+                solver = rng.choice(SOLVERS)
+                kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=weight_type,
+                              annotated_paths=annotated, novel_path_penalty=penalty,
+                              novel_path_min_relative_weight=rho,
+                              subpath_constraints=constraints if node_weighted else [[(c[0], c[1])] for c in constraints],
+                              subpath_constraints_min_weight=1,
+                              optimization_options=None if CONFIGS[cfg] is None else dict(CONFIGS[cfg]),
+                              solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
+                m = cls(G, "flow", **kwargs)
+                m.solve()
+                label = (seed, node_weighted, model, k, penalty, rho, weight_type.__name__, cfg, solver)
+                if expected is None:
+                    assert not m.is_solved(), label
+                    continue
+                assert m.is_solved(), label
+                assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), label
+                assert m.is_valid_solution(), label
+                assert m.get_lowerbound_k() <= k or expected is None, label
+                sol = m.get_solution()
+                assert len(sol["annotated"]["weights"]) == len(annotated)
+                if k == 0:
+                    assert sol["paths"] == []
+
+
+def test_options_restricted():
+    G, paths, annotated, constraints = random_instance(3, True)
+    m = fp.kLeastAbsErrors(G, "flow", k=1, flow_attr_origin="node", annotated_paths=annotated,
+                           optimization_options=dict(ALL_ON))
+    on = {key for key in annotatedpaths.OPTIMIZATION_SWITCHES if m.optimization_options.get(key)}
+    assert on <= annotatedpaths.SOUND_OPTIONS
+
+
+def test_parameter_checks():
+    G, paths, annotated, constraints = random_instance(4, False)
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, "flow", k=None, annotated_paths=annotated)
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, "flow", k=1, annotated_paths=annotated, novel_path_penalty=-1)
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, "flow", k=1, annotated_paths=[paths[0][1:]] if len(paths[0]) > 2 else [["x"]])
+    with pytest.raises(ValueError):
+        fp.kMinPathError(G, "flow", k=1, annotated_paths=annotated, solution_weights_superset=[1])
+
+
+def test_numpathsoptimization_free_paths():
+    # NumPathsOptimization over the number of free paths only, starting at 0
+    G, paths, annotated, constraints = random_instance(5, True)
+    for cls in (fp.kLeastAbsErrors, fp.kMinPathError):
+        n = fp.NumPathsOptimization(model_type=cls, G=G, flow_attr="flow", flow_attr_origin="node", weight_type=int,
+                                    stop_on_delta_rel=0.3, min_num_paths=0, annotated_paths=annotated,
+                                    novel_path_penalty=1.0, subpath_constraints=constraints,  # node-weighted
+                                    optimization_options={"mode": "auto"}, solver_options={"threads": 1})
+        n.solve()
+        assert n.is_solved()
+        sol = n.get_solution()
+        assert "annotated" in sol and len(sol["annotated"]["weights"]) == len(annotated)
