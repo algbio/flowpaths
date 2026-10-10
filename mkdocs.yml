@@ -13,6 +13,7 @@ nav:
     - $k$-Flow Decomposition: k-flow-decomposition.md
     - $k$-Least Absolute Errors: k-least-absolute-errors.md
     - $k$-Least Squares: k-least-squares.md
+    - $k$-Poisson Deviance: k-poisson-deviance.md
     - $k$-Minimum Path Error: k-min-path-error.md
     - $k$-Minimum Discordant Nodes: k-min-discordant-nodes.md
     - Minimum-Paths Minimum Discordant Nodes: min-paths-min-discordant-nodes.md

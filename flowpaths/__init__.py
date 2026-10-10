@@ -15,6 +15,7 @@ from .kleastabserrors import kLeastAbsErrors
 from .kleastabserrorscycles import kLeastAbsErrorsCycles
 from .kleastsquares import kLeastSquares
 from .kleastsquarescycles import kLeastSquaresCycles
+from .kpoissondeviance import kPoissonDeviance
 from .numpathsoptimization import NumPathsOptimization
 from .sparsestleastsquares import SparsestLeastSquares
 from .stdag import stDAG
@@ -49,6 +50,7 @@ __all__ = [
     "kLeastAbsErrorsCycles",
     "kLeastSquares",
     "kLeastSquaresCycles",
+    "kPoissonDeviance",
     "NumPathsOptimization",
     "SparsestLeastSquares",
     "stDAG",
