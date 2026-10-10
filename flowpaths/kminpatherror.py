@@ -10,6 +10,7 @@ from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 from flowpaths.utils import preprocessingcache
 from flowpaths.utils import exactflow
+from flowpaths.utils import annotatedpaths
 import copy
 
 
@@ -47,6 +48,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         coverage_decay_anchor: str = "sink",
         optimization_options: dict = None,
         solver_options: dict = None,
+        annotated_paths: list = None,
+        novel_path_penalty: float = 0.0,
+        novel_path_min_relative_weight: float = 0.0,
+        annotated_paths_cover_constraints: bool = True,
     ):
         """
         This class implements the k-MinPathError model from 
@@ -240,6 +245,15 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             Dictionary with the solver options. Default is `{}`. See [solver options documentation](solver-options-optimizations.md).
 
+        - `annotated_paths`, `novel_path_penalty`, `novel_path_min_relative_weight`, `annotated_paths_cover_constraints`
+
+            Research options (change the problem; flowpaths-paper notes/51), as in [kLeastAbsErrors](k-least-absolute-errors.md):
+            source-to-sink paths given in advance, each with its own weight $w_a \geq 0$ and its own slack
+            $\rho_a \geq 0$ (continuous; no path variables). The explained flow of an edge is
+            $\sum_{a \ni e} w_a + \sum_i w_i x_{e,i}$, its error is at most $\sum_{a \ni e} \rho_a + \sum_i \rho_i x_{e,i}$,
+            and the objective adds $\sum_a \rho_a$; `k` is the number of free paths (may be 0). Not combined with
+            `coverage_decay`, `path_length_factors` or `solution_weights_superset`.
+
         Raises
         ----------
         - `ValueError`
@@ -257,6 +271,21 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
         # E56: the time limit of solver_options is the budget of the whole model, from here (see utils/timebudget.py)
         timebudget.start(self, solver_options)
+
+        # Annotation-aware decomposition (see flowpaths/utils/annotatedpaths.py, flowpaths-paper notes/51)
+        self.annotated_mode = annotated_paths is not None
+        self.annotated_k_zero = False
+        self.novel_path_penalty = float(novel_path_penalty)
+        self.novel_path_min_relative_weight = float(novel_path_min_relative_weight)
+        self.annotated_paths_input = None
+        if self.annotated_mode:
+            annotatedpaths.check_parameters(__name__, annotated_paths, novel_path_penalty, novel_path_min_relative_weight, k)
+            if solution_weights_superset is not None or coverage_decay is not None:
+                raise ValueError("annotated_paths cannot be combined with solution_weights_superset or coverage_decay")
+            self.annotated_paths_input = [list(p) for p in annotated_paths]
+            if k == 0:
+                self.annotated_k_zero = True
+                k = 1
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -364,6 +393,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.additional_edges = additional_edges_internal
+        if self.annotated_mode:
+            annotated_expanded = annotatedpaths.expand_paths(self, G, self.annotated_paths_input, self.flow_attr_origin)
+            annotatedpaths.check_source_sink(self, annotated_expanded)
+            self.annotated_constraints_dropped = 0
+            if annotated_paths_cover_constraints:
+                self.subpath_constraints, self.annotated_constraints_dropped = annotatedpaths.drop_covered_constraints(
+                    self.subpath_constraints, annotated_expanded)
         self.edge_error_scaling = error_scaling_internal
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}
@@ -419,6 +455,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
+        if self.annotated_mode:
+            annotatedpaths.restrict_options(self.optimization_options)
 
         if self.coverage_decay is not None:
             # notes/41: the options that assume the products w_i x(e, i) as the explained flow are not applied (the
@@ -441,6 +479,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         )
         self.w_max = self.k * self.weight_type(self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
+        if self.annotated_mode:
+            annotatedpaths.setup(self, annotated_expanded)
+            self.annotated_total_flow = annotatedpaths.total_flow(self)
+            if len(path_length_factors) > 0:
+                raise ValueError("annotated_paths cannot be combined with path_length_factors")
 
         self.path_length_ranges = path_length_ranges
         self.path_length_factors = path_length_factors
@@ -471,6 +514,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         ).difference(self.edges_to_ignore).difference(self.additional_edges)
+        if self.annotated_mode:
+            # an edge with positive flow may be explained by the annotated paths alone
+            self.optimization_options["trusted_edges_for_safety"] = set()
 
         # Error models on exact flows (see utils/exactflow.py): the options, and the product flow conservation gate
         exactflow.init_options(self, self.optimization_options)
@@ -497,11 +543,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         )
 
         # Zero-error certificate on exact flows (see utils/exactflow.py): solved without an (M)ILP
-        if exactflow.try_certificate(self):
+        if not self.annotated_mode and exactflow.try_certificate(self):
             return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
-        if componentsplit.setup_component_split(self):
+        if not self.annotated_mode and componentsplit.setup_component_split(self):
             return
 
         # This method is called from the super class AbstractPathModelDAG
@@ -536,6 +582,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             import math
             self.path_weights_ub = math.ceil(self.path_weights_ub - 1e-9)
 
+        if self.annotated_mode:
+            # A bound sound with the annotated term (see annotatedpaths.free_weight_ub), and the annotated variables
+            self.path_weights_ub = annotatedpaths.free_weight_ub(self)
+            annotatedpaths.encode_variables(self)
+            annotatedpaths.encode_slack_variables(self)
+
         # path weights 
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
@@ -547,6 +599,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+        if self.annotated_mode:
+            annotatedpaths.encode_novelty(self, self.path_weights_vars, self.path_weights_ub)
         
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
@@ -577,6 +631,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+        if self.annotated_mode and self.annotated_k_zero:
+            for i in range(self.k):
+                self.solver.add_constraint(self.path_slacks_vars[i] <= 0, name=f"annotated_k0_slack_i={i}")
         
         # gamma vars from https://helda.helsinki.fi/server/api/core/bitstreams/96693568-d973-4b43-a68f-bc796bbeb225/content
         # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
@@ -680,18 +737,22 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             # we keep only the rows whose left-hand side is not dominated by another one (see undominated_error_lines);
             # with error scaling 1, these are the rows of the largest and of the smallest flow value.
             decreasing_terms, increasing_terms = contraction.undominated_error_lines(error_terms)
+            # With annotated paths: their weights add to the explained flow, their slacks to the right-hand side
+            annotated_terms = annotatedpaths.model_edge_terms(self, (u, v)) if self.annotated_mode else []
+            annotated_w = annotatedpaths.annotated_sum(self, annotated_terms) if self.annotated_mode else 0
+            annotated_s = annotatedpaths.annotated_slack_sum(self, annotated_terms) if self.annotated_mode else 0
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(decreasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k))) 
+                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k)) - annotated_w) 
                     * edge_error_scaling_u_v
-                    <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                    <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)) + annotated_s,
                     name=f"9aa_u={u}_v={v}_i={i}" if index == 0 else f"9aa_u={u}_v={v}_i={i}_{index}",
                 )
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(increasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k))) 
+                    (f_u_v - self.solver.quicksum(explained[(u, v, i)] for i in range(self.k)) - annotated_w) 
                     * edge_error_scaling_u_v
-                    >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                    >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)) - annotated_s,
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
 
@@ -781,6 +842,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+        if self.annotated_mode and self.annotated_k_zero:
+            for i in range(self.k):
+                self.solver.add_constraint(self.path_slacks_vars[i] <= 0, name=f"annotated_k0_slack_i={i}")
         
         # gamma vars from https://helda.helsinki.fi/server/api/core/bitstreams/96693568-d973-4b43-a68f-bc796bbeb225/content
         # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
@@ -933,7 +997,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             * self.solver.quicksum(
                 self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
                 for (_, representative, count) in self._additional_edge_groups
-            ),
+            )
+            + (annotatedpaths.annotated_slack_sum(self, list(range(self.num_annotated_paths)))
+               + annotatedpaths.novelty_objective(self) if self.annotated_mode else 0),
             sense="minimize"
         )
 
@@ -1056,6 +1122,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 "weights": self.path_weights_sol,
                 "slacks": self.path_slacks_sol
                 }
+        if self.annotated_mode:
+            # One dict (not lists aligned with "paths", which the removal of empty paths would filter)
+            self._solution["annotated"] = annotatedpaths.solution_annotated(self, self.annotated_paths_input)
+            self._solution["annotated"]["slacks"] = annotatedpaths.solution_annotated_slacks(self)
+            if self.annotated_k_zero:
+                self._solution["paths"], self._solution["weights"], self._solution["slacks"] = [], [], []
+                self._solution.pop("_paths_internal", None)
 
         if len(self.path_length_factors) > 0:
             slacks_scaled_sol_dict = self.solver.get_values(self.scaled_slack_vars)
@@ -1129,6 +1202,20 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     weight_from_paths[e] += weight * gains.get(e, 1.0)
                     slack_from_paths[e] += slack
                     num_paths_on_edges[e] += 1
+        if self.annotated_mode:
+            annotated = self._solution["annotated"]
+            if any(w < -tolerance or w > self.annotated_weight_ub[a] + tolerance for a, w in enumerate(annotated["weights"])):
+                return False
+            if any(r < -tolerance for r in annotated["slacks"]):
+                return False
+            for e, value in annotatedpaths.annotated_flow_of_edges(self, annotated["weights"]).items():
+                weight_from_paths[e] += value
+                num_paths_on_edges[e] += 1
+            for e, value in annotatedpaths.annotated_flow_of_edges(self, annotated["slacks"]).items():
+                slack_from_paths[e] += value
+            min_w = self.novel_path_min_relative_weight * self.annotated_total_flow
+            if any(tolerance < w < min_w - tolerance for w in solution_weights):
+                return False
 
         for u, v, data in self.G.edges(data=True):
             if self.flow_attr in data and (u,v) not in self.edges_to_ignore and (u, v) not in self.additional_edges:
@@ -1202,6 +1289,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         # sum of slacks
         objective_value = sum(self._solution["slacks"])
+        if self.annotated_mode:
+            objective_value += sum(self._solution["annotated"]["slacks"])
+            objective_value += annotatedpaths.novelty_cost(self, self._solution["weights"])
 
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
@@ -1218,6 +1308,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         covered), computed once and cached. `NumPathsOptimization` starts its loop over k from it.
         """
         if self._lowerbound_k != None:
+            return self._lowerbound_k
+        if self.annotated_mode:
+            # The free paths must cover the remaining constraints, and the edges of positive flow on no annotated path
+            self._lowerbound_k = annotatedpaths.lowerbound_free_paths_mpe(self)
             return self._lowerbound_k
 
         # Only the edges that are not ignored and have non-zero flow must be covered by some path
