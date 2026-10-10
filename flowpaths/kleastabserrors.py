@@ -304,6 +304,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                                                    novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
             self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
             # The objective-bound machinery evaluates solutions without the annotated term: not used
+            # (except T(U) restricted to the free paths, annotatedpaths.apply_objective_bound_trusted_edges)
+            self.annotated_objective_upper_bound = self.objective_upper_bound
             self.objective_upper_bound = None
             if k == 0:
                 self.annotated_k_zero = True
@@ -524,7 +526,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety
         # (not if some constraints may be left out, see flowpaths/utils/subpathused.py)
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety or [])
-        if constraints_hold and not self.annotated_mode:
+        # (annotated mode: the remaining constraints, not contained in an annotated path, lie in the free paths, so their
+        # edges are trusted for the safety of the free paths; see flowpaths/utils/annotatedpaths.py)
+        if constraints_hold:
             for constraint in self.subpath_constraints:
                 self.optimization_options["trusted_edges_for_safety"].update(constraint)
         # If every edge must be covered, then every edge (except the ignored ones, and the additional ones) appears in every solution
@@ -566,7 +570,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Adds to the trusted edges those forced by an upper bound on the objective value (see ObjectiveBoundTrustedEdgesMixin).
         # This is done after the component split (whose models compute their own upper bounds, for their own k),
         # and before the safety optimizations are applied in create_solver_and_paths()
-        self._apply_objective_bound_trusted_edges()
+        if self.annotated_mode:
+            annotatedpaths.apply_objective_bound_trusted_edges(self)
+        else:
+            self._apply_objective_bound_trusted_edges()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -1070,6 +1077,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             except Exception as e:  # a lower bound only
                 utils.logger.debug(f"{__name__}: the constraint cover lower bound failed: {e}")
         return self._lowerbound_k
+
+    def get_objective_upper_bound_for_more_paths(self):
+        """With annotated paths: the objective value of the solution (adding free paths of weight 0 keeps it feasible,
+        with the same value; the free paths of weight 0 are unrestricted). Otherwise as in ObjectiveBoundTrustedEdgesMixin."""
+        if getattr(self, "annotated_mode", False):
+            return self.get_objective_value() if self.is_solved() else None
+        return super().get_objective_upper_bound_for_more_paths()
 
     def _objective_bound_is_supported(self) -> bool:
         # With annotated paths, the objective-bound machinery (which evaluates walks and weights without the annotated

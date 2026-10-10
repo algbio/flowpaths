@@ -40,6 +40,24 @@ SOUND_OPTIONS = {
     "optimize_with_symmetry_breaking_weight_order",
     "optimize_with_unitig_contraction",
     "optimize_with_constraint_gap_filling",
+    # notes/52: the safety of the free paths. The trusted edges in annotated mode are (i) the edges of the remaining
+    # subpath constraints (not contained in an annotated path; with full coverage every one lies in a free path) and
+    # (ii) T(U) restricted to the free paths (apply_objective_bound_trusted_edges). In every optimal solution the
+    # free paths cover them, so the safe paths / sequences of covers of the trusted edges lie in free paths, and a set
+    # of pairwise-incompatible ones can be fixed to distinct free paths: the free paths are interchangeable (the same
+    # weight bounds, "used" binaries, minimum relative weight, rules and constraint rows for every free path). All of
+    # these are structural (reachability, dominators, incompatibility) once the trusted edges are given.
+    "optimize_with_safe_paths",
+    "optimize_with_safe_sequences",
+    "optimize_with_subpath_constraints_as_safe_sequences",
+    "optimize_with_safe_zero_edges",
+    "optimize_with_safe_sequences_fix_zero_edges",
+    "optimize_with_safety_from_largest_antichain",
+    "optimize_with_safe_lists_extension",
+    "optimize_with_safe_sequences_fix_via_bounds",
+    "optimize_with_objective_bound_trusted_edges",
+    # the cut-order symmetry breaking: valid when the free paths are interchangeable (see above)
+    "optimize_with_symmetry_breaking_cut_order",
 }
 
 # Every option that switches on an optimization (from a grep of the package at 4ba2e12); in annotated mode the ones not
@@ -94,6 +112,10 @@ def restrict_options(options: dict) -> dict:
     options["exact_flow_mfd_time_limit"] = 0
     options["exact_flow_pfc_gate"] = False
     options["annotated_paths"] = True
+    # the objective-bound heuristics and incumbent phase evaluate solutions without the annotated term: off (T(U) is
+    # computed from the given upper bound only, see apply_objective_bound_trusted_edges)
+    options["objective_bound_heuristics"] = []
+    options["objective_bound_incumbent_time"] = 0
     return options
 
 
@@ -544,3 +566,38 @@ def check_rules(model, paths_edges: list, weights: list, tolerance: float) -> bo
         if sum(1 for s in model.rule_exclusive if es & s) > 1:
             return False
     return True
+
+
+def apply_objective_bound_trusted_edges(model):
+    """
+    T(U) for the free paths (kLeastAbsErrors with annotated paths; notes/52). Given an upper bound U on the optimum
+    (`objective_upper_bound`, e.g. the optimum with one free path fewer, passed by NumPathsOptimization), every counted
+    edge e with  lambda_e (f(e) - sum_{a contains e} ub_a) > U  lies in a free path of positive weight in every optimal
+    solution: otherwise the flow explained on e is the annotated one, at most sum_a ub_a (the bounds of the annotated
+    weights in the model), so the error of e alone exceeds U >= OPT (the other terms of the objective are >= 0). With
+    fixed annotated weights (ub_a = w_a) this is the residual f - sum_a w_a; with free ones, mostly the edges on no
+    annotated path. These edges are added to the trusted edges of the free paths' safety. The heuristic upper bounds of
+    the mixin are not used (they evaluate solutions without the annotated term).
+    """
+    U = getattr(model, "annotated_objective_upper_bound", None)
+    stats = model.solve_statistics
+    stats["objective_upper_bound"] = U
+    stats["objective_bound_trusted_edges"] = 0
+    if model.trusted_edges_for_safety is None:
+        model.trusted_edges_for_safety = set()
+    if U is None or not model.optimization_options.get("optimize_with_objective_bound_trusted_edges", True):
+        return
+    from flowpaths.utils import objectivebound
+    threshold = objectivebound.objective_upper_bound_with_slack(U)
+    trusted = set()
+    for e in model._objective_bound_counted_edges():
+        data = model.G.edges[e]
+        if model.flow_attr not in data:
+            continue
+        cap = sum(model.annotated_weight_ub[a] for a in model.annotated_of_edge.get(e, ()))
+        if model.edge_error_scaling.get(e, 1) * (data[model.flow_attr] - cap) > threshold:
+            trusted.add(e)
+    model.trusted_edges_for_safety = set(model.trusted_edges_for_safety) | trusted
+    stats["objective_bound_trusted_edges"] = len(trusted)
+    if trusted:
+        stats["optimizations_applied"].add("optimize_with_objective_bound_trusted_edges")

@@ -536,8 +536,15 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         ).difference(self.edges_to_ignore).difference(self.additional_edges)
         if self.annotated_mode:
-            # an edge with positive flow may be explained by the annotated paths alone
+            # an edge with positive flow may be explained by the annotated paths alone; the remaining subpath constraints
+            # (not contained in an annotated path) lie in the free paths, so their edges are trusted
             self.optimization_options["trusted_edges_for_safety"] = set()
+            if len(self.subpath_constraints) > 0 and not constraints_relaxed and (
+                    (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None)
+                    or subpath_constraints_coverage_length == 1):
+                for constraint in self.subpath_constraints:
+                    self.optimization_options["trusted_edges_for_safety"].update(constraint)
+                self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
         # Error models on exact flows (see utils/exactflow.py): the options, and the product flow conservation gate
         exactflow.init_options(self, self.optimization_options)

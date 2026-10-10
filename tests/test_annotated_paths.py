@@ -213,6 +213,14 @@ def test_annotated_bruteforce(seed, node_weighted, model):
                 assert len(sol["annotated"]["weights"]) == len(annotated)
                 if k == 0:
                     assert sol["paths"] == []
+                if model == "lae":
+                    # T(U) of the free paths with the tightest valid bound U = OPT (notes/52), every optimization on
+                    kwargs_u = dict(kwargs, objective_upper_bound=expected, optimization_options=dict(ALL_ON))
+                    mu = cls(G, "flow", **kwargs_u)
+                    mu.solve()
+                    assert mu.is_solved(), label + ("U",)
+                    assert mu.get_objective_value() == pytest.approx(expected, abs=1e-4), label + ("U",)
+                    assert mu.is_valid_solution(), label + ("U",)
 
 
 def test_options_restricted():
@@ -339,6 +347,13 @@ def test_annotated_rules_bruteforce(seed, node_weighted, model):
             assert m.is_solved(), label
             assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), label
             assert m.is_valid_solution(), label
+            if model == "lae":
+                # T(U) with U = OPT and fixed / bounded annotated weights (the residual), every optimization on
+                mu = cls(G, "flow", **dict(kwargs, objective_upper_bound=expected, optimization_options=dict(ALL_ON)))
+                mu.solve()
+                assert mu.is_solved(), label + ("U",)
+                assert mu.get_objective_value() == pytest.approx(expected, abs=1e-4), label + ("U",)
+                assert mu.is_valid_solution(), label + ("U",)
             sol = m.get_solution()
             for a, b in enumerate(given):
                 if b is not None:
@@ -356,3 +371,19 @@ def test_rules_parameter_checks():
             with pytest.raises(ValueError):
                 fp.kLeastAbsErrors(G, "flow", k=1, flow_attr_origin="node", annotated_paths=annotated,
                                    annotated_paths_weights=bad if bad != [1] else [1] * (len(annotated) + 1))
+
+
+def test_safety_applies_to_free_paths():
+    """The remaining constraints are fixed to free paths (structural safety), and T(U) adds trusted edges (notes/52)."""
+    G = nx.DiGraph()
+    for v, f in {"s1": 9, "s2": 6, "a": 9, "b": 6, "c": 6, "t1": 9, "t2": 6}.items():
+        G.add_node(v, flow=f)
+    G.add_edges_from([("s1", "a"), ("s2", "b"), ("a", "t1"), ("b", "c"), ("c", "t2"), ("a", "c"), ("b", "t1")])
+    m = fp.kLeastAbsErrors(G, "flow", k=2, flow_attr_origin="node", annotated_paths=[["s1", "a", "t1"]],
+                           subpath_constraints=[["s2", "b"], ["a", "c"]], objective_upper_bound=4,
+                           optimization_options={"mode": "auto"})
+    m.solve()
+    st = m.solve_statistics
+    assert m.is_solved() and m.is_valid_solution()
+    assert "optimize_with_subpath_constraints_as_safe_sequences" in st["optimizations_applied"]
+    assert st["objective_bound_trusted_edges"] > 0

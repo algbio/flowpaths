@@ -784,6 +784,31 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                     )
             self._encode_subpath_constraints_selection()
 
+    def has_uncoverable_subpath_constraint(self) -> bool:
+        """
+        True if a subpath constraint that must hold entirely (full coverage, not partially used) lies on no
+        source-sink path of the graph: its edges are not pairwise reachable in their order. Then no number of paths
+        gives a feasible solution, and [NumPathsOptimization](numpathsoptimization.md) stops at once instead of trying
+        every k up to its time limit. Structural (no flow values involved), so it holds for every model.
+        """
+        constraints = (self.subpath_constraints or [])[:getattr(self, "num_input_subpath_constraints", None)]
+        if len(constraints) == 0 or not subpathused.constraints_hold_entirely(self):
+            return False
+        G = self.G
+        order = {v: i for i, v in enumerate(nx.topological_sort(G))}
+        reach = {}
+        for constraint in constraints:
+            # a path visits the edges of a constraint in topological order (whatever the given order)
+            constraint = sorted(constraint, key=lambda e: (order.get(e[0], -1), order.get(e[1], -1)))
+            for (_, b), (c, _) in zip(constraint, constraint[1:]):
+                if b == c:
+                    continue
+                if b not in reach:
+                    reach[b] = nx.descendants(G, b) if b in G else set()
+                if c not in reach[b]:
+                    return True
+        return False
+
     def _used_constraints_positive_edges(self):
         """
         Hook for `optimize_with_forced_used_constraints` (partially used constraints, see flowpaths/utils/subpathused.py):

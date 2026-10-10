@@ -629,6 +629,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             kwargs["solver_options"] = options
         tmp_model = self.model_type(**kwargs, k = 1)
         self.lowerbound_k = tmp_model.get_lowerbound_k()
+        # A subpath constraint on no source-sink path: infeasible for every k (the loop over k is empty)
+        if getattr(tmp_model, "has_uncoverable_subpath_constraint", None) is not None \
+                and tmp_model.has_uncoverable_subpath_constraint():
+            utils.logger.info(f"{__name__}: a subpath constraint lies on no source-sink path, infeasible for every k")
+            self.uncoverable_constraints = True
+            self.lowerbound_k = self.max_num_paths + 1
 
         return self.lowerbound_k
 
