@@ -53,6 +53,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         novel_path_min_relative_weight: float = 0.0,
         annotated_paths_cover_constraints: bool | str = True,
         annotated_constraints_min_weight: float = 1.0,
+        annotated_paths_weights: list = None,
+        novel_path_required_subpaths: list = None,
+        novel_path_forbidden_nodes: list = None,
+        novel_path_exclusive_node_sets: list = None,
     ):
         """
         This class implements the k-MinPathError model from 
@@ -246,7 +250,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
             Dictionary with the solver options. Default is `{}`. See [solver options documentation](solver-options-optimizations.md).
 
-        - `annotated_paths`, `novel_path_penalty`, `novel_path_min_relative_weight`, `annotated_paths_cover_constraints`
+        - `annotated_paths`, `novel_path_penalty`, `novel_path_min_relative_weight`, `annotated_paths_cover_constraints`,
+          `annotated_paths_weights`, `novel_path_required_subpaths`, `novel_path_forbidden_nodes`, `novel_path_exclusive_node_sets`
 
             Research options (change the problem; flowpaths-paper notes/51), as in [kLeastAbsErrors](k-least-absolute-errors.md):
             source-to-sink paths given in advance, each with its own weight $w_a \geq 0$ and its own slack
@@ -285,6 +290,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             if solution_weights_superset is not None or coverage_decay is not None:
                 raise ValueError("annotated_paths cannot be combined with solution_weights_superset or coverage_decay")
             self.annotated_paths_input = [list(p) for p in annotated_paths]
+            annotatedpaths.check_weights_and_rules(annotated_paths, annotated_paths_weights, novel_path_required_subpaths,
+                                                   novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
+            self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
             if k == 0:
                 self.annotated_k_zero = True
                 k = 1
@@ -487,6 +495,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)
             self.annotated_total_flow = annotatedpaths.total_flow(self)
+            annotatedpaths.setup_rules(self, G, novel_path_required_subpaths, novel_path_forbidden_nodes,
+                                       novel_path_exclusive_node_sets, self.flow_attr_origin)
             if len(path_length_factors) > 0:
                 raise ValueError("annotated_paths cannot be combined with path_length_factors")
             # The bound of the slacks (and of their products): a slack never needs to exceed the largest error of an
@@ -1215,7 +1225,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     num_paths_on_edges[e] += 1
         if self.annotated_mode:
             annotated = self._solution["annotated"]
-            if any(w < -tolerance or w > self.annotated_weight_ub[a] + tolerance for a, w in enumerate(annotated["weights"])):
+            if any(w < self.annotated_weight_lb[a] - tolerance or w > self.annotated_weight_ub[a] + tolerance
+                   for a, w in enumerate(annotated["weights"])):
                 return False
             if not annotatedpaths.check_constraint_cover(self, annotated["weights"], tolerance):
                 return False
@@ -1228,6 +1239,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 slack_from_paths[e] += value
             min_w = self.novel_path_min_relative_weight * self.annotated_total_flow
             if any(tolerance < w < min_w - tolerance for w in solution_weights):
+                return False
+            if not annotatedpaths.check_rules(self, solution_paths_of_edges, solution_weights, tolerance):
                 return False
 
         for u, v, data in self.G.edges(data=True):

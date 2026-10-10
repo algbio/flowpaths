@@ -55,6 +55,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         novel_path_min_relative_weight: float = 0.0,
         annotated_paths_cover_constraints: bool | str = True,
         annotated_constraints_min_weight: float = 1.0,
+        annotated_paths_weights: list = None,
+        novel_path_required_subpaths: list = None,
+        novel_path_forbidden_nodes: list = None,
+        novel_path_exclusive_node_sets: list = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -244,6 +248,25 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             `annotated_constraints_min_weight` (default 1), like the assignment of a read to the compatible annotated
             transcripts; with `False`, every constraint must be covered by a free path.
 
+        - `annotated_paths_weights: list`, optional
+
+            With `annotated_paths`: per annotated path, `None` (its weight is free), a number (its weight is fixed to it),
+            or a pair `(lb, ub)` (its weight is in [lb, ub]); e.g. the abundances estimated by a read assignment.
+
+        - `novel_path_required_subpaths: list`, optional
+
+            With `annotated_paths`: a list of groups of subpaths (lists of nodes); every free path of positive weight
+            contains at least one subpath of every group (e.g. the read paths that support a novel transcript).
+
+        - `novel_path_forbidden_nodes: list`, optional
+
+            With `annotated_paths`: no free path of positive weight goes through these nodes.
+
+        - `novel_path_exclusive_node_sets: list`, optional
+
+            With `annotated_paths`: a free path of positive weight goes through nodes of at most one of these sets.
+            These three rules restrict only the free paths of positive weight (see `flowpaths/utils/annotatedpaths.py`).
+
         Raises
         ------
         - `ValueError`
@@ -277,6 +300,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             if cover_every_edge:
                 raise ValueError("annotated_paths cannot be combined with cover_every_edge")
             self.annotated_paths_input = [list(p) for p in annotated_paths]
+            annotatedpaths.check_weights_and_rules(annotated_paths, annotated_paths_weights, novel_path_required_subpaths,
+                                                   novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
+            self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
             # The objective-bound machinery evaluates solutions without the annotated term: not used
             self.objective_upper_bound = None
             if k == 0:
@@ -477,6 +503,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)
             self.annotated_total_flow = annotatedpaths.total_flow(self)
+            annotatedpaths.setup_rules(self, G, novel_path_required_subpaths, novel_path_forbidden_nodes,
+                                       novel_path_exclusive_node_sets, self.flow_attr_origin)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -942,7 +970,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 num_paths_on_edges[e] += 1
         if self.annotated_mode:
             annotated_weights = self._solution["annotated"]["weights"]
-            if any(w < -tolerance or w > self.annotated_weight_ub[a] + tolerance for a, w in enumerate(annotated_weights)):
+            if any(w < self.annotated_weight_lb[a] - tolerance or w > self.annotated_weight_ub[a] + tolerance
+                   for a, w in enumerate(annotated_weights)):
                 return False
             if not annotatedpaths.check_constraint_cover(self, annotated_weights, tolerance):
                 return False
@@ -951,6 +980,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 num_paths_on_edges[e] += 1
             min_w = self.novel_path_min_relative_weight * self.annotated_total_flow
             if any(tolerance < w < min_w - tolerance for w in solution_weights):
+                return False
+            if not annotatedpaths.check_rules(self, solution_paths_of_edges, solution_weights, tolerance):
                 return False
         for u, v, data in self.G.edges(data=True):
             if self.flow_attr in data and (u,v) not in self.edges_to_ignore and (u, v) not in self.additional_edges:

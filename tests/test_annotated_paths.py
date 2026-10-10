@@ -71,7 +71,8 @@ def elements(path, node_weighted):
     return list(path) if node_weighted else [(path[i], path[i + 1]) for i in range(len(path) - 1)]
 
 
-def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted, cover=True):
+def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted, cover=True,
+           rules=None, given=None):
     if node_weighted:
         flow = {v: G.nodes[v]["flow"] for v in G.nodes()}
         F = sum(flow[v] for v in G.nodes() if G.in_degree(v) == 0)
@@ -112,8 +113,9 @@ def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho
             h.addRow(lb, ub, len(idx), idx, val)
 
         integer = weight_type == int
-        w = [var(0, W, 0, integer) for _ in range(k)]
-        wa = [var(0, inf, 0) for _ in annotated]
+        # a free path breaking a rule must have weight 0 (notes/52)
+        w = [var(0, W if rules_ok(paths[free[i]], rules) else 0, 0, integer) for i in range(k)]
+        wa = [var(*given_bounds(given, a), 0) for a in range(len(annotated))]
         if model == "mpe":
             s = [var(0, inf, 1, integer) for _ in range(k)]
             sa = [var(0, inf, 1) for _ in annotated]
@@ -148,6 +150,26 @@ def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho
         if best is None or value < best:
             best = value
     return best
+
+
+def rules_ok(path, rules):
+    """The evidence rules of notes/52 on a free path (node list): a contiguous subpath of every group, no forbidden
+    node, nodes of at most one exclusive set."""
+    if not rules:
+        return True
+    groups, forbidden, exclusive = rules
+    contains = lambda p: any(list(path[j:j + len(p)]) == list(p) for j in range(len(path) - len(p) + 1))
+    if any(not any(contains(p) for p in g) for g in groups):
+        return False
+    if set(path) & set(forbidden):
+        return False
+    return sum(1 for x in exclusive if set(path) & set(x)) <= 1
+
+
+def given_bounds(given, a):
+    if given is None or given[a] is None:
+        return (0, highspy.kHighsInf)
+    return (given[a], given[a]) if isinstance(given[a], (int, float)) else tuple(given[a])
 
 
 CASES = []
@@ -244,3 +266,93 @@ def test_constraint_cover_weight(solver):
         assert m.is_solved()
         assert m.get_objective_value() == pytest.approx(expected, abs=1e-6)
         assert m.is_valid_solution()
+
+
+def random_rules(rng, G, paths, annotated, node_weighted):
+    """Random evidence rules and given annotated weights (notes/52)."""
+    nodes = sorted(G.nodes())
+    groups = []
+    for _ in range(rng.randint(0, 2)):
+        g = []
+        for _ in range(rng.randint(1, 2)):
+            p = rng.choice(paths)
+            ln = 2 if not node_weighted else rng.randint(1, 2)
+            if len(p) >= ln:
+                j = rng.randint(0, len(p) - ln)
+                g.append(p[j:j + ln])
+        groups.append(g)
+    forbidden = rng.sample(nodes, rng.randint(0, 1))
+    exclusive = []
+    if rng.random() < 0.6:
+        rest = [v for v in nodes if v not in forbidden]
+        rng.shuffle(rest)
+        h = len(rest) // 2
+        exclusive = [set(rest[:rng.randint(1, max(1, h))]), set(rest[h:h + rng.randint(1, max(1, len(rest) - h))])]
+    given = []
+    for _ in annotated:
+        r = rng.random()
+        given.append(None if r < 0.3 else (rng.randint(0, 6) if r < 0.65 else tuple(sorted((rng.randint(0, 6), rng.randint(0, 9))))))
+    return (groups, forbidden, exclusive), given
+
+
+@pytest.mark.parametrize("seed,node_weighted", CASES)
+@pytest.mark.parametrize("model", ["lae", "mpe"])
+def test_annotated_rules_bruteforce(seed, node_weighted, model):
+    """Given annotated weights (fixed / bounds) and the rules on the used free paths (required subpaths, forbidden
+    nodes, exclusive node sets), against the brute force."""
+    G, paths, annotated, constraints = random_instance(seed, node_weighted)
+    cls = fp.kLeastAbsErrors if model == "lae" else fp.kMinPathError
+    rng = random.Random(5000 + seed)
+    for k in (0, 1, 2):
+        for penalty, rho in ((0.0, 0.0), (1.5, 0.0), (0.0, 0.2)):
+            rules, given = random_rules(rng, G, paths, annotated, node_weighted)
+            weight_type = rng.choice((int, float)) if model == "lae" else int
+            cmin = rng.choice([0, 1])
+            cons = constraints if cmin == 1 else constraints  # with minimum weight 0 an unused path may cover them
+            cover = rng.choice([True, False])
+            if cmin == 0:
+                expected = oracle(G, paths, annotated, [], k, model, weight_type, penalty, rho, node_weighted, cover,
+                                  rules=rules, given=given)
+                # with constraints of minimum weight 0, the free paths must still cover them (weight 0 allowed): the
+                # oracle without constraints is a lower bound; only test the equality when there are none
+                if constraints:
+                    continue
+            else:
+                expected = oracle(G, paths, annotated, cons, k, model, weight_type, penalty, rho, node_weighted, cover,
+                                  rules=rules, given=given)
+            cfg = rng.choice(list(CONFIGS))
+            solver = rng.choice(SOLVERS)
+            kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=weight_type,
+                          annotated_paths=annotated, novel_path_penalty=penalty, novel_path_min_relative_weight=rho,
+                          subpath_constraints=cons if node_weighted else [[(c[0], c[1])] for c in cons],
+                          subpath_constraints_min_weight=cmin, annotated_paths_cover_constraints=cover,
+                          annotated_paths_weights=given, novel_path_required_subpaths=rules[0],
+                          novel_path_forbidden_nodes=rules[1], novel_path_exclusive_node_sets=rules[2],
+                          optimization_options=None if CONFIGS[cfg] is None else dict(CONFIGS[cfg]),
+                          solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
+            m = cls(G, "flow", **kwargs)
+            m.solve()
+            label = (seed, node_weighted, model, k, penalty, rho, weight_type.__name__, cfg, solver, cover, cmin, rules, given)
+            if expected is None:
+                assert not m.is_solved(), label
+                continue
+            assert m.is_solved(), label
+            assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), label
+            assert m.is_valid_solution(), label
+            sol = m.get_solution()
+            for a, b in enumerate(given):
+                if b is not None:
+                    lo, hi = given_bounds(given, a)
+                    assert lo - 1e-6 <= sol["annotated"]["weights"][a] <= hi + 1e-6, label
+            for p, wgt in zip(sol["paths"], sol["weights"]):
+                if wgt > 1e-6:
+                    assert rules_ok(p, rules), label
+
+
+def test_rules_parameter_checks():
+    G, paths, annotated, _ = random_instance(0, True)
+    for bad in ([1], [-1] * len(annotated), [(3, 1)] * len(annotated), ["x"] * len(annotated)):
+        if len(bad) == len(annotated) or bad == [1]:
+            with pytest.raises(ValueError):
+                fp.kLeastAbsErrors(G, "flow", k=1, flow_attr_origin="node", annotated_paths=annotated,
+                                   annotated_paths_weights=bad if bad != [1] else [1] * (len(annotated) + 1))

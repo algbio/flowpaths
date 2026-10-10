@@ -225,6 +225,7 @@ def setup(model, expanded: list):
         for group in model.annotated_constraint_groups:
             for a in group:
                 model.annotated_weight_ub[a] = max(model.annotated_weight_ub[a], model.annotated_constraints_min_weight)
+    apply_given_weights(model)
 
 
 def model_edge_terms(model, model_edge) -> list:
@@ -241,7 +242,8 @@ def model_edge_terms(model, model_edge) -> list:
 def encode_variables(model):
     """The weight variables of the annotated paths (continuous, 0 <= w_a <= ub_a)."""
     model.annotated_weights_vars = model.solver.add_variables(
-        list(range(model.num_annotated_paths)), name_prefix="annw", lb=0,
+        list(range(model.num_annotated_paths)), name_prefix="annw",
+        lb={a: model.annotated_weight_lb[a] for a in range(model.num_annotated_paths)},
         ub={a: model.annotated_weight_ub[a] for a in range(model.num_annotated_paths)}, var_type="continuous")
     encode_constraint_cover(model)
 
@@ -262,7 +264,7 @@ def encode_novelty(model, path_weights_vars: dict, weight_ub: float):
         for i in range(model.k):
             model.solver.add_constraint(path_weights_vars[i] <= 0, name=f"annotated_k0_i={i}")
         return
-    if model.novel_path_penalty > 0 or model.novel_path_min_relative_weight > 0:
+    if model.novel_path_penalty > 0 or model.novel_path_min_relative_weight > 0 or getattr(model, "has_novel_rules", False):
         model.novel_used_vars = model.solver.add_variables(
             list(range(model.k)), name_prefix="novel_used", lb=0, ub=1, var_type="binary")
         min_w = model.novel_path_min_relative_weight * model.annotated_total_flow
@@ -272,6 +274,7 @@ def encode_novelty(model, path_weights_vars: dict, weight_ub: float):
             if min_w > 0:
                 model.solver.add_constraint(path_weights_vars[i] >= min_w * model.novel_used_vars[i],
                                             name=f"novel_used_lb_i={i}")
+        encode_rules(model)
 
 
 def novelty_objective(model):
@@ -373,3 +376,171 @@ def lowerbound_free_paths_mpe(model) -> int:
     except Exception as e:  # a lower bound only
         utils.logger.debug(f"{__name__}: the free-path width lower bound failed: {e}")
         return 1
+
+
+# ------------------------------------------------------------------------------------------------------------------------
+# Given annotated weights and evidence rules for the free paths (flowpaths-paper notes/52, the IsoQuant hybrid)
+# ------------------------------------------------------------------------------------------------------------------------
+#
+# - `annotated_paths_weights`: per annotated path, None (free, 0 <= w_a <= ub_a as above), a number c (w_a = c), or a
+#   pair (lb, ub) (lb <= w_a <= ub). Given values replace the bounds of `setup` (they define the feasible set).
+# - Rules on every *used* free path (used_i = 1; w_i <= W used_i, so a path of positive weight is used; an unused path
+#   has weight 0 and is unrestricted, so it may still cover subpath constraints of minimum weight 0):
+#   - `novel_path_required_subpaths`: a list of groups of subpaths; a used free path contains at least one subpath of
+#     every group (contiguously; e.g. the reads that support a novel transcript, or its polyA end);
+#   - `novel_path_forbidden_nodes`: no used free path goes through these nodes (e.g. non-canonical introns);
+#   - `novel_path_exclusive_node_sets`: a used free path goes through nodes of at most one of these sets (e.g. the
+#     introns of the two strands).
+#   All are linear: with x_{m,i} the model-edge variables of path i,
+#     z_{i,g,p} <= x_{m,i} for every model edge m of subpath p,  sum_{p in g} z_{i,g,p} >= used_i;
+#     x_{m,i} <= 1 - used_i for every model edge m of a forbidden node;
+#     x_{m,i} <= y_{i,s} + 1 - used_i for every model edge m of a node of set s,  sum_s y_{i,s} <= 1.
+#   A node of a node-weighted graph is its expanded edge; a node of an edge-weighted graph is the set of its out-edges
+#   in the s-t graph (a path through a node leaves it exactly once). The rules only remove solutions, so the lower bounds
+#   on the number of free paths stay valid; the weight bounds stay sound (lowering a weight above max(max f, rho F)
+#   keeps every rule). The optimizations of the annotated mode are not affected: the rules restrict the free paths only.
+
+
+def check_weights_and_rules(annotated_paths, weights, required, forbidden, exclusive):
+    if weights is not None:
+        if not isinstance(weights, (list, tuple)) or len(weights) != len(annotated_paths):
+            raise ValueError("annotated_paths_weights must be a list aligned with annotated_paths")
+        for w in weights:
+            if w is None:
+                continue
+            pair = (w, w) if isinstance(w, (int, float)) and not isinstance(w, bool) else w
+            if (not isinstance(pair, (list, tuple)) or len(pair) != 2
+                    or any(isinstance(x, bool) or not isinstance(x, (int, float)) for x in pair)
+                    or pair[0] < 0 or pair[1] < pair[0]):
+                raise ValueError(f"annotated_paths_weights: {w!r} is not None, a number >= 0, or a pair 0 <= lb <= ub")
+    if required is not None:
+        if not isinstance(required, (list, tuple)) or any(not isinstance(g, (list, tuple)) for g in required):
+            raise ValueError("novel_path_required_subpaths must be a list of groups (lists) of subpaths")
+    if exclusive is not None and not isinstance(exclusive, (list, tuple)):
+        raise ValueError("novel_path_exclusive_node_sets must be a list of node sets")
+
+
+def weight_bounds(weights, a):
+    """(lb, ub) given for the annotated path a, or None."""
+    if weights is None or weights[a] is None:
+        return None
+    w = weights[a]
+    return (float(w), float(w)) if isinstance(w, (int, float)) else (float(w[0]), float(w[1]))
+
+
+def apply_given_weights(model):
+    """Called at the end of `setup`: the given weights replace the bounds of the annotated weights."""
+    weights = getattr(model, "annotated_paths_weights_input", None)
+    model.annotated_weight_lb = [0.0] * model.num_annotated_paths
+    for a in range(model.num_annotated_paths):
+        b = weight_bounds(weights, a)
+        if b is not None:
+            model.annotated_weight_lb[a], model.annotated_weight_ub[a] = b
+
+
+def _node_edges(model, G, v, flow_attr_origin):
+    """The edges of `model.G` (the s-t graph) that a path through node v of the input graph uses exactly once."""
+    if v not in G.nodes():
+        return None
+    if flow_attr_origin == "node":
+        return [model.G_internal.get_expanded_edge(v)]
+    return [(v, w) for w in model.G.successors(v)]
+
+
+def _subpath_edges(model, G, p, flow_attr_origin):
+    """A subpath (list of nodes of the input graph) as edges of `model.G`, or None if it is not a path of the graph."""
+    p = list(p)
+    if len(p) == 0 or any(v not in G.nodes() for v in p):
+        return None
+    if flow_attr_origin == "node":
+        edges = []
+        for idx, v in enumerate(p):
+            if idx > 0:
+                edges.append(model.G_internal.get_expanded_edge((p[idx - 1], v), check_in_graph=False))
+            edges.append(model.G_internal.get_expanded_edge(v))
+    else:
+        if len(p) < 2:
+            return None
+        edges = [(p[idx], p[idx + 1]) for idx in range(len(p) - 1)]
+    if any(not model.G.has_edge(*e) for e in edges):
+        return None
+    return edges
+
+
+def setup_rules(model, G, required, forbidden, exclusive, flow_attr_origin):
+    """The rules on the used free paths, as edges of `model.G`. Subpaths that are not paths of the graph are skipped
+    (a group left empty forbids every used free path); unknown nodes are skipped."""
+    model.rule_groups = []
+    for g in (required or []):
+        members = [e for e in (_subpath_edges(model, G, p, flow_attr_origin) for p in g) if e is not None]
+        model.rule_groups.append(members)
+    model.rule_forbidden = set()
+    for v in (forbidden or []):
+        model.rule_forbidden.update(_node_edges(model, G, v, flow_attr_origin) or [])
+    model.rule_exclusive = []
+    for s in (exclusive or []):
+        edges = set()
+        for v in s:
+            edges.update(_node_edges(model, G, v, flow_attr_origin) or [])
+        model.rule_exclusive.append(edges)
+    model.has_novel_rules = bool(model.rule_groups or model.rule_forbidden or model.rule_exclusive)
+
+
+def _model_edges(model, edges) -> set:
+    out = set()
+    for e in edges:
+        m = model.contraction.get_model_edge(e) if model.contraction is not None else e
+        if m is None:
+            raise ValueError(f"the edge {e} has no unique model edge")
+        out.add(m)
+    return out
+
+
+def encode_rules(model):
+    """The rule rows (see above), on the "used" binaries of the free paths."""
+    if not getattr(model, "has_novel_rules", False) or model.annotated_k_zero:
+        return
+    used, x, k = model.novel_used_vars, model.edge_vars, model.k
+    groups = [[_model_edges(model, p) for p in g] for g in model.rule_groups]
+    forbidden = _model_edges(model, model.rule_forbidden)
+    exclusive = [_model_edges(model, s) for s in model.rule_exclusive]
+    for i in range(k):
+        for gi, g in enumerate(groups):
+            if len(g) == 0:
+                model.solver.add_constraint(used[i] <= 0, name=f"novel_rule_g{gi}_empty_i={i}")
+                continue
+            z = model.solver.add_variables(list(range(len(g))), name_prefix=f"novel_rz_g{gi}_i{i}_", lb=0, ub=1,
+                                           var_type="binary")
+            for pi, medges in enumerate(g):
+                for mi, m in enumerate(sorted(medges, key=str)):
+                    model.solver.add_constraint(z[pi] <= x[(m[0], m[1], i)], name=f"novel_rz_g{gi}_p{pi}_i={i}_m{mi}")
+            model.solver.add_constraint(model.solver.quicksum(z[pi] for pi in range(len(g))) >= used[i],
+                                        name=f"novel_rule_g{gi}_i={i}")
+        for mi, m in enumerate(sorted(forbidden, key=str)):
+            model.solver.add_constraint(x[(m[0], m[1], i)] + used[i] <= 1, name=f"novel_forbid_i={i}_m{mi}")
+        if exclusive:
+            y = model.solver.add_variables(list(range(len(exclusive))), name_prefix=f"novel_ry_i{i}_", lb=0, ub=1,
+                                           var_type="binary")
+            model.solver.add_constraint(model.solver.quicksum(y[s] for s in range(len(exclusive))) <= 1,
+                                        name=f"novel_excl_i={i}")
+            for s, medges in enumerate(exclusive):
+                for mi, m in enumerate(sorted(medges, key=str)):
+                    model.solver.add_constraint(x[(m[0], m[1], i)] - y[s] + used[i] <= 1,
+                                                name=f"novel_excl_s{s}_i={i}_m{mi}")
+
+
+def check_rules(model, paths_edges: list, weights: list, tolerance: float) -> bool:
+    """Solution check: every free path of positive weight (edges of `model.G`) satisfies the rules."""
+    if not getattr(model, "has_novel_rules", False):
+        return True
+    for edges, w in zip(paths_edges, weights):
+        if w <= tolerance:
+            continue
+        es = set(edges)
+        if any(not any(set(p) <= es for p in g) for g in model.rule_groups):
+            return False
+        if es & model.rule_forbidden:
+            return False
+        if sum(1 for s in model.rule_exclusive if es & s) > 1:
+            return False
+    return True

@@ -53,3 +53,28 @@ given-weight safety. With annotated paths, they are all switched off. Three opti
 symmetry breaking of the free paths, unitig contraction, and gap filling of subpath constraints. These stay exact,
 because an annotated path is a source-to-sink path. The weight bounds are adapted. The model is checked against a brute
 force on small graphs (`tests/test_annotated_paths.py`).
+
+## Given annotated weights and evidence rules for the free paths
+
+Four more options of `kLeastAbsErrors` and `kMinPathError` (with `annotated_paths`) let a read-assignment tool keep
+its own abundances for the annotated paths and decompose only the rest, under per-read evidence:
+
+- `annotated_paths_weights`: one entry per annotated path, `None` (free weight), a number (fixed weight) or a pair
+  `(lb, ub)` (weight bounds).
+- `novel_path_required_subpaths`: a list of groups of subpaths (lists of nodes). Every free path of positive weight
+  contains at least one subpath of every group, e.g. one read path supported by enough reads, or a polyA end.
+- `novel_path_forbidden_nodes`: no free path of positive weight goes through these nodes, e.g. non-canonical introns.
+- `novel_path_exclusive_node_sets`: a free path of positive weight goes through nodes of at most one of these sets,
+  e.g. the introns of the two strands.
+
+```python
+model = fp.kLeastAbsErrors(G, flow_attr="flow", flow_attr_origin="node", k=3,
+                           annotated_paths=[["s1", "i1", "i2", "t1"]], annotated_paths_weights=[42],
+                           novel_path_required_subpaths=[[["i1", "i3"], ["i4"]]],
+                           novel_path_forbidden_nodes=["i5"],
+                           novel_path_exclusive_node_sets=[{"i1", "i2"}, {"i5", "i6"}])
+```
+
+The rules are linear rows on the "used" binary of each free path (a free path of weight 0 is unrestricted), so the
+lower bounds on the number of free paths stay valid. They are checked against the brute force of
+`tests/test_annotated_paths.py` (`test_annotated_rules_bruteforce`).
