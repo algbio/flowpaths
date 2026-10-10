@@ -35,6 +35,7 @@ nav:
     - Subset constraints: subset-constraints.md
     - Ignoring edges: ignoring-edges.md
     - Additional edges penalty: additional-edges-penalty.md
+    - Annotated paths (research): annotated-paths.md
     - Additional start/end nodes: additional-start-end-nodes.md
     - Correcting weights: minimum-error-flow.md
     - Solver options and optimizations: solver-options-optimizations.md
