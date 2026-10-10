@@ -332,6 +332,9 @@ def novelty_cost(model, free_weights: list, tolerance: float = 1e-6) -> float:
     return model.novel_path_penalty * sum(1 for w in free_weights if w > tolerance)
 
 
+LOWERBOUND_TIME_LIMIT = 2.0  # seconds, for the incompatible-constraints lower bound (stopping early is sound)
+
+
 def lowerbound_free_paths(model) -> int:
     """A lower bound on the number of free paths: 0 without (remaining) subpath constraints; otherwise the minimum number
     of source-sink paths containing all of them (only the free paths cover them), as in kLeastAbsErrors.get_lowerbound_k."""
@@ -342,15 +345,24 @@ def lowerbound_free_paths(model) -> int:
     from flowpaths.utils import subpathused
     if not subpathused.constraints_hold_entirely(model):
         return 0
+    bound = 1
     try:
         from flowpaths.utils import constrainedcovers
         blocks = [block for c in constraints for block in constrainedcovers.contiguous_blocks(c)]
         size, _ = constrainedcovers.edge_min_cover(model.G, required_edges=(), constraints=blocks)
         if size is not None:
-            return max(1, int(size))
+            bound = max(bound, int(size))
     except Exception as e:  # a lower bound only
         utils.logger.debug(f"{__name__}: the constraint cover lower bound failed: {e}")
-    return 1
+    # notes/52: a set of pairwise-incompatible remaining constraints (no source-sink path contains two of them) needs as
+    # many free paths; with gaps it can exceed the cover of the contiguous blocks above (a relaxation)
+    try:
+        from flowpaths.utils import safeselection
+        cp = safeselection.ListCompatibility(model.G, constraints)
+        bound = max(bound, safeselection.incompatible_count_lower_bound(cp, [], time_limit=LOWERBOUND_TIME_LIMIT))
+    except Exception as e:  # a lower bound only
+        utils.logger.debug(f"{__name__}: the incompatible-constraints lower bound failed: {e}")
+    return bound
 
 
 def encode_slack_variables(model):
