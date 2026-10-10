@@ -225,3 +225,22 @@ def test_numpathsoptimization_free_paths():
         assert n.is_solved()
         sol = n.get_solution()
         assert "annotated" in sol and len(sol["annotated"]["weights"]) == len(annotated)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_constraint_cover_weight(solver):
+    # A read constraint contained in an annotated path whose flow is 0: with "weight", the annotated path must still
+    # have weight >= 1 (objective 2 in kLAE, 0 otherwise)
+    G = nx.DiGraph()
+    G.add_edge("s", "a", flow=0)
+    G.add_edge("a", "t", flow=0)
+    G.add_edge("s", "t", flow=3)
+    for cover, expected in ((True, 3), ("weight", 5), (False, 5)):
+        m = fp.kLeastAbsErrors(G, "flow", k=1 if cover is False else 0, annotated_paths=[["s", "a", "t"]],
+                               subpath_constraints=[[("s", "a")]], annotated_paths_cover_constraints=cover,
+                               solver_options={"external_solver": solver}, weight_type=int,
+                               optimization_options={"mode": "auto"})
+        m.solve()
+        assert m.is_solved()
+        assert m.get_objective_value() == pytest.approx(expected, abs=1e-6)
+        assert m.is_valid_solution()
