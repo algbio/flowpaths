@@ -78,3 +78,24 @@ model = fp.kLeastAbsErrors(G, flow_attr="flow", flow_attr_origin="node", k=3,
 The rules are linear rows on the "used" binary of each free path (a free path of weight 0 is unrestricted), so the
 lower bounds on the number of free paths stay valid. They are checked against the brute force of
 `tests/test_annotated_paths.py` (`test_annotated_rules_bruteforce`).
+
+## Fixed annotated weights: the residual reformulation
+
+When every annotated weight is fixed (`annotated_paths_weights` all numbers, or pairs with `lb = ub`), `kLeastAbsErrors`
+solves the free paths on the *residual* instead. With $c(e) = \sum_{a \ni e} w_a$ and $r = f - c$, the error of an
+edge is $|r(e) - y(e)|$, where $y(e) \ge 0$ is the flow of the free paths on $e$, and
+$|r - y| = |r^+ - y| + r^-$ (for $r < 0 \le y$, $|r - y| = y + |r|$). So the free paths solve `kLeastAbsErrors` on the
+graph with flow values $r^+ = \max(r, 0)$ with the remaining subpath constraints, and the optimum is that optimum plus
+the constant $C = \sum_e \lambda_e r^-(e)$. The optimal free paths are the same.
+
+- Without novelty terms (`novel_path_penalty = 0`, `novel_path_min_relative_weight = 0`, no rules), this is an ordinary
+  `kLeastAbsErrors` model. Every optimization of the library applies to it with its existing proof: safety,
+  objective-bound trusted edges with $U - C$, heuristics, the exact-flow certificate and the component split.
+- Otherwise it is the annotated model without annotated paths. The novelty terms and rules apply to the free paths, and
+  $\rho$ uses the total flow of the input graph (`novel_path_reference_flow`). It keeps the optimizations of
+  `SOUND_OPTIONS` and adds the component split. A free path lies in one component, and every novelty term is per path.
+  A free path of weight 0 is unused.
+
+`solve_statistics["annotated_residual"]` is `"plain"`, `"novelty"` or `"off"`. The optimization option
+`optimize_with_annotated_residual=False` switches the reformulation off. The tests are `test_residual_bruteforce` and
+`test_residual_numpathsoptimization` (brute force, one or two components, with $U = $ OPT, mutation-checked).
