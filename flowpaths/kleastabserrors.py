@@ -53,7 +53,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         annotated_paths: list = None,
         novel_path_penalty: float = 0.0,
         novel_path_min_relative_weight: float = 0.0,
-        annotated_paths_cover_constraints: bool = True,
+        annotated_paths_cover_constraints: bool | str = True,
+        annotated_constraints_min_weight: float = 1.0,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -236,9 +237,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             With `annotated_paths`: a free path of positive weight has weight at least this fraction of the total flow (the
             sum of the flow values out of the sources of the graph). Default 0.
 
-        - `annotated_paths_cover_constraints: bool`, optional
+        - `annotated_paths_cover_constraints: bool | str`, optional
 
-            With `annotated_paths`: drop the subpath constraints contained in some annotated path (default `True`).
+            With `annotated_paths`: drop the subpath constraints contained in some annotated path (default `True`); with
+            `"weight"`, also require that the annotated paths containing a dropped constraint have total weight at least
+            `annotated_constraints_min_weight` (default 1), like the assignment of a read to the compatible annotated
+            transcripts; with `False`, every constraint must be covered by a free path.
 
         Raises
         ------
@@ -267,6 +271,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.annotated_paths_input = None
         if self.annotated_mode:
             annotatedpaths.check_parameters(__name__, annotated_paths, novel_path_penalty, novel_path_min_relative_weight, k)
+            annotatedpaths.check_cover_mode(annotated_paths_cover_constraints, annotated_constraints_min_weight)
             if solution_weights_superset is not None:
                 raise ValueError("annotated_paths cannot be combined with solution_weights_superset")
             if cover_every_edge:
@@ -379,9 +384,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             annotated_expanded = annotatedpaths.expand_paths(self, G, self.annotated_paths_input, self.flow_attr_origin)
             annotatedpaths.check_source_sink(self, annotated_expanded)
             self.annotated_constraints_dropped = 0
+            self.annotated_cover_mode = annotated_paths_cover_constraints
+            self.annotated_constraints_min_weight = float(annotated_constraints_min_weight)
+            self.annotated_constraint_groups = []
             if annotated_paths_cover_constraints:
-                self.subpath_constraints, self.annotated_constraints_dropped = annotatedpaths.drop_covered_constraints(
-                    self.subpath_constraints, annotated_expanded)
+                self.subpath_constraints, self.annotated_constraints_dropped, self.annotated_constraint_groups = \
+                    annotatedpaths.drop_covered_constraints(self.subpath_constraints, annotated_expanded)
             self.trusted_edges_for_safety = []
         self.edge_error_scaling = error_scaling_internal
         # If the error scaling factor is 0, we ignore the edge
@@ -935,6 +943,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         if self.annotated_mode:
             annotated_weights = self._solution["annotated"]["weights"]
             if any(w < -tolerance or w > self.annotated_weight_ub[a] + tolerance for a, w in enumerate(annotated_weights)):
+                return False
+            if not annotatedpaths.check_constraint_cover(self, annotated_weights, tolerance):
                 return False
             for e, value in annotatedpaths.annotated_flow_of_edges(self, annotated_weights).items():
                 weight_from_paths[e] += value

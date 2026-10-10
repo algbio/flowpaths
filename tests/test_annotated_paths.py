@@ -71,7 +71,7 @@ def elements(path, node_weighted):
     return list(path) if node_weighted else [(path[i], path[i + 1]) for i in range(len(path) - 1)]
 
 
-def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted):
+def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted, cover=True):
     if node_weighted:
         flow = {v: G.nodes[v]["flow"] for v in G.nodes()}
         F = sum(flow[v] for v in G.nodes() if G.in_degree(v) == 0)
@@ -81,14 +81,16 @@ def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho
     ann_sets = [set(elements(a, node_weighted)) for a in annotated]
     # constraints contained in an annotated path are dropped (default annotated_paths_cover_constraints=True)
     cons_el = [set(c) if node_weighted else {(c[j], c[j + 1]) for j in range(len(c) - 1)} for c in constraints]
-    remaining = [c for c in cons_el if not any(c <= a for a in ann_sets)]
+    remaining = [c for c in cons_el if not any(c <= a for a in ann_sets)] if cover else list(cons_el)
+    groups = [[a for a in range(len(annotated)) if c <= ann_sets[a]] for c in cons_el] if cover == "weight" else []
+    groups = [g for g in groups if g]
     W = 2 * max(flow.values()) + math.ceil(rho * F) + 5
     best = None
     for free in itertools.combinations_with_replacement(range(len(paths)), k):
         free_sets = [set(elements(paths[i], node_weighted)) for i in free]
         # each remaining constraint must be in a free path of weight >= 1
-        cover = [[i for i in range(k) if c <= free_sets[i]] for c in remaining]
-        if any(len(cv) == 0 for cv in cover):
+        cover_free = [[i for i in range(k) if c <= free_sets[i]] for c in remaining]
+        if any(len(cv) == 0 for cv in cover_free):
             continue
         h = highspy.Highs()
         h.setOptionValue("output_flag", False)
@@ -121,7 +123,9 @@ def oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho
                 row(-inf, 0, [w[i], u[i]], [1, -W])
                 if rho > 0:
                     row(0, inf, [w[i], u[i]], [1, -rho * F])
-        for c_idx, cv in enumerate(cover):
+        for g in groups:
+            row(1, inf, [wa[a] for a in g], [1] * len(g))
+        for c_idx, cv in enumerate(cover_free):
             ys = [var(0, 1, 0, True) for _ in cv]
             row(1, inf, ys, [1] * len(ys))
             for y, i in zip(ys, cv):
@@ -161,7 +165,8 @@ def test_annotated_bruteforce(seed, node_weighted, model):
     for k in (0, 1, 2):
         for penalty, rho in ((0.0, 0.0), (2.5, 0.0), (0.0, 0.3), (1.5, 0.2), (0.0, 0.9)):
             for weight_type in ((int, float) if model == "lae" else (int,)):
-                expected = oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted)
+                cover = rng.choice([True, "weight", False])
+                expected = oracle(G, paths, annotated, constraints, k, model, weight_type, penalty, rho, node_weighted, cover)
                 cfg = rng.choice(list(CONFIGS))
                 cfg = os.environ.get("ANNOTATED_TEST_CONFIG", cfg)  # e.g. all_on for every case
                 solver = rng.choice(SOLVERS)
@@ -169,12 +174,12 @@ def test_annotated_bruteforce(seed, node_weighted, model):
                               annotated_paths=annotated, novel_path_penalty=penalty,
                               novel_path_min_relative_weight=rho,
                               subpath_constraints=constraints if node_weighted else [[(c[0], c[1])] for c in constraints],
-                              subpath_constraints_min_weight=1,
+                              subpath_constraints_min_weight=1, annotated_paths_cover_constraints=cover,
                               optimization_options=None if CONFIGS[cfg] is None else dict(CONFIGS[cfg]),
                               solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
                 m = cls(G, "flow", **kwargs)
                 m.solve()
-                label = (seed, node_weighted, model, k, penalty, rho, weight_type.__name__, cfg, solver)
+                label = (seed, node_weighted, model, k, penalty, rho, weight_type.__name__, cfg, solver, cover)
                 if expected is None:
                     assert not m.is_solved(), label
                     continue

@@ -19,6 +19,9 @@ Novelty costs, on the free paths only:
 
 The subpath constraints that are contained in some annotated path are considered explained by the annotation and are
 dropped (with `annotated_paths_cover_constraints=True`, the default); the others must be covered by the free paths.
+With `annotated_paths_cover_constraints="weight"`, a dropped constraint must moreover be explained by the annotated paths
+containing it: their total weight is at least `annotated_constraints_min_weight` (linear; like the assignment of a
+read to the annotated transcripts compatible with it).
 
 This changes the problem by design (opt-in). Many optimizations of the library assume that the k paths alone explain the
 flow (safety of every kind, flow-based lower bounds, objective-bound trusted edges, the exact-flow certificate, the
@@ -148,12 +151,44 @@ def check_source_sink(model, expanded: list):
 
 
 def drop_covered_constraints(constraints: list, expanded: list) -> tuple:
-    """The subpath constraints (lists of internal edges) not contained in any annotated path, and the number dropped.
-    Containment is by edge set: an annotated path is a path of a DAG, so it contains the edges in the order of the
-    constraint (with or without gaps)."""
+    """The subpath constraints (lists of internal edges) not contained in any annotated path, the number dropped, and
+    for every distinct dropped constraint the sorted tuple of the annotated paths containing it. Containment is by edge
+    set: an annotated path is a path of a DAG, so it contains the edges in the order of the constraint (with or without
+    gaps)."""
     sets = [set(a) for a in expanded]
-    kept = [c for c in constraints if not any(set(c) <= s for s in sets)]
-    return kept, len(constraints) - len(kept)
+    kept, covering = [], set()
+    for c in constraints:
+        containing = tuple(a for a, s in enumerate(sets) if set(c) <= s)
+        if containing:
+            covering.add(containing)
+        else:
+            kept.append(c)
+    return kept, len(constraints) - len(kept), sorted(covering)
+
+
+def check_cover_mode(mode, min_weight):
+    if mode not in (True, False, "weight"):
+        raise ValueError(f"annotated_paths_cover_constraints must be True, False or 'weight', not {mode!r}")
+    if isinstance(min_weight, bool) or not isinstance(min_weight, (int, float)) or min_weight < 0:
+        raise ValueError(f"annotated_constraints_min_weight must be a non-negative number, not {min_weight!r}")
+
+
+def encode_constraint_cover(model):
+    """With annotated_paths_cover_constraints="weight": every dropped constraint is explained by the annotated paths
+    containing it, with total weight at least `annotated_constraints_min_weight` (sum_{a contains c} w_a >= m)."""
+    if model.annotated_cover_mode != "weight" or model.annotated_constraints_min_weight <= 0:
+        return
+    for idx, group in enumerate(model.annotated_constraint_groups):
+        model.solver.add_constraint(
+            model.solver.quicksum(model.annotated_weights_vars[a] for a in group) >= model.annotated_constraints_min_weight,
+            name=f"annotated_cover_c={idx}")
+
+
+def check_constraint_cover(model, weights: list, tolerance: float) -> bool:
+    if model.annotated_cover_mode != "weight":
+        return True
+    return all(sum(weights[a] for a in group) >= model.annotated_constraints_min_weight - tolerance
+               for group in model.annotated_constraint_groups)
 
 
 def total_flow(model) -> float:
@@ -184,6 +219,12 @@ def setup(model, expanded: list):
         counted = [model.G.edges[e][model.flow_attr] for e in edges
                    if e not in model.edges_to_ignore and e not in model.additional_edges and model.flow_attr in model.G.edges[e]]
         model.annotated_weight_ub.append(float(max(counted)) if counted else 0.0)
+    # With annotated_paths_cover_constraints="weight", an annotated path containing a dropped constraint may need weight
+    # up to annotated_constraints_min_weight (lowering w_a to max(max f, m) keeps every cover row satisfied)
+    if getattr(model, "annotated_cover_mode", True) == "weight":
+        for group in model.annotated_constraint_groups:
+            for a in group:
+                model.annotated_weight_ub[a] = max(model.annotated_weight_ub[a], model.annotated_constraints_min_weight)
 
 
 def model_edge_terms(model, model_edge) -> list:
@@ -202,6 +243,7 @@ def encode_variables(model):
     model.annotated_weights_vars = model.solver.add_variables(
         list(range(model.num_annotated_paths)), name_prefix="annw", lb=0,
         ub={a: model.annotated_weight_ub[a] for a in range(model.num_annotated_paths)}, var_type="continuous")
+    encode_constraint_cover(model)
 
 
 def free_weight_ub(model) -> float:
