@@ -27,6 +27,9 @@ Here $k$ is the number of free paths, and it may be 0. The cost of novelty appli
 
 A subpath constraint contained in an annotated path counts as explained by the annotation, and is dropped
 (`annotated_paths_cover_constraints=True`, the default). The other constraints must be covered by free paths.
+With `annotated_paths_cover_constraints="weight"`, the annotated paths containing a dropped constraint must also have
+total weight at least `annotated_constraints_min_weight` (default 1). This is like assigning a read to the annotated
+transcripts compatible with it.
 Annotated edges missing from the graph can be given as [additional edges](additional-edges-penalty.md).
 
 ```python
