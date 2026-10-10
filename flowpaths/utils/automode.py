@@ -391,8 +391,9 @@ def integer_weight_type(model_object, G, flow_attr: str, weight_type: type, edge
     every flow value is integral; otherwise `weight_type` unchanged. Returns `(weight_type, converted)`.
 
     For MinFlowDecomp, a decomposition with integer weights is one with real weights, so the minimum with integer weights
-    is at least the minimum with real weights; we know no integral flow where it is larger (none among ~8,600 random small
-    DAGs, and the same k on all 529 perfect-graph runs of notes/33), but we have no proof: the option is off by default.
+    is at least the minimum with real weights, and it can be larger: Vatinlen et al. (EJOR 2008, Fig. 5) give an integral
+    flow whose unique minimum decomposition has fractional weights. Such flows appear rare (the two minima were equal on
+    ~8,600 random small DAGs and on all 529 perfect-graph runs of notes/33), but the option is not exact: off by default.
     """
     if weight_type is not float:
         return weight_type, False
@@ -756,7 +757,7 @@ def _decide_integer_weights(f):
                                              "(the integer-only optimizations apply)", True)
     if f.get("weight_type") == "int":
         return {INTEGER_WEIGHTS_KEY: False}, "integer weights already", False
-    return ({INTEGER_WEIGHTS_KEY: False}, "off in the auto mode (not proven exact for real weights, notes/36)"
+    return ({INTEGER_WEIGHTS_KEY: False}, "off in the auto mode (not exact: integer weights can need more paths, Vatinlen et al. 2008)"
             if not INTEGER_WEIGHTS_IN_AUTO_MODE else "some flow value is not integral", False)
 
 
