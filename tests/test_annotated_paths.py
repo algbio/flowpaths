@@ -691,3 +691,58 @@ def test_mpe_weight_ranges_bruteforce(seed):
         return
     assert m.is_solved() and m.is_valid_solution()
     assert m.get_objective_value() == pytest.approx(expected, abs=1e-4)
+
+
+def test_residual_integer_weights_fractional_fixed_weights():
+    """Integer weights with a fractional fixed annotated weight (IsoQuant hybrid, notes/52 §11): the residual is not
+    integer, so the reformulation does not apply (integer error variables); before the fix, the residual model was
+    infeasible for k = 1. The annotated model is solved instead: the same result with the option on and off."""
+    flows = {"27": 3, "16": 5, "20": 3, "28": 568, "17": 5, "21": 1, "0": 867, "22": 515, "1": 626, "26": 5, "31": 3}
+    G = nx.DiGraph()
+    for v, f in flows.items():
+        G.add_node(v, flow=f)
+    G.add_edges_from([("16", "1"), ("20", "31"), ("17", "16"), ("21", "28"), ("0", "21"), ("0", "20"), ("0", "28"),
+                      ("22", "1"), ("1", "0"), ("1", "27"), ("26", "17")])
+    for weight in (742.3333333333334, 742.5, 742):
+        out = []
+        for residual in (True, False):
+            for k in (1, 2):
+                m = fp.kLeastAbsErrors(G, "flow", k=k, flow_attr_origin="node", weight_type=int,
+                                       annotated_paths=[["22", "1", "0", "28"]], annotated_paths_weights=[weight],
+                                       novel_path_min_relative_weight=0.02,
+                                       novel_path_required_subpaths=[[["26", "17", "16", "1", "27"]]],
+                                       novel_path_exclusive_node_sets=[{"0", "21", "17", "20", "1", "16"}, set()],
+                                       subpath_constraints_min_weight=0,
+                                       optimization_options={"mode": "auto", annotatedpaths.RESIDUAL_OPTION: residual})
+                m.solve()
+                assert m.is_solved(), (weight, residual, k)
+                assert m.is_valid_solution(), (weight, residual, k)
+                out.append(m.get_objective_value())
+                if residual:
+                    assert m.solve_statistics.get("annotated_residual") == (
+                        "novelty" if float(weight).is_integer() else "off"), (weight, k)
+        assert out[:2] == pytest.approx(out[2:], abs=1e-6), (weight, out)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_residual_integer_weights_fractional_differential(seed):
+    """Integer weights, fractional fixed annotated weights: residual option on = off (the errors are integer variables,
+    so the model is not the real-valued brute force here; the option must not change it)."""
+    node_weighted = seed % 2 == 0
+    G, paths, annotated, constraints = (union_instance if seed % 3 == 0 else random_instance)(seed, node_weighted)
+    rng = random.Random(4242 + seed)
+    given = [rng.randint(0, 14) / 3 for _ in annotated]
+    k = 1 + seed % 2
+    rho = rng.choice((0.0, 0.2))
+    out = []
+    for residual in (True, False):
+        m = fp.kLeastAbsErrors(G, "flow", k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=int,
+                               annotated_paths=annotated, annotated_paths_weights=given,
+                               novel_path_min_relative_weight=rho, subpath_constraints_min_weight=0,
+                               optimization_options={"mode": "auto", annotatedpaths.RESIDUAL_OPTION: residual},
+                               solver_options={"threads": 1, "tolerance": 1e-7})
+        m.solve()
+        out.append(m.get_objective_value() if m.is_solved() else None)
+    assert (out[0] is None) == (out[1] is None), (seed, out)
+    if out[0] is not None:
+        assert out[0] == pytest.approx(out[1], abs=1e-4), (seed, out)
