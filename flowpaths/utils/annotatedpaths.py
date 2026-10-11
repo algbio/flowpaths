@@ -719,6 +719,15 @@ def setup_residual(model) -> bool:
 
     flow_attr = model.flow_attr
     annotated_flow = annotated_flow_of_edges(model, weights)
+    if model.weight_type == int and any(
+            not float(data[flow_attr] - annotated_flow[(u, v)]).is_integer()
+            for u, v, data in model.G_internal.edges(data=True)
+            if flow_attr in data and (u, v) in annotated_flow and (u, v) not in model.edges_to_ignore):
+        # Integer weights and a non-integer residual (e.g. fractional fixed weights): the errors are integer variables,
+        # so an error is the ceiling of |r - y|, and ceil|r - y| = ceil|r+ - y| + r- fails for a fractional r. The
+        # annotated model is solved as is.
+        stats["annotated_residual"] = "off"
+        return False
     additional = set(model.additional_edges)
     H = nx.DiGraph()
     H.add_nodes_from(model.G_internal.nodes(data=True))
