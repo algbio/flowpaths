@@ -321,7 +321,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
             model = self.model_type(**model_kwargs, k=k)
-            if use_mip_start_from_previous_k and previous_feasible_model is not None:
+            if use_mip_start_from_previous_k and previous_feasible_model is not None \
+                    and self.kwargs.get("annotated_paths") is None:
                 warmstart.set_mip_start_from_previous_model(previous_feasible_model, model)
             model.solve()
 
@@ -578,6 +579,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         default = (NumPathsOptimization.optimize_with_delta_bounds_in_auto_mode
                    if model_optimization_options.get("mode", None) == "auto"
                    else NumPathsOptimization.optimize_with_delta_bounds)
+        if self.kwargs.get("annotated_paths") is not None:
+            # flowpaths-paper notes/51: not audited with annotated paths
+            return False
         return bool(model_optimization_options.get("optimize_with_delta_bounds", default))
 
     def _delta_threshold(self, previous_value: float) -> float:
@@ -625,6 +629,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             kwargs["solver_options"] = options
         tmp_model = self.model_type(**kwargs, k = 1)
         self.lowerbound_k = tmp_model.get_lowerbound_k()
+        # A subpath constraint on no source-sink path: infeasible for every k (the loop over k is empty)
+        if getattr(tmp_model, "has_uncoverable_subpath_constraint", None) is not None \
+                and tmp_model.has_uncoverable_subpath_constraint():
+            utils.logger.info(f"{__name__}: a subpath constraint lies on no source-sink path, infeasible for every k")
+            self.uncoverable_constraints = True
+            self.lowerbound_k = self.max_num_paths + 1
 
         return self.lowerbound_k
 

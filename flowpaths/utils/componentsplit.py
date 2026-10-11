@@ -582,6 +582,11 @@ class kLeastAbsErrorsAdapter(FixedKModelAdapter):
     def submodel_kwargs(self, model, component):
         kwargs = self.common_kwargs(model, component)
         kwargs.update(cover_every_edge=model.cover_every_edge, trusted_edges_for_safety=component.trusted_edges)
+        if getattr(model, "annotated_mode", False):
+            # Annotated mode without annotated paths: the novelty terms and rules of the free paths of the component
+            # (see flowpaths/utils/annotatedpaths.py, can_split)
+            from flowpaths.utils import annotatedpaths
+            kwargs.update(annotatedpaths.novelty_kwargs(model, set(component.graph_full.nodes())))
         return kwargs
 
 

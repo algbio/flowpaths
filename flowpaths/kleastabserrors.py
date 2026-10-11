@@ -11,6 +11,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
 from flowpaths.utils import subpathused
 from flowpaths.utils import exactflow
+from flowpaths.utils import annotatedpaths
 import copy
 
 
@@ -49,6 +50,16 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         trusted_edges_for_safety: list = None,
         cover_every_edge: bool = False,
         objective_upper_bound: float = None,
+        annotated_paths: list = None,
+        novel_path_penalty: float = 0.0,
+        novel_path_min_relative_weight: float = 0.0,
+        annotated_paths_cover_constraints: bool | str = True,
+        annotated_constraints_min_weight: float = 1.0,
+        annotated_paths_weights: list = None,
+        novel_path_required_subpaths: list = None,
+        novel_path_forbidden_nodes: list = None,
+        novel_path_exclusive_node_sets: list = None,
+        novel_path_reference_flow: float = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -213,6 +224,55 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             !!! warning "Global optimality"
                 If $U$ is smaller than the optimum, the model can return a suboptimal solution, or no solution.
 
+        - `annotated_paths: list`, optional (research option, changes the problem; flowpaths-paper notes/51)
+
+            Source-to-sink paths of `G` (lists of nodes) given in advance, e.g. annotated transcripts. Each gets its own
+            weight $w_a \geq 0$ (a continuous variable, no path variables), and the explained flow of an edge is
+            $\sum_{a \ni e} w_a + \sum_{i} w_i x_{e,i}$; then `k` is the number of **free** (novel) paths and may be 0.
+            The subpath constraints contained in an annotated path are dropped (`annotated_paths_cover_constraints`).
+            Only the optimizations that stay sound with the annotated term are applied (see `flowpaths/utils/annotatedpaths.py`).
+            The solution has the key `"annotated"`: `{"paths": ..., "weights": ...}` (aligned with the input).
+
+        - `novel_path_penalty: float`, optional
+
+            With `annotated_paths`: a cost $\lambda$ added to the objective for every free path of positive weight. Default 0.
+
+        - `novel_path_min_relative_weight: float`, optional
+
+            With `annotated_paths`: a free path of positive weight has weight at least this fraction of the total flow (the
+            sum of the flow values out of the sources of the graph). Default 0.
+
+        - `annotated_paths_cover_constraints: bool | str`, optional
+
+            With `annotated_paths`: drop the subpath constraints contained in some annotated path (default `True`); with
+            `"weight"`, also require that the annotated paths containing a dropped constraint have total weight at least
+            `annotated_constraints_min_weight` (default 1), like the assignment of a read to the compatible annotated
+            transcripts; with `False`, every constraint must be covered by a free path.
+
+        - `annotated_paths_weights: list`, optional
+
+            With `annotated_paths`: per annotated path, `None` (its weight is free), a number (its weight is fixed to it),
+            or a pair `(lb, ub)` (its weight is in [lb, ub]); e.g. the abundances estimated by a read assignment.
+
+        - `novel_path_required_subpaths: list`, optional
+
+            With `annotated_paths`: a list of groups of subpaths (lists of nodes); every free path of positive weight
+            contains at least one subpath of every group (e.g. the read paths that support a novel transcript).
+
+        - `novel_path_forbidden_nodes: list`, optional
+
+            With `annotated_paths`: no free path of positive weight goes through these nodes.
+
+        - `novel_path_exclusive_node_sets: list`, optional
+
+            With `annotated_paths`: a free path of positive weight goes through nodes of at most one of these sets.
+            These three rules restrict only the free paths of positive weight (see `flowpaths/utils/annotatedpaths.py`).
+
+        - `novel_path_reference_flow: float`, optional
+
+            With `annotated_paths`: the flow F of `novel_path_min_relative_weight` (default: the total flow of `G`). Set
+            by the residual reformulation and the component split, whose graphs are not the input graph.
+
         Raises
         ------
         - `ValueError`
@@ -231,6 +291,34 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         # Validates objective_upper_bound, and stores the arguments (to rebuild the model, see the incumbent phase in solve())
         self._init_objective_bound(objective_upper_bound, locals())
+
+        # Annotation-aware decomposition (see flowpaths/utils/annotatedpaths.py, flowpaths-paper notes/51)
+        self.annotated_mode = annotated_paths is not None
+        self.annotated_k_zero = False
+        self.novel_path_penalty = float(novel_path_penalty)
+        self.novel_path_min_relative_weight = float(novel_path_min_relative_weight)
+        self.annotated_paths_input = None
+        if self.annotated_mode:
+            annotatedpaths.check_parameters(__name__, annotated_paths, novel_path_penalty, novel_path_min_relative_weight, k)
+            annotatedpaths.check_cover_mode(annotated_paths_cover_constraints, annotated_constraints_min_weight)
+            if solution_weights_superset is not None:
+                raise ValueError("annotated_paths cannot be combined with solution_weights_superset")
+            if cover_every_edge:
+                raise ValueError("annotated_paths cannot be combined with cover_every_edge")
+            self.annotated_paths_input = [list(p) for p in annotated_paths]
+            annotatedpaths.check_weights_and_rules(annotated_paths, annotated_paths_weights, novel_path_required_subpaths,
+                                                   novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
+            self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
+            # The options as given (the residual reformulation passes them to its model, see annotatedpaths.setup_residual)
+            self._annotated_user_optimization_options = dict(optimization_options) if optimization_options else {}
+            self.novel_path_reference_flow = novel_path_reference_flow
+            # The objective-bound machinery evaluates solutions without the annotated term: not used
+            # (except T(U) restricted to the free paths, annotatedpaths.apply_objective_bound_trusted_edges)
+            self.annotated_objective_upper_bound = self.objective_upper_bound
+            self.objective_upper_bound = None
+            if k == 0:
+                self.annotated_k_zero = True
+                k = 1
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -329,6 +417,17 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.trusted_edges_for_safety = trusted_edges_for_safety_internal
         self.additional_edges = additional_edges_internal
+        if self.annotated_mode:
+            annotated_expanded = annotatedpaths.expand_paths(self, G, self.annotated_paths_input, self.flow_attr_origin)
+            annotatedpaths.check_source_sink(self, annotated_expanded)
+            self.annotated_constraints_dropped = 0
+            self.annotated_cover_mode = annotated_paths_cover_constraints
+            self.annotated_constraints_min_weight = float(annotated_constraints_min_weight)
+            self.annotated_constraint_groups = []
+            if annotated_paths_cover_constraints:
+                self.subpath_constraints, self.annotated_constraints_dropped, self.annotated_constraint_groups = \
+                    annotatedpaths.drop_covered_constraints(self.subpath_constraints, annotated_expanded)
+            self.trusted_edges_for_safety = []
         self.edge_error_scaling = error_scaling_internal
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}
@@ -388,6 +487,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
+        if self.annotated_mode:
+            # (without annotated paths, the component split stays: see annotatedpaths.can_split)
+            annotatedpaths.restrict_options(self.optimization_options,
+                                            keep_component_split=len(self.annotated_paths_input) == 0)
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -410,6 +513,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         )
         self.w_max = self.k * self.weight_type(self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
+        if self.annotated_mode:
+            annotatedpaths.setup(self, annotated_expanded)
+            self.annotated_total_flow = annotatedpaths.total_flow(self) if novel_path_reference_flow is None \
+                else float(novel_path_reference_flow)
+            annotatedpaths.setup_rules(self, G, novel_path_required_subpaths, novel_path_forbidden_nodes,
+                                       novel_path_exclusive_node_sets, self.flow_attr_origin)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -429,6 +538,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety
         # (not if some constraints may be left out, see flowpaths/utils/subpathused.py)
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety or [])
+        # (annotated mode: the remaining constraints, not contained in an annotated path, lie in the free paths, so their
+        # edges are trusted for the safety of the free paths; see flowpaths/utils/annotatedpaths.py)
         if constraints_hold:
             for constraint in self.subpath_constraints:
                 self.optimization_options["trusted_edges_for_safety"].update(constraint)
@@ -461,17 +572,25 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         )
 
         # Zero-error certificate on exact flows (see utils/exactflow.py): solved without an (M)ILP
-        if exactflow.try_certificate(self):
+        if not self.annotated_mode and exactflow.try_certificate(self):
+            return
+
+        # Annotated mode with fixed annotated weights: the free paths decompose the residual f - sum_a w_a a, as a model
+        # of its own with the usual optimizations (see annotatedpaths.setup_residual)
+        if self.annotated_mode and annotatedpaths.setup_residual(self):
             return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
-        if componentsplit.setup_component_split(self):
+        if (not self.annotated_mode or annotatedpaths.can_split(self)) and componentsplit.setup_component_split(self):
             return
 
         # Adds to the trusted edges those forced by an upper bound on the objective value (see ObjectiveBoundTrustedEdgesMixin).
         # This is done after the component split (whose models compute their own upper bounds, for their own k),
         # and before the safety optimizations are applied in create_solver_and_paths()
-        self._apply_objective_bound_trusted_edges()
+        if self.annotated_mode:
+            annotatedpaths.apply_objective_bound_trusted_edges(self)
+        else:
+            self._apply_objective_bound_trusted_edges()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -499,6 +618,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.path_weights_ub = self._get_path_weights_ub(
             max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
         )
+        if self.annotated_mode:
+            # A bound sound with the annotated term (see annotatedpaths.free_weight_ub)
+            self.path_weights_ub = annotatedpaths.free_weight_ub(self)
+            annotatedpaths.encode_variables(self)
 
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
         self.pi_vars = self.solver.add_variables(
@@ -518,6 +641,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+        if self.annotated_mode:
+            annotatedpaths.encode_novelty(self, self.path_weights_vars, self.path_weights_ub)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
         # The error variables, one for every edge of the model graph and every distinct flow value of the edges attached to it
@@ -532,6 +657,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             ub={
                 (u, v): max(self.G[u][v][self.flow_attr], self.k * self.path_weights_ub - self.G[u][v][self.flow_attr])
                 if self.optimize_with_tight_weight_bounds else self.w_max
+                for (u, v) in self.edge_indexes_basic
+            } if not self.annotated_mode else {
+                # the explained flow is at most k * ub + the sum of the bounds of the annotated paths through the edge
+                (u, v): max(self.G[u][v][self.flow_attr], self.k * self.path_weights_ub
+                            + sum(self.annotated_weight_ub[a] for a in self.annotated_of_edge.get((u, v), ()))
+                            - self.G[u][v][self.flow_attr])
                 for (u, v) in self.edge_indexes_basic
             },
             var_type="integer" if self.weight_type == int else "continuous",
@@ -557,15 +688,18 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
             # If we minimize the sum of edge_errors_vars, then we are minimizing the sum of the absolute errors.
             # With contraction, the edges of self.G attached to (u, v) with the same flow value share their error variable.
+            # With annotated paths, their weights are added to the explained flow (the same on all these edges)
+            annotated = annotatedpaths.annotated_sum(self, annotatedpaths.model_edge_terms(self, (u, v))) \
+                if self.annotated_mode else 0
             for index, (_, f_u_v, _, representative) in enumerate(error_groups):
                 suffix = "" if index == 0 else f"_{index}"
                 self.solver.add_constraint(
-                    f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                    f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) - annotated <= self.edge_errors_vars[representative],
                     name=f"9aa_u={u}_v={v}_i={i}{suffix}",
                 )
 
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self.edge_errors_vars[representative],
+                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) + annotated - f_u_v <= self.edge_errors_vars[representative],
                     name=f"9ab_u={u}_v={v}_i={i}{suffix}",
                 )
 
@@ -681,7 +815,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             * self.solver.quicksum(
                     self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
                     for (_, representative, count) in self._additional_edge_groups
-            ), 
+            )
+            + (annotatedpaths.novelty_objective(self) if self.annotated_mode else 0),
             sense="minimize"
         )
 
@@ -772,6 +907,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         """
 
         if self._solution is not None:
+            if self.annotated_mode and "annotated" not in self._solution:
+                # solved on the components (annotated mode without annotated paths, see annotatedpaths.can_split)
+                self._solution["annotated"] = {"paths": [], "weights": []}
             return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
         self.check_is_solved()
@@ -809,6 +947,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 "weights": self.path_weights_sol,
                 "edge_errors": self.edge_errors_sol # This is a dictionary with keys (u,v) and values the error on the edge (u,v)
             }
+        if self.annotated_mode:
+            # One dict (not lists aligned with "paths", which the removal of empty paths would filter)
+            self._solution["annotated"] = annotatedpaths.solution_annotated(self, self.annotated_paths_input)
+            if self.annotated_k_zero:
+                self._solution["paths"], self._solution["weights"] = [], []
+                self._solution.pop("_paths_internal", None)
 
         return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
@@ -851,7 +995,21 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             for e in path:
                 weight_from_paths[e] += weight
                 num_paths_on_edges[e] += 1
-
+        if self.annotated_mode:
+            annotated_weights = self._solution["annotated"]["weights"]
+            if any(w < self.annotated_weight_lb[a] - tolerance or w > self.annotated_weight_ub[a] + tolerance
+                   for a, w in enumerate(annotated_weights)):
+                return False
+            if not annotatedpaths.check_constraint_cover(self, annotated_weights, tolerance):
+                return False
+            for e, value in annotatedpaths.annotated_flow_of_edges(self, annotated_weights).items():
+                weight_from_paths[e] += value
+                num_paths_on_edges[e] += 1
+            min_w = self.novel_path_min_relative_weight * self.annotated_total_flow
+            if any(tolerance < w < min_w - tolerance for w in solution_weights):
+                return False
+            if not annotatedpaths.check_rules(self, solution_paths_of_edges, solution_weights, tolerance):
+                return False
         for u, v, data in self.G.edges(data=True):
             if self.flow_attr in data and (u,v) not in self.edges_to_ignore and (u, v) not in self.additional_edges:
                 if (
@@ -871,6 +1029,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         # Compute expected tolerance accounting for additional edges term
         obj_tolerance = tolerance * self.original_k
+        if self.annotated_mode:
+            obj_tolerance += tolerance * (self.num_annotated_paths + len(self.edge_indexes_basic))
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             # Add tolerance for the additional edges penalty term
             obj_tolerance += self.additional_edges_lambda * len(self.additional_edges) * tolerance
@@ -905,7 +1065,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges
             )
-
+        if self.annotated_mode:
+            additional_edges_obj += annotatedpaths.novelty_cost(self, self.get_solution(remove_empty_paths=False)["weights"])
         return edge_errors_obj + additional_edges_obj
     
     def get_lowerbound_k(self):
@@ -918,6 +1079,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         [NumPathsOptimization](numpathsoptimization.md) to start its loop over k.
         """
         if self._lowerbound_k is not None:
+            return self._lowerbound_k
+        if self.annotated_mode:
+            # The free paths alone must cover the remaining constraints; without constraints, 0 free paths
+            self._lowerbound_k = annotatedpaths.lowerbound_free_paths(self)
             return self._lowerbound_k
         self._lowerbound_k = 1
         full_coverage = subpathused.constraints_hold_entirely(self)
@@ -938,6 +1103,20 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             except Exception as e:  # a lower bound only
                 utils.logger.debug(f"{__name__}: the constraint cover lower bound failed: {e}")
         return self._lowerbound_k
+
+    def get_objective_upper_bound_for_more_paths(self):
+        """With annotated paths: the objective value of the solution (adding free paths of weight 0 keeps it feasible,
+        with the same value; the free paths of weight 0 are unrestricted). Otherwise as in ObjectiveBoundTrustedEdgesMixin."""
+        if getattr(self, "annotated_mode", False):
+            return self.get_objective_value() if self.is_solved() else None
+        return super().get_objective_upper_bound_for_more_paths()
+
+    def _objective_bound_is_supported(self) -> bool:
+        # With annotated paths, the objective-bound machinery (which evaluates walks and weights without the annotated
+        # term) is not used (flowpaths/utils/annotatedpaths.py)
+        if getattr(self, "annotated_mode", False):
+            return False
+        return super()._objective_bound_is_supported()
 
     def _given_weights_safety_instance(self):
         """

@@ -214,8 +214,9 @@ class _ModelRelaxation(_ClassFlowRelaxation):
         elif budget:
             S.add_constraint(self.budget_linear <= g.U_rhs, name="gwbudget")
 
-        # Relaxed subpath constraints
-        if len(g.subpath_constraints) > 0:
+        # Relaxed subpath constraints (a constraint is covered by a path of weight >= 1, which has some bit j set; with
+        # minimum weight 0 a path of weight 0 may cover it, which appears in no bit layer: no rows then)
+        if len(g.subpath_constraints) > 0 and g.min_weight > 0:
             z_index = [(c, j) for c in range(len(g.subpath_constraints)) for j in range(L)]
             self.z = S.add_variables(z_index, name_prefix="gwz", lb=0, ub=1, var_type="binary")
             for c, R in enumerate(g.subpath_constraints):
@@ -310,7 +311,9 @@ class ModelGivenWeightsSafety:
         self.heuristic = heuristic
         self.penalties = {e: float(p) for e, p in (penalties or {}).items() if p > 0}
         self.subpath_constraints = [list(R) for R in subpath_constraints if len(R) > 0]
-        self.min_weight = max(1, min_weight if min_weight is not None else 1)
+        # A constraint may be covered by a path of weight 0 when the model allows it (subpath_constraints_min_weight=0,
+        # e.g. the annotated mode of flowpaths-paper notes/51): then 0, not 1 (which would be unsound)
+        self.min_weight = 1 if min_weight is None else (0 if min_weight <= 0 else max(1, min_weight))
         self.known_safe_lists = list(known_safe_lists)
         self.required_edges = set(required_edges)
         # The edges covered by the minimum path cover of the candidate paths (default: the required edges)
@@ -390,7 +393,7 @@ class ModelGivenWeightsSafety:
                 return False
         if (OUT[:, self.node_pos[D.source]] > self.k).any():
             return False
-        for R in self.subpath_constraints:
+        for R in (self.subpath_constraints if self.min_weight > 0 else ()):
             if not any(all(Y[j, self.edge_pos[e]] >= 1 for e in R) for j in range(self.L)):
                 return False
         phi = np.array([2 ** j for j in range(self.L)], dtype=np.int64) @ Y

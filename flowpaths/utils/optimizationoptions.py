@@ -19,6 +19,8 @@ from flowpaths.utils.logging import logger
 OPTIMIZATION_OPTIONS = {
     # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
     "mode",
+    # kLeastAbsErrors with fixed annotated weights: the residual reformulation (flowpaths/utils/annotatedpaths.py)
+    "optimize_with_annotated_residual",
     # kMinDiscordantNodes / MinPathsMinDiscordantNodes (notes/43)
     "discordance_gurobi_indicators",
     "optimize_with_constraint_closure",
