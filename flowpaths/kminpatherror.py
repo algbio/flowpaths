@@ -19,6 +19,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     supports_contraction = True
     # The paths not fixed by safety are interchangeable, so they can be ordered by weight (see AbstractPathModelDAG._apply_symmetry_breaking_weight_order)
     supports_symmetry_breaking_weight_order = True
+    # NumPathsOptimization passes the optimum for k paths as `objective_upper_bound` for k + 1 only in annotated mode
+    # (T(U) of the free paths, see flowpaths/utils/annotatedpaths.py); without annotated paths the argument is not used
+    objective_upper_bound_requires_annotated_paths = True
 
     def __init__(
         self,
@@ -57,6 +60,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         novel_path_required_subpaths: list = None,
         novel_path_forbidden_nodes: list = None,
         novel_path_exclusive_node_sets: list = None,
+        novel_path_reference_flow: float = None,
+        objective_upper_bound: float = None,
     ):
         """
         This class implements the k-MinPathError model from 
@@ -260,6 +265,18 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             and the objective adds $\sum_a \rho_a$; `k` is the number of free paths (may be 0). Not combined with
             `coverage_decay`, `path_length_factors` or `solution_weights_superset`.
 
+        - `novel_path_reference_flow: float`, optional
+
+            With `annotated_paths`: the flow F of `novel_path_min_relative_weight` (default: the total flow of `G`). Set
+            by the component split, whose graphs are not the input graph.
+
+        - `objective_upper_bound: float`, optional
+
+            With `annotated_paths`: an upper bound U on the optimum (e.g. the optimum with one free path fewer, passed by
+            [NumPathsOptimization](numpaths-optimization.md)). The counted edges that the annotated paths alone cannot
+            explain within U are then covered by free paths (safety of the free paths; flowpaths-paper notes/52 §13).
+            Not used without `annotated_paths`.
+
         Raises
         ----------
         - `ValueError`
@@ -293,6 +310,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             annotatedpaths.check_weights_and_rules(annotated_paths, annotated_paths_weights, novel_path_required_subpaths,
                                                    novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
             self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
+            if objective_upper_bound is not None and (not isinstance(objective_upper_bound, (int, float))
+                                                      or objective_upper_bound < 0):
+                raise ValueError("objective_upper_bound must be a non-negative number")
+            self.annotated_objective_upper_bound = objective_upper_bound
             if k == 0:
                 self.annotated_k_zero = True
                 k = 1
@@ -469,7 +490,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
         if self.annotated_mode:
-            annotatedpaths.restrict_options(self.optimization_options)
+            # (without annotated paths, the component split stays: see annotatedpaths.can_split)
+            annotatedpaths.restrict_options(self.optimization_options,
+                                            keep_component_split=len(self.annotated_paths_input) == 0)
 
         if self.coverage_decay is not None:
             # notes/41: the options that assume the products w_i x(e, i) as the explained flow are not applied (the
@@ -494,7 +517,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)
-            self.annotated_total_flow = annotatedpaths.total_flow(self)
+            self.annotated_total_flow = annotatedpaths.total_flow(self) if novel_path_reference_flow is None \
+                else float(novel_path_reference_flow)
             annotatedpaths.setup_rules(self, G, novel_path_required_subpaths, novel_path_forbidden_nodes,
                                        novel_path_exclusive_node_sets, self.flow_attr_origin)
             if len(path_length_factors) > 0:
@@ -537,8 +561,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         ).difference(self.edges_to_ignore).difference(self.additional_edges)
         if self.annotated_mode:
             # an edge with positive flow may be explained by the annotated paths alone; the remaining subpath constraints
-            # (not contained in an annotated path) lie in the free paths, so their edges are trusted
-            self.optimization_options["trusted_edges_for_safety"] = set()
+            # (not contained in an annotated path) lie in the free paths, so their edges are trusted, and so are the
+            # edges of positive flow on no annotated path and those of T(U) (see annotatedpaths.mpe_trusted_edges)
+            self.optimization_options["trusted_edges_for_safety"] = annotatedpaths.mpe_trusted_edges(self)
             if len(self.subpath_constraints) > 0 and not constraints_relaxed and (
                     (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None)
                     or subpath_constraints_coverage_length == 1):
@@ -575,7 +600,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
-        if not self.annotated_mode and componentsplit.setup_component_split(self):
+        if self.annotated_mode and self.solve_statistics.get("objective_bound_trusted_edges", 0) > 0:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_objective_bound_trusted_edges")
+
+        # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py;
+        # in annotated mode only without annotated paths, see annotatedpaths.can_split)
+        if (not self.annotated_mode or annotatedpaths.can_split(self)) and componentsplit.setup_component_split(self):
             return
 
         # This method is called from the super class AbstractPathModelDAG
@@ -611,8 +641,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.path_weights_ub = math.ceil(self.path_weights_ub - 1e-9)
 
         if self.annotated_mode:
-            # A bound sound with the annotated term (see annotatedpaths.free_weight_ub), and the annotated variables
-            self.path_weights_ub = annotatedpaths.free_weight_ub(self)
+            # Bounds sound with the annotated term (see annotatedpaths.mpe_free_weight_ub and mpe_slack_ub; notes/52
+            # §13), and the annotated variables
+            self.path_weights_ub = annotatedpaths.mpe_free_weight_ub(self)
+            self.w_max = annotatedpaths.mpe_slack_ub(self, self.path_weights_ub)
             annotatedpaths.encode_variables(self)
             annotatedpaths.encode_slack_variables(self)
 
@@ -1110,6 +1142,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         """
 
         if self._solution is not None:
+            if getattr(self, "annotated_mode", False) and "annotated" not in self._solution:
+                # solved on the components (annotated mode without annotated paths, see annotatedpaths.can_split)
+                self._solution["annotated"] = {"paths": [], "weights": [], "slacks": []}
             return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
         self.check_is_solved()
@@ -1335,6 +1370,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         return objective_value
     
+    def get_objective_upper_bound_for_more_paths(self):
+        """With annotated paths: the objective value of the solution, an upper bound on the optimum with one more free
+        path (a free path of weight 0 and slack 0 is unused and covers nothing). Otherwise None (not used)."""
+        if getattr(self, "annotated_mode", False) and self.is_solved():
+            return self.get_objective_value()
+        return None
+
     def get_lowerbound_k(self):
 
         """A lower bound on the number of paths (walks) of every solution (e.g. the width of the edges that must be
