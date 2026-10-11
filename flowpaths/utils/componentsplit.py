@@ -562,6 +562,11 @@ class kMinPathErrorAdapter(FixedKModelAdapter):
             # notes/41: the decay factors of the edges of the component (in the names of the internal graph)
             kwargs.update(coverage_decay={e: f for e, f in model.coverage_decay.items() if component.graph_full.has_edge(*e)},
                           coverage_decay_anchor=model.coverage_decay_anchor)
+        if getattr(model, "annotated_mode", False):
+            # Annotated mode without annotated paths: the novelty terms and rules of the free paths of the component
+            # (see flowpaths/utils/annotatedpaths.py, can_split; notes/52 §13)
+            from flowpaths.utils import annotatedpaths
+            kwargs.update(annotatedpaths.novelty_kwargs(model, set(component.graph_full.nodes())))
         return kwargs
 
 

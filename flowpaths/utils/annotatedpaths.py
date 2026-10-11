@@ -371,8 +371,9 @@ def lowerbound_free_paths(model) -> int:
 
 
 def encode_slack_variables(model):
-    """kMinPathError: the slack variables of the annotated paths (continuous, >= 0)."""
-    big = float(model.max_flow_value) * (model.k + model.num_annotated_paths + 1)
+    """kMinPathError: the slack variables of the annotated paths (continuous, 0 <= rho_a <= E, the slack bound of
+    mpe_slack_ub, stored as model.w_max: a slack never needs to exceed the largest possible error of a counted edge)."""
+    big = float(model.w_max)
     model.annotated_slacks_vars = model.solver.add_variables(
         list(range(model.num_annotated_paths)), name_prefix="anns", lb=0, ub=big, var_type="continuous")
 
@@ -411,10 +412,24 @@ def lowerbound_free_paths_mpe(model) -> int:
             solver_options=getattr(model, "solver_options", None),
             on_timeout="lower_bound",
         )
-        return max(1, int(width))
+        bound = max(1, int(width))
+        stats = getattr(model.G, "constrained_width_statistics", None) or {}
+        exact = len(constraints) == 0 or stats.get("constrained_width_status", "optimal") == "optimal"
     except Exception as e:  # a lower bound only
         utils.logger.debug(f"{__name__}: the free-path width lower bound failed: {e}")
-        return 1
+        bound, exact = 1, False
+    # notes/52 §13: if the constrained width did not finish (or failed), also the number of pairwise-incompatible
+    # remaining constraints (no source-sink path contains two of them; each needs its own free path), as in
+    # lowerbound_free_paths; with an exact constrained width it is never larger
+    if len(constraints) > 1 and not exact:
+        try:
+            from flowpaths.utils import subpathused, safeselection
+            if subpathused.constraints_hold_entirely(model):
+                cp = safeselection.ListCompatibility(model.G, [list(c) for c in constraints])
+                bound = max(bound, safeselection.incompatible_count_lower_bound(cp, [], time_limit=LOWERBOUND_TIME_LIMIT))
+        except Exception as e:  # a lower bound only
+            utils.logger.debug(f"{__name__}: the incompatible-constraints lower bound failed: {e}")
+    return bound
 
 
 # ------------------------------------------------------------------------------------------------------------------------
@@ -859,3 +874,113 @@ class _ResidualSolverStatus:
     def has_feasible_solution(self) -> bool:
         has = getattr(self._residual.inner.solver, "has_feasible_solution", None)
         return bool(has()) if callable(has) else False
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# kMinPathError in annotated mode: safety of the free paths, T(U), weight and slack bounds (flowpaths-paper notes/52 §13)
+# ---------------------------------------------------------------------------------------------------------------------
+#
+# The model: for every counted edge e (flow value, not ignored, not additional; error scaling s_e),
+#     s_e |f(e) - y(e) - c(e)| <= sum_{i: e in P_i} rho_i + sum_{a: e in a} rho_a,
+# with y(e) the flow of the free paths on e and c(e) = sum_{a contains e} w_a, lb_a <= w_a <= ub_a; the objective is
+# sum_i rho_i + sum_a rho_a + the novelty and additional-edge costs (all >= 0).
+#
+# - Trusted edges (in every optimal solution, some free path goes through them), besides the edges of the remaining
+#   subpath constraints:
+#   (a) a counted edge with s_e > 0 and f(e) > 0 on no annotated path: with no free path through it, the right-hand side
+#       is 0 and the left-hand side s_e f(e) > 0 (infeasible);
+#   (b) T(U), given an upper bound U on the optimum (NumPathsOptimization passes the optimum with one free path fewer):
+#       a counted edge e on annotated paths with s_e (f(e) - sum_{a contains e} ub_a) > U. With no free path through e,
+#       y(e) = 0 and the right-hand side is sum_{a contains e} rho_a <= sum_a rho_a <= OPT <= U, while the left-hand side
+#       is >= s_e (f(e) - sum ub_a) > U. (The other side, s_e (sum lb_a - f(e)) > U, would be sound too but never
+#       applies: every solution has error >= sum lb_a - f(e) on e, covered by slacks that count in the objective, so
+#       OPT >= s_e (sum lb_a - f(e)).)
+#   As in kLeastAbsErrors, the free paths are interchangeable (the same bounds, slacks, "used" binaries, rules and
+#   constraint rows), so the structural safety of covers of the trusted edges is fixed to free paths (SOUND_OPTIONS).
+# - Free weights: some optimal solution has w_i <= M = max(max_e (f(e) - sum_{a contains e} lb_a)+, rho F, m), with m the
+#   minimum weight of a path covering a remaining constraint (0 without them). Replacing every w_i by min(w_i, M): an
+#   edge whose y(e) decreases still has y'(e) >= M >= f(e) - c(e), so its error |f - c - y| = y - (f - c) does not
+#   increase; the minimum relative weight, the constraint rows, the rules and the weight order stay satisfied. With
+#   fixed annotated weights this is the residual r+ = (f - c)+.
+# - Slacks: a slack never needs to exceed the largest possible error of a counted edge (lowering it keeps every row in
+#   which it appears), E = max_e s_e max((f(e) - sum lb_a)+, k W + sum ub_a - f(e)), with W the bound of the free
+#   weights.
+#
+# Why no residual reformulation as in kLeastAbsErrors: with fixed annotated weights the rows become
+# s_e |r(e) - y(e)| <= gamma(e) + sum_{a contains e} rho_a with r = f - c, i.e. the same model with w_a = 0 on the flow r
+# (an affine shift; the solver's presolve already removes the fixed w_a). The annotated slacks rho_a stay: they act as k
+# extra paths of weight 0 pinned to the annotated routes. The free paths solve an ordinary kMinPathError on a fixed flow
+# for all flow values exactly when no annotated path contains a counted edge (then rho_a = 0 and r = f on the counted
+# edges); otherwise there are flows on which the optima differ (notes/52 §13: k = 0, a residual r(e) != 0 on a counted
+# edge of an annotated path: the annotated model is feasible with rho_a, an ordinary kMinPathError with 0 paths is not;
+# k >= 1: one annotated slack can cover the errors of several free paths crossing the annotated path, at the cost of the
+# largest one instead of their sum). A negative residual is a further difference: s_e (y + r-) <= ..., so r- cannot be
+# moved to a constant as with |r - y| = |r+ - y| + r- in the objective of kLeastAbsErrors.
+
+def counted_edges(model):
+    """The edges of `model.G` with an error term: a flow value, not ignored, not additional."""
+    for u, v, data in model.G.edges(data=True):
+        if model.flow_attr in data and (u, v) not in model.edges_to_ignore and (u, v) not in model.additional_edges:
+            yield (u, v), float(data[model.flow_attr])
+
+
+def _annotated_range(model, e):
+    anns = model.annotated_of_edge.get(e, ())
+    return sum(model.annotated_weight_lb[a] for a in anns), sum(model.annotated_weight_ub[a] for a in anns)
+
+
+def mpe_free_weight_ub(model) -> float:
+    """kMinPathError: the bound M of the free weights (see above)."""
+    ub = 0.0
+    for e, f in counted_edges(model):
+        ub = max(ub, f - _annotated_range(model, e)[0])
+    ub = max(ub, model.novel_path_min_relative_weight * model.annotated_total_flow)
+    if any(len(c) > 0 for c in (model.subpath_constraints or [])):
+        ub = max(ub, float(model._get_subpath_constraints_min_weight(model.weight_type)))
+    if model.weight_type == int:
+        import math
+        return int(math.ceil(ub - 1e-9))
+    return ub
+
+
+def mpe_slack_ub(model, weight_ub: float) -> float:
+    """kMinPathError: the bound E of the slacks (see above)."""
+    bound = 0.0
+    for e, f in counted_edges(model):
+        lo, hi = _annotated_range(model, e)
+        bound = max(bound, model.edge_error_scaling.get(e, 1) * max(f - lo, model.k * weight_ub + hi - f, 0.0))
+    if model.weight_type == int:
+        import math
+        return int(math.ceil(bound - 1e-9))
+    return bound
+
+
+def mpe_trusted_edges(model) -> set:
+    """kMinPathError: the trusted edges (a) and (b) above (with k = 0 there are no free paths: none). Records the
+    statistics `annotated_trusted_edges_free` (a) and `objective_bound_trusted_edges` (b). Called by the constructor
+    before AbstractPathModelDAG.__init__ (the trusted edges are an optimization option)."""
+    stats = model.solve_statistics
+    U = getattr(model, "annotated_objective_upper_bound", None)
+    stats["objective_upper_bound"] = U
+    trusted_free, trusted_bound = set(), set()
+    if model.annotated_k_zero:
+        return set()
+    use_bound = U is not None and model.optimization_options.get("optimize_with_objective_bound_trusted_edges", True)
+    if use_bound:
+        from flowpaths.utils import objectivebound
+        # (U is the objective of a solution of the solver, whose slacks may be below the errors by its tolerance)
+        threshold = objectivebound.objective_upper_bound_with_slack(U) \
+            + 1e-6 * max(1.0, abs(U)) * (model.k + model.num_annotated_paths + 1)
+    for e, f in counted_edges(model):
+        s = model.edge_error_scaling.get(e, 1)
+        if s <= 0:
+            continue
+        if e not in model.annotated_of_edge:
+            if f > 0:
+                trusted_free.add(e)
+        elif use_bound:
+            if s * (f - _annotated_range(model, e)[1]) > threshold:
+                trusted_bound.add(e)
+    stats["annotated_trusted_edges_free"] = len(trusted_free)
+    stats["objective_bound_trusted_edges"] = len(trusted_bound)
+    return trusted_free | trusted_bound

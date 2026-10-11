@@ -507,3 +507,186 @@ def test_given_weights_safety_min_weight_zero(seed):
         m.solve()
         assert m.is_solved(), (seed, k)
         assert m.get_objective_value() == pytest.approx(opt, abs=1e-6), (seed, k)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# kMinPathError: safety of the free paths, T(U), weight and slack bounds, component split without annotated paths
+# (flowpaths-paper notes/52 §13)
+# ---------------------------------------------------------------------------------------------------------------------
+
+MPE_CASES = [(seed, nw, two) for seed in range(10) for nw in (True, False) for two in (False, True)]
+
+
+def mpe_given(rng, annotated, weight_type):
+    """Given annotated weights for kMinPathError: fixed (also above the flow: over-explained edges), ranges, or free."""
+    given = []
+    for _ in annotated:
+        r = rng.random()
+        if r < 0.2:
+            given.append(None)
+        elif r < 0.75:
+            given.append(rng.randint(0, 14) if weight_type == int or rng.random() < 0.5 else rng.randint(0, 28) / 2)
+        else:
+            given.append(tuple(sorted((rng.randint(0, 9), rng.randint(0, 14)))))
+    return given
+
+
+@pytest.mark.parametrize("seed,node_weighted,two", MPE_CASES)
+def test_mpe_safety_bruteforce(seed, node_weighted, two):
+    """kMinPathError in annotated mode against the brute force: the trusted edges of the free paths (the edges of
+    positive flow on no annotated path; T(U) with U = OPT, with the annotated weight ranges, also on over-explained
+    edges), the bounds of the free weights and of the slacks, with every optimization on and with the auto mode."""
+    G, paths, annotated, constraints = (union_instance if two else random_instance)(seed, node_weighted)
+    rng = random.Random(4200 + seed + (500 if two else 0))
+    for k in (1, 2):
+        for penalty, rho, with_rules in ((0.0, 0.0, False), (1.5, 0.0, False), (0.0, 0.2, False), (0.0, 0.0, True)):
+            weight_type = rng.choice((int, float))
+            given = mpe_given(rng, annotated, weight_type) if rng.random() < 0.85 else None
+            rules = random_rules(rng, G, paths, annotated, node_weighted)[0] if with_rules else ([], [], [])
+            cover = rng.choice([True, "weight", False])
+            expected = oracle(G, paths, annotated, constraints, k, "mpe", weight_type, penalty, rho, node_weighted,
+                              cover, rules=rules, given=given)
+            cfg = rng.choice(list(CONFIGS))
+            solver = rng.choice(SOLVERS)
+            kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=weight_type,
+                          annotated_paths=annotated, novel_path_penalty=penalty, novel_path_min_relative_weight=rho,
+                          subpath_constraints=constraints if node_weighted else [[(c[0], c[1])] for c in constraints],
+                          subpath_constraints_min_weight=1, annotated_paths_cover_constraints=cover,
+                          annotated_paths_weights=given, novel_path_required_subpaths=rules[0],
+                          novel_path_forbidden_nodes=rules[1], novel_path_exclusive_node_sets=rules[2],
+                          solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
+            label = (seed, node_weighted, two, k, penalty, rho, with_rules, weight_type.__name__, cfg, solver, cover, given)
+            for options, U in ((CONFIGS[cfg], None), (ALL_ON, expected), ({"mode": "auto"}, expected)):
+                m = fp.kMinPathError(G, "flow", **dict(kwargs, optimization_options=dict(options or {}),
+                                                       objective_upper_bound=U))
+                m.solve()
+                lab = label + (U is not None, options is ALL_ON)
+                if expected is None:
+                    assert not m.is_solved(), lab
+                    continue
+                assert m.is_solved(), lab
+                assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
+                assert m.is_valid_solution(), lab
+                assert m.get_lowerbound_k() <= k, lab
+                for p, wgt in zip(m.get_solution()["paths"], m.get_solution()["weights"]):
+                    if wgt > 1e-6:
+                        assert rules_ok(p, rules), lab
+
+
+@pytest.mark.parametrize("seed,node_weighted", [(seed, nw) for seed in range(8) for nw in (True, False)])
+def test_mpe_split_without_annotated_paths(seed, node_weighted):
+    """kMinPathError in annotated mode without annotated paths (annotated_paths=[]): the component split with the novelty
+    terms and rules of each component (the global F of rho), against the brute force."""
+    G, paths, _, constraints = union_instance(seed, node_weighted)
+    rng = random.Random(6100 + seed)
+    # positive flow only on one random path of each component (so that 2 or 3 free paths suffice)
+    keep = set()
+    for comp in ("", "b"):
+        p = rng.choice([p for p in paths if p[0].startswith("b") == (comp == "b")])
+        keep |= set(elements(p, node_weighted))
+    items = G.nodes if node_weighted else G.edges
+    for x in list(items):
+        items[x]["flow"] = items[x]["flow"] if x in keep else 0
+    constraints = [c for c in constraints if set(elements(c, node_weighted)) <= keep]
+    solved = 0
+    for k in (2, 3):
+        for penalty, rho, with_rules in ((1.5, 0.0, False), (0.0, 0.2, False), (0.0, 0.0, True), (0.5, 0.1, True)):
+            rules = random_rules(rng, G, paths, [], node_weighted)[0] if with_rules else ([], [], [])
+            expected = oracle(G, paths, [], constraints, k, "mpe", int, penalty, rho, node_weighted, True, rules=rules)
+            kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=int,
+                          annotated_paths=[], novel_path_penalty=penalty, novel_path_min_relative_weight=rho,
+                          subpath_constraints=constraints if node_weighted else [[(c[0], c[1])] for c in constraints],
+                          subpath_constraints_min_weight=1, novel_path_required_subpaths=rules[0],
+                          novel_path_forbidden_nodes=rules[1], novel_path_exclusive_node_sets=rules[2],
+                          optimization_options={"mode": "auto"},
+                          solver_options={"external_solver": rng.choice(SOLVERS), "threads": 1, "tolerance": 1e-7})
+            m = fp.kMinPathError(G, "flow", **kwargs)
+            m.solve()
+            lab = (seed, node_weighted, k, penalty, rho, with_rules)
+            if expected is None:
+                assert not m.is_solved(), lab
+                continue
+            assert m.is_solved(), lab
+            assert m.solve_statistics.get("component_split_components", 0) >= 2, lab
+            assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
+            assert m.is_valid_solution(), lab
+            solved += 1
+    assert solved >= 4   # not vacuous
+
+
+def test_mpe_trusted_edges_and_bounds():
+    """Targeted: an edge on no annotated path is trusted; an annotated edge under-explained by more than U is trusted
+    by T(U); the bound of the free weights keeps the minimum weight of a remaining constraint even when the annotated
+    paths explain all the flow."""
+    G = nx.DiGraph()
+    for v, f in {"s": 21, "a": 21, "c1": 10, "c2": 11, "t": 21, "b": 3, "t2": 3}.items():
+        G.add_node(v, flow=f)
+    G.add_edges_from([("s", "a"), ("a", "c1"), ("a", "c2"), ("c1", "t"), ("c2", "t"), ("b", "t2")])
+    kw = dict(flow_attr_origin="node", weight_type=int, annotated_paths=[["s", "a", "c1", "t"], ["s", "a", "c2", "t"]],
+              annotated_paths_weights=[2, 2], optimization_options={"mode": "auto"})
+    # k = 2: one free path for the component b-t2 (on no annotated path); the other covers c2 (r = 9) or c1 (r = 8),
+    # and the annotated slack the other one: OPT = 8
+    m = fp.kMinPathError(G, "flow", k=2, **kw)
+    m.solve()
+    assert m.is_solved() and m.get_objective_value() == pytest.approx(8)
+    assert m.solve_statistics["annotated_trusted_edges_free"] == 2   # the nodes b and t2
+    # k = 3 with U = 8: c2 (f - sum ub = 9 > 8) and s, a, t (17) are trusted, c1 (8) is not; OPT = 0
+    m = fp.kMinPathError(G, "flow", k=3, objective_upper_bound=8, **kw)
+    m.solve()
+    assert m.solve_statistics["objective_bound_trusted_edges"] == 4
+    assert m.is_solved() and m.is_valid_solution() and m.get_objective_value() == pytest.approx(0)
+    # the annotated path explains everything (r+ = 0), but the remaining constraint needs a free path of weight >= 1
+    H = nx.DiGraph()
+    for v, f in {"s": 5, "a": 5, "t": 5}.items():
+        H.add_node(v, flow=f)
+    H.add_edges_from([("s", "a"), ("a", "t")])
+    m = fp.kMinPathError(H, "flow", k=1, flow_attr_origin="node", weight_type=int, annotated_paths=[["s", "a", "t"]],
+                         annotated_paths_weights=[5], annotated_paths_cover_constraints=False,
+                         subpath_constraints=[["s", "a"]], subpath_constraints_min_weight=1,
+                         optimization_options={"mode": "auto"})
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    assert m.get_objective_value() == pytest.approx(1)
+
+
+def test_mpe_numpathsoptimization_upper_bound():
+    """NumPathsOptimization passes the optimum for k free paths to k + 1 for kMinPathError only in annotated mode (T(U));
+    the objectives with and without T(U) are equal."""
+    G, paths, annotated, constraints = union_instance(3, True)
+    common = dict(model_type=fp.kMinPathError, G=G, flow_attr="flow", stop_on_delta_rel=0.1, flow_attr_origin="node",
+                  weight_type=int, subpath_constraints=constraints)
+    plain = fp.NumPathsOptimization(**common)
+    assert not plain._pass_objective_upper_bound
+    out = []
+    for tu in (True, False):
+        m = fp.NumPathsOptimization(**common, min_num_paths=0, annotated_paths=annotated,
+                                    optimization_options={"mode": "auto", "optimize_with_objective_bound_trusted_edges": tu})
+        assert m._pass_objective_upper_bound
+        m.solve()
+        assert m.is_solved()
+        out.append(m.get_objective_value())
+    assert out[0] == pytest.approx(out[1], abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(120, 160))
+def test_mpe_weight_ranges_bruteforce(seed):
+    """kMinPathError with annotated weight ranges [lb, ub]: the bound of the free weights must use the lower bounds
+    (max_e (f(e) - sum lb_a)+; with the upper bounds it is too small, e.g. seed 146)."""
+    nw = seed % 2 == 0
+    G, paths, annotated, cons = random_instance(seed, nw)
+    rng = random.Random(seed)
+    given = [tuple(sorted((rng.randint(0, 5), rng.randint(5, 20)))) for _ in annotated]
+    cover = rng.choice([True, False])
+    k = rng.choice([1, 2])
+    expected = oracle(G, paths, annotated, cons, k, "mpe", int, 0.0, 0.0, nw, cover, given=given)
+    m = fp.kMinPathError(G, "flow", k=k, flow_attr_origin="node" if nw else "edge", weight_type=int,
+                         annotated_paths=annotated, subpath_constraints=cons if nw else [[(c[0], c[1])] for c in cons],
+                         subpath_constraints_min_weight=1, annotated_paths_cover_constraints=cover,
+                         annotated_paths_weights=given, optimization_options={"mode": "auto"},
+                         solver_options={"external_solver": rng.choice(SOLVERS), "threads": 1, "tolerance": 1e-7})
+    m.solve()
+    if expected is None:
+        assert not m.is_solved()
+        return
+    assert m.is_solved() and m.is_valid_solution()
+    assert m.get_objective_value() == pytest.approx(expected, abs=1e-4)

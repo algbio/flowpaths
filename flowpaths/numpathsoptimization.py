@@ -175,6 +175,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
     def _model_accepts_objective_upper_bound(self) -> bool:
         if not hasattr(self.model_type, "get_objective_upper_bound_for_more_paths"):
             return False
+        if getattr(self.model_type, "objective_upper_bound_requires_annotated_paths", False) \
+                and self.kwargs.get("annotated_paths") is None:
+            return False
         try:
             parameters = inspect.signature(self.model_type.__init__).parameters
         except (TypeError, ValueError):
