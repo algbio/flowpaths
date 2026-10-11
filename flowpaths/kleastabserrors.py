@@ -310,7 +310,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                                                    novel_path_forbidden_nodes, novel_path_exclusive_node_sets)
             self.annotated_paths_weights_input = None if annotated_paths_weights is None else list(annotated_paths_weights)
             # The options as given (the residual reformulation passes them to its model, see annotatedpaths.setup_residual)
-            self._annotated_user_options = dict(optimization_options) if optimization_options else {}
+            self._annotated_user_optimization_options = dict(optimization_options) if optimization_options else {}
             self.novel_path_reference_flow = novel_path_reference_flow
             # The objective-bound machinery evaluates solutions without the annotated term: not used
             # (except T(U) restricted to the free paths, annotatedpaths.apply_objective_bound_trusted_edges)

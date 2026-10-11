@@ -469,3 +469,41 @@ def test_residual_numpathsoptimization(seed):
         assert m.is_solved()
         out.append((m.get_objective_value(), len([w for w in m.get_solution()["weights"] if w > 0])))
     assert out[0][0] == pytest.approx(out[1][0], abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(120))
+def test_given_weights_safety_min_weight_zero(seed):
+    """kLeastAbsErrors with subpath_constraints_min_weight=0 (a constraint may be covered by a path of weight 0, as in the
+    residual of notes/52 §10): the given-weights safety (U = OPT, incompatible_lex selection) keeps the optimum of the
+    model without optimizations. Its relaxation R_agg covered every constraint in some bit layer of the weights, which
+    a path of weight 0 does not have (found on a notes/51 gene: infeasible at k = 19)."""
+    rng = random.Random(4242 + seed)
+    G1, p1, _, c1 = random_instance(seed, False)
+    G2, p2, _, c2 = random_instance(seed + 300, False)
+    G = nx.union(G1, nx.relabel_nodes(G2, lambda v: "b" + v))
+    paths = p1 + [["b" + v for v in p] for p in p2]
+    cons = [[(c[0], c[1])] for c in c1] + [[("b" + c[0], "b" + c[1])] for c in c2]
+    for _ in range(2):  # more constraints: pairs of edges of random paths
+        p = rng.choice(paths)
+        if len(p) >= 3:
+            j = rng.randint(0, len(p) - 3)
+            cons.append([(p[j], p[j + 1]), (p[j + 1], p[j + 2])])
+    for e in G.edges():
+        if rng.random() < 0.3:
+            G.edges[e]["flow"] = 0
+    base = dict(flow_attr="flow", subpath_constraints=cons, subpath_constraints_min_weight=0, weight_type=int,
+                solver_options={"threads": 1, "tolerance": 1e-7})
+    lb = fp.kLeastAbsErrors(G, k=1, **base).get_lowerbound_k()
+    for k in (lb, lb + 1):
+        ref = fp.kLeastAbsErrors(G, k=k, **dict(base, optimization_options={}))
+        ref.solve()
+        if not ref.is_solved():
+            continue
+        opt = ref.get_objective_value()
+        opts = {"mode": "auto", "optimize_with_given_weights_safety": True, "safe_lists_selection": "incompatible_lex",
+                "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": 0,
+                "optimize_with_component_split": False}
+        m = fp.kLeastAbsErrors(G, k=k, objective_upper_bound=opt, **dict(base, optimization_options=opts))
+        m.solve()
+        assert m.is_solved(), (seed, k)
+        assert m.get_objective_value() == pytest.approx(opt, abs=1e-6), (seed, k)

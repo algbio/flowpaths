@@ -245,7 +245,6 @@ OPTIMIZATION_OPTIONS = {
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
 # They are legitimate, but users of the concrete models normally do not set them.
 INTERNAL_OPTIMIZATION_OPTIONS = {
-    "annotated_paths",   # set by the annotated mode (flowpaths/utils/annotatedpaths.py)
     "trusted_edges_for_safety",
     "external_safe_paths",
     "external_solution_paths",

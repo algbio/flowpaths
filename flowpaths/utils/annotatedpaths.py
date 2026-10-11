@@ -689,7 +689,7 @@ def novelty_kwargs(model, nodes=None) -> dict:
 
 def _residual_inner_options(model) -> dict:
     from flowpaths.utils import componentsplit, preprocessingcache
-    options = {key: value for key, value in model._annotated_user_options.items()
+    options = {key: value for key, value in model._annotated_user_optimization_options.items()
                if key not in componentsplit.KEYS_NOT_PASSED_TO_COMPONENTS and key != RESIDUAL_OPTION}
     # In a loop over k (NumPathsOptimization), the residual graph is the same for every k: its preprocessing is shared
     cache = preprocessingcache.cache_for_st_graph(model.optimization_options, model.G)
@@ -704,7 +704,7 @@ def setup_residual(model) -> bool:
     weight is fixed (and k >= 1, and the cover rows hold), builds the model of the free paths on the residual (see
     above), installs it as `model._component_split` (the hook through which the model is solved), and returns True."""
     stats = model.solve_statistics
-    if not model._annotated_user_options.get(RESIDUAL_OPTION, True):
+    if not model._annotated_user_optimization_options.get("optimize_with_annotated_residual", True):   # RESIDUAL_OPTION
         stats["annotated_residual"] = "off"
         return False
     if model.annotated_k_zero or model.num_annotated_paths == 0:
