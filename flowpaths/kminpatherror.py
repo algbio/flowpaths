@@ -1142,6 +1142,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         """
 
         if self._solution is not None:
+            if getattr(self, "annotated_mode", False) and "annotated" not in self._solution:
+                # solved on the components (annotated mode without annotated paths, see annotatedpaths.can_split)
+                self._solution["annotated"] = {"paths": [], "weights": [], "slacks": []}
             return self._remove_empty_paths(self._solution) if remove_empty_paths else self._solution
 
         self.check_is_solved()

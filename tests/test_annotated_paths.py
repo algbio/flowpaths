@@ -610,6 +610,7 @@ def test_mpe_split_without_annotated_paths(seed, node_weighted):
             assert m.solve_statistics.get("component_split_components", 0) >= 2, lab
             assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
             assert m.is_valid_solution(), lab
+            assert m.get_solution()["annotated"] == {"paths": [], "weights": [], "slacks": []}, lab
             solved += 1
     assert solved >= 4   # not vacuous
 
