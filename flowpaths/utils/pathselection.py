@@ -33,6 +33,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import annotatedpaths
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import timebudget
+from flowpaths.utils import preprocessingcache
 
 SELECTION_OPTION = "optimize_with_annotated_path_selection"
 MAX_CANDIDATES = 5000
@@ -219,6 +220,23 @@ class SelectionModel:
         objective = solver.quicksum(err[e] * scaled[e] if scaled[e] != 1 else err[e] for e in on) \
             + (model.additional_edges_lambda * solver.quicksum(y[e] for e in additional) if additional else 0) \
             + (model.novel_path_penalty * solver.quicksum(u[c] for c in range(n)) if model.novel_path_penalty > 0 and n else 0)
+        # MIP start: the solution for the previous k in a loop over k (NumPathsOptimization shares a preprocessing cache
+        # across k; the solution with k - 1 used candidates is feasible for k)
+        state = None
+        cache = preprocessingcache.cache_for_st_graph(model.optimization_options, model.G)
+        if cache is not None:
+            state = cache.get("path_selection_state", dict, anchor=model.G)   # (mutable: the start, updated below)
+        previous = state.get("start") if state else None
+        if n and previous is not None and len([c for c in previous if previous[c] > 0]) <= model.k:
+            values = {}
+            for c, edges in enumerate(self.candidates):
+                value = previous.get(tuple(edges), 0)
+                if value > Wc[c]:
+                    values = {}
+                    break
+                values[w[c]] = value
+                values[u[c]] = 1 if value > 0 else 0
+            solver.set_start_values(values)
         if n == 0:   # no candidate: no free path is used (an empty model, which the solvers report differently)
             self.status = "kOptimal"
         else:
@@ -260,6 +278,8 @@ class SelectionModel:
         solution["annotated"] = {"paths": [list(p) for p in model.annotated_paths_input], "weights": []}
         model._solution = solution
         model._is_solved = True
+        if state is not None:
+            state["start"] = {tuple(self.candidates[c]): weights[c] for c in used}
         self.used_additional = {e for c in used for e in self.candidates[c] if e in set(model.additional_edges)}
         self.objective = sum(scaled[e] * errors[e] for e in counted) \
             + model.additional_edges_lambda * len(self.used_additional) + model.novel_path_penalty * len(used)
