@@ -746,3 +746,151 @@ def test_residual_integer_weights_fractional_differential(seed):
     assert (out[0] is None) == (out[1] is None), (seed, out)
     if out[0] is not None:
         assert out[0] == pytest.approx(out[1], abs=1e-4), (seed, out)
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Path-selection reformulation (flowpaths/utils/pathselection.py, flowpaths-paper notes/52 §21): every used free path
+# contains a source-to-sink path of a required group, so it is one of them
+# ---------------------------------------------------------------------------------------------------------------------
+
+SEL = {"mode": "auto", "optimize_with_annotated_path_selection": True}
+SELECTION_CASES = [(seed, nw, two) for seed in range(12) for nw in (True, False) for two in (False, True)]
+
+
+def selection_rules(rng, paths, node_weighted):
+    """A required group of 1..all source-to-sink paths, sometimes a second group of short subpaths, random forbidden
+    nodes and exclusive sets (as random_rules)."""
+    groups = [rng.sample(paths, rng.randint(1, len(paths)))]
+    if rng.random() < 0.4:
+        p = rng.choice(paths)
+        ln = 2 if not node_weighted else rng.randint(1, 2)
+        if len(p) >= ln:
+            j = rng.randint(0, len(p) - ln)
+            groups.append([p[j:j + ln]])
+    nodes = sorted({v for p in paths for v in p})
+    forbidden = rng.sample(nodes, 1) if rng.random() < 0.3 else []
+    exclusive = []
+    if rng.random() < 0.5:
+        rest = [v for v in nodes if v not in forbidden]
+        rng.shuffle(rest)
+        h = len(rest) // 2
+        exclusive = [set(rest[:h]), set(rest[h:])]
+    return groups, forbidden, exclusive
+
+
+@pytest.mark.parametrize("seed,node_weighted,two", SELECTION_CASES)
+def test_selection_bruteforce(seed, node_weighted, two):
+    """The path-selection model against the brute force (k free source-sink paths, rules on the used ones), without
+    annotated paths and with fixed annotated weights (the residual), k = 1..3, novelty penalty and minimum relative
+    weight, int / float weights; and against the model with the option off."""
+    G, paths, annotated, _ = (union_instance if two else random_instance)(seed, node_weighted)
+    rng = random.Random(31000 + seed + (500 if two else 0))
+    for k in (1, 2, 3):
+        for penalty, rho in ((0.0, 0.0), (1.5, 0.0), (0.0, 0.2), (0.5, 0.1)):
+            rules = selection_rules(rng, paths, node_weighted)
+            weight_type = rng.choice((int, float))
+            with_annotated = rng.random() < 0.5
+            ann = annotated if with_annotated else []
+            given = [rng.randint(0, 7) for _ in ann] if with_annotated else None
+            expected = oracle(G, paths, ann, [], k, "lae", weight_type, penalty, rho, node_weighted, True,
+                              rules=rules, given=given)
+            solver = rng.choice(SOLVERS)
+            kwargs = dict(k=k, flow_attr_origin="node" if node_weighted else "edge", weight_type=weight_type,
+                          annotated_paths=ann, annotated_paths_weights=given, novel_path_penalty=penalty,
+                          novel_path_min_relative_weight=rho, novel_path_required_subpaths=rules[0],
+                          novel_path_forbidden_nodes=rules[1], novel_path_exclusive_node_sets=rules[2],
+                          solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-7})
+            label = (seed, node_weighted, two, k, penalty, rho, weight_type.__name__, with_annotated, solver, rules)
+            for options in (SEL, {"mode": "auto"}):
+                m = fp.kLeastAbsErrors(G, "flow", **dict(kwargs, optimization_options=dict(options)))
+                m.solve()
+                lab = label + (options is SEL,)
+                assert expected is not None, lab   # with all free paths unused, always feasible
+                assert m.is_solved(), lab
+                if options is SEL:
+                    inner = m._component_split.inner if with_annotated else m
+                    assert isinstance(inner.solve_statistics.get("annotated_selection"), int), lab
+                assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
+                assert m.is_valid_solution(), lab
+                sol = m.get_solution(remove_empty_paths=False)
+                assert len(sol["paths"]) == k, lab
+                for p, wgt in zip(sol["paths"], sol["weights"]):
+                    if wgt > 1e-6:
+                        assert rules_ok(p, rules), lab
+                        assert any(list(p) == list(q) for q in rules[0][0]), lab
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_selection_numpathsoptimization(seed):
+    """NumPathsOptimization from 0 free paths (as the IsoQuant hybrid): the same objective and number of free paths with
+    and without the path-selection model."""
+    node_weighted = seed % 2 == 0
+    G, paths, annotated, _ = union_instance(seed, node_weighted)
+    rng = random.Random(4100 + seed)
+    rules = selection_rules(rng, paths, node_weighted)
+    given = [rng.randint(0, 7) for _ in annotated] if seed % 3 else None
+    out = []
+    for options in (SEL, {"mode": "auto"}):
+        m = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, G=G, flow_attr="flow", stop_on_delta_rel=0.0,
+                                    min_num_paths=0, flow_attr_origin="node" if node_weighted else "edge",
+                                    weight_type=int, annotated_paths=annotated if given else [],
+                                    annotated_paths_weights=given, novel_path_min_relative_weight=0.05 * (seed % 3),
+                                    novel_path_required_subpaths=rules[0], novel_path_forbidden_nodes=rules[1],
+                                    novel_path_exclusive_node_sets=rules[2], optimization_options=dict(options),
+                                    solver_options={"threads": 1, "tolerance": 1e-7})
+        m.solve()
+        assert m.is_solved(), seed
+        out.append((m.get_objective_value(), [h["k"] for h in m.solve_statistics["k_history"]]))
+    assert out[0][0] == pytest.approx(out[1][0], abs=1e-6), (seed, out)
+    assert out[0][1] == out[1][1], (seed, out)
+
+
+@pytest.mark.parametrize("seed", range(16))
+def test_selection_additional_edges(seed):
+    """Additional edges (cost per edge used): the path-selection model = the model with the option off, with candidates
+    through additional edges; node-weighted graphs with edge errors scaled (as the IsoQuant hybrid)."""
+    rng = random.Random(6100 + seed)
+    G, paths, annotated, _ = random_instance(seed, True)
+    nodes = list(nx.topological_sort(G))
+    extra = [(u, v) for i, u in enumerate(nodes) for v in nodes[i + 2:] if not G.has_edge(u, v)
+             and G.out_degree(u) > 0 and G.in_degree(v) > 0]
+    extra = rng.sample(extra, min(len(extra), 2))
+    H = G.copy()
+    H.add_edges_from(extra)
+    sources = [v for v in H.nodes() if H.in_degree(v) == 0]
+    sinks = [v for v in H.nodes() if H.out_degree(v) == 0]
+    st_paths = [p for s in sources for t in sinks for p in nx.all_simple_paths(H, s, t)]
+    group = rng.sample(st_paths, rng.randint(1, len(st_paths)))
+    scaling = {v: rng.choice((1.0, 0.5)) for v in G.nodes()}
+    for k in (1, 2):
+        out = []
+        for options in (SEL, {"mode": "auto"}):
+            m = fp.kLeastAbsErrors(G, "flow", k=k, flow_attr_origin="node", weight_type=int, annotated_paths=[],
+                                   novel_path_min_relative_weight=0.1 * (seed % 2), additional_edges=extra,
+                                   novel_path_required_subpaths=[group], error_scaling=scaling,
+                                   optimization_options=dict(options), solver_options={"threads": 1, "tolerance": 1e-7})
+            m.solve()
+            assert m.is_solved(), (seed, k)
+            assert m.is_valid_solution(), (seed, k)
+            out.append(m.get_objective_value())
+            if options is SEL and extra:
+                assert isinstance(m.solve_statistics.get("annotated_selection"), int), (seed, k)
+        assert out[0] == pytest.approx(out[1], abs=1e-4), (seed, k, out)
+
+
+def test_selection_not_applied():
+    """Required subpaths that are not source-to-sink paths, or subpath constraints: the usual model."""
+    G, paths, _, _ = random_instance(3, True)
+    p = paths[0]
+    for kwargs in (dict(novel_path_required_subpaths=[[p[:1]]]),
+                   dict(novel_path_required_subpaths=[[p]], subpath_constraints=[p[:2]]),
+                   dict(novel_path_required_subpaths=[[p]], optimization_options={"mode": "auto"})):
+        kw = dict(dict(optimization_options=dict(SEL)), **kwargs)
+        m = fp.kLeastAbsErrors(G, "flow", k=1, flow_attr_origin="node", annotated_paths=[], **kw)
+        m.solve()
+        assert m.is_solved()
+        assert not isinstance(m.solve_statistics.get("annotated_selection"), int)
+    m = fp.kLeastAbsErrors(G, "flow", k=1, flow_attr_origin="node", annotated_paths=[],
+                           novel_path_required_subpaths=[[p]], optimization_options=dict(SEL))
+    m.solve()
+    assert m.is_solved() and m.solve_statistics.get("annotated_selection") == 1

@@ -21,6 +21,9 @@ OPTIMIZATION_OPTIONS = {
     "mode",
     # kLeastAbsErrors with fixed annotated weights: the residual reformulation (flowpaths/utils/annotatedpaths.py)
     "optimize_with_annotated_residual",
+    # kLeastAbsErrors in annotated mode: the path-selection reformulation when the required subpaths are source-to-sink
+    # paths (flowpaths/utils/pathselection.py; opt-in)
+    "optimize_with_annotated_path_selection",
     # kMinDiscordantNodes / MinPathsMinDiscordantNodes (notes/43)
     "discordance_gurobi_indicators",
     "optimize_with_constraint_closure",
