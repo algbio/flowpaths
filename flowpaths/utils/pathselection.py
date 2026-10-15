@@ -97,7 +97,8 @@ def setup_selection(model) -> bool:
     reformulation applies, installs the selection model as `model._component_split` (the hook through which the model is
     solved) and returns True."""
     stats = model.solve_statistics
-    if not getattr(model, "_annotated_user_optimization_options", {}).get(SELECTION_OPTION, False):
+    user_optimization_options = getattr(model, "_annotated_user_optimization_options", {})
+    if not user_optimization_options.get("optimize_with_annotated_path_selection", False):   # (= SELECTION_OPTION)
         stats["annotated_selection"] = "off"
         return False
     candidates = candidate_paths(model)

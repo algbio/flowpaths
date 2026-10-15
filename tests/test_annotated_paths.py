@@ -852,6 +852,50 @@ def test_selection_numpathsoptimization(seed):
     assert out[0][1] == out[1][1], (seed, out)
 
 
+@pytest.mark.parametrize("seed", range(10))
+def test_selection_numpathsoptimization_mip_start(seed, monkeypatch):
+    """The MIP start of the path-selection model (the solution for k - 1, through the preprocessing cache of the loop
+    over k) is passed to the solver for k >= 2 in NumPathsOptimization and changes neither the optimum nor the k
+    sequence: both solvers, with the start, without the cache (no start), and the option off agree."""
+    from flowpaths.utils import solverwrapper as swmod
+    calls = []
+    original = swmod.SolverWrapper.set_start_values
+
+    def recording(self, values):
+        calls.append(len(values))
+        return original(self, values)
+
+    monkeypatch.setattr(swmod.SolverWrapper, "set_start_values", recording)
+    node_weighted = seed % 2 == 1
+    G, paths, annotated, _ = union_instance(seed, node_weighted)
+    rng = random.Random(8300 + seed)
+    rules = selection_rules(rng, paths, node_weighted)
+    given = [rng.randint(0, 7) for _ in annotated] if seed % 3 == 1 else None
+    out, starts = [], []
+    for solver in SOLVERS:
+        for options in (SEL, dict(SEL, optimize_with_cache_across_k=False), {"mode": "auto"}):
+            calls.clear()
+            m = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, G=G, flow_attr="flow", stop_on_delta_rel=0.0,
+                                        min_num_paths=0, flow_attr_origin="node" if node_weighted else "edge",
+                                        weight_type=int if seed % 4 < 2 else float,
+                                        annotated_paths=annotated if given else [], annotated_paths_weights=given,
+                                        novel_path_penalty=0.5 * (seed % 2), novel_path_min_relative_weight=0.05 * (seed % 3),
+                                        novel_path_required_subpaths=rules[0], novel_path_forbidden_nodes=rules[1],
+                                        novel_path_exclusive_node_sets=rules[2], optimization_options=dict(options),
+                                        solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-6})
+            m.solve()
+            assert m.is_solved(), (seed, solver, options)
+            out.append((m.get_objective_value(), [h["k"] for h in m.solve_statistics["k_history"]]))
+            starts.append(sum(1 for c in calls if c > 0))
+    for o in out[1:]:
+        assert o[0] == pytest.approx(out[0][0], abs=1e-6), (seed, out)
+        assert o[1] == out[0][1], (seed, out)
+    if max(out[0][1]) >= 2 and not given:
+        # (with fixed annotated weights the selection runs on the residual graph, outside the cache: no start)
+        assert starts[0] > 0, (seed, out, starts)
+    assert starts[1] == 0, (seed, starts)
+
+
 @pytest.mark.parametrize("seed", range(16))
 def test_selection_additional_edges(seed):
     """Additional edges (cost per edge used): the path-selection model = the model with the option off, with candidates
