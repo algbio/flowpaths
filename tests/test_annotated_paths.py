@@ -810,6 +810,13 @@ def test_selection_bruteforce(seed, node_weighted, two):
                 if options is SEL:
                     inner = m._component_split.inner if with_annotated else m
                     assert isinstance(inner.solve_statistics.get("annotated_selection"), int), lab
+                    # with the tightest valid objective upper bound U = OPT (the cutoff of the selection model)
+                    mu = fp.kLeastAbsErrors(G, "flow", **dict(kwargs, optimization_options=dict(options),
+                                                              objective_upper_bound=expected))
+                    mu.solve()
+                    assert mu.is_solved(), lab + ("U",)
+                    assert mu.get_objective_value() == pytest.approx(expected, abs=1e-4), lab + ("U",)
+                    assert mu.is_valid_solution(), lab + ("U",)
                 assert m.get_objective_value() == pytest.approx(expected, abs=1e-4), lab
                 assert m.is_valid_solution(), lab
                 sol = m.get_solution(remove_empty_paths=False)

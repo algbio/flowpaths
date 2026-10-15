@@ -122,6 +122,7 @@ class SelectionModel:
         self.solver = None
         self.status = None
         self.objective = None
+        self.cutoff_used = False
 
     def _counted_edges(self):
         m = self.model
@@ -129,6 +130,15 @@ class SelectionModel:
                 if m.flow_attr in data and (u, v) not in m.edges_to_ignore and (u, v) not in m.additional_edges]
 
     def solve(self) -> bool:
+        """Solved with the objective cutoff U (the optimum with one free path fewer, passed by NumPathsOptimization:
+        OPT(k) <= U), which prunes the search; if nothing is found within it (numerically), again without."""
+        if self._solve(use_cutoff=True):
+            return True
+        if self.cutoff_used and self.status == sw.SolverWrapper.infeasible_status:
+            return self._solve(use_cutoff=False)
+        return False
+
+    def _solve(self, use_cutoff: bool) -> bool:
         model = self.model
         start = time.perf_counter()
         integer = model.weight_type == int
@@ -141,13 +151,33 @@ class SelectionModel:
                 on_edge.setdefault(e, []).append(c)
         counted = self._counted_edges()
         self.counted = counted
+        # integer weights and integer flow values: the errors |f - y| are integers, continuous variables suffice
+        err_type = "integer" if integer and any(not float(model.G.edges[e][model.flow_attr]).is_integer()
+                                                for e in counted) else "continuous"
         n = len(self.candidates)
-        solver = sw.SolverWrapper(**timebudget.solver_options(model, model.solver_options))
+        opts = timebudget.solver_options(model, model.solver_options)
+        U = getattr(model, "annotated_objective_upper_bound", None)
+        self.cutoff_used = use_cutoff and U is not None
+        if self.cutoff_used:
+            # (the solver's objective leaves out the constant errors of the edges on no candidate)
+            pre_const = sum(model.edge_error_scaling.get(e, 1) * (math.ceil(model.G.edges[e][model.flow_attr] - 1e-9)
+                            if integer else model.G.edges[e][model.flow_attr]) for e in self._counted_edges()
+                            if not any(e in c for c in self.candidates))
+            opts["objective_cutoff"] = float(U) - pre_const + 1e-6 * max(1.0, abs(float(U))) + 1e-6
+        solver = sw.SolverWrapper(**opts)
         self.solver = solver
-        w = solver.add_variables(list(range(n)), name_prefix="sel_w", lb=0, ub=W, var_type=vtype)
+        # The bound of each candidate: the largest flow value of its counted edges (or rho F): a larger w_c over-explains
+        # every counted edge of c, and lowering it lowers each of their errors (as for W, which bounds it)
+        flow = {e: model.G.edges[e][model.flow_attr] for e in counted}
+        Wc = []
+        for edges in self.candidates:
+            b = max([flow[e] for e in edges if e in flow] + [min_w])
+            b = min(W, math.ceil(b - 1e-9) if integer else b)
+            Wc.append(b)
+        w = solver.add_variables(list(range(n)), name_prefix="sel_w", lb=0, ub={c: Wc[c] for c in range(n)}, var_type=vtype)
         u = solver.add_variables(list(range(n)), name_prefix="sel_u", lb=0, ub=1, var_type="binary")
         for c in range(n):
-            solver.add_constraint(w[c] <= W * u[c], name=f"sel_ub_c={c}")
+            solver.add_constraint(w[c] <= Wc[c] * u[c], name=f"sel_ub_c={c}")
             if min_w > 0:
                 solver.add_constraint(w[c] >= min_w * u[c], name=f"sel_lb_c={c}")
         if n > 0:
@@ -159,7 +189,7 @@ class SelectionModel:
         self.error_const = {}
         on = [e for e in counted if e in on_edge]
         err = solver.add_variables(on, name_prefix="sel_err", lb=0, ub=float(max(
-            [model.G.edges[e][model.flow_attr] for e in counted] + [0])) + n * W, var_type=vtype) if on else {}
+            [model.G.edges[e][model.flow_attr] for e in counted] + [0])) + n * W, var_type=err_type) if on else {}
         for e in counted:
             f = model.G.edges[e][model.flow_attr]
             if e in on_edge:
