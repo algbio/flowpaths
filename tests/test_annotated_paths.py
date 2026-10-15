@@ -901,3 +901,40 @@ def test_selection_not_applied():
                            novel_path_required_subpaths=[[p]], optimization_options=dict(SEL))
     m.solve()
     assert m.is_solved() and m.solve_statistics.get("annotated_selection") == 1
+
+
+class _TimeLimitFrom3(fp.kLeastAbsErrors):
+    """kLeastAbsErrors whose solve reports the time limit for k >= 3 (no solution)."""
+
+    def solve(self):
+        if self.k >= 3:
+            import types
+            self.solver = types.SimpleNamespace(get_model_status=lambda raw=False: "kTimeLimit")
+            self._is_solved = False
+            return False
+        return super().solve()
+
+
+def test_numpathsoptimization_last_solved_solution():
+    """NumPathsOptimization stopped by the time limit: get_last_solved_solution() is the optimum of the largest k solved
+    (notes/52 §21: the IsoQuant hybrid may keep it instead of falling back)."""
+    G, paths, annotated, _ = union_instance(2, True)
+    kwargs = dict(G=G, flow_attr="flow", flow_attr_origin="node", weight_type=int,
+                  annotated_paths=[], novel_path_required_subpaths=[paths], solver_options={"threads": 1})
+    loop = dict(stop_on_delta_rel=0.0, min_num_paths=0)
+    ref = {}
+    for k in (0, 1, 2):
+        m = fp.kLeastAbsErrors(k=k, **kwargs)
+        m.solve()
+        ref[k] = m.get_objective_value()
+    npo = fp.NumPathsOptimization(model_type=_TimeLimitFrom3, **loop, **kwargs)
+    full = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, **loop, **kwargs)
+    full.solve()
+    if [h["k"] for h in full.solve_statistics["k_history"]][-1] < 3:
+        pytest.skip("the loop stops before k = 3 on this instance")
+    assert not npo.solve()
+    assert npo.solve_statistics["solve_status"] == "timeout"
+    sol = npo.get_last_solved_solution()
+    assert sol is not None and len([w for w in sol["weights"] if w > 0]) <= 2
+    assert npo.get_last_solved_objective_value() == pytest.approx(ref[2], abs=1e-6)
+    assert full.get_last_solved_solution() is not None

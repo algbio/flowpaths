@@ -446,6 +446,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             elif solve_status is None:
                 solve_status = NumPathsOptimization.unbounded_status_name
         
+        # The model of the largest k solved before the loop stopped (see get_last_solved_solution)
+        self._last_solved_model = previous_feasible_model
         self.solve_statistics = {
                 "solve_status": solve_status,
                 "solve_time": self.solve_time_elapsed,
@@ -536,6 +538,25 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self._solution = self._get_unfiltered_solution_from_model(self.model)
 
         return self._remove_empty_sequences(self._solution) if remove_empty_paths else self._solution
+
+    def get_last_solved_solution(self, remove_empty_paths=False):
+        """The solution of the largest number of paths/walks solved (to optimality) before the loop stopped, or `None`.
+        When `solve()` returns `False` because of the time limit, this is the best decomposition proven optimal for its
+        number of paths/walks (with one or more fewer than the timed-out iteration); when it returns `True`, it is the
+        selected solution or the one with one more path/walk (the delta rule compares them)."""
+        model = getattr(self, "_last_solved_model", None)
+        if model is None or not model.is_solved():
+            return None
+        if hasattr(model, "get_solution"):
+            solution = model.get_solution(remove_empty_paths=False)
+            solution = {key: value for key, value in solution.items() if not key.startswith("_")}
+            return self._remove_empty_sequences(solution) if remove_empty_paths else solution
+        return None
+
+    def get_last_solved_objective_value(self):
+        """The objective value of `get_last_solved_solution()`, or `None`."""
+        model = getattr(self, "_last_solved_model", None)
+        return model.get_objective_value() if model is not None and model.is_solved() else None
 
     def has_incumbent_solution(self) -> bool:
         """Whether no model of the loop over k was solved, but one stopped at the time limit with a feasible solution (the incumbent)."""

@@ -166,12 +166,23 @@ class SelectionModel:
             opts["objective_cutoff"] = float(U) - pre_const + 1e-6 * max(1.0, abs(float(U))) + 1e-6
         solver = sw.SolverWrapper(**opts)
         self.solver = solver
-        # The bound of each candidate: the largest flow value of its counted edges (or rho F): a larger w_c over-explains
-        # every counted edge of c, and lowering it lowers each of their errors (as for W, which bounds it)
+        # The bound of each candidate c: the weighted median m_c of the flow values of its counted edges (weights: the
+        # error scaling factors), or rho F if larger. Some optimal solution has w_c <= max(m_c, rho F): if w_c > m_c, the
+        # edges of c with f(e) <= m_c are over-explained (y(e) >= w_c > f(e)) and carry at least half of the scaled
+        # weight of c, so lowering w_c towards m_c does not increase the objective (the other costs and constraints do
+        # not change while w_c >= rho F > 0); repeated, w_c <= max(m_c, rho F).
         flow = {e: model.G.edges[e][model.flow_attr] for e in counted}
+        scale = {e: model.edge_error_scaling.get(e, 1) for e in counted}
         Wc = []
         for edges in self.candidates:
-            b = max([flow[e] for e in edges if e in flow] + [min_w])
+            items = sorted((flow[e], scale[e]) for e in edges if e in flow)
+            total, acc, m = sum(x for _, x in items), 0.0, 0.0
+            for value, x in items:
+                acc += x
+                m = value
+                if acc >= total - acc:
+                    break
+            b = max(m, min_w)
             b = min(W, math.ceil(b - 1e-9) if integer else b)
             Wc.append(b)
         w = solver.add_variables(list(range(n)), name_prefix="sel_w", lb=0, ub={c: Wc[c] for c in range(n)}, var_type=vtype)
