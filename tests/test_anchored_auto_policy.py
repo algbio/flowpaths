@@ -1,0 +1,72 @@
+"""Correctness and opt-in boundaries of the experimental anchored AUTO policy."""
+import networkx as nx
+import pytest
+
+from flowpaths.minflowdecomp import _GivenDecomposition
+from flowpaths.research.anchoredsplitauto import AnchoredSplitAutoMFD
+from test_cut_anchored_split import graph, oracle
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_cheap_bound_never_exceeds_independent_optimum(seed):
+    G = graph(seed)
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int,
+        optimization_options={"optimize_with_greedy": False},
+        solver_options={"threads": 1, "time_limit": 10})
+    assert model.get_lowerbound_k() <= oracle(G)
+
+
+def three_bubbles():
+    # Each component has cuts {2,3} and {1,4}, optimum three. The union has
+    # anchor width six and six mandatory-free incomparable edges (j=3).
+    G = nx.DiGraph()
+    paths, weights = [], []
+    for c in range(3):
+        s, a, b, m, x, y, t = [f"{c}{v}" for v in "sabmxyt"]
+        for u, v, f in [(s,a,2),(s,b,3),(a,m,2),(b,m,3),(m,x,1),(m,y,4),(x,t,1),(y,t,4)]:
+            G.add_edge(u,v,flow=f)
+        paths.extend([[s,a,m,x,t], [s,a,m,y,t], [s,b,m,y,t]])
+        weights.extend([1,1,3])
+    # A valid ten-path incumbent, counting duplicate routes separately.
+    weights[-1] = 1
+    paths.append(list(paths[-1]))
+    weights.append(2)
+    return G, {"paths": paths, "weights": weights}
+
+
+@pytest.mark.parametrize("override,uses_compact", [({}, True),
+    ({"optimize_with_split_weights": False}, False), ({"split_weights_max_extra": 2}, False)])
+def test_native_policy_and_manual_overrides(monkeypatch, override, uses_compact):
+    G, solution = three_bubbles()
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int,
+        optimization_options={"mode": "auto", "optimize_with_component_split": False,
+            "optimize_with_greedy": False, "optimize_with_mfdw": False,
+            "optimize_with_catfish": False, "optimize_with_restricted_weights_probe": False,
+            "optimize_with_split_weights": True, "use_split_weights_lowerbound": True, **override},
+        solver_options={"external_solver": "highs", "threads": 1, "tolerance": 1e-6, "time_limit": 10})
+    incumbent = _GivenDecomposition(model, solution, solution["weights"])
+    assert incumbent.is_solved()
+    monkeypatch.setattr(model, "_best_incumbent", lambda: incumbent)
+    assert model.solve()
+    assert model.get_objective_value() == 9
+    assert model.is_valid_solution()
+    assert bool(model.solve_statistics.get("anchored_auto_decisions")) == uses_compact
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"weight_type": float}, {"elements_to_ignore": [("0s","0a")]},
+    {"subpath_constraints": [[("0s","0a"), ("0a","0m")]]}])
+def test_out_of_scope_models_do_not_get_new_deductions(kwargs):
+    G, _ = three_bubbles()
+    options = {"weight_type": int, **kwargs}
+    model = AnchoredSplitAutoMFD(G, "flow", **options)
+    assert model._prepare_anchored_split(1) is None
+    assert model._bounds_statistics["anchored_auto_scope"] == "skipped"
+
+
+def test_explicit_lowerbound_off_is_preserved():
+    G, _ = three_bubbles()
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int,
+        optimization_options={"use_split_weights_lowerbound": False})
+    model.get_lowerbound_k()
+    assert "anchored_auto_lowerbound" not in model._bounds_statistics

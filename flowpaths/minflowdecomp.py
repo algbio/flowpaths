@@ -438,7 +438,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # The split weights at k = w + j (see flowpaths/utils/splitweights.py): k decided exactly, without the
                 # kFlowDecomp model, by the candidates or a compact exact model
                 try:
-                    split_status, split_model = splitweights.mfd_decide_k(self, i)
+                    split_status, split_model = self._decide_split_k(i)
                 except sw.ModelBuildTimeLimitError:
                     utils.logger.info(f"{__name__}: build time limit reached in split decision with k = {i}")
                     self._bounds_statistics["split_weights_build_time_limit_reached_k"] = i
@@ -500,6 +500,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _decide_split_k(self, k: int):
+        """The optional exact split stage; research subclasses may choose another exact engine."""
+        return splitweights.mfd_decide_k(self, k)
 
     def _loop_time_limit_reached(self, k: int) -> bool:
         if self.time_limit - self.solve_time_elapsed > 0:
