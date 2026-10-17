@@ -158,3 +158,36 @@ def test_nontrivial_subset_cover_across_ignored_edge(solver, labeled):
         assert model.solve_statistics['split_model_required_free_width'] == 2
         if k >= 3:
             assert model.is_valid_solution()
+
+
+@pytest.mark.parametrize('solver', ['highs', 'gurobi'])
+def test_explicit_positive_deficit_certificate(solver):
+    # Two serial three-way cuts: no outgoing value is a subset sum of
+    # {5, 7, 11}. Three incomparable edges therefore require three free
+    # paths, exceeding 2j=2 at k=4, although the graph's width is only 3.
+    G = nx.DiGraph()
+    for i, weight in enumerate((5, 7, 11)):
+        G.add_edge('0', str(i + 1), flow=weight)
+        G.add_edge(str(i + 1), '4', flow=weight)
+    for i, weight in enumerate((6, 8, 9)):
+        G.add_edge('4', str(i + 5), flow=weight)
+        G.add_edge(str(i + 5), '8', flow=weight)
+    assert oracle(G) == 5
+    result = mandatory_free_cover_bound(G, 4)
+    assert result['status'] == 'infeasible'
+    assert result['certificate']['required_free'] == 3
+    assert result['certificate']['free_capacity'] == 2
+    assert mandatory_free_cover_bound(G, 5)['status'] == 'unknown'
+    H = stDAG(G)
+    flows = {e: G.edges[e]['flow'] for e in G.edges()}
+    _, V, _ = one_crossing_cuts(H, flows, with_edges=True)[0]
+    for k in (4, 5):
+        # Independent native check: no proposed cover or label rows.
+        model = SplitMFDWModel(G, 'flow', V, k, stG=H, decision_only=True,
+            solver_options={'external_solver': solver, 'threads': 1,
+                            'tolerance': 1e-6, 'time_limit': 5})
+        assert model.solve() == (k == 5)
+        assert model.solve_statistics['split_model_status'] == (
+            'kOptimal' if k == 5 else 'kInfeasible')
+        if k == 5:
+            assert model.is_valid_solution()
