@@ -559,7 +559,8 @@ class SplitMFDWModel:
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
-                 solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None):
+                 solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None,
+                 decision_only: bool = False):
         import flowpaths.stdag as stdag
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
@@ -581,6 +582,7 @@ class SplitMFDWModel:
         if products not in ("flow", "mccormick", "both"):
             raise ValueError("products must be 'flow', 'mccormick' or 'both'")
         self.products = products
+        self.decision_only = decision_only
         # Optional stronger representation: singleton classes must cross their own
         # cut edge alone; every other cut edge has at least two free paths. This
         # retains the canonical representation used in the completeness proof.
@@ -730,7 +732,10 @@ class SplitMFDWModel:
         else:
             for t in range(len(values)):
                 solver.add_constraint(delta[t] == 0, name=f"spl_d0_t={t}")
-        solver.set_objective(solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
+        # With k fixed, every feasible solution already answers the decision
+        # question; minimizing the auxiliary split count is optional.
+        solver.set_objective(solver.quicksum([]) if self.decision_only else
+                             solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
         stats["split_model_build_time"] = time.perf_counter() - start_time
         # This decision stage owns one build+solve budget, even when used directly.
         remaining = self.solver_options.get("time_limit", float("inf")) - stats["split_model_build_time"]

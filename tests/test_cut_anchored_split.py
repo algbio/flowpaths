@@ -65,7 +65,7 @@ def test_anchored_matches_exhaustive_oracle(seed, solver):
     for k in sorted({width, max(width, opt - 1), opt, min(total, width + 3)}):
         for anchored in (False, True):
             model = SplitMFDWModel(G, 'flow', V, k, stG=H,
-                anchor_cut=cut if anchored else None,
+                anchor_cut=cut if anchored else None, decision_only=True,
                 solver_options={'external_solver': solver, 'threads': 1, 'tolerance': 1e-6, 'time_limit': 5})
             solved = model.solve()
             status = model.solve_statistics['split_model_status']
