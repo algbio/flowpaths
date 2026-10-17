@@ -31,12 +31,19 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
     The native compact stage uses the remaining time, unless explicitly capped
     here or by split_weights_mfdw_time_limit. Existing manual split-off switches
     and an explicit split_weights_max_extra are respected.
+
+    An additional probe is disabled by default. Set anchored_split_probe_time_limit
+    to a positive finite cap to try nonsaturated gap-one instances with at least
+    half of the free layers forced. This probe also receives at most10% of the
+    remaining time. Its selection is an empirical scheduling rule.
     """
 
     def __init__(self, *args, anchored_split_preprocessing_time_limit=1.0,
-                 anchored_split_max_extra=5, anchored_split_time_limit=None, **kwargs):
+                 anchored_split_max_extra=5, anchored_split_time_limit=None,
+                 anchored_split_probe_time_limit=0.0, **kwargs):
         for name, cap in (("anchored_split_preprocessing_time_limit", anchored_split_preprocessing_time_limit),
-                          ("anchored_split_time_limit", anchored_split_time_limit)):
+                          ("anchored_split_time_limit", anchored_split_time_limit),
+                          ("anchored_split_probe_time_limit", anchored_split_probe_time_limit)):
             if cap is None and name == "anchored_split_time_limit":
                 continue
             if (isinstance(cap, bool) or not isinstance(cap, numbers.Real)
@@ -51,6 +58,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         self.anchored_split_preprocessing_time_limit = anchored_split_preprocessing_time_limit
         self.anchored_split_max_extra = anchored_split_max_extra
         self.anchored_split_time_limit = anchored_split_time_limit
+        self.anchored_split_probe_time_limit = anchored_split_probe_time_limit
         super().__init__(*args, **kwargs)
 
     def _prepare_anchored_split(self, lowerbound):
@@ -128,11 +136,17 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         upper = self._incumbent_upper_bound()
         max_extra = min(self.anchored_split_max_extra, options.get("split_weights_max_extra", float("inf")))
         j = k - data["width"] if data else -1
-        if not (data and 3 <= j <= max_extra and data["required_free"] == 2 * j and upper == k + 1):
+        common_gate = data and 3 <= j <= max_extra and upper == k + 1
+        saturated = common_gate and data["required_free"] == 2 * j
+        probe = (common_gate and self.anchored_split_probe_time_limit > 0
+                 and j <= data["required_free"] < 2 * j)
+        if not (saturated or probe):
             return super()._decide_split_k(k)
         start = time.perf_counter()
         remaining = self.time_limit - self.solve_time_elapsed
         caps = [remaining]
+        if probe:
+            caps.extend([self.anchored_split_probe_time_limit, 0.1 * remaining])
         for cap in (self.anchored_split_time_limit, options.get("split_weights_mfdw_time_limit")):
             if cap is not None:
                 caps.append(cap)
@@ -159,6 +173,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
                 status = "kTimeLimit"
         self._bounds_statistics.setdefault("anchored_auto_decisions", []).append(
             dict(k=k, j=j, anchor=data["name"], status=status, budget=budget,
+                 stage="probe" if probe else "saturated",
                  time=time.perf_counter() - start, model_stats=model.solve_statistics))
         if model.is_solved() and model.is_valid_solution():
             return "solved", model

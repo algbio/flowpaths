@@ -72,7 +72,8 @@ def test_explicit_lowerbound_off_is_preserved():
     assert "anchored_auto_lowerbound" not in model._bounds_statistics
 
 
-@pytest.mark.parametrize("name", ["anchored_split_preprocessing_time_limit", "anchored_split_time_limit"])
+@pytest.mark.parametrize("name", ["anchored_split_preprocessing_time_limit", "anchored_split_time_limit",
+                                  "anchored_split_probe_time_limit"])
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"), -1, "1"])
 def test_time_caps_reject_invalid_values(name, value):
     G, _ = three_bubbles()
@@ -95,3 +96,25 @@ def test_preprocessing_cap_requires_number_and_zero_disables_work():
         anchored_split_max_extra=0, anchored_split_time_limit=0)
     assert model._prepare_anchored_split(1) is None
     assert model._bounds_statistics["anchored_auto_scope"] == "no time"
+
+
+@pytest.mark.parametrize("cap,expected_probe", [(0, False), (0.5, True), (10, True)])
+def test_optional_half_covered_probe_respects_remaining_budget(monkeypatch, cap, expected_probe):
+    G, solution = three_bubbles()
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int, anchored_split_probe_time_limit=cap,
+        optimization_options={"optimize_with_greedy": False, "optimize_with_split_weights": True},
+        solver_options={"external_solver": "highs", "threads": 1, "tolerance": 1e-6, "time_limit": 10})
+    incumbent = _GivenDecomposition(model, solution, solution["weights"])
+    monkeypatch.setattr(model, "_best_incumbent", lambda: incumbent)
+    data = model._prepare_anchored_split(9)
+    # Deliberately retain only a weaker valid deduction: three of the six
+    # incomparable forced edges. The native builder still derives its own rows.
+    data["required_free"] = 3
+    model._lowerbound_k = 9
+    status, found = model._decide_split_k(9)
+    decisions = model._bounds_statistics.get("anchored_auto_decisions", [])
+    assert bool(decisions) == expected_probe
+    if expected_probe:
+        assert status == "solved" and found.is_valid_solution()
+        assert decisions[0]["stage"] == "probe"
+        assert 0 < decisions[0]["budget"] <= min(cap, 1)
