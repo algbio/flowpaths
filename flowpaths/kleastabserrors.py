@@ -1,3 +1,4 @@
+import math
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
@@ -512,7 +513,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.max_flow_value = max(0, self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)
@@ -747,7 +749,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
-            ub=self.w_max,
+            ub={representative: max(f_u_v, sum(self.solution_weights_superset) - f_u_v)
+                for (_, f_u_v, _, representative) in self._edge_error_groups},
             var_type="integer" if self.weight_type == int else "continuous",
         )
 

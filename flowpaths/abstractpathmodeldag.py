@@ -986,7 +986,9 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         `margin` is for models that need to lower the weights to a value in a slightly larger interval.
         """
         if not self.optimize_with_tight_weight_bounds:
-            return default_ub
+            required = self._get_subpath_constraints_min_weight(weight_type) if self.num_input_subpath_constraints else 0
+            bound = max(default_ub, required)
+            return math.ceil(bound) if weight_type is int else bound
 
         # max_flow_value is -inf if all edges are ignored
         weights_ub = max(0, max_flow_value)

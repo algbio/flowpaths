@@ -12,6 +12,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 from flowpaths.utils import exactflow
+from flowpaths.utils import solverwrapper as sw
 import copy
 
 
@@ -440,6 +441,12 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # Replacing w with W (with ceil(W) for integer weights) thus does not increase the absolute value of any residual,
         # and does not change the other terms of the objective (and the constraints), so some optimal solution has all weights <= W.
         self.w_max = math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value
+        if self.subpath_constraints:
+            required_weight = subpath_constraints_min_weight
+            if required_weight is None:
+                required_weight = 1 if self.weight_type is int else self.subpath_constraints_min_weight_tolerance_factor * (
+                    solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+            self.w_max = max(self.w_max, math.ceil(required_weight) if self.weight_type is int else required_weight)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         # Upper bound on the explained flow phi_e (sum of the weights of the paths through an edge e)
         if self.solution_weights_superset is None:

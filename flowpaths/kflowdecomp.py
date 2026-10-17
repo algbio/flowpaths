@@ -200,11 +200,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         # Check that the flow is positive and get max flow value
         self.flow_attr = flow_attr
-        self.w_max = self.weight_type(
+        self.w_max = self.weight_type(max(0,
             self.G.get_max_flow_value_and_check_non_negative_flow(
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
             )
-        )
+        ))
 
         if k <= 0 or not isinstance(k, int):
             utils.logger.error(f"{__name__}: k must be a positive integer, not {k}")
@@ -335,6 +335,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # On the edges of the model graph (see _contract_graph()), the bound is the smallest flow value of the edges of self.G 
         # attached to the edge (all of them if the model is feasible), and self.w_max if there is none.
         # (core helper, see AbstractSourceSinkModel._get_weight_product_ub())
+        self.w_max = self._get_path_weights_ub(self.w_max, self.weight_type, self.w_max)
         model_edge_pi_ubs = {edge: self._get_weight_product_ub(edge, self.w_max) for edge in self.G_model.edges()}
         self.pi_ubs = {(u, v, i): model_edge_pi_ubs[(u, v)] for (u, v, i) in self.edge_indexes}
         if self.optimize_with_tight_weight_bounds:
