@@ -70,6 +70,7 @@ import networkx as nx
 
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
+from flowpaths.utils import timebudget
 
 INF = float("inf")
 
@@ -370,7 +371,8 @@ class MFDWModel:
       soon as it finds a solution with this number of paths).
     - `upperbound: int`: if given, only solutions with at most this number of paths are searched (for example, one
       less than the size of a known decomposition); the model is infeasible if there is none.
-    - `solver_options: dict`: the solver options.
+    - `solver_options: dict`: the solver options. The time limit includes constructor preprocessing and model
+      construction; the native solver receives only the time remaining.
     - `weight_count_bounds: dict`: optional `{weight: (lo, hi)}`: the number of paths of that weight is between `lo`
       and `hi` (valid rows when every decomposition searched for has these multiplicities, e.g. the complete candidate
       multisets of the split weights, `flowpaths/utils/splitweights.py`).
@@ -391,6 +393,7 @@ class MFDWModel:
     ):
         import flowpaths.stdag as stdag
 
+        timebudget.start(self, solver_options)
         self.stG = stdag.stDAG(G)
         self.flow_attr = flow_attr
         self.edges_to_ignore = set(edges_to_ignore or [])
@@ -414,10 +417,22 @@ class MFDWModel:
 
     def solve(self) -> bool:
         start_time = time.perf_counter()
+        try:
+            return self._solve_within_budget()
+        except sw.ModelBuildTimeLimitError:
+            self.solve_statistics["mfdw_status"] = "kTimeLimit"
+            return False
+        finally:
+            self.solve_statistics["mfdw_solve_time"] = time.perf_counter() - start_time
+
+    def _solve_within_budget(self) -> bool:
         stG = self.stG
         weights = self.weights
         if len(weights) == 0:
             # all flow values are 0: leave this case to the models searching over k
+            return False
+        if timebudget.remaining(self) <= 0:
+            self.solve_statistics["mfdw_status"] = "kTimeLimit"
             return False
 
         # x[(u, v, i)] = number of paths of weight weights[i] through (u, v); at most f(e) // weights[i] on a
@@ -434,7 +449,14 @@ class MFDWModel:
                     indexes.append((u, v, i))
                     upper_bounds.append(f // w)
 
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        left = timebudget.remaining(self)
+        if left <= 0:
+            self.solve_statistics["mfdw_status"] = "kTimeLimit"
+            return False
+        options = timebudget.solver_options(self, self.solver_options)
+        if left < float("inf"):
+            options["build_time_limit"] = min(options.get("build_time_limit", float("inf")), left)
+        self.solver = sw.SolverWrapper(**options)
         x = self.solver.add_variables(indexes, name_prefix="mfdw_x", lb=0, ub=upper_bounds, var_type="integer")
         index_set = set(indexes)
 
@@ -486,6 +508,9 @@ class MFDWModel:
 
         self.solve_statistics["mfdw_num_weights"] = len(weights)
         self.solve_statistics["mfdw_num_variables"] = len(indexes)
+        if not timebudget.apply_to_solver(self):
+            self.solve_statistics["mfdw_status"] = "kTimeLimit"
+            return False
         self.solver.optimize()
         status = self.solver.get_model_status()
         self.solve_statistics["mfdw_status"] = status
@@ -498,7 +523,6 @@ class MFDWModel:
                 self.solve_statistics["mfdw_num_paths"] = len(self._solution["paths"])
                 self.solve_statistics["mfdw_optimal"] = status == "kOptimal"
 
-        self.solve_statistics["mfdw_solve_time"] = time.perf_counter() - start_time
         return self._is_solved
 
     def _decompose(self, values: dict):

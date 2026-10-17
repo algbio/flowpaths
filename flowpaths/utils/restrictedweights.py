@@ -60,6 +60,7 @@ import time
 from . import antichains
 from . import mfdbounds
 from . import preprocessingcache
+from .solverwrapper import ModelBuildTimeLimitError
 from .logging import logger
 
 # Defaults of the optimization options
@@ -290,12 +291,33 @@ def run_probe(mfd, fd_model, k: int):
     if engine not in RESTRICTED_WEIGHT_ENGINES:
         raise ValueError(f"restricted_weights_engine must be one of {RESTRICTED_WEIGHT_ENGINES}, not {engine!r}")
     remaining = mfd.time_limit - mfd.solve_time_elapsed
-    deadline = time.perf_counter() + max(0.0, min(fraction * remaining, cap if cap is not None else float("inf")))
+    fraction_budget = fraction * remaining if fraction > 0 else 0.0
+    deadline = time.perf_counter() + max(0.0, min(remaining, fraction_budget,
+                                               cap if cap is not None else float("inf")))
+
+    def probe_options():
+        left = min(deadline - time.perf_counter(), mfd.time_limit - mfd.solve_time_elapsed)
+        if left <= 0:
+            return None
+        options = copy.deepcopy(mfd.solver_options)
+        if left < float("inf"):
+            options["time_limit"] = max(left, 1e-3)
+            options["build_time_limit"] = min(options.get("build_time_limit", float("inf")), left)
+        return options
+
+    def solve_probe(probe):
+        # Constructor work and earlier candidate stages belong to this same
+        # probe deadline. Both engines refresh native time after their build.
+        probe._time_budget_start = start_time
+        probe._time_budget_limit = deadline - start_time
+        probe.solve()
 
     if getattr(mfd, "_restricted_weights", None) is None:
         mfd._restricted_weights = []
         for method in _stages(optimization_options.get("restricted_weights_set", restricted_weights_set)):
             budget = deadline - time.perf_counter()
+            if budget <= 0:
+                break
             weights = candidate_weights(mfd.G, mfd.flow_attr, mfd.edges_to_ignore, mfd.weight_type, method,
                                         mfd.solver_options, time_limit=budget if budget < float("inf") else None,
                                         stats=stats)
@@ -320,35 +342,42 @@ def run_probe(mfd, fd_model, k: int):
                 break
             continue
         tried.append(weights)
-        solver_options = copy.deepcopy(mfd.solver_options)
-        if budget < float("inf"):
-            solver_options["time_limit"] = max(budget, 1e-3)
+        solver_options = probe_options()
+        if solver_options is None:
+            break
         probe_start = time.perf_counter()
         probe = None
-        if use_mfdw:
-            try:
-                probe = mfdbounds.MFDWModel(G=mfd.G, flow_attr=mfd.flow_attr, edges_to_ignore=mfd.edges_to_ignore,
-                                            weights=weights, lowerbound=k, upperbound=k, solver_options=solver_options)
-            except ValueError:
-                probe = None
-            if probe is not None:
-                probe.solve()
-                status = "solved" if probe.is_solved() else str(probe.solve_statistics.get("mfdw_status"))
-        if probe is None:
-            probe = _layered_probe(mfd, k, weights, encoding, free_layers, solver_options)
-            probe.solve()
-            status = "solved" if probe.is_solved() else str(
-                probe.solver.get_model_status() if getattr(probe, "solver", None) is not None else "none")
+        status = "kTimeLimit"
+        try:
+            if use_mfdw:
+                try:
+                    probe = mfdbounds.MFDWModel(G=mfd.G, flow_attr=mfd.flow_attr, edges_to_ignore=mfd.edges_to_ignore,
+                                                weights=weights, lowerbound=k, upperbound=k, solver_options=solver_options)
+                except ValueError:
+                    probe = None
+                if probe is not None:
+                    solve_probe(probe)
+                    status = "solved" if probe.is_solved() else str(probe.solve_statistics.get("mfdw_status"))
+            if probe is None:
+                solver_options = probe_options()
+                if solver_options is not None:
+                    probe = _layered_probe(mfd, k, weights, encoding, free_layers, solver_options)
+                    solve_probe(probe)
+                    status = "solved" if probe.is_solved() else str(
+                        probe.solver.get_model_status() if getattr(probe, "solver", None) is not None else "none")
+        except ModelBuildTimeLimitError:
+            # A short probe build cap does not exhaust the parent's fallback budget.
+            status = "kTimeLimit"
         elapsed = time.perf_counter() - probe_start
         stats["restricted_weights_probe_calls"] = stats.get("restricted_weights_probe_calls", 0) + 1
         stats["restricted_weights_probe_time"] = stats.get("restricted_weights_probe_time", 0.0) + elapsed
         stats.setdefault("restricted_weights_probe_status", []).append(
             [k, name, "mfdw" if isinstance(probe, mfdbounds.MFDWModel) else "layered", status, round(elapsed, 4)])
-        if probe.is_solved() and not probe.is_valid_solution():
+        if probe is not None and probe.is_solved() and not probe.is_valid_solution():
             # (numerically invalid, e.g. weights of millions with the integrality tolerance: not used, E42 in the notes)
             stats["restricted_weights_probe_status"][-1][3] = "invalid"
             logger.warning(f"{__name__}: the restricted-weight probe returned an invalid solution at k = {k}; not used")
-        elif probe.is_solved() and len(probe.get_solution(remove_empty_paths=True)["paths"]) <= k:
+        elif probe is not None and probe.is_solved() and len(probe.get_solution(remove_empty_paths=True)["paths"]) <= k:
             stats["restricted_weights_probe_certified"] = k
             stats["restricted_weights_probe_certified_set"] = name
             probe.solve_statistics["restricted_weights_probe_certified"] = k
