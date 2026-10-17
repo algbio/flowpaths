@@ -70,3 +70,28 @@ def test_explicit_lowerbound_off_is_preserved():
         optimization_options={"use_split_weights_lowerbound": False})
     model.get_lowerbound_k()
     assert "anchored_auto_lowerbound" not in model._bounds_statistics
+
+
+@pytest.mark.parametrize("name", ["anchored_split_preprocessing_time_limit", "anchored_split_time_limit"])
+@pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"), -1, "1"])
+def test_time_caps_reject_invalid_values(name, value):
+    G, _ = three_bubbles()
+    with pytest.raises(ValueError, match=name):
+        AnchoredSplitAutoMFD(G, "flow", **{name: value})
+
+
+@pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -1, 2.0, "2", None])
+def test_max_extra_rejects_invalid_values(value):
+    G, _ = three_bubbles()
+    with pytest.raises(ValueError, match="anchored_split_max_extra"):
+        AnchoredSplitAutoMFD(G, "flow", anchored_split_max_extra=value)
+
+
+def test_preprocessing_cap_requires_number_and_zero_disables_work():
+    G, _ = three_bubbles()
+    with pytest.raises(ValueError, match="anchored_split_preprocessing_time_limit"):
+        AnchoredSplitAutoMFD(G, "flow", anchored_split_preprocessing_time_limit=None)
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int, anchored_split_preprocessing_time_limit=0,
+        anchored_split_max_extra=0, anchored_split_time_limit=0)
+    assert model._prepare_anchored_split(1) is None
+    assert model._bounds_statistics["anchored_auto_scope"] == "no time"

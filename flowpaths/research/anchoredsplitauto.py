@@ -11,6 +11,8 @@ an independently validated universal replacement for AUTO. It deliberately
 excludes subpath constraints, ignored edges, noninteger weights and nonconserved
 flows. Native timeouts never raise a lower bound.
 """
+import math
+import numbers
 import time
 
 import networkx as nx
@@ -24,7 +26,8 @@ from flowpaths.utils.solverwrapper import ModelBuildTimeLimitError
 class AnchoredSplitAutoMFD(MinFlowDecomp):
     """Experimental MinFlowDecomp; invoke explicitly, usually with mode='auto'.
 
-    Preprocessing is capped at min(1 second, 2% of remaining time) by default.
+    Preprocessing has a cooperative cap of min(1 second, 2% of remaining time)
+    by default: cut generation and matching can overrun before the next check.
     The native compact stage uses the remaining time, unless explicitly capped
     here or by split_weights_mfdw_time_limit. Existing manual split-off switches
     and an explicit split_weights_max_extra are respected.
@@ -32,6 +35,17 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
 
     def __init__(self, *args, anchored_split_preprocessing_time_limit=1.0,
                  anchored_split_max_extra=5, anchored_split_time_limit=None, **kwargs):
+        for name, cap in (("anchored_split_preprocessing_time_limit", anchored_split_preprocessing_time_limit),
+                          ("anchored_split_time_limit", anchored_split_time_limit)):
+            if cap is None and name == "anchored_split_time_limit":
+                continue
+            if (isinstance(cap, bool) or not isinstance(cap, numbers.Real)
+                    or not math.isfinite(cap) or cap < 0):
+                raise ValueError(f"{name} must be a finite nonnegative number")
+        if (isinstance(anchored_split_max_extra, bool)
+                or not isinstance(anchored_split_max_extra, numbers.Integral)
+                or anchored_split_max_extra < 0):
+            raise ValueError("anchored_split_max_extra must be a nonnegative integer")
         self._anchored_prepared = False
         self._anchored_data = None
         self.anchored_split_preprocessing_time_limit = anchored_split_preprocessing_time_limit
