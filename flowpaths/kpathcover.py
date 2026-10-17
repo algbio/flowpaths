@@ -188,7 +188,7 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         # flowpaths/utils/constraintgaps.py) before the minimum flow cover, which needs contiguous constraints (the parent
         # class fills them otherwise; here they are already filled)
         if self.optimization_options.get("optimize_with_constraint_gap_filling", False) \
-                and self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+                and subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) \
                 and not self._constraints_relaxed and constraintgaps.has_gaps(self.subpath_constraints):
             self.subpath_constraints, gap_stats = constraintgaps.fill_unique_gaps(self.G, self.subpath_constraints)
             self._constraint_gap_filling_stats_kpc = gap_stats
@@ -257,7 +257,7 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         without the source and sink of the stDAG), or `None` if it does not apply.
         """
         import time
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)
         if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
             return None
         # (partially used constraints: NP-hard in general, the ILP is used)

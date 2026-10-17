@@ -287,7 +287,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
             constraints=self.subpath_constraints,
             edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
-            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1),
+            full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr),
             constraints_relaxed=self._subpath_constraints_relaxed,
             weight_type_converted=weight_type_converted)
         self.solver_options = solver_options
@@ -621,7 +621,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         `constraint_flow_check_time`.
         """
         # (not with partially used constraints: the theorem needs every constraint, flowpaths/utils/subpathused.py)
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) \
             and not self._subpath_constraints_relaxed
         if len(self.subpath_constraints) == 0 or not full_coverage or not self.optimization_options.get(
                 "check_constraint_flow_feasibility", MinFlowDecomp.check_constraint_flow_feasibility):
@@ -641,7 +641,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _constrained_width_items(self, stG):
         """The required edges and the constraints of the constrained width (see `_constrained_width_lowerbound`), or
         `None` if the polynomial algorithm does not apply (gapped constraints, or not full coverage)."""
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) \
             and not self._subpath_constraints_relaxed
         if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
             return None
@@ -919,7 +919,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         from flowpaths.utils import fdscsafety
         statistics = self._bounds_statistics
         start = time.perf_counter()
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)
         min_weight = self.subpath_constraints_min_weight
         if len(self.subpath_constraints) == 0:
             statistics["fdsc_heuristic_status"] = "skipped: no subpath constraints"
@@ -1312,7 +1312,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self._subpath_constraints_relaxed:
             return []
         coverage = self.subpath_constraints_coverage if self.subpath_constraints_coverage_length is None else self.subpath_constraints_coverage_length
-        full_coverage = coverage >= 1
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)
         subgraph_constraints = []
         for constraint in self.subpath_constraints:
             edges_in_window = [e for e in constraint if subgraph.has_edge(*e)]

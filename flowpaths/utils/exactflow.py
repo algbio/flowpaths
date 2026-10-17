@@ -42,7 +42,7 @@ from collections import defaultdict
 import networkx as nx
 
 from flowpaths.utils.logging import logger
-from flowpaths.utils import preprocessingcache
+from flowpaths.utils import preprocessingcache, subpathused
 
 # Relative tolerance of "f is a flow" and of "the decomposition explains f exactly" with float flow values (integer
 # flow values are compared exactly)
@@ -531,7 +531,7 @@ def _decompositions(model, status: dict):
         except Exception as e:  # a heuristic only (e.g. its time-out)
             logger.debug(f"{__name__}: the catfish heuristic failed: {e}")
         return
-    full_coverage = model.subpath_constraints_coverage == 1 and model.subpath_constraints_coverage_length in (None, 1)
+    full_coverage = subpathused.full_coverage(model.G, model.subpath_constraints, model.subpath_constraints_coverage, model.subpath_constraints_coverage_length, model.length_attr)
     contiguous = all(all(a[1] == b[0] for a, b in zip(c[:-1], c[1:])) for c in constraints if len(c) > 0)
     if not (full_coverage and contiguous and 0 < min_weight <= 1):
         return

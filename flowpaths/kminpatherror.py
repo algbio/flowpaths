@@ -485,7 +485,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
-            full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr),
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
@@ -565,8 +565,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             # edges of positive flow on no annotated path and those of T(U) (see annotatedpaths.mpe_trusted_edges)
             self.optimization_options["trusted_edges_for_safety"] = annotatedpaths.mpe_trusted_edges(self)
             if len(self.subpath_constraints) > 0 and not constraints_relaxed and (
-                    (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None)
-                    or subpath_constraints_coverage_length == 1):
+                    subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr)):
                 for constraint in self.subpath_constraints:
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
                 self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)

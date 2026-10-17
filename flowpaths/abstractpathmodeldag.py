@@ -356,8 +356,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # also with partially used constraints: a path covers the filled constraint iff it covers the constraint.
         self._constraint_gap_filling_stats = None
         if (optimization_options or {}).get("optimize_with_constraint_gap_filling", AbstractPathModelDAG.optimize_with_constraint_gap_filling) \
-                and len(self.subpath_constraints) > 0 and self.subpath_constraints_coverage == 1 \
-                and self.subpath_constraints_coverage_length in (None, 1) and constraintgaps.has_gaps(self.subpath_constraints):
+                and len(self.subpath_constraints) > 0 and subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) and constraintgaps.has_gaps(self.subpath_constraints):
             self.subpath_constraints, self._constraint_gap_filling_stats = constraintgaps.fill_unique_gaps(
                 self.G, self.subpath_constraints)
         # The input constraints and their requirement, for the checks of the solutions (_subpath_constraints_used_flags)
@@ -911,7 +910,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """
         if not self.optimize_with_constraint_clique_cuts or self.num_input_subpath_constraints < 3:
             return
-        if not (self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)):
+        if not (subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)):
             return
         start = time.perf_counter()
         lists = self._get_input_subpath_constraints_model()
@@ -1105,7 +1104,7 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
                 - safe paths computed when `self.optimize_with_safe_paths` is enabled,
                 - maximal safe sequences via dominators when `self.optimize_with_safe_sequences` is enabled,
                 - safe sequences derived by extending each subpath constraint in `self.subpath_constraints` when `self.optimize_with_subpath_constraints_as_safe_sequences` is enabled 
-                (and coverage settings match: `self.subpath_constraints_coverage == 1` and `self.subpath_constraints_coverage_length in [1, None]`).
+                (with full coverage of every named positive-coefficient element; zero-length elements disable this rule).
 
             If `self.trusted_edges_for_safety` is not set, a warning is logged.
 
