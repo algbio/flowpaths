@@ -94,3 +94,16 @@ def test_real_inner_mfdw_probe_charges_all_stages(monkeypatch, constructor, buil
         if build_cap is not None:
             expected_build = min(expected_build, build_cap)
         assert options_seen[0]["build_time_limit"] == expected_build
+
+
+@pytest.mark.parametrize("fraction,cap", [(0, 10), (1, 0)])
+def test_disabled_probe_with_unlimited_parent_starts_no_candidate(monkeypatch, fraction, cap):
+    parent = SimpleNamespace(time_limit=float("inf"), solve_time_elapsed=0,
+        optimization_options={"optimize_with_restricted_weights_probe": True,
+            "restricted_weights_time_fraction": fraction, "restricted_weights_time_limit": cap},
+        _bounds_statistics={}, subpath_constraints=[], solver_options={})
+    fd = SimpleNamespace(is_solved=lambda: False)
+    monkeypatch.setattr(restrictedweights, "candidate_weights",
+        lambda *args, **kwargs: pytest.fail("disabled probe must not prepare candidates"))
+    assert restrictedweights.run_probe(parent, fd, 2) is fd
+    assert parent._restricted_weights == []
