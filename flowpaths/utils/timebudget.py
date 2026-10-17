@@ -34,9 +34,13 @@ def start(model, solver_options) -> None:
 def remaining(model) -> float:
     start_time = getattr(model, "_time_budget_start", None)
     limit = getattr(model, "_time_budget_limit", float("inf"))
-    if start_time is None or limit == float("inf"):
-        return float("inf")
-    return limit - (time.perf_counter() - start_time)
+    now = time.perf_counter()
+    left = float("inf") if start_time is None or limit == float("inf") else limit - (now - start_time)
+    # Feasibility children of an outer k-loop can have no local timebudget.start.
+    # Their absolute deadline still includes preprocessing, construction and the
+    # final rows added immediately before optimize().
+    deadline = getattr(model, "_solve_deadline", float("inf"))
+    return min(left, deadline - now)
 
 
 def solver_options(model, options) -> dict:

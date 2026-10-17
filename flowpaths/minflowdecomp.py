@@ -486,7 +486,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 fd_model = restrictedweights.run_probe(self, fd_model, i)
                 if not fd_model.is_solved():
                     solve_start = time.perf_counter()
-                    fd_model.solve()
+                    fd_model._solve_deadline = self.solve_time_start + self.time_limit
+                    try:
+                        fd_model.solve()
+                    except sw.ModelBuildTimeLimitError:
+                        fd_model.solver.did_timeout = True
+                        self._bounds_statistics["build_time_limit_reached_k"] = i
+                        self.solve_statistics.update(self._bounds_statistics)
+                        return False
                     self._bounds_statistics["layered_model_solve_time"] = self._bounds_statistics.get(
                         "layered_model_solve_time", 0) + time.perf_counter() - solve_start
 

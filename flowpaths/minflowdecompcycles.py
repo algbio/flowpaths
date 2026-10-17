@@ -278,7 +278,14 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     self._bounds_statistics["build_time_limit_reached_k"] = i
                     self.solve_statistics.update(self._bounds_statistics)
                     return False
-                fd_model.solve()
+                fd_model._solve_deadline = self.solve_time_start + self.time_limit
+                try:
+                    fd_model.solve()
+                except sw.ModelBuildTimeLimitError:
+                    fd_model.solver.did_timeout = True
+                    self._bounds_statistics["build_time_limit_reached_k"] = i
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
 
             self.solve_statistics = fd_model.solve_statistics
             automode.record_report(self)

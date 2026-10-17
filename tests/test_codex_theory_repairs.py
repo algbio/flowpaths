@@ -389,3 +389,38 @@ def test_mfdw_build_timeout_is_unknown_and_keeps_exact_fallback(solver, monkeypa
     assert model.get_objective_value() == 3
     assert model.solve_statistics["layered_models_built"] >= 1
     assert all(entry[3] == "kTimeLimit" for entry in model.solve_statistics["restricted_weights_probe_status"])
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("prebuild", [False, True])
+def test_outer_loop_budget_includes_full_build_and_finalization(solver, prebuild, monkeypatch):
+    model = fp.MinFlowDecomp(probe_graph(), "flow", weight_type=int,
+                             optimization_options={"optimize_with_greedy": False,
+                                                   "optimize_with_restricted_weights_probe": prebuild,
+                                                   "restricted_weights_prebuild": prebuild,
+                                                   "restricted_weights_set": [99]},
+                             solver_options={**options(solver), "time_limit": 1})
+    original_build = model._new_kflowdecomp_model
+    limits = []
+
+    def simulated_build(*args, **kwargs):
+        child = original_build(*args, **kwargs)
+        model.solve_time_start -= .5
+        original_finalize = child._finalize_product_flow_conservation
+        original_optimize = child.solver.optimize
+
+        def simulated_finalize():
+            original_finalize()
+            child._solve_deadline -= .25
+
+        def record_limit():
+            limits.append(child.solver.time_limit)
+            return original_optimize()
+
+        child._finalize_product_flow_conservation = simulated_finalize
+        child.solver.optimize = record_limit
+        return child
+
+    monkeypatch.setattr(model, "_new_kflowdecomp_model", simulated_build)
+    assert model.solve() and model.is_valid_solution()
+    assert limits and 0 < limits[0] <= .25
