@@ -20,6 +20,7 @@ from flowpaths.utils import restrictedweights
 from flowpaths.utils import safetypropagation
 from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
+from flowpaths.utils import splitfreecover
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintflow
@@ -438,7 +439,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # The split weights at k = w + j (see flowpaths/utils/splitweights.py): k decided exactly, without the
                 # kFlowDecomp model, by the candidates or a compact exact model
                 try:
-                    split_status, split_model = splitweights.mfd_decide_k(self, i)
+                    split_status, split_model = self._decide_split_k(i)
                 except sw.ModelBuildTimeLimitError:
                     utils.logger.info(f"{__name__}: build time limit reached in split decision with k = {i}")
                     self._bounds_statistics["split_weights_build_time_limit_reached_k"] = i
@@ -500,6 +501,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _decide_split_k(self, k: int):
+        """The exact split stages at k: the cut-anchored decision (`optimize_with_anchored_split`, only in its gate, see
+        flowpaths/utils/splitfreecover.py), else the split weights (`optimize_with_split_weights`). Returns
+        ("infeasible", None), ("solved", model) or (None, None)."""
+        status, model = splitfreecover.mfd_decide_k(self, k)
+        if status == "unknown":
+            return None, None
+        if status is not None:
+            return status, model
+        return splitweights.mfd_decide_k(self, k)
 
     def _loop_time_limit_reached(self, k: int) -> bool:
         if self.time_limit - self.solve_time_elapsed > 0:
@@ -1476,6 +1488,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # The split weights at k = w, w + 1, w + 2: no candidate weight multiset, no decomposition into k paths
         # (see flowpaths/utils/splitweights.py)
         self._lowerbound_k = splitweights.mfd_lower_bound(self, self._lowerbound_k)
+
+        # The mandatory-free antichain bound t + ceil(W/2) of a one-crossing cut with t edges (no ILP, see
+        # flowpaths/utils/splitfreecover.py)
+        self._lowerbound_k = splitfreecover.mfd_lower_bound(self, self._lowerbound_k)
 
         return self._lowerbound_k
 
