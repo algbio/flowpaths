@@ -11,6 +11,7 @@ an independently validated universal replacement for AUTO. It deliberately
 excludes subpath constraints, ignored edges, noninteger weights and nonconserved
 flows. Native timeouts never raise a lower bound.
 """
+import copy
 import math
 import numbers
 import time
@@ -36,14 +37,20 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
     to a positive finite cap to try nonsaturated gap-one instances with at least
     half of the free layers forced. This probe also receives at most25% of the
     remaining time. Its selection is an empirical scheduling rule.
+
+    Saturated decisions may optionally add guarded pairing rows before native
+    optimization. Set anchored_split_static_pair_time_limit to a positive cap;
+    this preprocessing also receives at most one second and5% of the native-stage budget.
     """
 
     def __init__(self, *args, anchored_split_preprocessing_time_limit=1.0,
                  anchored_split_max_extra=5, anchored_split_time_limit=None,
-                 anchored_split_probe_time_limit=0.0, **kwargs):
+                 anchored_split_probe_time_limit=0.0,
+                 anchored_split_static_pair_time_limit=0.0, **kwargs):
         for name, cap in (("anchored_split_preprocessing_time_limit", anchored_split_preprocessing_time_limit),
                           ("anchored_split_time_limit", anchored_split_time_limit),
-                          ("anchored_split_probe_time_limit", anchored_split_probe_time_limit)):
+                          ("anchored_split_probe_time_limit", anchored_split_probe_time_limit),
+                          ("anchored_split_static_pair_time_limit", anchored_split_static_pair_time_limit)):
             if cap is None and name == "anchored_split_time_limit":
                 continue
             if (isinstance(cap, bool) or not isinstance(cap, numbers.Real)
@@ -59,6 +66,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         self.anchored_split_max_extra = anchored_split_max_extra
         self.anchored_split_time_limit = anchored_split_time_limit
         self.anchored_split_probe_time_limit = anchored_split_probe_time_limit
+        self.anchored_split_static_pair_time_limit = anchored_split_static_pair_time_limit
         super().__init__(*args, **kwargs)
 
     def _prepare_anchored_split(self, lowerbound):
@@ -157,9 +165,12 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         so = self._loop_solver_options()
         so["time_limit"] = budget
         so["build_time_limit"] = min(so.get("build_time_limit", float("inf")), budget)
+        extra = {}
+        if saturated and self.anchored_split_static_pair_time_limit > 0:
+            extra["static_pair_time_limit"] = min(self.anchored_split_static_pair_time_limit, 1.0, 0.05 * budget)
         model = splitweights.SplitMFDWModel(
             self.G, self.flow_attr, data["V"], k, stG=data["stG"], anchor_cut=data["anchor"],
-            solver_options=so, decision_only=True, singleton_subset_covers=True, label_mandatory_free=True)
+            solver_options=so, decision_only=True, singleton_subset_covers=True, label_mandatory_free=True, **extra)
         # Anchor validation occurs in the constructor and belongs to this stage's budget.
         left = deadline - time.perf_counter()
         status = "kTimeLimit"
@@ -174,7 +185,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         self._bounds_statistics.setdefault("anchored_auto_decisions", []).append(
             dict(k=k, j=j, anchor=data["name"], status=status, budget=budget,
                  stage="probe" if probe else "saturated",
-                 time=time.perf_counter() - start, model_stats=model.solve_statistics))
+                 time=time.perf_counter() - start, model_stats=copy.deepcopy(model.solve_statistics)))
         if model.is_solved() and model.is_valid_solution():
             return "solved", model
         if status == "kInfeasible":

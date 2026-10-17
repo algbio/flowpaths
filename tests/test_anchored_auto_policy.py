@@ -1,4 +1,6 @@
 """Correctness and opt-in boundaries of the experimental anchored AUTO policy."""
+import json
+
 import networkx as nx
 import pytest
 
@@ -51,6 +53,9 @@ def test_native_policy_and_manual_overrides(monkeypatch, override, uses_compact)
     assert model.get_objective_value() == 9
     assert model.is_valid_solution()
     assert bool(model.solve_statistics.get("anchored_auto_decisions")) == uses_compact
+    # Accepted native children receive parent statistics. Their saved stage
+    # statistics must remain a snapshot, not a reference back to the parent.
+    json.dumps(model.solve_statistics, default=list)
 
 
 @pytest.mark.parametrize("kwargs", [
@@ -73,7 +78,7 @@ def test_explicit_lowerbound_off_is_preserved():
 
 
 @pytest.mark.parametrize("name", ["anchored_split_preprocessing_time_limit", "anchored_split_time_limit",
-                                  "anchored_split_probe_time_limit"])
+                                  "anchored_split_probe_time_limit", "anchored_split_static_pair_time_limit"])
 @pytest.mark.parametrize("value", [True, False, float("nan"), float("inf"), -float("inf"), -1, "1"])
 def test_time_caps_reject_invalid_values(name, value):
     G, _ = three_bubbles()
@@ -118,3 +123,30 @@ def test_optional_half_covered_probe_respects_remaining_budget(monkeypatch, cap,
         assert status == "solved" and found.is_valid_solution()
         assert decisions[0]["stage"] == "probe"
         assert 0 < decisions[0]["budget"] <= min(cap, 2.5)
+
+
+@pytest.mark.parametrize("required,cap,expected", [(6, 1, True), (3, 1, False), (6, 0, False)])
+def test_static_pair_prepass_only_in_explicit_saturated_stage(monkeypatch, required, cap, expected):
+    from flowpaths.utils import splitweights
+    G, solution = three_bubbles()
+    model = AnchoredSplitAutoMFD(G, "flow", weight_type=int,
+        anchored_split_probe_time_limit=15, anchored_split_static_pair_time_limit=cap,
+        optimization_options={"optimize_with_greedy": False, "optimize_with_split_weights": True},
+        solver_options={"external_solver": "highs", "threads": 1, "tolerance": 1e-6, "time_limit": 10})
+    incumbent = _GivenDecomposition(model, solution, solution["weights"])
+    monkeypatch.setattr(model, "_best_incumbent", lambda: incumbent)
+    model._prepare_anchored_split(9)["required_free"] = required
+    model._lowerbound_k = 9
+    original = splitweights.SplitMFDWModel
+    requests = []
+
+    def build(*args, **kwargs):
+        requests.append(kwargs.get("static_pair_time_limit", 0))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(splitweights, "SplitMFDWModel", build)
+    status, found = model._decide_split_k(9)
+    assert status == "solved" and found.is_valid_solution()
+    assert len(requests) == 1
+    assert bool(requests[0]) == expected
+    assert requests[0] <= 0.5  # Also below the hard one-second preprocessing cap.
