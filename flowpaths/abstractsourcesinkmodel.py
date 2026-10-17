@@ -192,6 +192,10 @@ class AbstractSourceSinkModel(safetycuts.SafetyCutsMixin, safetyrestarts.SafetyR
         self._finalize_safety_cuts()
         # Product flow conservation of the declared product families (see flowpaths/utils/productflowconservation.py)
         self._finalize_product_flow_conservation()
+        # Research option: one root-LP price vector for many target-avoidance
+        # certificates. It never relabels already distinguished layers.
+        from flowpaths.utils import dualpathsafety
+        dualpathsafety.before_solve(self)
         # The MIP start of the cover-then-weights incumbent, or of the best heuristic solution (see flowpaths/utils/coverweights.py)
         from flowpaths.utils import coverweights
         coverweights.before_solve(self)
