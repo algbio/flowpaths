@@ -179,3 +179,17 @@ def test_integer_weight_bounds_round_fractional_flows_up(solver, cls):
     assert m.solve() and m.is_valid_solution()
     assert m.get_solution()["weights"] == [2]
     assert m.get_objective_value() == pytest.approx(.0625, abs=1e-6)
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_least_squares_cycles_default_domain_product_cap(solver):
+    """Default options (no explicit domain), noisy flows: two cycles a,h,b,a and a,h,c,a share a->h (observed 5,
+    all other edges 5). One walk traversing both cycles with weight 4 explains 8 on a->h: 6 * 1 + 3^2 = 15, the
+    unique integer optimum. The old product cap k * F = 5 forbade explaining more than 5 on a->h (c531347: 50-55)."""
+    G = nx.DiGraph()
+    for u, v in [("s", "a"), ("a", "h"), ("h", "b"), ("b", "a"), ("h", "c"), ("c", "a"), ("a", "t")]:
+        G.add_edge(u, v, flow=5)
+    m = fp.kLeastSquaresCycles(G, "flow", k=1, weight_type=int, solver_options=options(solver))
+    assert m.solve() and m.is_valid_solution()
+    assert m.get_objective_value() == pytest.approx(15)
+    assert m.get_solution()["weights"] == [4]
