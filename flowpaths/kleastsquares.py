@@ -373,7 +373,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         constraints_relaxed = subpathused.relaxed_for(
             self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
         constraints_hold = len(self.subpath_constraints) > 0 and not constraints_relaxed and (
-            (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None) or subpath_constraints_coverage_length == 1)
+            subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr))
 
         self.k = k
         if self.k is None:
@@ -405,7 +405,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
-            full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr),
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
@@ -440,6 +440,12 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # Replacing w with W (with ceil(W) for integer weights) thus does not increase the absolute value of any residual,
         # and does not change the other terms of the objective (and the constraints), so some optimal solution has all weights <= W.
         self.w_max = math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value
+        if self.subpath_constraints:
+            required_weight = subpath_constraints_min_weight
+            if required_weight is None:
+                required_weight = 1 if self.weight_type is int else self.subpath_constraints_min_weight_tolerance_factor * (
+                    solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+            self.w_max = max(self.w_max, math.ceil(required_weight) if self.weight_type is int else required_weight)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         # Upper bound on the explained flow phi_e (sum of the weights of the paths through an edge e)
         if self.solution_weights_superset is None:

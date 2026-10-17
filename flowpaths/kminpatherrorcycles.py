@@ -1,3 +1,4 @@
+import math
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
@@ -303,6 +304,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
@@ -362,6 +364,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 preprocessingcache.cached(
                     preprocessingcache.cache_for_st_graph(optimization_options, self.G), "edge_max_reachable_value",
                     lambda: self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr), anchor=self.G),
+                ignored_edges=self.edges_to_ignore,
+                optimization_options=self.optimization_options, G=self.G,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
@@ -398,6 +402,14 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.path_weights_ub = self._get_walk_weights_ub(
             max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
         )
+
+        # For fixed walk supports, weights at their required minimum and slack
+        # max(F, required weight) on every layer give a feasible slack allocation:
+        # |f-sum(w*x)| <= max(F,W) sum(x).  Thus some optimum on these supports
+        # has total slack <= k*max(F,W), independently of traversal counts.
+        self.w_max = self.k * max(0, self.max_flow_value, self.path_weights_ub)
+        if self.weight_type == int:
+            self.w_max = math.ceil(self.w_max)
 
         # walk weights 
         self.path_weights_vars = self.solver.add_variables(

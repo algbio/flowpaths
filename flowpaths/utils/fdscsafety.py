@@ -720,9 +720,9 @@ def model_instance(model):
     min_weight = getattr(model, "subpath_constraints_min_weight", None)
     if min_weight is not None and not (0 < min_weight <= 1):
         return None, "subpath_constraints_min_weight not in (0, 1]"
-    if not (model.subpath_constraints_coverage == 1 and model.subpath_constraints_coverage_length in (None, 1)):
-        return None, "partial coverage of the constraints"
     from flowpaths.utils import subpathused
+    if not subpathused.full_coverage(model.G, model.subpath_constraints, model.subpath_constraints_coverage, model.subpath_constraints_coverage_length, model.length_attr):
+        return None, "partial coverage of the constraints"
     if subpathused.is_relaxed(model):
         return None, "partially used subpath constraints"
     if getattr(model, "given_weights", None) is not None or getattr(model, "solution_weights_superset", None) is not None:

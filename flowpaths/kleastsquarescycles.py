@@ -343,8 +343,16 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
             )
         ))
-        # As in kLeastAbsErrorsCycles, this bounds the walk weights and the products (walk weight) x (edge multiplicity)
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        # This bounds weights only. Products also include the edge multiplicity.
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
+        required_weight = (self.optimization_options.get("walk_positive_weight_floor") or 0)
+        if self.subset_constraints:
+            constraint_weight = subset_constraints_min_weight
+            if constraint_weight is None:
+                constraint_weight = 1 if self.weight_type is int else self.subset_constraints_min_weight_tolerance_factor * (
+                    solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+            required_weight = max(required_weight, constraint_weight)
+        self.w_max = max(self.w_max, math.ceil(required_weight) if self.weight_type is int else required_weight)
         # Upper bound on the explained flow phi_e (sum of the products above, over all walks)
         self.phi_max = self.k * self.w_max
 
@@ -394,6 +402,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             # max_edge_repetition=self.w_max,
             max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
                 self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                ignored_edges=self.edges_to_ignore,
+                optimization_options=self.optimization_options, G=self.G,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
@@ -448,7 +458,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         If `objective_upper_bound` = U is set, then additionally |d| <= sqrt(U / c_e) in every optimal solution.
         """
         f_u_v = self.G[u][v][self.flow_attr]
-        lo, hi = f_u_v - self.phi_max, f_u_v
+        lo, hi = f_u_v - self.k * self.edge_upper_bounds[(u, v)] * self.w_max, f_u_v
         if self.objective_upper_bound is not None:
             radius = math.sqrt(lsutils.objective_upper_bound_with_slack(self.objective_upper_bound) / self.edge_error_scaling.get((u, v), 1))
             lo, hi = max(lo, -radius), min(hi, radius)
@@ -457,14 +467,20 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 raise ValueError(f"objective_upper_bound = {self.objective_upper_bound} is smaller than the minimum possible error of edge ({u},{v}), so it is smaller than the optimum.")
         return lo, hi
 
+    def _objective_bound_product_ub(self, edge) -> float:
+        return self.edge_upper_bounds[edge] * self.w_max
+
     def _encode_leastsquares_decomposition(self):
 
+        self.path_weights_ub = self.w_max
+        self.phi_max = self.k * max(self.edge_upper_bounds.values(), default=0) * self.w_max
         # pi vars
         self.pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max
+                for (u, v) in self.edge_indexes_basic for i in range(self.k)},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(

@@ -210,7 +210,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         # The auto mode (see utils/automode.py): the rules for "mpc" read only the constraint features
         self._auto_mode_report = None
         if automode.get_mode(self.optimization_options) == "auto":
-            full_coverage = subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (1, None)
+            full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr)
             relaxed = self._constraints_relaxed
             # The features read the internal constraints (edge lists of self.G): with cover_type="node" the user's
             # constraints are node lists (E59)
@@ -246,7 +246,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
         if not self._constraints_relaxed or not self.optimization_options.get(
                 "optimize_with_used_constraints_cover_bound", subpathused.optimize_with_used_constraints_cover_bound):
             return None
-        if not (self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)):
+        if not (subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)):
             return None
         start = time.perf_counter()
         budget = min(subpathused.used_constraints_cover_bound_time_limit,

@@ -74,7 +74,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         - `weight_type: int | float`, optional
             
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+            The type of the walk weights (`int` or `float`). Absolute-error variables are continuous.
 
          - `subset_constraints: list`, optional
             
@@ -320,7 +320,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.max_flow_value = max(0, self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -361,6 +362,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 preprocessingcache.cached(
                     preprocessingcache.cache_for_st_graph(optimization_options, self.G), "edge_max_reachable_value",
                     lambda: self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr), anchor=self.G),
+                ignored_edges=self.edges_to_ignore,
+                optimization_options=self.optimization_options, G=self.G,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
@@ -441,7 +444,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 representative: max(f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v)
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="continuous",
         )
 
         for u, v in self.G_model.edges():
@@ -584,12 +587,16 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             )
             for i in range(self.k)
         ]
-        # The error of every edge is the value of the error variable of its group (see _encode_leastabserrors_decomposition())
-        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
-        self.edge_errors_sol = {}
-        for (u,v) in self.edge_indexes_basic:
-            error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
-            self.edge_errors_sol[(u,v)] = round(error) if self.weight_type == int else float(error)
+        # Evaluate the mathematical absolute errors of the decoded weights. Integer
+        # weights do not make fractional observations integral, and solver residual
+        # variables can under-report by the feasibility tolerance.
+        explained = {e: 0.0 for e in self.edge_indexes_basic}
+        for path, weight in zip(self.get_solution_walks(), self.path_weights_sol):
+            for edge in zip(path, path[1:]):
+                if edge in explained:
+                    explained[edge] += weight
+        self.edge_errors_sol = {edge: abs(self.G.edges[edge][self.flow_attr] - explained[edge])
+                                for edge in self.edge_indexes_basic}
 
         if self.flow_attr_origin == "edge":
             self._solution = {

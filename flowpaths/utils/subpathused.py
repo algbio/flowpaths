@@ -79,7 +79,10 @@ def constraint_weights(G, constraints: list, length_attr: str = None, by_length:
     for constraint in constraints:
         total = 0.0
         for (u, v) in constraint:
-            total += float(G[u][v].get(length_attr, 1)) if length_attr is not None else 1.0
+            length = float(G[u][v].get(length_attr, 1)) if length_attr is not None else 1.0
+            if not math.isfinite(length) or length < 0:
+                raise ValueError("Constraint lengths must be finite and non-negative")
+            total += length
         weights.append(total)
     return weights
 
@@ -98,8 +101,6 @@ def requirement(weights: list, used: float = 1, used_length: float = None):
         required = math.ceil(used * n - 1e-9)
         return float(required), required < n
     total = float(sum(weights))
-    if used_length >= 1:
-        return total, False
     required = used_length * total
     tolerance = LENGTH_TOLERANCE * max(1.0, total)
     # relaxed if leaving out the lightest constraint still meets the requirement
@@ -123,7 +124,30 @@ def constraints_hold_entirely(model) -> bool:
     left out. The optimizations using the constraints as safe paths, trusted edges or lower bounds need this."""
     if is_relaxed(model):
         return False
-    return model.subpath_constraints_coverage == 1 and model.subpath_constraints_coverage_length in (None, 1)
+    return full_coverage(model.G, model.subpath_constraints, model.subpath_constraints_coverage,
+                         model.subpath_constraints_coverage_length, model.length_attr)
+
+
+def full_coverage(G, constraints: list, coverage: float = 1, coverage_length: float = None,
+                  length_attr: str = None) -> bool:
+    """Whether coverage requires every named edge, independently of optional use.
+
+    Length coverage one only forces positive-length elements.  Conservatively keep
+    the ordinary coverage rows when any element has zero length; producers that
+    assume whole constraints (trust, gap filling, cover flows, R_agg) must all use
+    this predicate rather than inferring full edge coverage from the fraction alone.
+    """
+    if coverage_length is None:
+        return coverage == 1
+    positive = True
+    for constraint in constraints:
+        for u, v in constraint:
+            length = float(G[u][v].get(length_attr, 1))
+            if not math.isfinite(length) or length < 0:
+                raise ValueError("Constraint lengths must be finite and non-negative")
+            if length == 0:
+                positive = False
+    return coverage == 1 and coverage_length == 1 and positive
 
 
 def option_kwargs(model) -> dict:
@@ -139,7 +163,7 @@ def relaxed_for(G, constraints: list, length_attr: str, used: float, used_length
     if len(constraints or []) == 0:
         return False
     validate(used, used_length, length_attr, caller)
-    if used >= 1 and used_length in (None, 1):
+    if used >= 1 and used_length is None:
         return False
     weights = constraint_weights(G, constraints, length_attr, by_length=used_length is not None)
     return requirement(weights, used, used_length)[1]
@@ -176,7 +200,7 @@ def solution_satisfies(G, constraints: list, paths_edges: list, weights: list, c
     enough of them (`used`, `used_length`, see the module documentation)."""
     flags = used_flags(G, constraints, paths_edges, weights, coverage, coverage_length, length_attr, min_weight,
                        tolerance, solver_tolerance)
-    if len(constraints) == 0 or (used >= 1 and used_length in (None, 1)):
+    if len(constraints) == 0 or (used >= 1 and used_length is None):
         return all(flags)
     weights_c = constraint_weights(G, constraints, length_attr, by_length=used_length is not None)
     required, relaxed = requirement(weights_c, used, used_length)

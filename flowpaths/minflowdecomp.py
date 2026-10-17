@@ -287,7 +287,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self, self.G, self.optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=None,
             constraints=self.subpath_constraints,
             edges_to_ignore=self.edges_to_ignore, error_scaling=None, given_weights=None,
-            full_coverage=self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1),
+            full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr),
             constraints_relaxed=self._subpath_constraints_relaxed,
             weight_type_converted=weight_type_converted)
         self.solver_options = solver_options
@@ -449,6 +449,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     fd_model = split_model
 
             if fd_model is None:
+                fd_model = restrictedweights.run_prebuild_probe(self, i)
+
+            if fd_model is None:
+                # A pre-build probe shares the overall budget with this build.
+                if self.time_limit < float("inf"):
+                    fd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                    if fd_solver_options["time_limit"] <= 0:
+                        return False
                 # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
                 if self._constrained_cover_is_infeasible(i, fd_solver_options):
                     continue
@@ -460,7 +468,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) != float("inf"):
                     fd_solver_options["build_time_limit"] = fd_solver_options["time_limit"]
                 try:
+                    build_start = time.perf_counter()
                     fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
+                    self._bounds_statistics["layered_model_build_time"] = self._bounds_statistics.get(
+                        "layered_model_build_time", 0) + time.perf_counter() - build_start
+                    self._bounds_statistics["layered_models_built"] = self._bounds_statistics.get("layered_models_built", 0) + 1
                 except sw.ModelBuildTimeLimitError:
                     utils.logger.info(f"{__name__}: time limit reached while building the model with k = {i}")
                     self._bounds_statistics["build_time_limit_reached_k"] = i
@@ -473,7 +485,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # The restricted-weight probe at k = i (see flowpaths/utils/restrictedweights.py)
                 fd_model = restrictedweights.run_probe(self, fd_model, i)
                 if not fd_model.is_solved():
+                    solve_start = time.perf_counter()
                     fd_model.solve()
+                    self._bounds_statistics["layered_model_solve_time"] = self._bounds_statistics.get(
+                        "layered_model_solve_time", 0) + time.perf_counter() - solve_start
 
             if fd_model.is_solved():
                 return self._accept_decomposition(fd_model)
@@ -621,7 +636,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         `constraint_flow_check_time`.
         """
         # (not with partially used constraints: the theorem needs every constraint, flowpaths/utils/subpathused.py)
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) \
             and not self._subpath_constraints_relaxed
         if len(self.subpath_constraints) == 0 or not full_coverage or not self.optimization_options.get(
                 "check_constraint_flow_feasibility", MinFlowDecomp.check_constraint_flow_feasibility):
@@ -641,7 +656,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _constrained_width_items(self, stG):
         """The required edges and the constraints of the constrained width (see `_constrained_width_lowerbound`), or
         `None` if the polynomial algorithm does not apply (gapped constraints, or not full coverage)."""
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1) \
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr) \
             and not self._subpath_constraints_relaxed
         if not full_coverage or not all(constrainedcovers.is_contiguous_edge_path(R) for R in self.subpath_constraints):
             return None
@@ -919,7 +934,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         from flowpaths.utils import fdscsafety
         statistics = self._bounds_statistics
         start = time.perf_counter()
-        full_coverage = self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in (None, 1)
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)
         min_weight = self.subpath_constraints_min_weight
         if len(self.subpath_constraints) == 0:
             statistics["fdsc_heuristic_status"] = "skipped: no subpath constraints"
@@ -1312,7 +1327,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self._subpath_constraints_relaxed:
             return []
         coverage = self.subpath_constraints_coverage if self.subpath_constraints_coverage_length is None else self.subpath_constraints_coverage_length
-        full_coverage = coverage >= 1
+        full_coverage = subpathused.full_coverage(self.G, self.subpath_constraints, self.subpath_constraints_coverage, self.subpath_constraints_coverage_length, self.length_attr)
         subgraph_constraints = []
         for constraint in self.subpath_constraints:
             edges_in_window = [e for e in constraint if subgraph.has_edge(*e)]

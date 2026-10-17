@@ -486,7 +486,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.optimization_options = automode.apply_auto_mode(
             self, self.G, optimization_options, flow_attr=self.flow_attr, weight_type=self.weight_type, k=self.k,
             constraints=self.subpath_constraints,
-            full_coverage=subpath_constraints_coverage == 1 and subpath_constraints_coverage_length in (None, 1),
+            full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr),
             constraints_relaxed=constraints_relaxed,
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
@@ -514,6 +514,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * self.weight_type(self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         if self.annotated_mode:
@@ -526,13 +527,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 raise ValueError("annotated_paths cannot be combined with path_length_factors")
             # The bound of the slacks (and of their products): a slack never needs to exceed the largest error of an
             # edge, which is at most (k + number of annotated paths) * max(max flow, rho F) (bounds of the weights)
-            import math
             bound = (self.k + len(annotated_expanded)) * max(float(self.max_flow_value),
                                                              self.novel_path_min_relative_weight * self.annotated_total_flow)
             self.w_max = max(self.w_max, self.weight_type(math.ceil(bound)) if self.weight_type == int else bound)
 
         self.path_length_ranges = path_length_ranges
         self.path_length_factors = path_length_factors
+        if any(not math.isfinite(factor) or factor < 0 for factor in path_length_factors):
+            raise ValueError("path_length_factors must be finite and non-negative")
         if len(self.path_length_ranges) != len(self.path_length_factors):
             utils.logger.error(f"{__name__}: The number of path length ranges must be equal to the number of error scale factors.")
             raise ValueError("The number of path length ranges must be equal to the number of error scale factors.")
@@ -566,8 +568,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             # edges of positive flow on no annotated path and those of T(U) (see annotatedpaths.mpe_trusted_edges)
             self.optimization_options["trusted_edges_for_safety"] = annotatedpaths.mpe_trusted_edges(self)
             if len(self.subpath_constraints) > 0 and not constraints_relaxed and (
-                    (subpath_constraints_coverage == 1.0 and subpath_constraints_coverage_length is None)
-                    or subpath_constraints_coverage_length == 1):
+                    subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr)):
                 for constraint in self.subpath_constraints:
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
                 self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
@@ -651,8 +652,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         # A slack is divided by the length factor in its edge constraints.  The old
         # k*F bound need not hold when that factor is below one, or when a constraint
-        # requires a path weight above F.  Keep this prototype scoped to ordinary
-        # DAG kMPE; the annotated model already computes its own slack bound.
+        # requires a path weight above F. The annotated model computes its bound
+        # including the fixed or ranged annotation contribution separately.
         if not self.annotated_mode:
             self.w_max, self._slack_product_ub = self._sound_slack_bounds(self.path_weights_ub)
         else:
@@ -910,6 +911,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def _encode_minpatherror_decomposition_with_given_weights(self):
 
+        self.w_max, self._slack_product_ub = self._sound_slack_bounds(max(self.solution_weights_superset or [0]))
+
         # Some checks        
         if len(self.solution_weights_superset) != self.k:
             utils.logger.error(f"{__name__}: solution_weights_superset must have length {self.k}, not {len(self.solution_weights_superset)}")
@@ -941,7 +944,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub=self.w_max,
+            ub=self._slack_product_ub,
             var_type="continuous",
         )
 
@@ -1006,11 +1009,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     continuous_var=slack_var,
                     product_var=self.gamma_vars[(u, v, i)],
                     lb=0,
-                    ub=self.w_max,
+                    ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                 )
                 # (the slacks of path i are a flow of value slack_i, see flowpaths/utils/productflowconservation.py)
-                self._record_product_family_member("slacks", u, v, i, self.gamma_vars[(u, v, i)], slack_var, self.w_max)
+                self._record_product_family_member("slacks", u, v, i, self.gamma_vars[(u, v, i)], slack_var, self._slack_product_ub)
 
             # We encode that 
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 

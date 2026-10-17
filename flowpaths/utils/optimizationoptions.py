@@ -184,6 +184,9 @@ OPTIMIZATION_OPTIONS = {
     "restricted_weights_encoding",
     "restricted_weights_free_layers",
     "restricted_weights_engine",
+    "restricted_weights_prebuild",
+    "restricted_weights_lazy_candidates",
+    "restricted_weights_max_candidates",
     # kFlowDecomp (and thus MinFlowDecomp): forced path weights (see flowpaths/utils/restrictedweights.py)
     "optimize_with_forced_weights",
     "optimize_with_forced_weight_counts",
@@ -205,6 +208,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    "walk_multiplicity_cap",
+    "walk_positive_weight_floor",
     # AbstractPathModelDAG (kLeastAbsErrors, kMinPathError, kLeastSquares, kMinDiscordantNodes; see
     # flowpaths/utils/givenweightssafety.py)
     "optimize_with_given_weights_safety",

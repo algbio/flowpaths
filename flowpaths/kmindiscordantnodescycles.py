@@ -130,6 +130,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             edges_to_ignore=self.edges_to_ignore,
         )
         # The maximum flow value of an edge that is not ignored
+        max_flow = max(0, max_flow)
         self.max_flow_value = max_flow
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
@@ -156,6 +157,8 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             k=self.k,
             max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
                 self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                ignored_edges=self.edges_to_ignore,
+                optimization_options=self.optimization_options, G=self.G,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options

@@ -599,4 +599,37 @@ source: `greedy`, `catfish`, `fdsc_greedy`, `fdsc_catfish`, `mfd`, `kfd`), the c
 
 ## 3. Walks with float weights (graphs with cycles)
 
-The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge. With integer weights, a walk traverses an edge at most as many times as the flow value of the edge (for the error models, as the largest flow value reachable from and to the edge). With float weights (the default), a walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives the same bounds as integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.
+The cyclic encodings need finite per-edge traversal bounds. The legacy `walk_multiplicity_min_weight` is an
+**assumed cutoff**, not an enforced lower bound on positive weights. Its default, min(1, smallest positive
+observation), need not be a lower bound on real walk weights. On noisy models even integer weights do not make the
+largest reachable observation a valid explained-flow bound. Results under these legacy bounds therefore have
+`walk_domain_completeness_certified=False` and `walk_multiplicity_domain="legacy_flow_derived_bounds_unverified"`;
+infeasibility of that finite model does not prove infeasibility of unrestricted finite walks.
+
+Two explicit domain options are available in this private correctness-repair branch:
+
+- `walk_multiplicity_cap`: a non-negative integer cap per walk for every edge, or a dictionary of caps on the
+  internal graph's edges. A dictionary must specify all edges inside an SCC; omitted edges outside SCCs get 1.
+  For node-weighted models dictionary keys refer to node-expanded edges. A cap of zero forbids the edge, including
+  edges outside SCCs. These bounds define the problem being solved and give domain
+  `"explicit_bounded_walks"`; they are not claimed equivalent to unrestricted walks.
+- `walk_positive_weight_floor`: a finite positive number eta, explicitly enforcing each weight in
+  `{0} union [eta,W]`. For exact `kFlowDecompCycles`, f(e)/eta bounds positive walks, while ignored connectors
+  and zero-weight subset witnesses use support-preserving structural bounds. Integer exact weights have the
+  natural floor 1. For noisy models a floor alone is insufficient, so also provide `walk_multiplicity_cap`.
+  In particular, zero-weight kMPE walks can have positive slack; a weight floor does not bound their repetitions.
+
+The bounded encoding and positive-floor exact model set `walk_domain_completeness_certified=True` for their
+**declared domain**, subject to the ordinary numerical solver tolerances. The default cyclic API contract remains
+under review; no silent epsilon floor is introduced. The SCC bound of one is always structural: a walk cannot
+return to a component it has left.
+
+### Opt-in restricted-weight probe scheduling
+
+`restricted_weights_prebuild=True` tries the compact unconstrained integer-flow MFDW probe before constructing a
+layered kFD model in `MinFlowDecomp`. A validated success at the current certified lower bound is optimal; a failed
+or timed-out probe never excludes k and shares its budget with the full model. There is no second probe budget
+after the build. `restricted_weights_lazy_candidates=True` generates later candidate tiers only after earlier
+tiers fail, reusing each set across k. `restricted_weights_max_candidates=N` skips probe MILPs with more than N
+candidate weights and falls back to the full model. All three options retain their existing disabled/unlimited
+defaults; crossover measurements are recorded in the audit report, not claimed universal.

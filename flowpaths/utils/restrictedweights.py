@@ -226,7 +226,7 @@ def minimum_generating_set(stG, flows: dict, weight_type, solver_options: dict =
 
 # ============================================================================================ the probe (MinFlowDecomp)
 def _probe_skip_reason(mfd, fd_model, k: int, weights: list) -> str:
-    stats = fd_model.solve_statistics
+    stats = fd_model.solve_statistics if fd_model is not None else {}
     if len(getattr(fd_model, "_core_fixed_path_weights", {}) or {}) >= k or stats.get("antichain_weights") in (
             "given", "given_values", "determined", "infeasible"):
         # k = the width: the weights are already those of a maximum antichain (a linear, given-weights model)
@@ -235,7 +235,8 @@ def _probe_skip_reason(mfd, fd_model, k: int, weights: list) -> str:
     free_layers = mfd.optimization_options.get("restricted_weights_free_layers", restricted_weights_free_layers)
     if len(mfd.subpath_constraints) == 0 and not free_layers and (bounds.get("mfdw_optimal") or bounds.get("mfdw_status") == "kInfeasible"):
         # The probe with W within the MFDW weights is MFDW restricted to k paths (see the module documentation)
-        flows = mfdbounds.get_constrained_flows(fd_model.G, mfd.flow_attr, mfd.edges_to_ignore)
+        flows = mfdbounds.get_constrained_flows(fd_model.G if fd_model is not None else mfd._st_graph(),
+                                                mfd.flow_attr, mfd.edges_to_ignore)
         try:
             mfdw_weights = set(mfdbounds.get_mfdw_default_weights(flows))
         except (TypeError, ValueError):
@@ -255,6 +256,65 @@ def _stages(method) -> list:
     return list(method)
 
 
+def run_prebuild_probe(mfd, k: int):
+    """Try the compact unconstrained engine before paying for a layered model.
+
+    A failed or timed-out probe never excludes k. The original k-loop invariant
+    certifies any validated decomposition found here. No second probe is run after
+    the layered build at the same k, so the preprocessing budget is shared.
+    """
+    opts = mfd.optimization_options
+    if not opts.get("restricted_weights_prebuild", False) or not opts.get(
+            "optimize_with_restricted_weights_probe", optimize_with_restricted_weights_probe):
+        return None
+    if mfd.subpath_constraints or opts.get("restricted_weights_free_layers", restricted_weights_free_layers) \
+            or opts.get("restricted_weights_engine", restricted_weights_engine) == "layered":
+        return None
+    flows = mfdbounds.get_constrained_flows(mfd._st_graph(), mfd.flow_attr, mfd.edges_to_ignore)
+    if not all(mfdbounds.is_integral(f) for f in flows.values()):
+        return None
+    greedy = mfd._greedy_num_paths()
+    if greedy is not None and greedy <= k:
+        return None  # the existing constructor accepts this certificate directly
+    mfd._prebuild_probe_k = k
+    mfd._bounds_statistics["restricted_weights_prebuild_calls"] = mfd._bounds_statistics.get(
+        "restricted_weights_prebuild_calls", 0) + 1
+    result = run_probe(mfd, None, k)
+    if result is not None:
+        mfd._bounds_statistics["restricted_weights_prebuild_solved"] = k
+    return result
+
+
+def _candidate_stages(mfd, deadline, stats):
+    """Cache candidate sets across k; optionally construct expensive tiers on demand."""
+    opts = mfd.optimization_options
+    methods = _stages(opts.get("restricted_weights_set", restricted_weights_set))
+    if getattr(mfd, "_restricted_weights", None) is None:
+        mfd._restricted_weights = []
+
+    def extend(i):
+        method = methods[i]
+        start = time.perf_counter()
+        budget = deadline - start
+        weights = candidate_weights(mfd.G, mfd.flow_attr, mfd.edges_to_ignore, mfd.weight_type, method,
+                                    mfd.solver_options, time_limit=budget if budget < float("inf") else None, stats=stats)
+        name = method if isinstance(method, str) else "list"
+        mfd._restricted_weights.append((name, weights))
+        stats.setdefault("restricted_weights_size", {})[name] = len(weights)
+        stats["restricted_weights_time"] = stats.get("restricted_weights_time", 0) + time.perf_counter() - start
+
+    lazy = opts.get("restricted_weights_lazy_candidates", False)
+    if not lazy:
+        for i in range(len(mfd._restricted_weights), len(methods)):
+            extend(i)
+    for i in range(len(methods)):
+        if i >= len(mfd._restricted_weights):
+            if time.perf_counter() >= deadline:
+                return
+            extend(i)
+        yield mfd._restricted_weights[i]
+
+
 def run_probe(mfd, fd_model, k: int):
     """
     The hook of the loop over $k$ of `MinFlowDecomp` (called with the kFlowDecomp model `fd_model` built for $k$,
@@ -272,10 +332,13 @@ def run_probe(mfd, fd_model, k: int):
     """
     optimization_options = mfd.optimization_options
     # (the last kFlowDecomp model of the loop, for the statistics of an unsolved MinFlowDecomp)
-    mfd._last_loop_model = fd_model
+    if fd_model is not None:
+        mfd._last_loop_model = fd_model
+        if getattr(mfd, "_prebuild_probe_k", None) == k:
+            return fd_model
     if not optimization_options.get("optimize_with_restricted_weights_probe", optimize_with_restricted_weights_probe):
         return fd_model
-    if fd_model.is_solved():
+    if fd_model is not None and fd_model.is_solved():
         return fd_model
 
     start_time = time.perf_counter()
@@ -292,25 +355,18 @@ def run_probe(mfd, fd_model, k: int):
     remaining = mfd.time_limit - mfd.solve_time_elapsed
     deadline = time.perf_counter() + max(0.0, min(fraction * remaining, cap if cap is not None else float("inf")))
 
-    if getattr(mfd, "_restricted_weights", None) is None:
-        mfd._restricted_weights = []
-        for method in _stages(optimization_options.get("restricted_weights_set", restricted_weights_set)):
-            budget = deadline - time.perf_counter()
-            weights = candidate_weights(mfd.G, mfd.flow_attr, mfd.edges_to_ignore, mfd.weight_type, method,
-                                        mfd.solver_options, time_limit=budget if budget < float("inf") else None,
-                                        stats=stats)
-            name = method if isinstance(method, str) else "list"
-            mfd._restricted_weights.append((name, weights))
-        stats["restricted_weights_size"] = {name: len(weights) for name, weights in mfd._restricted_weights}
-        stats["restricted_weights_time"] = time.perf_counter() - start_time
-
     use_mfdw = engine == "mfdw" or (engine == "auto" and len(mfd.subpath_constraints) == 0 and not free_layers)
     tried = []
-    for name, weights in mfd._restricted_weights:
+    limit = optimization_options.get("restricted_weights_max_candidates", None)
+    if limit is not None and (isinstance(limit, bool) or not isinstance(limit, int) or limit < 1):
+        raise ValueError("restricted_weights_max_candidates must be a positive integer or None")
+    for name, weights in _candidate_stages(mfd, deadline, stats):
         if len(weights) == 0 or any(set(weights) <= set(previous) for previous in tried):
             # (a subset of a set already tried at this k: infeasible or timed out)
             continue
         reason = _probe_skip_reason(mfd, fd_model, k, weights)
+        if reason is None and limit is not None and len(weights) > limit:
+            reason = "candidate_limit"
         budget = min(deadline, time.perf_counter() + (mfd.time_limit - mfd.solve_time_elapsed)) - time.perf_counter()
         if reason is None and not budget > 0:
             reason = "no_time"
@@ -334,6 +390,8 @@ def run_probe(mfd, fd_model, k: int):
             if probe is not None:
                 probe.solve()
                 status = "solved" if probe.is_solved() else str(probe.solve_statistics.get("mfdw_status"))
+        if probe is None and fd_model is None:
+            continue  # pre-build never falls back to a layered model
         if probe is None:
             probe = _layered_probe(mfd, k, weights, encoding, free_layers, solver_options)
             probe.solve()

@@ -45,7 +45,7 @@ test and the group tests are those of notes/07 §2.2 (they depend only on the cl
 - **Budget.** In $\\pi(\\sigma')$, $\\phi_e$ is the explained flow of $\\sigma'$, and an additional edge used by a class is
   used by a positive-weight path, so $\\sum p_e a_e$ is at most X's penalty (X also pays for the edges used by zero-weight
   paths). The per-model terms:
-    - lae: $\\epsilon = |f - \\phi_e|$ is at most X's error variable (X rounds the error up for integer weights);
+    - lae: $\\epsilon = |f - \\phi_e|$ is at most X's continuous error variable;
     - mpe: $\\sigma = \\sum_i \\tilde\\rho_i \\cdot \\mathbf{1}_{P_i}$ (with the scaled slacks $\\tilde\\rho_i = F_i \\rho_i$ of all
       $k$ paths, including those of weight 0) is a flow of value $\\sum_i \\tilde\\rho_i \\le F \\sum_i \\rho_i$, and X's
       constraints say $c|f - \\phi_e| \\le \\sigma_e$. The slack of a path is constant along it, which is exactly why the
@@ -786,8 +786,7 @@ class ModelGivenWeightsSafety:
                 if self.kind == "dn":
                     value += 0 if term[0] <= phi[e] <= term[1] else 1
                 elif self.kind == "lae":
-                    # X's error variables are integers (integer weights)
-                    value += term[1] * math.ceil(abs(term[0] - phi[e]) - 1e-9)
+                    value += term[1] * abs(term[0] - phi[e])
                 else:
                     value += term[1] * (term[0] - phi[e]) ** 2
         return value

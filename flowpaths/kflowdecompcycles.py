@@ -178,6 +178,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
+        self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * self.weight_type(self.max_flow_value)
 
         self.pi_vars = {}
@@ -202,6 +203,9 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
                 for u, v, data in self.G.edges(data=True)
             },
+            ignored_edges=self.edges_to_ignore,
+            optimization_options=self.optimization_options, G=self.G,
+            preserve_zero_weight_support=bool(self.subset_constraints) and subset_constraints_min_weight == 0,
             weight_type=self.weight_type,
             min_weight=self.get_walk_multiplicity_min_weight(
                 self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
@@ -245,8 +249,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.path_weights_ub = self._get_walk_weights_ub(
             max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
         )
-        if self.optimize_with_tight_weight_bounds:
-            self.path_weights_ub = max(self.path_weights_ub, max(self.optimization_options.get("given_weights", None) or [0]))
+        self.path_weights_ub = max(self.path_weights_ub, max(self.optimization_options.get("given_weights", None) or [0]))
 
         # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
         # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
@@ -507,4 +510,3 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr))
 
         return self._lowerbound_k
-    
