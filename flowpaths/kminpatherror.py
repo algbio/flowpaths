@@ -12,6 +12,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import exactflow
 from flowpaths.utils import annotatedpaths
 import copy
+import math
 
 
 class kMinPathError(pathmodel.AbstractPathModelDAG):
@@ -648,6 +649,15 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             annotatedpaths.encode_variables(self)
             annotatedpaths.encode_slack_variables(self)
 
+        # A slack is divided by the length factor in its edge constraints.  The old
+        # k*F bound need not hold when that factor is below one, or when a constraint
+        # requires a path weight above F.  Keep this prototype scoped to ordinary
+        # DAG kMPE; the annotated model already computes its own slack bound.
+        if not self.annotated_mode:
+            self.w_max, self._slack_product_ub = self._sound_slack_bounds(self.path_weights_ub)
+        else:
+            self._slack_product_ub = self.w_max
+
         # path weights 
         self.path_weights_vars = self.solver.add_variables(
             self.path_indexes,
@@ -702,7 +712,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub=self.w_max,
+            ub=self._slack_product_ub,
             var_type="continuous",
         )
 
@@ -781,7 +791,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     u, v, i,
                     product_var=self.gamma_vars[(u, v, i)],
                     weight_var=slack_var,
-                    weight_ub=self.w_max,
+                    weight_ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                     is_path_weight=False,
                     # gamma = slack_i * x(e, i) exactly: the slacks of walk/path i are a flow of value slack_i (see
@@ -815,6 +825,24 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)) - annotated_s,
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
+
+    def _sound_slack_bounds(self, weight_ub: float) -> tuple:
+        """Bounds for the ordinary DAG model's slacks and their scaled products.
+
+        With fixed paths and weights bounded by W, every scaled edge error is at
+        most E=max_e c_e max(f_e, kW-f_e).  Capping each slack at E/a_min cannot
+        violate a row: a changed positive contribution is already at least E.
+        Factors zero contribute nothing and their slack can be set to zero.
+        """
+        error_ub = max((self.edge_error_scaling.get(e, 1) * max(
+            self.G.edges[e][self.flow_attr], self.k * weight_ub - self.G.edges[e][self.flow_attr])
+            for e in self.G.edges if e not in self.edges_to_ignore and e not in self.additional_edges), default=0)
+        factors = self.path_length_factors or [1]
+        positive = [factor for factor in factors if factor > 0]
+        slack_ub = error_ub / min(positive) if positive else 0
+        if self.weight_type == int:
+            slack_ub = math.ceil(slack_ub)
+        return slack_ub, slack_ub * max([0] + list(factors))
 
     def _setup_coverage_decay(self):
         """
