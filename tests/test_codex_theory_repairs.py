@@ -146,6 +146,19 @@ def test_mpe_decay_with_length_factor(solver):
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("tight", [False, True])
+def test_fractional_observation_decay_keeps_integer_weight(solver, tight):
+    G = nx.DiGraph()
+    G.add_edge("a", "b", flow=.5)
+    m = fp.kMinPathError(G, "flow", k=1, weight_type=int, coverage_decay=.1,
+                         optimization_options={"optimize_with_tight_weight_bounds": tight},
+                         solver_options=options(solver))
+    assert m.solve() and m.is_valid_solution()
+    assert m.get_objective_value() == pytest.approx(0, abs=2e-6)
+    assert m.get_solution()["weights"] == [5]
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("cyclic", [False, True])
 @pytest.mark.parametrize("value", [0.5, 1.5, 2.25])
 def test_fractional_lae_errors_with_integer_weights(solver, cyclic, value):

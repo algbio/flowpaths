@@ -515,7 +515,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
         self.max_flow_value = max(0, self.max_flow_value)
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         if self.annotated_mode:
             annotatedpaths.setup(self, annotated_expanded)

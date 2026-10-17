@@ -305,7 +305,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
         self.max_flow_value = max(0, self.max_flow_value)
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
