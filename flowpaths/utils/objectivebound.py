@@ -881,6 +881,9 @@ class ObjectiveBoundTrustedEdgesMixin:
         for counts, weight in zip(walks_edge_counts, weights):
             if weight == 0:
                 continue
+            floor = self.optimization_options.get("walk_positive_weight_floor")
+            if floor is not None and weight < floor:
+                return None
             for e, multiplicity in counts.items():
                 if e in counted and exceeds(multiplicity * weight, self._objective_bound_product_ub(e)):
                     return None

@@ -204,6 +204,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 for u, v, data in self.G.edges(data=True)
             },
             ignored_edges=self.edges_to_ignore,
+            optimization_options=self.optimization_options, G=self.G,
             preserve_zero_weight_support=bool(self.subset_constraints) and subset_constraints_min_weight == 0,
             weight_type=self.weight_type,
             min_weight=self.get_walk_multiplicity_min_weight(

@@ -346,7 +346,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         ))
         # This bounds weights only. Products also include the edge multiplicity.
         self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
-        required_weight = 0
+        required_weight = (self.optimization_options.get("walk_positive_weight_floor") or 0)
         if self.subset_constraints:
             constraint_weight = subset_constraints_min_weight
             if constraint_weight is None:
@@ -404,6 +404,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
                 self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
                 ignored_edges=self.edges_to_ignore,
+                optimization_options=self.optimization_options, G=self.G,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options

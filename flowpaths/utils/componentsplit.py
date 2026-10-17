@@ -213,6 +213,20 @@ def component_optimization_options(optimization_options: dict) -> dict:
     return options
 
 
+def restrict_walk_multiplicity_cap(options: dict, graph) -> dict:
+    """Restrict an already validated edge-domain mapping to one component.
+
+    A walk lies wholly in one weak component. Its traversal constraints are
+    precisely the original constraints on that component's edges. Scalar caps
+    continue to apply to all edges, including the child's boundary helpers.
+    """
+    result = dict(options)
+    cap = result.get("walk_multiplicity_cap")
+    if isinstance(cap, dict):
+        result["walk_multiplicity_cap"] = {edge: bound for edge, bound in cap.items() if graph.has_edge(*edge)}
+    return result
+
+
 def as_weight_type(value, weight_type: type):
     """Casts a path weight to `weight_type` (a float is cast to int only if it is integral). The solutions of the
     components can have weights of different types, for example when a component is solved by the greedy algorithm of
@@ -399,7 +413,8 @@ def solve_flow_decomposition_on_components(model, plan: dict, make_component_mod
             utils.logger.info(f"{__name__}: time limit reached before solving component {index}")
             set_flow_decomposition_split_statistics(model, plan, time_statistic_key)
             return False
-        component_model = make_component_model(component, component_optimization_options, component_solver_options)
+        options = restrict_walk_multiplicity_cap(component_optimization_options, component["graph"])
+        component_model = make_component_model(component, options, component_solver_options)
         component_model.solve()
         model._component_models.append(component_model)
         if not component_model.is_solved():
@@ -754,7 +769,7 @@ class ComponentSplitModel:
         kwargs = self.adapter.submodel_kwargs(self.model, component)
         return self.adapter.model_class()(
             k=k,
-            optimization_options=dict(self.submodel_optimization_options),
+            optimization_options=restrict_walk_multiplicity_cap(self.submodel_optimization_options, component.graph_full),
             solver_options=solver_options,
             **kwargs,
         )

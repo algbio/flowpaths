@@ -328,6 +328,14 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         # end nodes, so we do not split in this case.
         if len(self.additional_starts) + len(self.additional_ends) > 0:
             return None
+        if isinstance(self.optimization_options.get("walk_multiplicity_cap"), dict):
+            # Validate the whole mapping before component projection, so an
+            # unknown edge or missing SCC edge is never silently discarded.
+            st = preprocessingcache.cached_st_graph(
+                self._preprocessing_cache, "stdigraph", lambda: stdigraph.stDiGraph(self.G))
+            self.get_walk_multiplicity_bounds(
+                dict.fromkeys(st.edges(), 0), self.weight_type, 1,
+                optimization_options=self.optimization_options, G=st)
         return componentsplit.plan_flow_decomposition_split(
             G=self.G,
             flow_attr=self.flow_attr,

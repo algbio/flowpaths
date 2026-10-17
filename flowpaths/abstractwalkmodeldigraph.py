@@ -43,15 +43,17 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
     @staticmethod
     def get_walk_multiplicity_min_weight(G: nx.DiGraph, flow_attr: str, edges_to_ignore, optimization_options: dict, solver_options: dict) -> float:
         """
-        Returns the smallest walk weight assumed when bounding, with float weights, the number of times a walk traverses an edge
-        (see `get_walk_multiplicity_bounds`): the optimization option `walk_multiplicity_min_weight` if set, otherwise
-        min(1, the smallest positive flow value of an edge not in `edges_to_ignore`). This keeps the bounds of integer
-        weights on integer-valued flows, and it does not depend on the scale of fractional flows.
+        Returns the enforced `walk_positive_weight_floor` when explicitly supplied;
+        otherwise the legacy assumed cutoff `walk_multiplicity_min_weight`, or
+        min(1, the smallest positive observation). The latter two are not enforced
+        weight constraints and do not prove completeness for unrestricted real
+        walks. Their bounded results are marked unverified in solve statistics.
         """
         optimization_options = optimization_options or {}
-        min_weight = optimization_options.get("walk_multiplicity_min_weight", None)
+        min_weight = optimization_options.get("walk_positive_weight_floor",
+                                               optimization_options.get("walk_multiplicity_min_weight", None))
         if min_weight is not None:
-            if min_weight <= 0:
+            if not math.isfinite(min_weight) or min_weight <= 0:
                 utils.logger.error(f"{__name__}: walk_multiplicity_min_weight must be positive, not {min_weight}")
                 raise ValueError(f"walk_multiplicity_min_weight must be positive, not {min_weight}")
             return float(min_weight)
@@ -66,17 +68,35 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
     @staticmethod
     def get_walk_multiplicity_bounds(bounds: dict, weight_type: type, min_weight: float,
-                                     ignored_edges=(), preserve_zero_weight_support=False) -> dict:
+                                     ignored_edges=(), optimization_options=None, G=None,
+                                     preserve_zero_weight_support=False) -> dict:
         """
-        Returns the upper bounds on the number of times a walk traverses each edge, from `bounds`, which hold
+        Explicit `walk_multiplicity_cap` defines a bounded-walk domain and takes
+        precedence. Otherwise returns traversal bounds from `bounds`, which hold
         for walks of weight at least 1 (for example, the flow values of the edges in an exact decomposition).
 
-        With integer weights these are returned rounded up (and at least 1). With float weights, a walk of weight w traverses an edge
+        With integer weights these are returned unchanged (but at least 1). With float weights, a walk of weight w traverses an edge
         at most bound / w times, so the bounds are divided by `min_weight`, the smallest walk weight considered
-        (see `get_walk_multiplicity_min_weight`). The edges in `ignored_edges` have no observed flow bounding their
-        traversals; they get the support-preserving bound below, and `preserve_zero_weight_support` (subset
-        constraints of minimum weight 0) raises every bound to the structural bound of a zero-weight witness walk.
+        (see `get_walk_multiplicity_min_weight`). These inferred bounds are only
+        complete when both the explained-flow bound and positive-weight floor
+        are proved; observed values alone do not bound noisy explained flow.
         """
+        cap = (optimization_options or {}).get("walk_multiplicity_cap")
+        if cap is not None:
+            def checked(value):
+                if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                    raise ValueError("walk_multiplicity_cap values must be non-negative integers")
+                return value
+            if isinstance(cap, dict):
+                unknown = set(cap) - set(bounds)
+                if unknown:
+                    raise ValueError("walk_multiplicity_cap contains edges outside the internal graph")
+                missing = [edge for edge in bounds if edge not in cap
+                           and (G is None or G.is_scc_edge(*edge))]
+                if missing:
+                    raise ValueError("walk_multiplicity_cap must specify every edge inside an SCC")
+                return {edge: checked(cap[edge]) if edge in cap else 1 for edge in bounds}
+            return {edge: checked(cap) for edge in bounds}
         # Every bound is at least 1, since zero-weight walks can traverse any edge (for example, all walks when all flows 
         # are zero); in exact decompositions, walks of positive weight still cannot use edges of zero flow.
         if weight_type == int or min_weight >= 1:
@@ -243,6 +263,21 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
             raise ValueError(f"subset_constraints_min_weight must be non-negative, not {self.subset_constraints_min_weight}")
 
         self.solve_statistics = solve_statistics if solve_statistics is not None else {}
+        explicit_cap = (optimization_options or {}).get("walk_multiplicity_cap")
+        floor = (optimization_options or {}).get("walk_positive_weight_floor")
+        exact = type(self).__name__ == "kFlowDecompCycles"
+        if floor is not None and (not math.isfinite(floor) or floor <= 0):
+            raise ValueError("walk_positive_weight_floor must be finite and positive")
+        if floor is not None and not exact and explicit_cap is None:
+            raise ValueError("A positive weight floor alone does not prove noisy-walk traversal bounds; provide walk_multiplicity_cap")
+        if explicit_cap is not None:
+            domain = "explicit_bounded_walks"
+        elif exact and (getattr(self, "weight_type", None) is int or floor is not None):
+            domain = "exact_with_positive_weight_floor"
+        else:
+            domain = "legacy_flow_derived_bounds_unverified"
+        self.solve_statistics["walk_multiplicity_domain"] = domain
+        self.solve_statistics["walk_domain_completeness_certified"] = domain != "legacy_flow_derived_bounds_unverified"
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
@@ -619,11 +654,11 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """
         if not self.optimize_with_tight_weight_bounds:
             required = self._get_subset_constraints_min_weight(weight_type) if self.num_input_subset_constraints else 0
-            bound = max(default_ub, required)
+            bound = max(default_ub, required, self.optimization_options.get("walk_positive_weight_floor") or 0)
             return math.ceil(bound) if weight_type is int else bound
 
         # max_flow_value is -inf if all edges are ignored
-        weights_ub = max(0, max_flow_value)
+        weights_ub = max(0, max_flow_value, self.optimization_options.get("walk_positive_weight_floor") or 0)
         if self.num_input_subset_constraints > 0:
             weights_ub = max(weights_ub, self._get_subset_constraints_min_weight(weight_type))
         weights_ub += margin
@@ -642,6 +677,16 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
 
         Child classes with walk weights must call this method after creating their walk weight variables.
         """
+        floor = self.optimization_options.get("walk_positive_weight_floor")
+        if floor is not None:
+            # This is an explicit domain restriction, not an assumed numerical
+            # cutoff: every positive weight is >= floor and zero remains allowed.
+            active = self.solver.add_variables(self.path_indexes, name_prefix="walk_active_", lb=0, ub=1,
+                                               var_type="integer")
+            upper = self.path_weights_ub
+            for i in self.path_indexes:
+                self.solver.add_constraint(path_weights_vars[i] >= floor * active[i], name=f"walk_floor_{i}")
+                self.solver.add_constraint(path_weights_vars[i] <= upper * active[i], name=f"walk_active_{i}")
         if len(self.subset_vars) == 0:
             return
 
@@ -662,6 +707,9 @@ class AbstractWalkModelDiGraph(abstractsourcesinkmodel.AbstractSourceSinkModel):
         """
         min_weight = self._get_subset_constraints_min_weight(weight_type)
         solver_tolerance = self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+        floor = self.optimization_options.get("walk_positive_weight_floor")
+        if floor is not None and any(solver_tolerance < weight < floor - solver_tolerance for weight in weights):
+            return False
         walks_edges = [set(zip(walk[:-1], walk[1:])) for walk in walks]
 
         for constraint in self.subset_constraints[:self.num_input_subset_constraints]:
