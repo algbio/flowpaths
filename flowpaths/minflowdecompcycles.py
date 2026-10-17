@@ -14,6 +14,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import componentsplit
 from flowpaths.utils import preprocessingcache
 import copy
+import math
 
 class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     """
@@ -190,10 +191,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._is_solved = False
 
         # Get the max flow value on an edge
-        self.w_max = max(self.G.edges[edge][self.flow_attr] 
+        self.w_max = max((self.G.edges[edge][self.flow_attr]
                           for edge in self.G.edges 
                           if self.flow_attr in self.G.edges[edge]
-                          and edge not in self.edges_to_ignore) if self.G.number_of_edges() > 0 else 0
+                          and edge not in self.edges_to_ignore), default=0)
 
         # Internal variables
         self._generating_set = None
@@ -236,9 +237,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecompCycles.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
-        # A minimum flow decomposition has at most as many walks as edges (e.g. exactly one per edge in a star),
-        # so we try also k = number of edges.
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+        # Constraints may require more walks than edges. Use a bound that also
+        # preserves zero-weight witnesses and any declared positive-weight floor.
+        # Still try an explicitly overlarge lower bound once: the historical API
+        # permits zero padding and removes unnecessary zero-weight walks.
+        lowerbound = self.get_lowerbound_k()
+        for i in range(lowerbound, max(lowerbound, self._walk_count_upper_bound()) + 1):
             utils.logger.info(f"{__name__}: solving with k = {i}")
             fd_model = None
             # Checking if we have already found a solution with the same number of walks
@@ -312,6 +316,45 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 return False
 
         return False
+
+    def _walk_count_upper_bound(self) -> int:
+        """A finite search bound for any feasible exact walk family.
+
+        Keep at most one witness per subset constraint. Every other necessary
+        walk has positive weight and uses a counted edge. With positive weights
+        >= eta there are at most sum(f)/eta such walks. Without a floor, conic
+        Caratheodory reduces their counted traversal vectors to at most |Eobj|
+        original walks with real weights, preserving their finite traversal caps.
+        """
+        counted = [edge for edge in self.G.edges if edge not in self.edges_to_ignore]
+        floor = self.optimization_options.get("walk_positive_weight_floor")
+        if floor is not None and (not math.isfinite(floor) or floor <= 0):
+            raise ValueError("walk_positive_weight_floor must be finite and positive")
+        if self.weight_type is int:
+            floor = max(1, math.ceil(floor or 0))
+        if floor is not None:
+            mass = sum(self.G.edges[e][self.flow_attr] for e in counted)
+            source_edges = [e for node in self.G if self.G.in_degree(node) == 0 for e in self.G.out_edges(node)]
+            if not self.additional_starts and all(e in counted for e in source_edges):
+                mass = min(mass, sum(self.G.edges[e][self.flow_attr] for e in source_edges))
+            positive_bound = math.ceil(mass / floor)
+            # Integer weights (floor 1): after reserving the witnesses, the residual integral flow (the sum of the
+            # other walks, on all edges) decomposes into at most |E| simple paths and cycles with integer weights
+            # (each one zeroes an edge). Every cycle shares a vertex with a path or an already merged cycle (the
+            # walks are connected and start at a source); merging a cycle C of weight c into a walk W of weight p
+            # gives W + C^(q+1) of weight r and W + C^q of weight p - r (q = c // p, r = c % p; only W + C^q if
+            # r = 0), so the number of walks never exceeds |E|. All weights stay integers >= 1, so every walk
+            # traverses an observed edge at most its flow value times (the default traversal bounds), and closed
+            # subwalks on ignored edges can be removed as in get_walk_multiplicity_bounds. Merged walks may exceed
+            # explicit caps (walk_multiplicity_cap) in graphs with cycles; in a DAG, the greedy path decomposition
+            # respects them. (Without this bound the loop ran up to the total flow on infeasible inputs.)
+            if self.weight_type is int and floor == 1 and (
+                    self.optimization_options.get("walk_multiplicity_cap") is None
+                    or nx.is_directed_acyclic_graph(self.G)):
+                positive_bound = min(positive_bound, self.G.number_of_edges())
+        else:
+            positive_bound = len(counted)
+        return max(1, positive_bound + len(self.subset_constraints))
 
     def _get_optimization_options_with_cache(self) -> dict:
         # The optimization options of the kFlowDecompCycles models of the loop over k, with the cache they share
@@ -600,6 +643,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         return self._lowerbound_k
 
     def _remove_zero_weight_walks(self, solution: dict) -> dict:
+        # Zero-weight walks can be the only witnesses of explicitly zero-minimum
+        # subset constraints. Removing them changes the feasible solution.
+        if self.subset_constraints and self.subset_constraints_min_weight == 0:
+            return solution
         # A minimum flow decomposition never needs walks of weight 0. They can appear only if the search
         # started from an invalid lower bound on the number of walks; in this case, we remove them.
         non_zero_indices = [i for i, weight in enumerate(solution["weights"]) if weight > 0]
