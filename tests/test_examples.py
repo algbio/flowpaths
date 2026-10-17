@@ -33,7 +33,10 @@ def _suppress_draw():
 
 
 @pytest.mark.parametrize("example_path", example_files, ids=lambda path: path.name)
-def test_example(example_path):
+def test_example(example_path, monkeypatch):
+    # The examples read their graphs with paths relative to the repository root (e.g. "tests/cyclic_graphs/..."),
+    # as when run with `python examples/<name>.py` from there: run them from the root, whatever pytest's cwd.
+    monkeypatch.chdir(EXAMPLES_DIR.parent)
     spec = importlib.util.spec_from_file_location(example_path.stem, example_path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
