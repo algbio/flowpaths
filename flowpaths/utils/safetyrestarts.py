@@ -12,7 +12,9 @@ $U$ gives more trusted edges, thus longer safe sequences, more fixed layers and 
    full model, and $T(U')$ has new edges: rebuild the model with $U'$ (recomputing the safety), pass the incumbent as a
    MIP start, and go to 1;
 3. otherwise (solved, $U$ does not decrease, no new trusted edges, `safety_restarts_max_rounds` rebuilds done), continue
-   with the current model (with the incumbent as a MIP start) within the remaining time.
+   with the current model within the remaining time. Gurobi retains its existing search tree when no model
+   attributes change, so its own incumbent is not reapplied as a MIP start. A genuinely better external incumbent
+   may still be supplied; rebuilt models always receive the available start.
 
 The time limit of the model (solver option `"time_limit"`) applies to the whole process. **Exactness**: every rebuilt
 model uses as $U'$ the objective value of a solution feasible for the full model, so $U' \\geq OPT$, and the claim of
@@ -153,7 +155,12 @@ class SafetyRestartsMixin:
                     or not model._safety_restarts_improves_safety(best[0]):
                 # U does not decrease, or it gives no new safety: continue with the current model
                 continue_current = True
-                model._safety_restarts_set_start(best)
+                # Assigning Start (even to the current incumbent) invalidates Gurobi's retained search tree.
+                # Preserve it when the solver already has an equally good solution. Other backends keep their
+                # existing behavior; a better external solution can still justify a new start on Gurobi.
+                if not (getattr(model.solver, "external_solver", None) == "gurobi"
+                        and incumbent is not None and best is not None and best[0] >= incumbent[0]):
+                    model._safety_restarts_set_start(best)
                 continue
             rebuild_start = time.perf_counter()
             new_model = model._safety_restarts_rebuild(best[0], best)
