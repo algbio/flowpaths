@@ -100,6 +100,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_fdsc_safe_paths",
     "fdsc_safe_paths_time_limit",
     "fdsc_safe_paths_mode",
+    "optimize_with_matching_propagation", "matching_propagation_max_cliques", "matching_propagation_max_items",
     # AbstractPathModelDAG: the safety propagation after the anchors (see flowpaths/utils/safetypropagation.py); the last
     # last one is read by MinFlowDecomp
     "optimize_with_coverage_propagation",

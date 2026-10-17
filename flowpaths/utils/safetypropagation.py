@@ -92,11 +92,15 @@ def init_options(model, optimization_options: dict):
     model.private_edge_bounds_warm_start = optimization_options.get(
         "private_edge_bounds_warm_start", private_edge_bounds_warm_start)
     model._propagation = None
+    model.optimize_with_matching_propagation = optimization_options.get("optimize_with_matching_propagation", False)
+    model.matching_propagation_max_cliques = optimization_options.get("matching_propagation_max_cliques", 20)
+    model.matching_propagation_max_items = optimization_options.get("matching_propagation_max_items", 200)
 
 
 def _any_on(model) -> bool:
     return bool(getattr(model, "optimize_with_coverage_propagation", False)
-                or getattr(model, "optimize_with_private_edge_bounds", False))
+                or getattr(model, "optimize_with_private_edge_bounds", False)
+                or _matching_supported(model))
 
 
 # ---------------------------------------------------------------------------------------------------------- bitsets
@@ -180,6 +184,9 @@ class PropagationResult:
         self.shared = 0
         self.pending = []      # item masks not in any Req at the fixpoint
         self.pending_cand = []
+        self.matching_cliques = 0
+        self.matching_deleted = 0
+        self.matching_time = 0.0
 
     @property
     def p(self) -> int:
@@ -191,7 +198,8 @@ class PropagationResult:
 
 
 def propagate(reach: Reach, anchors: list, items: list, k: int, M: int = 0, exact: dict = None,
-              weight_tolerance: float = 0.0, private_bounds: bool = False, rules: bool = True) -> PropagationResult:
+              weight_tolerance: float = 0.0, private_bounds: bool = False, rules: bool = True,
+              matching: bool = False, max_cliques: int = 20, max_items: int = 200) -> PropagationResult:
     """
     The fixpoint of Rule 1, Rule 2 (and, with `private_bounds` and `exact`, the weight deductions of B in the exact
     models) on the anchors (bitmasks, pairwise incompatible), the items (bitmasks) and k. `M`: the must-cover edges
@@ -285,6 +293,24 @@ def propagate(reach: Reach, anchors: list, items: list, k: int, M: int = 0, exac
                         recheck(j)
                     changed = True
                     continue
+        # Initial supported scope: all layers anchored, hence no relabelling of
+        # free layers or implicit free-domain values is involved.
+        if matching and len(req) == k and res.matching_cliques < max_cliques:
+            from flowpaths.utils.matchingpropagation import clique_filter
+            active = [t for t in range(len(pending)) if alive[t]]
+            started = time.perf_counter()
+            filtered, info = clique_filter(reach, [pending[t] for t in active], [cand[t] for t in active],
+                                           max_cliques=max_cliques - res.matching_cliques, max_items=max_items)
+            res.matching_time += time.perf_counter() - started
+            res.matching_cliques += info['cliques']
+            res.matching_deleted += info['deleted']
+            if filtered is None:
+                return infeasible("incompatible mandatory items have no matching to anchored layers")
+            if info['deleted']:
+                for t, domain in zip(active, filtered):
+                    cand[t] = domain
+                changed = True
+                continue
         # B (exact models, F = 0): private edges fix the weights; capacity exclusions; subset sums
         if private_bounds and exact and len(req) == k:
             outcome = _private_edges_step(reach, req, comp, excl, M, exact, weights, weight_tolerance, res)
@@ -551,10 +577,28 @@ def run(model, k: int = None, anchors: list = None, rules: bool = None) -> Propa
     exact = _exact_by_index(model, reach)
     private = bool(getattr(model, "optimize_with_private_edge_bounds", False)) and exact is not None
     if rules is None:
-        rules = bool(getattr(model, "optimize_with_coverage_propagation", False)) or private
+        rules = bool(getattr(model, "optimize_with_coverage_propagation", False)) or private or _matching_supported(model)
     tol = _weight_tolerance(model, exact) if exact else 0.0
     return propagate(reach, anchors_masks, items, k, M=M, exact=exact, weight_tolerance=tol,
-                     private_bounds=private, rules=rules)
+                     private_bounds=private, rules=rules, matching=_matching_supported(model),
+                     max_cliques=getattr(model, "matching_propagation_max_cliques", 20),
+                     max_items=getattr(model, "matching_propagation_max_items", 200))
+
+
+def _matching_supported(model):
+    if not getattr(model, "optimize_with_matching_propagation", False):
+        return False
+    if getattr(model, "annotated_mode", False):
+        return False
+    # Narrow initial domain avoids relying on partial/zero-length coverage or
+    # soft witness semantics, which are being audited independently.
+    for j in range(len(model.subpath_constraints)):
+        if model._subpath_constraint_is_soft(j) or not _is_full_coverage(model, j):
+            return False
+        terms, required = model._get_subpath_constraint_terms(j)
+        if required <= 0 or any(c <= 0 for _, c in terms):
+            return False
+    return True
 
 
 def apply(model):
@@ -580,6 +624,9 @@ def apply(model):
     stats["propagation_k"] = model.k
     stats["propagation_anchors_initial"] = res.p_initial
     stats["propagation_items"] = res.items
+    stats["matching_cliques"] = res.matching_cliques
+    stats["matching_deleted"] = res.matching_deleted
+    stats["matching_time"] = res.matching_time
     if _any_on(model):
         stats["propagation_status"] = res.status
         stats["propagation_rounds"] = res.rounds
@@ -966,7 +1013,8 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
     """
     optimization_options = mfd.optimization_options
     if not (optimization_options.get("optimize_with_coverage_propagation", optimize_with_coverage_propagation)
-            or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)):
+            or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)
+            or optimization_options.get("optimize_with_matching_propagation", False)):
         return False
     if not optimization_options.get("propagation_skip_infeasible_k", propagation_skip_infeasible_k):
         return False
