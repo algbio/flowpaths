@@ -1259,7 +1259,8 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
         # within the model's time limit: the time it takes is subtracted from the time limit of the solver.
         given_weights_safety_start = time.perf_counter()
         self.safe_lists += self._compute_given_weights_safety(self.safe_lists)
-        if self.optimize_with_given_weights_safety:
+        # (no solver when only the pool of safe lists is computed, see _compute_safe_lists_pool_only)
+        if self.optimize_with_given_weights_safety and self.solver is not None:
             model_time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
             if model_time_limit != float("inf"):
                 elapsed = time.perf_counter() - given_weights_safety_start
