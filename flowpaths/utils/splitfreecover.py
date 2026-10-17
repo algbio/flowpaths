@@ -5,6 +5,9 @@ For a one-crossing anchor cut C of size t and k=t+j positive paths, at most
 to a distinct anchor edge a and has weight f(a). If f(e) is not a bounded
 subset sum of the compatible anchor-edge values, edge e requires a free path.
 An antichain of more than 2j such edges certifies infeasibility.
+For k below the total source flow, any at-most-k positive integer decomposition
+can be split into exactly k counted paths (duplicate routes allowed). Thus an
+exact-k exclusion also proves OPT>k, independently of any historical bound.
 
 This is a necessary condition, not a primal solver. It supports conserved
 nonnegative integer exact-flow DAGs without ignored edges or subpath constraints.
@@ -21,7 +24,7 @@ from .splitweights import one_crossing_cuts
 
 def mandatory_free_cover_bound(G, k, flow_attr="flow", *, deadline=None,
                                max_bitset_sum=2_000_000):
-    """Return status ``infeasible`` with a replayable certificate, or ``unknown``.
+    """Return ``infeasible`` certifying OPT>k, or ``unknown`` without a decision.
 
     The certificate contains a positive one-crossing anchor, a pairwise
     incomparable set of mandatory-free edges, and the count-bound cut used for
