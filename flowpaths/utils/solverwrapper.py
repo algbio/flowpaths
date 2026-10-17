@@ -112,6 +112,12 @@ class SolverWrapper:
             (Gurobi's ``USER_OBJ_LIMIT`` is mapped to it), and the models count
             it as solved (the solution is feasible, but not proven optimal).
             Default ``None``.
+        - ``highs_confirm_infeasible`` (bool): with HiGHS, a status
+            ``kInfeasible`` or ``kUnboundedOrInfeasible`` of a run with presolve
+            on is confirmed by solving the same model once more with presolve
+            off, within the time left of the run's time limit (see
+            ``optimize()``). Default ``True`` (``SolverWrapper.highs_confirm_infeasible``).
+            Ignored with Gurobi.
 
     Attributes
     ----------
@@ -129,6 +135,14 @@ class SolverWrapper:
             ``"minimize"`` or ``"maximize"`` as last set on the objective.
     did_timeout : bool
         Flag set to ``True`` only when the *custom* timeout fired.
+    statistics : dict
+        Counters of the confirmations of ``highs_confirm_infeasible`` over the
+        ``optimize()`` calls of this wrapper: ``highs_infeasible_rechecks``
+        (re-solves with presolve off), ``highs_infeasible_confirmed`` (also
+        infeasible), ``highs_infeasible_overturned`` (a solution was found: the
+        result of the re-solve is used), ``highs_infeasible_unconfirmed`` (not
+        decided, e.g. no time left: the status is then that of the re-solve, or
+        ``kTimeLimit``), ``highs_infeasible_recheck_time`` (seconds).
 
     Raises
     ------
@@ -146,6 +160,13 @@ class SolverWrapper:
     optimization_sense = "minimize"
     infeasible_status = "kInfeasible"
     use_also_custom_timeout = False
+    # HiGHS 1.15.1's MIP presolve can declare a feasible model infeasible: an IsoQuant joint-reads fit MIP (2,162 rows,
+    # 1,382 columns) is kInfeasible in 0.01 s with presolve on, for every seed and tolerance tried, while presolve off
+    # and Gurobi 13.0.3 give the optimum 33950 (switching off either of the presolve rules "doubleton equation" or
+    # "aggregator" also avoids it). The loops over k skip a k declared infeasible, and several lower bounds and safety
+    # tests take an infeasible status as a proof, so a false verdict gives a wrong optimum. With
+    # highs_confirm_infeasible, such a status is confirmed with presolve off (see optimize()).
+    highs_confirm_infeasible = True
     # Gurobi: the models share one started environment per process (and per logging choice), instead of starting a
     # new one per model (about 18 ms each, the license check), unless ``gurobi_params`` are given (they may be
     # parameters that must be set before the environment starts). The parameters of each model are set on the model.
@@ -217,6 +238,13 @@ class SolverWrapper:
             self.objective_target = float(self.objective_target)
 
         self.did_timeout = False
+        # highs_confirm_infeasible (see optimize()): the status reported instead of the solver's when an infeasible
+        # status could not be re-checked (no time left), and the counters of the re-checks
+        self.highs_confirm_infeasible = bool(kwargs.get("highs_confirm_infeasible", SolverWrapper.highs_confirm_infeasible))
+        self._status_override = None
+        self.statistics = {"highs_infeasible_rechecks": 0, "highs_infeasible_confirmed": 0,
+                           "highs_infeasible_overturned": 0, "highs_infeasible_unconfirmed": 0,
+                           "highs_infeasible_recheck_time": 0.0}
         # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
         self.objective_is_quadratic = False
         # Set to True by `set_sum_of_squares_objective` when a Hessian was passed to HiGHS
@@ -956,11 +984,20 @@ class SolverWrapper:
             seconds) which, when firing, sets ``did_timeout``. The underlying
             solver is not forcibly terminated beyond the signal alarm; we rely on
             cooperative interruption.
+        - With HiGHS and ``highs_confirm_infeasible`` (default): if a run with
+            presolve on ends with ``kInfeasible`` or ``kUnboundedOrInfeasible``,
+            the same model is solved once more with presolve off, within the
+            time left of the HiGHS ``time_limit`` (HiGHS 1.15.1's presolve
+            declared a feasible MIP infeasible). The status and the solution are
+            then those of this second run: infeasible only if it confirms it.
+            Without time left, the status is ``kTimeLimit``. The outcome is
+            counted in ``statistics``.
         """
         # The build is over: the build-time deadline no longer applies (the solver's time_limit does)
         self._build_deadline = None
         # Resetting the timeout flag
         self.did_timeout = False
+        self._status_override = None
         # A new solve replaces the values of a re-fit copy (see solve_copy_with_fixed_variables)
         self._value_override = None
 
@@ -976,11 +1013,68 @@ class SolverWrapper:
             self._prepare_highs_scheduler()
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
-            self.solver.optimize()
+            self._run_solver()
         else:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
-            self._run_with_timeout(self.time_limit, self.solver.optimize)
-    
+            self._run_with_timeout(self.time_limit, self._run_solver)
+
+    def _run_solver(self):
+        """One solve of the backend; with HiGHS, followed by the confirmation of an infeasible status (see `optimize`)."""
+        if self.external_solver != "highs":
+            self.solver.optimize()
+            return
+        start_time = time.perf_counter()
+        self.solver.optimize()
+        if self.highs_confirm_infeasible:
+            self._confirm_highs_infeasible(time.perf_counter() - start_time)
+
+    _highs_infeasible_statuses = (highspy.HighsModelStatus.kInfeasible, highspy.HighsModelStatus.kUnboundedOrInfeasible)
+
+    def _confirm_highs_infeasible(self, elapsed: float):
+        """`highs_confirm_infeasible`: re-solves with presolve off a model that HiGHS declared infeasible with presolve on."""
+        status = self.solver.getModelStatus()
+        if self.did_timeout or status not in SolverWrapper._highs_infeasible_statuses:
+            return
+        presolve = self.solver.getOptionValue("presolve")[1]
+        if presolve == "off":
+            return
+        time_limit = float(self.solver.getOptionValue("time_limit")[1])
+        remaining = time_limit - elapsed
+        stats = self.statistics
+        stats["highs_infeasible_rechecks"] += 1
+        if not remaining > 0:
+            # (not decided: the run used the whole time limit)
+            stats["highs_infeasible_unconfirmed"] += 1
+            self._status_override = "kTimeLimit"
+            utils.logger.warning(f"{__name__}: HiGHS reported {status.name} with presolve {presolve!r}, and no time is "
+                                 f"left to confirm it without presolve: status kTimeLimit")
+            return
+        start_time = time.perf_counter()
+        self.solver.clearSolver()
+        self.solver.setOptionValue("presolve", "off")
+        self.solver.setOptionValue("time_limit", remaining)
+        try:
+            self.solver.optimize()
+        finally:
+            self.solver.setOptionValue("presolve", presolve)
+            self.solver.setOptionValue("time_limit", time_limit)
+        seconds = time.perf_counter() - start_time
+        stats["highs_infeasible_recheck_time"] += seconds
+        second = self.solver.getModelStatus()
+        if second in SolverWrapper._highs_infeasible_statuses:
+            stats["highs_infeasible_confirmed"] += 1
+            utils.logger.debug(f"{__name__}: HiGHS {status.name} (presolve {presolve!r}) confirmed without presolve "
+                               f"({second.name}, {seconds:.3f} s)")
+        elif second == highspy.HighsModelStatus.kOptimal or self.solver.getInfo().primal_solution_status == 2:
+            stats["highs_infeasible_overturned"] += 1
+            utils.logger.warning(f"{__name__}: HiGHS reported {status.name} with presolve {presolve!r}, but without "
+                                 f"presolve the status is {second.name} (objective {self.solver.getObjectiveValue()}); "
+                                 f"using the result without presolve")
+        else:
+            stats["highs_infeasible_unconfirmed"] += 1
+            utils.logger.warning(f"{__name__}: HiGHS reported {status.name} with presolve {presolve!r}, not confirmed "
+                                 f"without presolve (status {second.name}, {seconds:.3f} s)")
+
     def _apply_highs_objective_cutoff(self):
         # objective_cutoff with HiGHS: the row objective <= cutoff, added once per objective expression
         if self.objective_cutoff is None or self._highs_linear_objective is None:
@@ -1048,6 +1142,9 @@ class SolverWrapper:
         
         # If the solver has not timed out, we return the model status
         if self.external_solver == "highs":
+            # (an infeasible status not confirmed for lack of time, see optimize())
+            if self._status_override is not None:
+                return self._status_override
             return self.solver.getModelStatus().name
         elif self.external_solver == "gurobi":
             return SolverWrapper.gurobi_status_to_highs.get(self.solver.status, self.solver.status) if not raw else self.solver.status
