@@ -560,7 +560,7 @@ class SplitMFDWModel:
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
                  solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None,
-                 decision_only: bool = False):
+                 decision_only: bool = False, path_count_bounds: bool = False):
         import flowpaths.stdag as stdag
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
@@ -583,6 +583,7 @@ class SplitMFDWModel:
             raise ValueError("products must be 'flow', 'mccormick' or 'both'")
         self.products = products
         self.decision_only = decision_only
+        self.path_count_bounds = path_count_bounds
         # Optional stronger representation: singleton classes must cross their own
         # cut edge alone; every other cut edge has at least two free paths. This
         # retains the canonical representation used in the completeness proof.
@@ -675,6 +676,27 @@ class SplitMFDWModel:
                 parts = solver.quicksum(x[(u, v, i)] for i in range(r))
                 solver.add_constraint(parts >= 2 * (1 - singleton), name=f"spl_cut_min_u={u}_v={v}")
                 solver.add_constraint(parts <= (j + 1) * (1 - singleton), name=f"spl_cut_max_u={u}_v={v}")
+        if self.path_count_bounds:
+            # Every positive constrained edge is covered by an integral number
+            # of positive paths. Other edges of a one-crossing cut each consume
+            # at least one of the k paths, giving a valid per-edge upper bound.
+            count_upper = {e: self.k for e in flows}
+            for _, cut_values, edges in one_crossing_cuts(stG, flows, with_edges=True):
+                ub = self.k - _size(cut_values) + 1
+                for e in edges:
+                    if e in flows and flows[e] > 0:
+                        count_upper[e] = min(count_upper[e], ub)
+            for (u, v), f in flows.items():
+                terms = [g[(u, v, t)] for t in range(len(values)) if (u, v, t) in g_set]
+                terms += [x[(u, v, i)] for i in range(r)]
+                count = solver.quicksum(terms)
+                if f > 0:
+                    # Singleton weights <= max(V), free weights < max(V).
+                    solver.add_constraint(count >= (f + max(values) - 1) // max(values),
+                                          name=f"spl_cover_u={u}_v={v}")
+                    solver.add_constraint(count <= count_upper[(u, v)], name=f"spl_count_u={u}_v={v}")
+                else:
+                    solver.add_constraint(count == 0, name=f"spl_zero_u={u}_v={v}")
         for node in stG.nodes():
             if node == stG.source or node == stG.sink:
                 continue

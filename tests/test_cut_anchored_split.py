@@ -111,3 +111,18 @@ def test_disconnected_sources_and_ignored_internal_edges(solver):
             solver_options={'external_solver':solver,'threads':1,'tolerance':1e-6,'time_limit':5})
         assert m.solve()
         assert m.is_valid_solution()
+
+@pytest.mark.parametrize('solver', ['highs', 'gurobi'])
+@pytest.mark.parametrize('seed', range(24))
+def test_count_strengthening_matches_oracle(seed, solver):
+    G=graph(seed);opt=oracle(G);H=stDAG(G)
+    flows={e:G.edges[e]['flow'] for e in G.edges()}
+    _,V,cut=one_crossing_cuts(H,flows,with_edges=True)[0]
+    cut=[e for e in cut if flows.get(e,0)>0]
+    width=sum(V.values());total=sum(G.edges[e]['flow'] for e in G.out_edges('0'))
+    for k in sorted({width,max(width,opt-1),opt,min(total,width+3)}):
+        m=SplitMFDWModel(G,'flow',V,k,stG=H,anchor_cut=cut,decision_only=True,path_count_bounds=True,
+            solver_options={'external_solver':solver,'threads':1,'tolerance':1e-6,'time_limit':5})
+        assert m.solve()==(opt<=k<=total),(seed,solver,k,opt,m.solve_statistics)
+        assert m.solve_statistics['split_model_status'] in ('kOptimal','kInfeasible')
+        if m.is_solved():assert m.is_valid_solution()
