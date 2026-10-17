@@ -575,13 +575,30 @@ class SplitMFDWModel:
     rows. Only the remaining unlabeled free layers are weight sorted.
     `decision_only` uses a constant objective, stopping at the first feasible
     decomposition instead of minimizing the auxiliary split-group count.
+    `static_pair_time_limit` optionally spends at most that many seconds on
+    guarded singleton-pair cuts before native solving (default zero/off).
+    It requires a validated anchor and complete conserved exact-flow input,
+    without ignored edges. Its time is deducted from the model's shared
+    build+solve budget. A partial oracle adds only already proved valid rows.
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
                  solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None,
                  decision_only: bool = False, path_count_bounds: bool = False,
-                 singleton_subset_covers: bool = False, label_mandatory_free: bool = False):
+                 singleton_subset_covers: bool = False, label_mandatory_free: bool = False,
+                 static_pair_time_limit: float = 0.0):
         import flowpaths.stdag as stdag
+        import math
+        import numbers
+
+        if (isinstance(static_pair_time_limit, bool)
+                or not isinstance(static_pair_time_limit, numbers.Real)
+                or not math.isfinite(static_pair_time_limit) or static_pair_time_limit < 0):
+            raise ValueError("static_pair_time_limit must be a finite nonnegative number")
+        if static_pair_time_limit and (anchor_cut is None or edges_to_ignore):
+            raise ValueError("static pairing requires an anchor_cut and no ignored edges")
+        if static_pair_time_limit and (G.is_multigraph() or not nx.is_directed_acyclic_graph(G)):
+            raise ValueError("static pairing requires a simple DAG")
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
         self.flow_attr = flow_attr
@@ -590,6 +607,14 @@ class SplitMFDWModel:
         if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
             raise ValueError("the split-weights model needs non-negative integer flow values")
         self.flows = {e: int(round(f)) for e, f in flows.items()}
+        self.static_pair_time_limit = float(static_pair_time_limit)
+        if self.static_pair_time_limit:
+            if any(e not in self.flows for e in G.edges()):
+                raise ValueError("static pairing requires every original edge to have an exact flow")
+            if any(G.in_degree(v) and G.out_degree(v)
+                   and sum(self.flows[e] for e in G.in_edges(v)) != sum(self.flows[e] for e in G.out_edges(v))
+                   for v in G):
+                raise ValueError("static pairing requires conserved exact flows")
         self.V = Counter({int(v): c for v, c in V.items()})
         self.k = k
         self.j = k - _size(self.V)
@@ -812,6 +837,26 @@ class SplitMFDWModel:
         # question; minimizing the auxiliary split count is optional.
         solver.set_objective(solver.quicksum([]) if self.decision_only else
                              solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
+        if self.static_pair_time_limit:
+            from .splitpair import static_pair_conflicts
+            pair_start = time.perf_counter()
+            model_deadline = start_time + self.solver_options.get("time_limit", float("inf"))
+            pair_deadline = min(model_deadline, pair_start + self.static_pair_time_limit)
+            paired = static_pair_conflicts(stG, flows, self.anchor_cut, self.k, pair_deadline)
+            stats.update(split_model_pair_calls=paired["calls"], split_model_pair_cuts=paired["cuts"],
+                         split_model_pair_status=paired["status"],
+                         split_model_pair_certificates=paired["certificates"])
+            if paired["infeasible"]:
+                stats.update(split_model_pair_time=time.perf_counter()-pair_start,
+                             split_model_status="kInfeasible", split_model_infeasibility_source="static_pair_empty_guard",
+                             split_model_build_time=time.perf_counter()-start_time,
+                             split_model_time=time.perf_counter()-start_time)
+                return False
+            for number, proof in enumerate(paired["certificates"]):
+                terms = [g[(*self.anchor_cut[a], values.index(flows[self.anchor_cut[a]]))]
+                         for a in proof["excluded"]]
+                solver.add_constraint(solver.quicksum(terms) >= 1, name=f"spl_pair_guard_{number}")
+            stats["split_model_pair_time"] = time.perf_counter()-pair_start
         stats["split_model_build_time"] = time.perf_counter() - start_time
         # This decision stage owns one build+solve budget, even when used directly.
         remaining = self.solver_options.get("time_limit", float("inf")) - stats["split_model_build_time"]
