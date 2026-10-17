@@ -556,6 +556,18 @@ class SplitMFDWModel:
     Every decomposition into exactly $k$ positive paths is a solution (put the paths of the non-singleton groups in
     the free layers), and every solution is a decomposition into $k$ paths: in the loop of `MinFlowDecomp`, it is
     feasible iff $k$ is. Integer flow values only; no subpath constraints (as MFDW). Interface of `MFDWModel`.
+
+    Optional research strengthenings (all disabled by default):
+    `anchor_cut` is an explicit positive one-crossing cut with value multiset V.
+    Singleton class flows can cross only cut edges of their own weight, at most
+    once per edge; remaining cut edges carry between two and j+1 free paths.
+    This keeps the canonical grouping in the completeness proof, including
+    repeated weights. The one-crossing property is checked independently.
+    `path_count_bounds` enforces positive-edge coverage and the upper count
+    k-|D|+1 on edges in positive one-crossing cuts D. These count positive
+    paths only; this model does not implement structural zero-weight witnesses.
+    `decision_only` uses a constant objective, stopping at the first feasible
+    decomposition instead of minimizing the auxiliary split-group count.
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
