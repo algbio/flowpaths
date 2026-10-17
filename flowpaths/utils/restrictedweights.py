@@ -394,10 +394,20 @@ def run_probe(mfd, fd_model, k: int):
             continue  # pre-build never falls back to a layered model
         if probe is None:
             probe = _layered_probe(mfd, k, weights, encoding, free_layers, solver_options)
+            layered_build = time.perf_counter() - probe_start
+            layered_solve_start = time.perf_counter()
             probe.solve()
+            layered_solve = time.perf_counter() - layered_solve_start
             status = "solved" if probe.is_solved() else str(
                 probe.solver.get_model_status() if getattr(probe, "solver", None) is not None else "none")
         elapsed = time.perf_counter() - probe_start
+        if isinstance(probe, mfdbounds.MFDWModel):
+            build = probe.solve_statistics.get("mfdw_build_time", 0)
+            solve = probe.solve_statistics.get("mfdw_solver_time", 0)
+        else:
+            build, solve = layered_build, layered_solve
+        stats["restricted_weights_probe_build_time"] = stats.get("restricted_weights_probe_build_time", 0) + build
+        stats["restricted_weights_probe_solver_time"] = stats.get("restricted_weights_probe_solver_time", 0) + solve
         stats["restricted_weights_probe_calls"] = stats.get("restricted_weights_probe_calls", 0) + 1
         stats["restricted_weights_probe_time"] = stats.get("restricted_weights_probe_time", 0.0) + elapsed
         stats.setdefault("restricted_weights_probe_status", []).append(
