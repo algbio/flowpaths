@@ -117,4 +117,4 @@ def test_optional_half_covered_probe_respects_remaining_budget(monkeypatch, cap,
     if expected_probe:
         assert status == "solved" and found.is_valid_solution()
         assert decisions[0]["stage"] == "probe"
-        assert 0 < decisions[0]["budget"] <= min(cap, 1)
+        assert 0 < decisions[0]["budget"] <= min(cap, 2.5)

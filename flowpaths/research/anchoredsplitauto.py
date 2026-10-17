@@ -34,7 +34,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
 
     An additional probe is disabled by default. Set anchored_split_probe_time_limit
     to a positive finite cap to try nonsaturated gap-one instances with at least
-    half of the free layers forced. This probe also receives at most10% of the
+    half of the free layers forced. This probe also receives at most25% of the
     remaining time. Its selection is an empirical scheduling rule.
     """
 
@@ -146,7 +146,7 @@ class AnchoredSplitAutoMFD(MinFlowDecomp):
         remaining = self.time_limit - self.solve_time_elapsed
         caps = [remaining]
         if probe:
-            caps.extend([self.anchored_split_probe_time_limit, 0.1 * remaining])
+            caps.extend([self.anchored_split_probe_time_limit, 0.25 * remaining])
         for cap in (self.anchored_split_time_limit, options.get("split_weights_mfdw_time_limit")):
             if cap is not None:
                 caps.append(cap)
