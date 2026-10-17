@@ -1014,7 +1014,8 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
     optimization_options = mfd.optimization_options
     if not (optimization_options.get("optimize_with_coverage_propagation", optimize_with_coverage_propagation)
             or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)
-            or optimization_options.get("optimize_with_matching_propagation", False)):
+            or optimization_options.get("optimize_with_matching_propagation", False)
+            or optimization_options.get("optimize_with_interval_precheck", False)):
         return False
     if not optimization_options.get("propagation_skip_infeasible_k", propagation_skip_infeasible_k):
         return False
@@ -1046,4 +1047,18 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
         return True
     stats.setdefault("propagation_precheck", []).append(
         {"k": k, "anchors": res.p, "fixed_weights": len(res.weights), "rule1": res.rule1, "rule2": res.rule2})
+    if optimization_options.get("optimize_with_interval_precheck", False):
+        from .intervalpropagation import mfd_pool_precheck
+        interval_start = time.perf_counter()
+        interval = mfd_pool_precheck(pool, res, k)
+        elapsed = time.perf_counter() - interval_start
+        stats["interval_precheck_time"] = stats.get("interval_precheck_time", 0.0) + elapsed
+        stats.setdefault("interval_precheck", []).append({
+            "k": k, "status": "unsupported" if interval is None else
+            ("infeasible" if interval.infeasible else "undecided"),
+            "rounds": 0 if interval is None else interval.rounds, "seconds": elapsed})
+        if interval is not None and interval.infeasible:
+            stats.setdefault("interval_skipped_k", []).append(k)
+            logger.info(f"{__name__}: integer intervals prove k = {k} infeasible ({interval.reason}); skipping it")
+            return True
     return False

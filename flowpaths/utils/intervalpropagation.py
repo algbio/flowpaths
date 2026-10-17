@@ -1,6 +1,6 @@
 """Exact integer bounds propagation for fixed labeled DAG path domains.
 
-Research prototype, not enabled in any model. See notes/astra_reassessment.md.
+Opt-in minimum-decomposition precheck. See notes/astra_reassessment.md.
 No positivity of a structural path's weight is assumed.
 """
 from dataclasses import dataclass
@@ -83,3 +83,43 @@ def propagate_intervals(reach, required, allowed, exact, lower, upper,
         if old == (tuple(req), tuple(allow), tuple(lo), tuple(hi)):
             break
     return result
+
+
+def mfd_pool_precheck(pool, before, k):
+    """Necessary integer-domain check; never changes the pool's layer anchors.
+
+    Only the infeasibility conclusion is consumed by MinFlowDecomp. Free-layer
+    padding is local to these arrays and is not a collection of safe lists.
+    Unsupported contracts return None rather than manufacture integer bounds.
+    """
+    import math
+    from . import safetypropagation as sp
+
+    if pool.weight_type is not int or pool.allow_empty_paths:
+        return None
+    if sp._skip_reason(pool) is not None or before.infeasible or before.p > k:
+        return None
+    # Keep this opt-in integration independent of the older length/partial-use
+    # safety gates. Full cardinality requirements have ordinary path witnesses.
+    for j in range(pool.num_input_subpath_constraints):
+        if (pool._subpath_constraint_is_soft(j) or pool.subpath_constraints_coverage < 1
+                or pool.subpath_constraints_coverage_length is not None):
+            return None
+    reach = sp._reach(pool)
+    exact = sp._exact_by_index(pool, reach)
+    if not exact or any(not math.isfinite(f) or f < 0 or int(f) != f for f in exact.values()):
+        return None
+    exact = {e: int(f) for e, f in exact.items()}
+    minimum = pool._get_subpath_constraints_min_weight(int) if pool.subpath_constraints else 0
+    # A counted path's weight cannot exceed the largest exact observation. An
+    # entirely ignored witness can be clipped to its required minimum instead.
+    upper_bound = max(max(exact.values()), math.ceil(minimum))
+    if any(not math.isfinite(w) or w < 0 or int(w) != w for w in before.weights.values()):
+        return None
+    required = before.req + [0] * (k - before.p)
+    allowed = before.allowed + [reach.full] * (k - before.p)
+    lower = [int(before.weights.get(j, 0)) for j in range(k)]
+    upper = [int(before.weights.get(j, upper_bound)) for j in range(k)]
+    source_edges = [reach.edge_index[e] for e in pool.G_model.out_edges(pool.G_model.source)]
+    total = sum(exact[e] for e in source_edges) if all(e in exact for e in source_edges) else None
+    return propagate_intervals(reach, required, allowed, exact, lower, upper, total)

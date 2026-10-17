@@ -101,6 +101,7 @@ OPTIMIZATION_OPTIONS = {
     "fdsc_safe_paths_time_limit",
     "fdsc_safe_paths_mode",
     "optimize_with_matching_propagation", "matching_propagation_max_cliques", "matching_propagation_max_items",
+    "optimize_with_interval_precheck",
     "optimize_with_reusable_dual_safety", "dual_safety_time_limit", "dual_safety_max_candidates",
     "dual_safety_candidates", "dual_safety_apply",
     # AbstractPathModelDAG: the safety propagation after the anchors (see flowpaths/utils/safetypropagation.py); the last

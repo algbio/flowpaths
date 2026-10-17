@@ -514,6 +514,7 @@ edges, for `kLeastAbsErrors` and `kLeastSquares`). Notes: `notes/21_safety_propa
 | `"optimize_with_safety_items_as_witnesses"` | `False` | The items not added to any anchored path are imposed like subpath constraints on the paths that can still contain them (a witness per item, as above). | yes |
 | `"optimize_with_witness_order_symmetry_breaking"` | `False` | Orders the free paths by the first item they witness (bin-packing symmetry breaking on the witness variables). Not applied with the lexicographic or the weight order, with given weights, or when weights were assigned to free paths (antichain weights). | yes |
 | `"propagation_skip_infeasible_k"` | `True` | `MinFlowDecomp`, with the propagation on: run it on the pool of safe lists before building the model of each k. | yes |
+| `"optimize_with_interval_precheck"` | `False` | Opt-in `MinFlowDecomp` precheck for integer weights and integral exact observations. Tightens necessary weight/contribution intervals after the existing anchor propagation and skips a k only if the intervals prove infeasibility (`interval_skipped_k`). Supports full cardinality constraints; skips length/partial/optional requirements and empty-path or given-weight models. Free-layer interval slots stay local and are never installed as path anchors. No fixed-k model rows or automatic defaults are changed. | no |
 
 In our measurements (`MinFlowDecomp` on 248 hard DAGs, with and without subpath constraints; `kMinPathError`,
 `kLeastAbsErrors` and `kLeastSquares` on 149–163 graphs at k = width; HiGHS and Gurobi, 1 thread, 60 s) the
