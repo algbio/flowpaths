@@ -69,6 +69,8 @@ class WitnessCliqueCuts:
         self.model = model
         self.tolerance = tolerance
         self.rows = []
+        self.items, self.cliques = [], []
+        self.flat_variables, self.row_indices = [], []
         self.stats = dict(cliques=0, rows=0, callbacks=0, cuts=0, root_cuts=0,
                           nonroot_cuts=0, max_violation=0., separation_time=0.)
         self.error = None
@@ -128,6 +130,10 @@ class WitnessCliqueCuts:
             self.stats['separation_time'] += time.perf_counter()-start
 
     def install(self, mode):
+        if mode not in ('static', 'dynamic', 'observe'):
+            raise ValueError(mode)
+        if 'skip' in self.stats:
+            return self
         if mode == 'static':
             self.add_static()
         elif mode == 'dynamic':
@@ -135,6 +141,4 @@ class WitnessCliqueCuts:
                 raise ValueError('dynamic witness cuts require Gurobi')
             self.model.solver.solver.Params.PreCrush = 1
             self.model.solver.optimize = partial(self.model.solver.optimize, callback=self.callback)
-        elif mode != 'observe':
-            raise ValueError(mode)
         return self

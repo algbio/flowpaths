@@ -949,6 +949,9 @@ class SolverWrapper:
     def optimize(self, callback=None):
         """Run the solver.
 
+        ``callback`` is an optional native Gurobi callback. Other backends reject
+        a non-null callback; ordinary calls retain their existing behavior.
+
         Behaviour:
         - If ``time_limit`` is infinity OR ``use_also_custom_timeout`` is
             ``False`` we rely solely on the backend's time limit handling.

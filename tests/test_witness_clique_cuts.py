@@ -1,6 +1,7 @@
 """Exhaustive structural checks and strict native LP/callback regressions."""
 import itertools
 import random
+from types import SimpleNamespace
 
 import networkx as nx
 import pytest
@@ -158,3 +159,9 @@ def test_partial_coverage_skipped():
              solver_options={'external_solver': 'gurobi', 'threads': 1, 'tolerance': 1e-6})
     cuts = WitnessCliqueCuts(model)
     assert cuts.items == [] and cuts.rows == []
+
+
+def test_unsupported_model_skips_without_touching_solver():
+    model = SimpleNamespace(G_model=nx.DiGraph())
+    cuts = WitnessCliqueCuts(model).install('dynamic')
+    assert cuts.stats['skip'] == 'not a DAG' and not cuts.rows
