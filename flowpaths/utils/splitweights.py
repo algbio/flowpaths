@@ -566,13 +566,21 @@ class SplitMFDWModel:
     `path_count_bounds` enforces positive-edge coverage and the upper count
     k-|D|+1 on edges in positive one-crossing cuts D. These count positive
     paths only; this model does not implement structural zero-weight witnesses.
+    `singleton_subset_covers` covers every edge whose flow is not a subset sum
+    of compatible singleton anchor weights with a free layer. If these edges
+    have width W, the first W sorted free layers are forced active. This option
+    requires an explicit anchor_cut; it is disabled by default.
+    `label_mandatory_free` additionally assigns the first W free layers to the
+    mandatory-free antichain edges, removing their incompatible weight-order
+    rows. Only the remaining unlabeled free layers are weight sorted.
     `decision_only` uses a constant objective, stopping at the first feasible
     decomposition instead of minimizing the auxiliary split-group count.
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
                  solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None,
-                 decision_only: bool = False, path_count_bounds: bool = False):
+                 decision_only: bool = False, path_count_bounds: bool = False,
+                 singleton_subset_covers: bool = False, label_mandatory_free: bool = False):
         import flowpaths.stdag as stdag
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
@@ -596,6 +604,12 @@ class SplitMFDWModel:
         self.products = products
         self.decision_only = decision_only
         self.path_count_bounds = path_count_bounds
+        self.singleton_subset_covers = singleton_subset_covers
+        self.label_mandatory_free = label_mandatory_free
+        if label_mandatory_free and not singleton_subset_covers:
+            raise ValueError("label_mandatory_free requires singleton_subset_covers")
+        if singleton_subset_covers and anchor_cut is None:
+            raise ValueError("singleton_subset_covers requires an explicit anchor_cut")
         # Optional stronger representation: singleton classes must cross their own
         # cut edge alone; every other cut edge has at least two free paths. This
         # retains the canonical representation used in the completeness proof.
@@ -647,6 +661,21 @@ class SplitMFDWModel:
         if j > 0 and part_ub < 1:
             stats["split_model_status"] = "kInfeasible"
             return False
+        mandatory_free, required_free_width, free_antichain = [], 0, []
+        if self.singleton_subset_covers:
+            from .splitfreecover import _anchor_free_cover
+            mandatory_free, required_free_width, free_antichain = _anchor_free_cover(
+                stG, flows, self.anchor_cut,
+                deadline=start_time + self.solver_options.get("time_limit", float("inf")),
+                with_antichain=self.label_mandatory_free)
+            stats["split_model_mandatory_free_edges"] = len(mandatory_free)
+            stats["split_model_required_free_width"] = required_free_width
+            stats["split_model_labeled_free_layers"] = len(free_antichain)
+            if required_free_width > r:
+                stats["split_model_status"] = "kInfeasible"
+                stats["split_model_infeasibility_source"] = "mandatory_free_antichain"
+                stats["split_model_time"] = time.perf_counter() - start_time
+                return False
         solver = sw.SolverWrapper(**self.solver_options)
         self.solver = solver
         # the singleton paths: integer flows g[., t] of weight values[t]
@@ -681,6 +710,16 @@ class SplitMFDWModel:
             pi_index = [(u, v, i) for (u, v) in pi_edges for i in range(r)]
             pi_ub = [min(flows[(u, v)], part_ub) if (u, v) in flows else part_ub for (u, v) in pi_edges for i in range(r)]
             pi = solver.add_variables(pi_index, name_prefix="spl_pi", lb=0, ub=pi_ub, var_type="integer")
+        if mandatory_free:
+            for u, v in mandatory_free:
+                solver.add_constraint(solver.quicksum(x[(u, v, i)] for i in range(r)) >= 1,
+                                      name=f"spl_free_cover_u={u}_v={v}")
+            # Activities are sorted as a prefix. Every integer representation
+            # needs W free paths, hence its first W activities are one. Fixing
+            # the W-th activity is stronger than a fractional sum(a)>=W row.
+            solver.add_constraint(a[required_free_width - 1] == 1, name="spl_free_active_prefix")
+            for i, (u, v) in enumerate(free_antichain):
+                solver.add_constraint(x[(u, v, i)] == 1, name=f"spl_free_label_i={i}")
         if self.anchor_cut is not None:
             for u, v in self.anchor_cut:
                 t = values.index(flows[(u, v)])
@@ -742,7 +781,10 @@ class SplitMFDWModel:
             if i + 1 < r:
                 # active layers first, sorted by weight
                 solver.add_constraint(a[i] >= a[i + 1], name=f"spl_sa_i={i}")
-                solver.add_constraint(wv[i] - wv[i + 1] <= part_ub * (1 - a[i + 1]), name=f"spl_sw_i={i}")
+                # Antichain-labeled free paths have arbitrary relative weights;
+                # only unlabeled layers can be sorted by weight without loss.
+                if i >= len(free_antichain):
+                    solver.add_constraint(wv[i] - wv[i + 1] <= part_ub * (1 - a[i + 1]), name=f"spl_sw_i={i}")
         # the flow values
         for (u, v), f in flows.items():
             terms = [values[t] * g[(u, v, t)] for t in range(len(values)) if (u, v, t) in g_set]

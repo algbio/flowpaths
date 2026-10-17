@@ -131,3 +131,44 @@ def mandatory_free_cover_bound(G, k, flow_attr="flow", *, deadline=None,
                           "qcuts": [count_cuts[e] for e in antichain],
                           "required_free": width_free, "free_capacity": 2 * (k - width)})
     return finish()
+
+
+def _anchor_free_cover(stG, flows, anchor_cut, *, deadline=None,
+                       max_bitset_sum=2_000_000, with_antichain=False):
+    """Mandatory free edges for an already validated canonical anchor.
+
+    Used only by the optional compact-model strengthening. The caller verifies
+    integer flow scope and the positive one-crossing anchor. No cardinality caps
+    are needed: unrestricted compatible-anchor subset sums suffice. If resource
+    limits omit edges, the returned partial cover remains a valid lower bound.
+    """
+    live = nx.DiGraph(stG)
+    live.remove_edges_from(e for e, f in flows.items() if f == 0)
+    reach = {u: nx.descendants(live, u) | {u} for u in live}
+    forced = []
+    for e, f in flows.items():
+        if deadline is not None and time.perf_counter() >= deadline:
+            break
+        if not f or (max_bitset_sum is not None and f > max_bitset_sum):
+            continue
+        bits = 1
+        mask = (1 << (f + 1)) - 1
+        for a in anchor_cut:
+            if flows[a] <= f and (e == a or a[0] in reach[e[1]] or e[0] in reach[a[1]]):
+                bits |= (bits << flows[a]) & mask
+        if not (bits >> f) & 1:
+            forced.append(e)
+    B = nx.Graph()
+    left = [("L", e) for e in forced]
+    B.add_nodes_from(left, bipartite=0)
+    B.add_nodes_from([("R", e) for e in forced], bipartite=1)
+    B.add_edges_from((("L", e), ("R", a)) for e in forced for a in forced
+                     if a[0] in reach[e[1]])
+    matching = nx.algorithms.bipartite.maximum_matching(B, top_nodes=left)
+    width = len(forced) - len(matching) // 2
+    antichain = []
+    if with_antichain:
+        cover = nx.algorithms.bipartite.to_vertex_cover(B, matching, top_nodes=left)
+        antichain = [e for e in forced if ("L", e) not in cover and ("R", e) not in cover]
+        assert len(antichain) == width
+    return forced, width, antichain
