@@ -403,6 +403,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             # max_edge_repetition=self.w_max,
             max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
                 self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                ignored_edges=self.edges_to_ignore,
                 weight_type=self.weight_type,
                 min_weight=self.get_walk_multiplicity_min_weight(
                     self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options

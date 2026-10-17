@@ -203,6 +203,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
                 for u, v, data in self.G.edges(data=True)
             },
+            ignored_edges=self.edges_to_ignore,
+            preserve_zero_weight_support=bool(self.subset_constraints) and subset_constraints_min_weight == 0,
             weight_type=self.weight_type,
             min_weight=self.get_walk_multiplicity_min_weight(
                 self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
