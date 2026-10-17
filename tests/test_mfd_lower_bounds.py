@@ -10,6 +10,10 @@ import logging
 import pytest
 import networkx as nx
 import flowpaths as fp
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 solver_options = {"external_solver": "highs"}
 
@@ -263,7 +267,7 @@ def test_mfd_cycles_node_weighted_min_gen_set_lowerbound():
 
 # Graphs 649 and 4089 of Mouse.PacBio_reads.flow_corrected.grp.gz (ESA 2025 IsoQuant dataset), which have
 # zero-flow edges and zero-flow sources/sinks. Optimum sizes computed with the plain kFlowDecomp ILP (k = 1, 2, ...).
-isoquant_graphs = fp.graphutils.read_graphs("./tests/acyclic_graphs/isoquant_zero_flow_edges.graph")
+isoquant_graphs = fp.graphutils.read_graphs(f"{TESTS_DIR}/acyclic_graphs/isoquant_zero_flow_edges.graph")
 isoquant_optimum = {"Graph 649": 1, "Graph 4089": 4}
 
 

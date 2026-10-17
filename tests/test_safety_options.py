@@ -12,6 +12,10 @@ import pytest
 import flowpaths as fp
 import flowpaths.abstractpathmodeldag as pathmodel
 from flowpaths.utils import safetyflowdecomp
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SOLVER_OPTIONS = {"external_solver": "highs", "time_limit": 60}
 
@@ -116,7 +120,7 @@ NO_SAFETY = {
     "optimize_with_safe_zero_edges": False,
     "optimize_with_subpath_constraints_as_safe_sequences": False,
 }
-ERROR_GRAPHS = fp.graphutils.read_graphs("./tests/test_graphs_errors.graph")
+ERROR_GRAPHS = fp.graphutils.read_graphs(f"{TESTS_DIR}/test_graphs_errors.graph")
 
 
 @pytest.mark.parametrize("graph", ERROR_GRAPHS[:4] + ERROR_GRAPHS[7:], ids=lambda graph: graph.graph["id"][:8])

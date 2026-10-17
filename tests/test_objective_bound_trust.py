@@ -13,6 +13,10 @@ import pytest
 
 import flowpaths as fp
 from flowpaths.utils import objectivebound
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 OFF = {"optimize_with_objective_bound_trusted_edges": False}
@@ -22,7 +26,7 @@ NO_SAFETY = {
     "optimize_with_safe_zero_edges": False,
     "optimize_with_subpath_constraints_as_safe_sequences": False,
 }
-ERROR_GRAPHS = fp.graphutils.read_graphs("./tests/test_graphs_errors.graph")
+ERROR_GRAPHS = fp.graphutils.read_graphs(f"{TESTS_DIR}/test_graphs_errors.graph")
 
 
 def example_graph():
@@ -380,7 +384,7 @@ def test_subset_constraints_repaired_with_detours():
     "gt6.kmer15.(4208000.4210000).V33.E50.cyc157.graph",
 ])
 def test_same_optimum_cyclic_real(graph_file):
-    G = fp.graphutils.read_graphs(f"./tests/cyclic_graphs/{graph_file}")[0]
+    G = fp.graphutils.read_graphs(f"{TESTS_DIR}/cyclic_graphs/{graph_file}")[0]
     width = fp.stDiGraph(G).get_width()
     model, objective = solve_on_off(fp.kLeastAbsErrorsCycles, G, k=width, weight_type=int)
     # These flows are exactly decomposable into walks, and the greedy decomposition with cycles finds it
@@ -447,7 +451,7 @@ def test_check_objective_upper_bound():
 
 @pytest.mark.parametrize("cls, G", [
     (fp.kLeastAbsErrors, ERROR_GRAPHS[0]),
-    (fp.kLeastAbsErrorsCycles, fp.graphutils.read_graphs("./tests/cyclic_graphs/gt5.kmer27.(655000.660000).V18.E27.mincyc4.graph")[0]),
+    (fp.kLeastAbsErrorsCycles, fp.graphutils.read_graphs(f"{TESTS_DIR}/cyclic_graphs/gt5.kmer27.(655000.660000).V18.E27.mincyc4.graph")[0]),
 ], ids=["dag", "cyclic"])
 def test_heuristic_solution_is_the_incumbent_at_the_time_limit(cls, G):
     k = fp.stDAG(G).get_width() if cls is fp.kLeastAbsErrors else fp.stDiGraph(G).get_width()

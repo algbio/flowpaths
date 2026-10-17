@@ -1,6 +1,10 @@
 import pytest
 import itertools
 import flowpaths as fp
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 weight_type = [int]
 solvers = ["highs"]
@@ -128,7 +132,7 @@ def run_test(graph, test_index, params):
     print("Objective value without subpath constraints and without solution_weights_superset:", first_obj_value)
     assert abs(first_obj_value - obj_value) < tolerance, "The objective value should be the same for all settings."
 
-graphs = fp.graphutils.read_graphs("./tests/test_graphs_errors.graph")
+graphs = fp.graphutils.read_graphs(f"{TESTS_DIR}/test_graphs_errors.graph")
 @pytest.mark.parametrize("graph, idx", [(g, i) for i, g in enumerate(graphs)])
 def test(graph, idx):
     run_test(graph, idx, params)

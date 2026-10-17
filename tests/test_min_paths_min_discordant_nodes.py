@@ -1,6 +1,10 @@
 import flowpaths as fp
 import networkx as nx
 import pytest
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 SOLVER_OPTIONS = {"external_solver": "highs"}
@@ -357,7 +361,7 @@ def test_min_paths_min_discordant_nodes_zero_flow_isolated_component_is_triviall
 
 
 def test_min_paths_min_discordant_nodes_multitrans_72_ngraph_must_solve():
-    graphs = fp.graphutils.read_ngraphs("./tests/acyclic_graphs/multitrans.72.ngraph")
+    graphs = fp.graphutils.read_ngraphs(f"{TESTS_DIR}/acyclic_graphs/multitrans.72.ngraph")
     assert len(graphs) == 1
     graph = graphs[0]
 

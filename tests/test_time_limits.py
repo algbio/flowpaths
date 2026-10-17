@@ -13,6 +13,10 @@ import pytest
 import networkx as nx
 import flowpaths as fp
 import flowpaths.utils.solverwrapper as sw
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 def fake_min_gen_set_time_limit(monkeypatch, k_time_limit):
@@ -105,8 +109,8 @@ def test_mfd_min_gen_set_not_solved_does_not_exit(monkeypatch):
 
 
 mfd_graphs = [
-    (fp.graphutils.read_graphs("./tests/test_graphs_flow_conservation.graph")[4], 10),
-    (fp.graphutils.read_graphs("./tests/acyclic_graphs/gt15.kmer21.(612000.618000).V89.E128.acyc.graph")[0], 15),
+    (fp.graphutils.read_graphs(f"{TESTS_DIR}/test_graphs_flow_conservation.graph")[4], 10),
+    (fp.graphutils.read_graphs(f"{TESTS_DIR}/acyclic_graphs/gt15.kmer21.(612000.618000).V89.E128.acyc.graph")[0], 15),
 ]
 
 lowerbound_options = [
@@ -143,7 +147,7 @@ def test_mfd_tiny_time_limits(monkeypatch, graph, optimum, optimization_options,
 def test_mfd_runtime_bounded_after_time_budget_is_exhausted():
     # The subgraph scanning exhausts the time budget of 1 s. Afterwards, MinFlowDecomp used to pass negative time limits to
     # the next ILPs, which HiGHS rejects, solving then without a time limit (for more than 5 minutes on this graph).
-    graph = fp.graphutils.read_graphs("./tests/acyclic_graphs/gt15.kmer21.(288000.294000).V390.E560.acyc.graph")[0]
+    graph = fp.graphutils.read_graphs(f"{TESTS_DIR}/acyclic_graphs/gt15.kmer21.(288000.294000).V390.E560.acyc.graph")[0]
     all_optimizations_off = {
         "optimize_with_greedy": False,
         "optimize_with_flow_safe_paths": False,

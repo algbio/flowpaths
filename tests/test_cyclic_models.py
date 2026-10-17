@@ -2,6 +2,10 @@ import pytest
 import itertools
 import networkx as nx
 import flowpaths as fp
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 class TestCyclicModels:
@@ -221,7 +225,7 @@ class TestCyclicModels:
     def test_cycles_real_data(self, graph_file):
         """Test cyclic models on real cyclic graph data."""
         import os
-        graph_path = f"tests/cyclic_graphs/{graph_file}"
+        graph_path = f"{TESTS_DIR}/cyclic_graphs/{graph_file}"
         
         if not os.path.exists(graph_path):
             pytest.skip(f"Graph file {graph_file} not found")
@@ -258,7 +262,7 @@ class TestCyclicModels:
     def test_cycles_no_solve_call(self, graph_file):
         """Test no solve call."""
         import os
-        graph_path = f"tests/cyclic_graphs/{graph_file}"
+        graph_path = f"{TESTS_DIR}/cyclic_graphs/{graph_file}"
         
         if not os.path.exists(graph_path):
             pytest.skip(f"Graph file {graph_file} not found")

@@ -11,6 +11,10 @@ import networkx as nx
 import flowpaths as fp
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import componentsplit
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 
 SPLIT_ON = {"optimize_with_component_split": True}
@@ -277,7 +281,7 @@ def cyclic_component(prefix, w1, w2, w3):
 def load_cyclic_union():
     graphs = []
     for name in ["gt5.kmer27.(655000.660000).V18.E27.mincyc4.graph", "gt3.kmer15.(130000.132000).V23.E32.cyc100.graph"]:
-        graphs.append(fp.graphutils.read_graphs(f"tests/cyclic_graphs/{name}")[0])
+        graphs.append(fp.graphutils.read_graphs(f"{TESTS_DIR}/cyclic_graphs/{name}")[0])
     U = nx.DiGraph()
     for i, H in enumerate(graphs):
         U = nx.union(U, nx.relabel_nodes(H, {v: f"g{i}_{v}" for v in H.nodes()}))

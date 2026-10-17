@@ -1,6 +1,10 @@
 import pytest
 import itertools
 import flowpaths as fp
+import os
+
+# fixtures next to this file (independent of the working directory)
+TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 weight_type = [int, float]
 solvers = ["highs"]
@@ -73,7 +77,7 @@ def run_test(graph, test_index, params):
             assert first_solution_size == len(current_solution["paths"]), "The size of the solution should be the same for all settings."
 
 
-graphs = fp.graphutils.read_graphs("./tests/test_graphs_flow_conservation.graph")
+graphs = fp.graphutils.read_graphs(f"{TESTS_DIR}/test_graphs_flow_conservation.graph")
 @pytest.mark.parametrize("graph, idx", [(g, i) for i, g in enumerate(graphs)])
 def test(graph, idx):
     run_test(graph, idx, params)
