@@ -389,6 +389,8 @@ class MFDWModel:
         solver_options: dict = None,
         weight_count_bounds: dict = None,
     ):
+        self._budget_started = time.perf_counter()
+        self._budget_limit = (solver_options or {}).get("time_limit", float("inf"))
         import flowpaths.stdag as stdag
 
         self.stG = stdag.stDAG(G)
@@ -413,7 +415,29 @@ class MFDWModel:
         self._is_solved = False
 
     def solve(self) -> bool:
+        """Build and solve within the same supplied budget; a build timeout is not infeasibility."""
+        if self._is_solved:
+            return True
+        try:
+            return self._solve_within_budget()
+        except sw.ModelBuildTimeLimitError:
+            self.solve_statistics["mfdw_status"] = "kTimeLimit"
+            self.solve_statistics["mfdw_build_timeout"] = True
+            return False
+        finally:
+            total = time.perf_counter() - self._budget_started
+            self.solve_statistics["mfdw_total_time"] = total
+            self.solve_statistics.setdefault("mfdw_build_time", total)
+
+    def _remaining_time(self) -> float:
+        remaining = self._budget_limit - (time.perf_counter() - self._budget_started)
+        if remaining <= 0:
+            raise sw.ModelBuildTimeLimitError("MFDW time budget exhausted while building")
+        return remaining
+
+    def _solve_within_budget(self) -> bool:
         start_time = time.perf_counter()
+        self._remaining_time()
         stG = self.stG
         weights = self.weights
         if len(weights) == 0:
@@ -424,7 +448,9 @@ class MFDWModel:
         # constrained edge (no variable if 0), unbounded on the other edges
         indexes = []
         upper_bounds = []
-        for u, v in stG.edges():
+        for edge_index, (u, v) in enumerate(stG.edges()):
+            if edge_index % 256 == 0:
+                self._remaining_time()
             f = self.flows.get((u, v))
             for i, w in enumerate(weights):
                 if f is None:
@@ -434,7 +460,11 @@ class MFDWModel:
                     indexes.append((u, v, i))
                     upper_bounds.append(f // w)
 
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        solver_options = dict(self.solver_options)
+        remaining = self._remaining_time()
+        solver_options["time_limit"] = remaining
+        solver_options["build_time_limit"] = min(remaining, solver_options.get("build_time_limit", float("inf")))
+        self.solver = sw.SolverWrapper(**solver_options)
         x = self.solver.add_variables(indexes, name_prefix="mfdw_x", lb=0, ub=upper_bounds, var_type="integer")
         index_set = set(indexes)
 
@@ -486,7 +516,11 @@ class MFDWModel:
 
         self.solve_statistics["mfdw_num_weights"] = len(weights)
         self.solve_statistics["mfdw_num_variables"] = len(indexes)
+        self.solver.set_time_limit(self._remaining_time())
+        self.solve_statistics["mfdw_build_time"] = time.perf_counter() - self._budget_started
+        optimize_start = time.perf_counter()
         self.solver.optimize()
+        self.solve_statistics["mfdw_solver_time"] = time.perf_counter() - optimize_start
         status = self.solver.get_model_status()
         self.solve_statistics["mfdw_status"] = status
 

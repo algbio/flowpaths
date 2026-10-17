@@ -342,3 +342,50 @@ def test_failed_prebuild_probe_keeps_full_model(solver, failure):
     assert m.solve() and m.is_valid_solution()
     assert m.get_objective_value() == 3
     assert m.solve_statistics["layered_models_built"] >= 1
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_mfdw_build_consumes_native_solver_budget(solver, monkeypatch):
+    from flowpaths.utils import mfdbounds, solverwrapper
+    G = nx.DiGraph()
+    G.add_edge("a", "b", flow=1)
+    model = mfdbounds.MFDWModel(G, "flow", weights=[1], solver_options={**options(solver), "time_limit": 1})
+    original_add = solverwrapper.SolverWrapper.add_variables
+    original_optimize = solverwrapper.SolverWrapper.optimize
+    limits = []
+
+    def simulated_build(self, *args, **kwargs):
+        result = original_add(self, *args, **kwargs)
+        model._budget_started -= .75  # deterministic elapsed-build witness, no sleep
+        return result
+
+    def record_limit(self):
+        limits.append(self.time_limit)
+        return original_optimize(self)
+
+    monkeypatch.setattr(solverwrapper.SolverWrapper, "add_variables", simulated_build)
+    monkeypatch.setattr(solverwrapper.SolverWrapper, "optimize", record_limit)
+    assert model.solve() and model.is_valid_solution()
+    assert limits and 0 < limits[0] <= .25
+    assert model.solve_statistics["mfdw_build_time"] >= .75
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_mfdw_build_timeout_is_unknown_and_keeps_exact_fallback(solver, monkeypatch):
+    from flowpaths.utils import solverwrapper
+    original = solverwrapper.SolverWrapper.add_variables
+
+    def bounded_build(self, *args, **kwargs):
+        if kwargs.get("name_prefix") == "mfdw_x":
+            raise solverwrapper.ModelBuildTimeLimitError("simulated compact build deadline")
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(solverwrapper.SolverWrapper, "add_variables", bounded_build)
+    model = fp.MinFlowDecomp(probe_graph(), "flow", weight_type=int,
+                             optimization_options={"optimize_with_restricted_weights_probe": True,
+                                                   "restricted_weights_prebuild": True},
+                             solver_options=options(solver))
+    assert model.solve() and model.is_valid_solution()
+    assert model.get_objective_value() == 3
+    assert model.solve_statistics["layered_models_built"] >= 1
+    assert all(entry[3] == "kTimeLimit" for entry in model.solve_statistics["restricted_weights_probe_status"])
