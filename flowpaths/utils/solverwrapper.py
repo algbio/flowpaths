@@ -946,7 +946,7 @@ class SolverWrapper:
             self._highs_has_hessian = False
             self.objective_is_quadratic = False
 
-    def optimize(self):
+    def optimize(self, callback=None):
         """Run the solver.
 
         Behaviour:
@@ -975,11 +975,14 @@ class SolverWrapper:
             self._apply_pending_start_values()
             self._prepare_highs_scheduler()
 
+        if callback is not None and self.external_solver != "gurobi":
+            raise ValueError("MIP callbacks require Gurobi")
+        run_solver = self.solver.optimize if callback is None else lambda: self.solver.optimize(callback)
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
-            self.solver.optimize()
+            run_solver()
         else:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
-            self._run_with_timeout(self.time_limit, self.solver.optimize)
+            self._run_with_timeout(self.time_limit, run_solver)
     
     def _apply_highs_objective_cutoff(self):
         # objective_cutoff with HiGHS: the row objective <= cutoff, added once per objective expression
