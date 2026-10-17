@@ -1521,6 +1521,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         return num_distinct_values
 
     def _remove_zero_weight_paths(self, solution: dict) -> dict:
+        if self.subpath_constraints and self.subpath_constraints_min_weight == 0:
+            return solution
         # A minimum flow decomposition never needs paths of weight 0. They can appear only if the search
         # started from an invalid lower bound on the number of paths; in this case, we remove them.
         non_zero_indices = [i for i, weight in enumerate(solution["weights"]) if weight > 0]
