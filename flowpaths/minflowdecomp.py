@@ -460,7 +460,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) != float("inf"):
                     fd_solver_options["build_time_limit"] = fd_solver_options["time_limit"]
                 try:
+                    build_start = time.perf_counter()
                     fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
+                    self._bounds_statistics["layered_model_build_time"] = self._bounds_statistics.get(
+                        "layered_model_build_time", 0) + time.perf_counter() - build_start
+                    self._bounds_statistics["layered_models_built"] = self._bounds_statistics.get("layered_models_built", 0) + 1
                 except sw.ModelBuildTimeLimitError:
                     utils.logger.info(f"{__name__}: time limit reached while building the model with k = {i}")
                     self._bounds_statistics["build_time_limit_reached_k"] = i
@@ -473,7 +477,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 # The restricted-weight probe at k = i (see flowpaths/utils/restrictedweights.py)
                 fd_model = restrictedweights.run_probe(self, fd_model, i)
                 if not fd_model.is_solved():
-                    fd_model.solve()
+                    solve_start = time.perf_counter()
+                    fd_model._solve_deadline = self.solve_time_start + self.time_limit
+                    try:
+                        fd_model.solve()
+                    except sw.ModelBuildTimeLimitError:
+                        fd_model.solver.did_timeout = True
+                        self._bounds_statistics["build_time_limit_reached_k"] = i
+                        self.solve_statistics.update(self._bounds_statistics)
+                        return False
+                    self._bounds_statistics["layered_model_solve_time"] = self._bounds_statistics.get(
+                        "layered_model_solve_time", 0) + time.perf_counter() - solve_start
 
             if fd_model.is_solved():
                 return self._accept_decomposition(fd_model)

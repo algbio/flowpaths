@@ -235,7 +235,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 return self._solve_with_component_split(component_split_plan)
 
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecompCycles.optimize_with_given_weights):            
-            self._solve_with_given_weights()
+            try:
+                self._solve_with_given_weights()
+            except sw.ModelBuildTimeLimitError:
+                self._bounds_statistics["given_weights_build_time_limit_reached"] = True
+                self.solve_statistics.update(self._bounds_statistics)
+                return False
 
         # Constraints may require more walks than edges. Use a bound that also
         # preserves zero-weight witnesses and any declared positive-weight floor.
@@ -282,7 +287,14 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     self._bounds_statistics["build_time_limit_reached_k"] = i
                     self.solve_statistics.update(self._bounds_statistics)
                     return False
-                fd_model.solve()
+                fd_model._solve_deadline = self.solve_time_start + self.time_limit
+                try:
+                    fd_model.solve()
+                except sw.ModelBuildTimeLimitError:
+                    fd_model.solver.did_timeout = True
+                    self._bounds_statistics["build_time_limit_reached_k"] = i
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
 
             self.solve_statistics = fd_model.solve_statistics
             automode.record_report(self)
@@ -516,6 +528,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             if given_weights_kfd_solver_options["time_limit"] <= 0:
                 utils.logger.info(f"{__name__}: time limit reached, not solving with given weights")
                 return
+            given_weights_kfd_solver_options["build_time_limit"] = min(
+                given_weights_kfd_solver_options.get("build_time_limit", float("inf")),
+                given_weights_kfd_solver_options["time_limit"])
 
         given_weights_kfd_solver = kflowdecompcycles.kFlowDecompCycles(
             G=self.G,
@@ -531,6 +546,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             optimization_options=given_weights_optimization_options,
             solver_options=given_weights_kfd_solver_options,
             )
+        given_weights_kfd_solver._solve_deadline = self.solve_time_start + self.time_limit
         given_weights_kfd_solver.solve()
 
         if given_weights_kfd_solver.is_solved():

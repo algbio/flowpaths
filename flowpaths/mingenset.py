@@ -347,7 +347,23 @@ class MinGenSet():
                 }
                 return False
 
-            self._create_solver(k=k, time_limit=remaining_time)
+            # Construction belongs to this same outer search budget. Limit the
+            # native call only after all rows have been constructed.
+            original_options = self.solver_options
+            self.solver_options = dict(original_options, build_time_limit=min(
+                original_options.get("build_time_limit", float("inf")), remaining_time))
+            try:
+                self._create_solver(k=k, time_limit=remaining_time)
+            except sw.ModelBuildTimeLimitError:
+                self.solve_statistics = {"solve_time": time.perf_counter() - start_time, "status": "kTimeLimit"}
+                return False
+            finally:
+                self.solver_options = original_options
+            remaining_time = time_limit - (time.perf_counter() - start_time)
+            if remaining_time <= 0:
+                self.solve_statistics = {"solve_time": time.perf_counter() - start_time, "status": "kTimeLimit"}
+                return False
+            self.solver.set_time_limit(remaining_time)
             self.solver.optimize()
 
             if self.solver.get_model_status() == "kOptimal":
@@ -401,6 +417,4 @@ class MinGenSet():
         
         self.check_is_solved()
 
-        return self._solution  
-
-        
+        return self._solution

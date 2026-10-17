@@ -341,7 +341,14 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                     self._bounds_statistics["safe_lists_lowerbound_improved"] = 1
                     continue
             if not model.is_solved():
-                model.solve()
+                model._solve_deadline = self.solve_time_start + self.time_limit
+                try:
+                    model.solve()
+                except sw.ModelBuildTimeLimitError:
+                    model.solver.did_timeout = True
+                    self._bounds_statistics["build_time_limit_reached_k"] = i
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
 
             if model.is_solved():
                 return self._accept_cover_model(model)
