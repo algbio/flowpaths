@@ -20,7 +20,7 @@ def diamonds():
     return graph, [list(zip(p[:-1], p[1:])) for p in paths]
 
 
-def tiny(k, c1=True, auto=False, params=None):
+def tiny(k, c1=True, auto=False, params=None, item_witnesses=False):
     graph, constraints = diamonds()
     options = {'mode': 'auto'} if auto else {
         'optimize_with_safe_sequences': False, 'optimize_with_safe_paths': False,
@@ -28,6 +28,7 @@ def tiny(k, c1=True, auto=False, params=None):
         'optimize_with_flow_safe_paths': False, 'optimize_with_safe_lists_extension': False,
         'optimize_with_greedy': False, 'optimize_with_component_split': False}
     options['optimize_with_disaggregated_subpath_constraints'] = c1
+    options['optimize_with_safety_items_as_witnesses'] = item_witnesses
     return fp.kFlowDecomp(graph, k=k, flow_attr='flow', subpath_constraints=constraints,
                          optimization_options=options,
                          solver_options={'external_solver': 'gurobi', 'threads': 1,
@@ -165,3 +166,15 @@ def test_unsupported_model_skips_without_touching_solver():
     model = SimpleNamespace(G_model=nx.DiGraph())
     cuts = WitnessCliqueCuts(model).install('dynamic')
     assert cuts.stats['skip'] == 'not a DAG' and not cuts.rows
+
+
+def test_existing_item_and_subpath_witnesses_share_valid_cliques():
+    model = tiny(4, item_witnesses=True)
+    native = model.solver.solver
+    native.update()
+    assert model._propagation_item_witnesses[0]
+    cuts = WitnessCliqueCuts(model).install('static')
+    assert any(v.VarName.startswith('rw') for row in cuts.rows for v in row)
+    model.solve()
+    assert model.is_solved() and model.is_valid_solution()
+    assert len(model.get_solution()['paths']) == 4
