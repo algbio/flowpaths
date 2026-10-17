@@ -559,7 +559,7 @@ class SplitMFDWModel:
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
-                 solver_options: dict = None, stG=None, products: str = "both"):
+                 solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None):
         import flowpaths.stdag as stdag
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
@@ -581,6 +581,34 @@ class SplitMFDWModel:
         if products not in ("flow", "mccormick", "both"):
             raise ValueError("products must be 'flow', 'mccormick' or 'both'")
         self.products = products
+        # Optional stronger representation: singleton classes must cross their own
+        # cut edge alone; every other cut edge has at least two free paths. This
+        # retains the canonical representation used in the completeness proof.
+        self.anchor_cut = None
+        if anchor_cut is not None:
+            cut = tuple(dict.fromkeys(tuple(e) for e in anchor_cut))
+            if not cut or any(e not in self.flows or self.flows[e] <= 0 for e in cut):
+                raise ValueError("anchor_cut must contain positive constrained edges")
+            if Counter(self.flows[e] for e in cut) != self.V:
+                raise ValueError("anchor_cut must have value multiset V")
+            # Independently check the one-crossing property on positive-live paths.
+            live = nx.DiGraph(self.stG)
+            live.remove_edges_from(e for e, f in self.flows.items() if f == 0)
+            reachable = nx.descendants(live, self.stG.source) | {self.stG.source}
+            co_reachable = nx.ancestors(live, self.stG.sink) | {self.stG.sink}
+            live = live.subgraph(reachable & co_reachable)
+            dist_lo, dist_hi = {self.stG.source: 0}, {self.stG.source: 0}
+            cut_set = set(cut)
+            for node in nx.topological_sort(live):
+                if node == self.stG.source:
+                    continue
+                vals_lo = [dist_lo[u] + ((u, node) in cut_set) for u in live.predecessors(node)]
+                vals_hi = [dist_hi[u] + ((u, node) in cut_set) for u in live.predecessors(node)]
+                if vals_lo:
+                    dist_lo[node], dist_hi[node] = min(vals_lo), max(vals_hi)
+            if (dist_lo.get(self.stG.sink), dist_hi.get(self.stG.sink)) != (1, 1):
+                raise ValueError("anchor_cut is not crossed exactly once by every positive-live path")
+            self.anchor_cut = cut
         self.solve_statistics = {}
         self.solver = None
         self._solution = None
@@ -600,6 +628,7 @@ class SplitMFDWModel:
         stats = self.solve_statistics
         stats["split_model_values"] = len(values)
         stats["split_model_free_layers"] = r
+        stats["split_model_anchor_cut"] = self.anchor_cut is not None
         if j > 0 and part_ub < 1:
             stats["split_model_status"] = "kInfeasible"
             return False
@@ -607,9 +636,15 @@ class SplitMFDWModel:
         self.solver = solver
         # the singleton paths: integer flows g[., t] of weight values[t]
         g_index, g_ub = [], []
+        anchor_set = set(self.anchor_cut or [])
         for (u, v) in stG.edges():
             f = flows.get((u, v))
             for t, w in enumerate(values):
+                if (u, v) in anchor_set:
+                    if f == w:
+                        g_index.append((u, v, t))
+                        g_ub.append(1)
+                    continue
                 if f is None:
                     g_index.append((u, v, t))
                     g_ub.append(counts[t])
@@ -631,6 +666,13 @@ class SplitMFDWModel:
             pi_index = [(u, v, i) for (u, v) in pi_edges for i in range(r)]
             pi_ub = [min(flows[(u, v)], part_ub) if (u, v) in flows else part_ub for (u, v) in pi_edges for i in range(r)]
             pi = solver.add_variables(pi_index, name_prefix="spl_pi", lb=0, ub=pi_ub, var_type="integer")
+        if self.anchor_cut is not None:
+            for u, v in self.anchor_cut:
+                t = values.index(flows[(u, v)])
+                singleton = g[(u, v, t)]
+                parts = solver.quicksum(x[(u, v, i)] for i in range(r))
+                solver.add_constraint(parts >= 2 * (1 - singleton), name=f"spl_cut_min_u={u}_v={v}")
+                solver.add_constraint(parts <= (j + 1) * (1 - singleton), name=f"spl_cut_max_u={u}_v={v}")
         for node in stG.nodes():
             if node == stG.source or node == stG.sink:
                 continue
@@ -690,6 +732,13 @@ class SplitMFDWModel:
                 solver.add_constraint(delta[t] == 0, name=f"spl_d0_t={t}")
         solver.set_objective(solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
         stats["split_model_build_time"] = time.perf_counter() - start_time
+        # This decision stage owns one build+solve budget, even when used directly.
+        remaining = self.solver_options.get("time_limit", float("inf")) - stats["split_model_build_time"]
+        if remaining <= 0:
+            stats["split_model_status"] = "kTimeLimit"
+            stats["split_model_time"] = time.perf_counter() - start_time
+            return False
+        solver.set_time_limit(remaining)
         solver.optimize()
         status = solver.get_model_status()
         stats["split_model_status"] = status
