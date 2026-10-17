@@ -74,7 +74,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         - `weight_type: int | float`, optional
             
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+            The type of the walk weights (`int` or `float`). Absolute-error variables are continuous.
 
          - `subset_constraints: list`, optional
             
@@ -442,7 +442,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 representative: max(f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v)
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="continuous",
         )
 
         for u, v in self.G_model.edges():
@@ -585,12 +585,16 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             )
             for i in range(self.k)
         ]
-        # The error of every edge is the value of the error variable of its group (see _encode_leastabserrors_decomposition())
-        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
-        self.edge_errors_sol = {}
-        for (u,v) in self.edge_indexes_basic:
-            error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
-            self.edge_errors_sol[(u,v)] = round(error) if self.weight_type == int else float(error)
+        # Evaluate the mathematical absolute errors of the decoded weights. Integer
+        # weights do not make fractional observations integral, and solver residual
+        # variables can under-report by the feasibility tolerance.
+        explained = {e: 0.0 for e in self.edge_indexes_basic}
+        for path, weight in zip(self.get_solution_walks(), self.path_weights_sol):
+            for edge in zip(path, path[1:]):
+                if edge in explained:
+                    explained[edge] += weight
+        self.edge_errors_sol = {edge: abs(self.G.edges[edge][self.flow_attr] - explained[edge])
+                                for edge in self.edge_indexes_basic}
 
         if self.flow_attr_origin == "edge":
             self._solution = {

@@ -904,7 +904,9 @@ class ComponentSplitModel:
                 if adapter.has_edge_errors:
                     for (u, v) in component.basic_edges:
                         f = component.graph.edges[u, v][model.flow_attr]
-                        edge_errors[(u, v)] = round(f) if model.weight_type == int else float(f)
+                        # Integer path weights do not make observed residuals
+                        # integral. With no path, the actual residual is f.
+                        edge_errors[(u, v)] = float(f)
                 continue
             objective_value += submodel.get_objective_value()
             if adapter.cyclic:

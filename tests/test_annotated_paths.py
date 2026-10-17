@@ -694,9 +694,8 @@ def test_mpe_weight_ranges_bruteforce(seed):
 
 
 def test_residual_integer_weights_fractional_fixed_weights():
-    """Integer weights with a fractional fixed annotated weight (IsoQuant hybrid, notes/52 §11): the residual is not
-    integer, so the reformulation does not apply (integer error variables); before the fix, the residual model was
-    infeasible for k = 1. The annotated model is solved instead: the same result with the option on and off."""
+    """Fractional fixed annotated weights preserve exact LAE residual equivalence with integer novel weights:
+    errors remain continuous, and the residual and annotated formulations must agree."""
     flows = {"27": 3, "16": 5, "20": 3, "28": 568, "17": 5, "21": 1, "0": 867, "22": 515, "1": 626, "26": 5, "31": 3}
     G = nx.DiGraph()
     for v, f in flows.items():
@@ -719,15 +718,13 @@ def test_residual_integer_weights_fractional_fixed_weights():
                 assert m.is_valid_solution(), (weight, residual, k)
                 out.append(m.get_objective_value())
                 if residual:
-                    assert m.solve_statistics.get("annotated_residual") == (
-                        "novelty" if float(weight).is_integer() else "off"), (weight, k)
+                    assert m.solve_statistics.get("annotated_residual") == "novelty", (weight, k)
         assert out[:2] == pytest.approx(out[2:], abs=1e-6), (weight, out)
 
 
 @pytest.mark.parametrize("seed", range(30))
 def test_residual_integer_weights_fractional_differential(seed):
-    """Integer weights, fractional fixed annotated weights: residual option on = off (the errors are integer variables,
-    so the model is not the real-valued brute force here; the option must not change it)."""
+    """Integer weights and fractional fixed annotations: residual option on = off for the same absolute loss."""
     node_weighted = seed % 2 == 0
     G, paths, annotated, constraints = (union_instance if seed % 3 == 0 else random_instance)(seed, node_weighted)
     rng = random.Random(4242 + seed)

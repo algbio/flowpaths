@@ -15,6 +15,8 @@ $$
 $$
 
 and the model's usual error is taken on $f - \hat f$. kLeastAbsErrors minimizes $\sum_e |f(e) - \hat f(e)|$.
+Its error variables are continuous, also with integer free-path weights. Fractional observations and fixed
+annotated weights therefore keep their mathematical absolute errors, without rounding or ceilings.
 In kMinPathError, each annotated path also gets its own slack $\rho_a \geq 0$. There, $|f(e) - \hat f(e)| \leq
 \sum_i \rho_i x_{e,i} + \sum_{a \ni e} \rho_a$, and the objective adds $\sum_a \rho_a$.
 
@@ -86,7 +88,8 @@ solves the free paths on the *residual* instead. With $c(e) = \sum_{a \ni e} w_a
 edge is $|r(e) - y(e)|$, where $y(e) \ge 0$ is the flow of the free paths on $e$, and
 $|r - y| = |r^+ - y| + r^-$ (for $r < 0 \le y$, $|r - y| = y + |r|$). So the free paths solve `kLeastAbsErrors` on the
 graph with flow values $r^+ = \max(r, 0)$ with the remaining subpath constraints, and the optimum is that optimum plus
-the constant $C = \sum_e \lambda_e r^-(e)$. The optimal free paths are the same.
+the constant $C = \sum_e \lambda_e r^-(e)$. The optimal free paths are the same, including when the free weights
+are integer and the fixed annotation estimates or residual observations are fractional.
 
 - Without novelty terms (`novel_path_penalty = 0`, `novel_path_min_relative_weight = 0`, no rules), this is an ordinary
   `kLeastAbsErrors` model. Every optimization of the library applies to it with its existing proof: safety,

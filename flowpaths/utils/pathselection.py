@@ -12,7 +12,7 @@ group that satisfy all the rules), and the model is equivalent to the path-selec
     min  sum_e lambda_e |f(e) - sum_{c in C, e in c} w_c|  +  lambda_add sum_{additional e used} 1  +  lambda_nov sum_c u_c
     s.t. sum_c u_c <= k,   w_c <= W u_c,   w_c >= rho F u_c,   u_c binary,   w_c in [0, W] (integer with weight_type=int),
 
-with the same error variables as kLeastAbsErrors (integer with weight_type=int), the same bound W of the free weights
+with the same continuous error variables as kLeastAbsErrors, the same bound W of the free weights
 (`annotatedpaths.free_weight_ub`; also sound for a candidate carrying several free paths: lowering w_c to W lowers every
 error of c), and an additional edge "used" if a used candidate goes through it. Equal optima for every k:
 - a solution of the model gives one: its used free paths are candidates; equal candidates merge (weights summed: at
@@ -153,17 +153,15 @@ class SelectionModel:
                 on_edge.setdefault(e, []).append(c)
         counted = self._counted_edges()
         self.counted = counted
-        # integer weights and integer flow values: the errors |f - y| are integers, continuous variables suffice
-        err_type = "integer" if integer and any(not float(model.G.edges[e][model.flow_attr]).is_integer()
-                                                for e in counted) else "continuous"
+        # Absolute errors are real even when candidate weights are integral.
+        err_type = "continuous"
         n = len(self.candidates)
         opts = timebudget.solver_options(model, model.solver_options)
         U = getattr(model, "annotated_objective_upper_bound", None)
         self.cutoff_used = use_cutoff and U is not None
         if self.cutoff_used:
             # (the solver's objective leaves out the constant errors of the edges on no candidate)
-            pre_const = sum(model.edge_error_scaling.get(e, 1) * (math.ceil(model.G.edges[e][model.flow_attr] - 1e-9)
-                            if integer else model.G.edges[e][model.flow_attr]) for e in self._counted_edges()
+            pre_const = sum(model.edge_error_scaling.get(e, 1) * model.G.edges[e][model.flow_attr] for e in self._counted_edges()
                             if not any(e in c for c in self.candidates))
             opts["objective_cutoff"] = float(U) - pre_const + 1e-6 * max(1.0, abs(float(U))) + 1e-6
         solver = sw.SolverWrapper(**opts)
@@ -196,7 +194,7 @@ class SelectionModel:
         if n > 0:
             solver.add_constraint(solver.quicksum(u[c] for c in range(n)) <= model.k, name="sel_k")
         # error terms: a variable for the edges on some candidate, a constant (the flow, as kLeastAbsErrors' error
-        # variable: rounded up with integer weights) for the others
+        # variable) for the others
         scaled = {e: model.edge_error_scaling.get(e, 1) for e in counted}
         self.constant = 0.0
         self.error_const = {}
@@ -210,7 +208,7 @@ class SelectionModel:
                 solver.add_constraint(f - expl <= err[e], name=f"sel_e1_{e}")
                 solver.add_constraint(expl - f <= err[e], name=f"sel_e2_{e}")
             else:
-                value = math.ceil(f - 1e-9) if integer else f
+                value = float(f)
                 self.error_const[e] = value
                 self.constant += scaled[e] * value
         additional = [e for e in model.additional_edges if e in on_edge]
@@ -259,7 +257,7 @@ class SelectionModel:
         ev = solver.get_values(err) if on else {}
         errors = dict(self.error_const)
         for e in on:
-            errors[e] = round(ev[e]) if integer else float(ev[e])
+            errors[e] = abs(model.G.edges[e][model.flow_attr] - sum(weights[c] for c in on_edge[e]))
         paths = [[self.candidates[c][0][0]] + [e[1] for e in self.candidates[c]] for c in used]
         path_weights = [weights[c] for c in used]
         idle = paths[0] if paths else self.idle_route

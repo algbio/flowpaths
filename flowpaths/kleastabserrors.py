@@ -97,7 +97,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         - `weight_type: int | float`, optional
             
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+            The type of the path weights (`int` or `float`). Absolute-error variables are continuous.
 
          - `subpath_constraints: list`, optional
             
@@ -673,7 +673,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                             - self.G[u][v][self.flow_attr])
                 for (u, v) in self.edge_indexes_basic
             },
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="continuous",
         )
 
         for u, v in self.G_model.edges():
@@ -751,7 +751,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             lb=0,
             ub={representative: max(f_u_v, sum(self.solution_weights_superset) - f_u_v)
                 for (_, f_u_v, _, representative) in self._edge_error_groups},
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="continuous",
         )
 
         for (u, v), f_u_v, _, representative in self._edge_error_groups:
@@ -936,12 +936,21 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             )
             for i in range(self.k)
         ]
-        # The error of every edge is the value of the error variable of its group (see _compute_edge_error_groups())
-        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
-        self.edge_errors_sol = {}
-        for (u,v) in self.edge_indexes_basic:
-            error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
-            self.edge_errors_sol[(u,v)] = round(error) if self.weight_type == int else float(error)
+        # Evaluate the mathematical absolute errors of the decoded weights. Integer
+        # weights do not make fractional observations integral, and solver residual
+        # variables can under-report by the feasibility tolerance.
+        explained = {e: 0.0 for e in self.edge_indexes_basic}
+        for path, weight in zip(self.get_solution_paths(), self.path_weights_sol):
+            for edge in zip(path, path[1:]):
+                if edge in explained:
+                    explained[edge] += weight
+        if self.annotated_mode:
+            annotated = annotatedpaths.solution_annotated(self, self.annotated_paths_input)
+            for edge, value in annotatedpaths.annotated_flow_of_edges(self, annotated["weights"]).items():
+                if edge in explained:
+                    explained[edge] += value
+        self.edge_errors_sol = {edge: abs(self.G.edges[edge][self.flow_attr] - explained[edge])
+                                for edge in self.edge_indexes_basic}
 
         if self.flow_attr_origin == "edge":
             self._solution = {
@@ -1140,7 +1149,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         terms = gws.model_terms(self, lambda e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
         constraints = gws.model_subpath_constraints(self)
         penalties = gws.model_penalties(self)
-        integral = all(c == 1 for ts in terms.values() for (_, c) in ts) and all(gws.is_integral(p) for p in penalties.values())
+        integral = all(c == 1 and gws.is_integral(f) for ts in terms.values() for (f, c) in ts) \
+            and all(gws.is_integral(p) for p in penalties.values())
         return dict(
             kind="lae", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
             heuristic=gws.objective_bound_heuristic(self, U), penalties=penalties, subpath_constraints=constraints,

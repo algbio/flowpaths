@@ -668,9 +668,6 @@ class ObjectiveBoundTrustedEdgesMixin:
     def _objective_bound_edge_cost(self, edge, flow_value: float, explained_flow: float) -> float:
         """The contribution of `edge` to the objective, when the paths (walks) explain `explained_flow` on it."""
         error = abs(flow_value - explained_flow)
-        if self.weight_type == int:
-            # The error variables are integer, so they take the ceiling of the absolute difference
-            error = math.ceil(error)
         return self.edge_error_scaling.get(edge, 1) * error
 
     def _objective_bound_uncovered_edge_cost(self, edge, flow_value: float) -> float:
@@ -893,7 +890,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             flow_value = self.G.edges[e][self.flow_attr]
             explained = explained_flow.get(e, 0)
             error = abs(flow_value - explained)
-            if exceeds(math.ceil(error) if self.weight_type == int else error, self._objective_bound_error_ub(e)):
+            if exceeds(error, self._objective_bound_error_ub(e)):
                 return None
             objective += self._objective_bound_edge_cost(e, flow_value, explained)
         if len(self.additional_edges) > 0:

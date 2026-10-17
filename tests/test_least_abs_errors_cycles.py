@@ -114,7 +114,9 @@ def test_additional_edges_objective_cycles():
 
     assert model.is_solved()
     assert model.is_valid_solution()
-    assert abs(model.get_objective_value() - model.solver.get_objective_value()) < 1e-6
+    # Mathematical residuals are recomputed from the decoded walk; solver errors
+    # may differ by the feasibility tolerance on each counted edge.
+    assert model.get_objective_value() == pytest.approx(model.solver.get_objective_value(), abs=4e-6)
 
 
 def test_k_none_uses_constrained_width_with_subset_constraints_lae_cycles():
