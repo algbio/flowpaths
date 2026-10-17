@@ -263,12 +263,12 @@ def run_prebuild_probe(mfd, k: int):
     certifies any validated decomposition found here. No second probe is run after
     the layered build at the same k, so the preprocessing budget is shared.
     """
-    opts = mfd.optimization_options
-    if not opts.get("restricted_weights_prebuild", False) or not opts.get(
+    optimization_options = mfd.optimization_options
+    if not optimization_options.get("restricted_weights_prebuild", False) or not optimization_options.get(
             "optimize_with_restricted_weights_probe", optimize_with_restricted_weights_probe):
         return None
-    if mfd.subpath_constraints or opts.get("restricted_weights_free_layers", restricted_weights_free_layers) \
-            or opts.get("restricted_weights_engine", restricted_weights_engine) == "layered":
+    if mfd.subpath_constraints or optimization_options.get("restricted_weights_free_layers", restricted_weights_free_layers) \
+            or optimization_options.get("restricted_weights_engine", restricted_weights_engine) == "layered":
         return None
     flows = mfdbounds.get_constrained_flows(mfd._st_graph(), mfd.flow_attr, mfd.edges_to_ignore)
     if not all(mfdbounds.is_integral(f) for f in flows.values()):
@@ -287,8 +287,8 @@ def run_prebuild_probe(mfd, k: int):
 
 def _candidate_stages(mfd, deadline, stats):
     """Cache candidate sets across k; optionally construct expensive tiers on demand."""
-    opts = mfd.optimization_options
-    methods = _stages(opts.get("restricted_weights_set", restricted_weights_set))
+    optimization_options = mfd.optimization_options
+    methods = _stages(optimization_options.get("restricted_weights_set", restricted_weights_set))
     if getattr(mfd, "_restricted_weights", None) is None:
         mfd._restricted_weights = []
 
@@ -303,7 +303,7 @@ def _candidate_stages(mfd, deadline, stats):
         stats.setdefault("restricted_weights_size", {})[name] = len(weights)
         stats["restricted_weights_time"] = stats.get("restricted_weights_time", 0) + time.perf_counter() - start
 
-    lazy = opts.get("restricted_weights_lazy_candidates", False)
+    lazy = optimization_options.get("restricted_weights_lazy_candidates", False)
     if not lazy:
         for i in range(len(mfd._restricted_weights), len(methods)):
             extend(i)

@@ -16,12 +16,13 @@ pytestmark = pytest.mark.skipif(not gurobi_available(), reason="Gurobi not avail
 
 
 def test_shared_env_and_model_parameters():
-    a = sw.SolverWrapper(external_solver="gurobi", time_limit=5, threads=1, tolerance=1e-7)
+    # Distinct model tolerances, both within the repository's validation policy.
+    a = sw.SolverWrapper(external_solver="gurobi", time_limit=5, threads=1, tolerance=1e-5)
     b = sw.SolverWrapper(external_solver="gurobi", time_limit=7, threads=2)
     assert a.env is b.env
     assert a.solver.Params.TimeLimit == 5 and b.solver.Params.TimeLimit == 7
     assert a.solver.Params.Threads == 1 and b.solver.Params.Threads == 2
-    assert a.solver.Params.MIPGap == pytest.approx(1e-7) and b.solver.Params.MIPGap == pytest.approx(1e-6)
+    assert a.solver.Params.MIPGap == pytest.approx(1e-5) and b.solver.Params.MIPGap == pytest.approx(1e-6)
     a.set_time_limit(3)
     assert a.solver.Params.TimeLimit == 3 and b.solver.Params.TimeLimit == 7
     c = sw.SolverWrapper(external_solver="gurobi", gurobi_params={"MIPFocus": 1})

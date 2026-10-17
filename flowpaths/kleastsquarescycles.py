@@ -1,4 +1,5 @@
 import math
+from flowpaths.utils import solverwrapper as sw
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel

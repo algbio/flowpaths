@@ -17,6 +17,31 @@ def solver_options(solver):
     return dict(external_solver=solver, threads=1, tolerance=1e-6, time_limit=15)
 
 
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("cyclic", [False, True])
+def test_float_least_squares_default_constraint_minimum(solver, cyclic):
+    # The unique path of weight 2 fits both observations exactly; nonnegative
+    # squared loss proves optimality without consulting another formulation.
+    # Leave the constraint minimum at its public default, which previously
+    # raised NameError during the default float-weight constructor.
+    graph = nx.DiGraph()
+    graph.add_edge('s', 'v', flow=2)
+    graph.add_edge('v', 't', flow=2)
+    model_type = fp.kLeastSquaresCycles if cyclic else fp.kLeastSquares
+    constraints = {'subset_constraints' if cyclic else 'subpath_constraints':
+                   [[('s', 'v'), ('v', 't')]]}
+    model = model_type(graph, 'flow', k=1, **constraints,
+        solver_options=solver_options(solver))
+    assert model.solve() and model.is_valid_solution()
+    solution = model.get_solution()
+    assert model.get_objective_value() == pytest.approx(0, abs=1e-6)
+    assert solution['walks' if cyclic else 'paths'] == [['s', 'v', 't']]
+    # Replay the squared loss directly. An objective tolerance of epsilon only
+    # bounds the weight error by sqrt(epsilon / 2), not by epsilon itself.
+    assert len(solution['weights']) == 1
+    assert 2 * (solution['weights'][0] - 2) ** 2 <= 1e-6
+
+
 def disjoint_cycles():
     graph = nx.DiGraph()
     for component in range(2):

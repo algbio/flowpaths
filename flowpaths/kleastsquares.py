@@ -12,6 +12,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 from flowpaths.utils import exactflow
+from flowpaths.utils import solverwrapper as sw
 import copy
 
 
