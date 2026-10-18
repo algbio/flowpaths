@@ -508,7 +508,7 @@ ANCHORED_SPLIT_EVIDENCE = (
     "(+9 / -0); 300 s HiGHS 5 -> 9 (+4 / -0), Gurobi 3 -> 11 (+8 / -0). 919 standard MFD instances (notes/24), 60 s: "
     "HiGHS 882 -> 882 (+1 / -1, both near 60 s), Gurobi 882 -> 883 (+1 / -0), geo-mean 0.99x / 1.00x (1.11x / 1.13x "
     "where auto > 1 s). With the loop fix of cda797c (no split decision once the greedy meets k), all 1,831 standard "
-    "instances: HiGHS 1756 -> 1756, Gurobi 1758 -> 1759 (+2 / -1, at the limit), 1.05x / 1.01x (1.31x / 1.29x), none "
+    "instances: HiGHS 1756 -> 1756, Gurobi 1758 -> 1759 (+2 / -1, the loss at 59 s), 1.05x / 1.01x (1.31x / 1.29x), none "
     "slower by > 1.5x + 0.5 s. Bound scan <= 0.08 s; the anchored stage fired on 2 of 73 hard graphs, on no standard one")
 HEURISTIC_MIP_START_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/cover-weights, notes/29), kLAE (k = width, int), two independent runs (3e753ac, "
