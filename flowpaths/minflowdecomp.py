@@ -25,6 +25,7 @@ from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintflow
 from flowpaths.utils import subpathused
 from flowpaths.utils import coverweights
+from flowpaths.utils import poolselection
 import copy
 import math
 
@@ -59,6 +60,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # Cheap heuristic decompositions (greedy variants of flowpaths/utils/pathlp.py) before MFDW: the best one is an upper
     # bound of the loop over k (as catfish's), and their path weights are added to the weights of MFDW
     optimize_with_heuristic_weights = False
+    # The candidate-path pool and its exact selection (flowpaths/utils/poolselection.py, flowpaths-paper notes/61): the
+    # decompositions of the heuristics (greedy, its variants, catfish, seeded randomized greedy) form a pool of candidate
+    # paths; the best one is improved by exact moves (the current paths + j free paths, an ILP with re-weighting; the
+    # exact re-decomposition of the paths through an edge by MinFlowDecomp) until no move improves it, it meets the
+    # lower bound, or the budget min(pool_selection_time_limit, pool_selection_time_fraction x time limit) is spent.
+    # The result is an upper bound (returned by the loop over k when k reaches it; MFDW searches only below it, with its
+    # weights added). pool_selection_options: options of poolselection.pool_decomposition (see poolselection.DEFAULTS)
+    optimize_with_pool_selection = False
+    pool_selection_time_limit = 30
+    pool_selection_time_fraction = 0.1
+    pool_selection_options = None
     # With contiguous subpath constraints (integer weights): a decomposition satisfying them by the bridge reduction of
     # Williams et al. (TCBB 2023; flowpaths/utils/fdscsafety.py): the constraints merged by the greedy of their
     # Algorithm 1, each run replaced by a bridge edge, bridge reweighting, then the greedy (maximum-bottleneck paths)
@@ -397,6 +409,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._fdsc_model = None
         if self.optimization_options.get("optimize_with_fdsc_heuristic", MinFlowDecomp.optimize_with_fdsc_heuristic):
             self._solve_with_fdsc_heuristic()
+
+        self._pool_model = None
+        if self.optimization_options.get("optimize_with_pool_selection", MinFlowDecomp.optimize_with_pool_selection):
+            self._solve_with_pool_selection()
 
         if self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw):
             before = getattr(self, "_lowerbound_before_new_bounds", None)
@@ -845,7 +861,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         `get_solution()`), or `None`."""
         best = None
         for model in (self._mfdw_model, self._catfish_model, getattr(self, "_heuristic_model", None),
-                      getattr(self, "_fdsc_model", None)):
+                      getattr(self, "_fdsc_model", None), getattr(self, "_pool_model", None)):
             if model is not None and model.is_solved():
                 if best is None or len(model.get_solution()["paths"]) < len(best.get_solution()["paths"]):
                     best = model
@@ -1013,6 +1029,90 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if model.is_solved():
             self._heuristic_model = model
 
+    def _solve_with_pool_selection(self):
+        """
+        `optimize_with_pool_selection` (flowpaths/utils/poolselection.py, flowpaths-paper notes/61): the pool of the
+        heuristics' paths (the known decompositions: greedy, catfish, the greedy variants, plus seeded randomized
+        greedy ones) and the improvement moves on the best decomposition, gated as the catfish heuristic (no subpath
+        constraints, no ignored edges, integer conserved flow values, integer weights, a known decomposition above the
+        lower bound). Its decomposition is an upper bound (as catfish's); its weights are added to MFDW's.
+        Statistics: `pool_selection_*`.
+        """
+        statistics = self._bounds_statistics
+        if len(self.subpath_constraints) > 0 or len(self.edges_to_ignore) > 0:
+            statistics["pool_selection_status"] = "skipped: subpath constraints or ignored edges"
+            return
+        if self.weight_type != int:
+            statistics["pool_selection_status"] = "skipped: weight_type is not int"
+            return
+        lowerbound = self.get_lowerbound_k()
+        upperbound = self._incumbent_upper_bound()
+        if upperbound is not None and upperbound <= lowerbound:
+            statistics["pool_selection_status"] = "skipped: a known decomposition meets the lower bound"
+            return
+        if not gu.check_flow_conservation(self.G, self.flow_attr):
+            statistics["pool_selection_status"] = "skipped: flow not conserved"
+            return
+        flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+        if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
+            statistics["pool_selection_status"] = "skipped: flow values not integral"
+            return
+        flows = {e: int(round(f)) for e, f in flows.items()}
+        budget = self.optimization_options.get("pool_selection_time_limit", MinFlowDecomp.pool_selection_time_limit)
+        budget = float("inf") if budget is None else budget
+        fraction = self.optimization_options.get("pool_selection_time_fraction", MinFlowDecomp.pool_selection_time_fraction)
+        if self.time_limit != float("inf") and fraction is not None:
+            budget = min(budget, fraction * self.time_limit)
+        budget = min(budget, self.time_limit - self.solve_time_elapsed)
+        if budget <= 0 or budget == float("inf"):
+            statistics["pool_selection_status"] = "skipped: no time"
+            return
+        options = dict(poolselection.AUTO_OPTIONS)
+        options.update(self.optimization_options.get("pool_selection_options", MinFlowDecomp.pool_selection_options) or {})
+        # the decompositions already known (greedy, catfish, the greedy variants) join the pool; catfish is not rerun
+        initial = []
+        stG = self._st_graph()
+        paths, weights = preprocessingcache.cached(self._preprocessing_cache, "greedy_decomposition",
+                                                   lambda: stG.decompose_using_max_bottleneck(self.flow_attr), anchor=stG)
+        if len(paths) > 0:
+            initial.append({"paths": [list(p) for p in paths], "weights": list(weights)})
+        for model in (self._catfish_model, getattr(self, "_heuristic_model", None)):
+            if model is not None and model.is_solved():
+                solution = model.get_solution()
+                initial.append({"paths": [list(p) for p in solution["paths"]], "weights": list(solution["weights"])})
+        if "catfish_status" in statistics:
+            options["sources"] = tuple(src for src in options["sources"] if src != "catfish")
+        solver_options = {key: value for key, value in self.solver_options.items() if key not in ("build_time_limit",)}
+        stats = {}
+        start = time.perf_counter()
+        try:
+            best, _, _ = poolselection.pool_decomposition(self.G, self.flow_attr, flows, solver_options, budget, options,
+                                                          lowerbound, stats, initial=initial)
+        except Exception as err:  # noqa: BLE001 (defensive: a failing heuristic must not stop the solve)
+            utils.logger.warning(f"{__name__}: the pool selection failed ({err}), for graph id = {utils.fpid(self.G)}")
+            statistics["pool_selection_status"] = f"failed: {err}"
+            return
+        statistics["pool_selection_time"] = time.perf_counter() - start
+        for key in ("pool_ub_sources", "pool_num_paths", "pool_size", "pool_trajectory", "lns_group_calls",
+                    "lns_group_gain", "improve_j1_gain", "improve_j2_gain"):
+            if key in stats:
+                statistics["pool_selection_" + key.replace("pool_", "")] = stats[key]
+        if best is None:
+            statistics["pool_selection_status"] = "no decomposition"
+            return
+        model = _GivenDecomposition(self, best, sorted(set(int(w) for w in best["weights"])))
+        if not model.is_solved():
+            statistics["pool_selection_status"] = "invalid"
+            utils.logger.warning(f"{__name__}: the pool selection returned an invalid decomposition, for graph id = {utils.fpid(self.G)}")
+            return
+        statistics["pool_selection_status"] = "ok"
+        k = len(best["paths"])
+        if k < lowerbound:
+            utils.logger.warning(f"{__name__}: the pool selection found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+        if upperbound is None or k < upperbound:
+            self._pool_model = model
+        utils.logger.info(f"{__name__}: the pool selection found a flow decomposition with {k} paths (lower bound {lowerbound}, before {upperbound})")
+
     def _solve_with_mfdw(self, constraint_lowerbound: int = None):
         # Solves the MFDW model (SEA 2024), whose number of paths is an upper bound U on the MFD (see
         # `flowpaths.utils.mfdbounds`); the search over k then stops at k = U at the latest. Its solution is not
@@ -1042,6 +1142,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         catfish_weights = self._catfish_model.get_weights() if self._catfish_model is not None else []
         mode = self.optimization_options.get("catfish_mfdw_weights", MinFlowDecomp.catfish_mfdw_weights)
         heuristic_weights = self._heuristic_model.get_weights() if getattr(self, "_heuristic_model", None) is not None else []
+        if getattr(self, "_pool_model", None) is not None:
+            heuristic_weights = sorted(set(heuristic_weights) | set(self._pool_model.get_weights()))
         weights = None
         if (catfish_weights and mode == "union") or heuristic_weights:
             flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)

@@ -156,6 +156,12 @@ OPTIMIZATION_OPTIONS = {
     "fdsc_heuristic_time_limit",
     # MinFlowDecomp: cheap greedy variants as an upper bound and as a source of MFDW weights (see flowpaths/utils/pathlp.py)
     "optimize_with_heuristic_weights",
+    # MinFlowDecomp: the candidate-path pool and its exact selection / improvement moves as an upper bound (see
+    # flowpaths/utils/poolselection.py)
+    "optimize_with_pool_selection",
+    "pool_selection_time_limit",
+    "pool_selection_time_fraction",
+    "pool_selection_options",
     # MinFlowDecomp: the constrained width as a lower bound (alias: optimize_with_constrained_cover_skip)
     "use_constrained_width_lowerbound",
     # MinFlowDecomp: the k-independent feasibility check of the subpath constraints (see flowpaths/utils/constraintflow.py)

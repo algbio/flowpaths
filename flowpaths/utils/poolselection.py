@@ -480,6 +480,15 @@ DEFAULTS = {
 }
 
 
+# The options of the auto mode (MinFlowDecomp.optimize_with_pool_selection): the cheap sources and the improvement
+# moves (no pool-wide selection: on hard graphs it rarely beat its start within seconds, notes/61)
+AUTO_OPTIONS = {
+    "sources": ("greedy", "greedy_variants", "catfish", "random"),
+    "select_pool": False,
+    "lns_moves": ("select", "groups"),
+}
+
+
 def build_pool(G: nx.DiGraph, flow_attr: str, flows: dict, solver_options: dict, deadline: float, options: dict = None,
                lowerbound: int = None, stats: dict = None, decompositions: dict = None) -> PathPool:
     """Generates the pool of `G` (the flow `flows` on its edges) from the sources in options["sources"] until
@@ -604,7 +613,7 @@ def best_decomposition(decompositions: dict, labels=None):
 
 
 def pool_decomposition(G: nx.DiGraph, flow_attr: str, flows: dict, solver_options: dict, time_budget: float,
-                       options: dict = None, lowerbound: int = None, stats: dict = None):
+                       options: dict = None, lowerbound: int = None, stats: dict = None, initial: list = None):
     """
     The whole procedure: the pool from the sources (at most `pool_share` of the budget), the selection over the pool
     (`select_pool`; started from the best decomposition of the sources), then the improvement moves (`lns_moves`) on
@@ -621,6 +630,10 @@ def pool_decomposition(G: nx.DiGraph, flow_attr: str, flows: dict, solver_option
     decompositions = {}
     pool_deadline = t0 + o["pool_share"] * time_budget
     pool = build_pool(G, flow_attr, flows, solver_options, pool_deadline, o, lowerbound, stats, decompositions)
+    for d in initial or []:
+        # decompositions known to the caller (e.g. MinFlowDecomp's greedy and catfish ones)
+        if pool.add_decomposition(d["paths"], "given") and check_decomposition(pool.flows, d["paths"], d["weights"]):
+            decompositions.setdefault("given", []).append(d)
     if "ladder" in o["sources"] and time.perf_counter() < deadline:
         t1 = time.perf_counter()
         levels = grid_levels(flows, o["ladder_max_levels"])
