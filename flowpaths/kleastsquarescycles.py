@@ -344,8 +344,14 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
             )
         ))
-        # This bounds weights only. Products also include the edge multiplicity.
-        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
+        # Upper bound on the walk weights (as in kLeastSquares, the max flow value W suffices, not k * W): if a walk has
+        # weight w > W, then every non-ignored edge e that it traverses m >= 1 times has explained flow >= m * w > W >= f_e,
+        # i.e. a negative residual. Lowering w to W (ceil(W) for integer weights; at least the required weight below) keeps
+        # the explained flow of these edges >= m * W >= f_e, so it does not increase the absolute value of any residual,
+        # and changes neither the walks (multiplicities, subset constraints, additional edges) nor the other terms: some
+        # optimal solution has all weights <= w_max. This bounds weights only: the products (walk weight) x (edge
+        # multiplicity) are bounded by edge_upper_bounds[e] * w_max (see _encode_leastsquares_decomposition).
+        self.w_max = math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value
         required_weight = (self.optimization_options.get("walk_positive_weight_floor") or 0)
         if self.subset_constraints:
             constraint_weight = subset_constraints_min_weight

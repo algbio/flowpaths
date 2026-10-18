@@ -6,7 +6,8 @@ ends: HiGHS ignores its time limit. The upper bound of the squared-residual vari
 range, so it overflowed as soon as the range exceeded 46341. With the product caps of kLeastSquaresCycles (multiplicity
 times weight bound, C6) this happened on small graphs: the golden test 028_recomb_perf_sc_gt5 (klspwl, default options)
 did not return within 4 h, and solves in 0.1 s now. The squared residuals now have no upper bound (the bound was
-redundant: each one is minimized and only has lower-bounding tangents)."""
+redundant: each one is minimized and only has lower-bounding tangents). The walk weights of kLeastSquaresCycles are now
+bounded by the maximum flow value, as in kLeastSquares, instead of k times it."""
 import json
 import math
 import subprocess
@@ -105,3 +106,22 @@ def test_least_squares_cycles_pwl_highs_returns_within_time_limit():
     assert out.returncode == 0, out.stderr[-2000:]
     result = json.loads(out.stdout.strip().splitlines()[-1])
     assert result == {"solved": True, "valid": True, "pwl": pytest.approx(0, abs=1e-6)}
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_least_squares_cycles_weight_bound_is_ceil_of_max_flow(solver):
+    """All flows 4.6, a cycle a,b,a. Every walk uses s,a and a,t once, and a,b and b,a equally often, so the objective is
+    2 (4.6 - X)^2 + 2 (4.6 - Y)^2 for integers X (sum of the weights) and Y (explained flow on the cycle): optimum 0.64
+    at X = Y = 5. With k = 1 this needs the walk s,a,b,a,t of weight 5 = ceil(4.6) (a weight bound of 4 gives 1.44).
+    The weight bound is ceil(max flow value), also for k = 2 (not k times it)."""
+    G = nx.DiGraph()
+    for u, v in [("s", "a"), ("a", "b"), ("b", "a"), ("a", "t")]:
+        G.add_edge(u, v, flow=4.6)
+    for k in (1, 2):
+        m = fp.kLeastSquaresCycles(G, flow_attr="flow", k=k, weight_type=int,
+                                   solver_options={**highs_options(), "external_solver": solver})
+        assert m.w_max == 5
+        assert m.solve() and m.is_valid_solution()
+        assert m.get_objective_value() == pytest.approx(0.64, abs=1e-6)
+        if k == 1:
+            assert m.get_solution()["weights"] == [5]
