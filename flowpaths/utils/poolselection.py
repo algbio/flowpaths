@@ -480,7 +480,7 @@ DEFAULTS = {
 }
 
 
-# The options of the auto mode (MinFlowDecomp.optimize_with_pool_selection): the cheap sources and the improvement
+# The options used by MinFlowDecomp.optimize_with_pool_selection (opt-in): the cheap sources and the improvement
 # moves (no pool-wide selection: on hard graphs it rarely beat its start within seconds, notes/61)
 AUTO_OPTIONS = {
     "sources": ("greedy", "greedy_variants", "catfish", "random"),

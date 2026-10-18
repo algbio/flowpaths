@@ -217,7 +217,7 @@ def test_mfd_same_optimum_with_pool_selection(so):
         opt = brute_min(G, P)
         for opts in ({"optimize_with_pool_selection": True, "optimize_with_greedy": False},
                      {"optimize_with_pool_selection": True, "optimize_with_mfdw": True, "optimize_with_catfish": True},
-                     {"mode": "auto"}, {"mode": "auto", "optimize_with_pool_selection": False}):
+                     {"mode": "auto"}, {"mode": "auto", "optimize_with_pool_selection": True}):
             m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=opts, solver_options=so)
             m.solve()
             assert m.is_solved() and m.is_valid_solution()
@@ -268,16 +268,13 @@ def test_gates_and_options():
     assert st is None or st.startswith("skipped")
 
 
-def test_auto_rule():
+def test_not_an_auto_rule():
+    # opt-in only: its pre-registered auto gate failed on half A (flowpaths-paper notes/61)
     from flowpaths.utils import automode
-    names = [r.name for r in automode.AUTO_RULES]
-    assert "pool_selection" in names and names.index("pool_selection") == names.index("catfish") + 1
-    rule = automode.AUTO_RULES[names.index("pool_selection")]
-    base = {"has_constraints": False, "weight_type": "int", "gap": 3, "ub": 8, "lb": 5}
-    assert rule.decide(base)[0] == {"optimize_with_pool_selection": True}
-    assert rule.decide(dict(base, gap=0, ub=5))[0] == {"optimize_with_pool_selection": False}
-    assert rule.decide(dict(base, has_constraints=True))[0] == {"optimize_with_pool_selection": False}
-    assert rule.decide(dict(base, weight_type="float"))[0] == {"optimize_with_pool_selection": False}
+    assert "pool_selection" not in [r.name for r in automode.AUTO_RULES]
+    for G, P, _ in instances(5, 6):
+        m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={"mode": "auto"}, solver_options=HIGHS)
+        assert not m.optimization_options.get("optimize_with_pool_selection", False)
 
 
 @pytest.mark.parametrize("so", SOLVERS, ids=lambda s: s["external_solver"])

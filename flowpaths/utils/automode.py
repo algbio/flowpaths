@@ -614,28 +614,12 @@ def _decide_catfish(f):
 RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH = 50
 
 
-# The pool selection (flowpaths/utils/poolselection.py, notes/61): gated as the catfish heuristic, and only when the gap
-# greedy - lower bound is at least POOL_SELECTION_MIN_GAP (chosen on half A of the hard pool and of the standard
-# selection, notes/61)
-POOL_SELECTION_MIN_GAP = 1
-POOL_SELECTION_EVIDENCE = ("TO BE FILLED from notes/61 (held-out half B)")
-
-
-def _decide_pool_selection(f):
-    key = "optimize_with_pool_selection"
-    gap = f["gap"]
-    if f["has_constraints"]:
-        return {key: False}, "subpath constraints (the pool's paths need not satisfy them)", False
-    if f["weight_type"] != "int":
-        return {key: False}, f"weight_type = {f['weight_type']} (integer weights only)", False
-    if gap is not None and gap < POOL_SELECTION_MIN_GAP:
-        return ({key: False}, f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} < {POOL_SELECTION_MIN_GAP}"
-                + (": already certified optimal" if gap < 1 else ""), False)
-    return ({key: True},
-            (f"gap greedy - LB = {f['ub']} - {f['lb']} = {gap} >= {POOL_SELECTION_MIN_GAP}" if gap is not None
-             else "no greedy certificate (ignored edges or flow not conserved)")
-            + ": the improvement moves on the pool of the heuristics' paths give an upper bound that stops the "
-              "search over k earlier", True)
+# The pool selection (MinFlowDecomp.optimize_with_pool_selection, flowpaths/utils/poolselection.py) is opt-in only, not
+# an auto rule: its pre-registered gate failed on half A of the hard pool (70) and of the standard selection (912)
+# (flowpaths-paper notes/61; 60 s, 1 thread). Rule at gap greedy - LB >= 1: hard +1 solved (Gurobi; HiGHS +0), no
+# standard instance lost, but the commonly solved standard instances slower (geometric-mean time ratio 1.11 HiGHS,
+# 1.14 Gurobi; at gap >= 2: 1.09 / 1.11; threshold 1.05): the budget is spent on instances that the search over k
+# solves anyway. Its upper bound at the time limit was better on 17 (HiGHS) / 26 (Gurobi) of the 70 hard graphs.
 
 
 def _decide_fdsc_heuristic(f):
@@ -863,14 +847,6 @@ def _define_rules():
                   "weights, added to the weights of MFDW, let MFDW find better upper bounds.",
         decide=_decide_catfish,
         evidence=CATFISH_EVIDENCE))
-    register_auto_rule(AutoRule(
-        name="pool_selection", keys=("optimize_with_pool_selection",), models=frozenset({"mfd"}),
-        mechanism="The decompositions of the heuristics form a pool of candidate paths; exact moves on the best one "
-                  "(the current paths + j free paths, an ILP with re-weighting; the exact re-decomposition of the paths "
-                  "through an edge) lower its number of paths, an upper bound returned by the search over k when k "
-                  "reaches it (MFDW searches only below it).",
-        decide=_decide_pool_selection,
-        evidence=POOL_SELECTION_EVIDENCE))
     register_auto_rule(AutoRule(
         name="fdsc_heuristic", keys=("optimize_with_fdsc_heuristic",), models=frozenset({"mfd"}),
         mechanism="With contiguous subpath constraints, merging the constraints (Williams et al., Algorithm 1), "
