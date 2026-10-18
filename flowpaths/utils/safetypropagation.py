@@ -960,7 +960,8 @@ def apply_witness_order(model):
 # ---------------------------------------------------------------------------------------------------------- MinFlowDecomp
 def mfd_k_is_infeasible(mfd, k: int) -> bool:
     """
-    MinFlowDecomp, before building the kFlowDecomp model with k paths: the propagation (A, and B if on) on the pool of
+    MinFlowDecomp, before building the kFlowDecomp model with k paths: the propagation (A, and B if on; with only
+    `optimize_with_interval_precheck`, the cones of the anchors) and the opt-in integer intervals on the pool of
     a kFlowDecomp model that builds no ILP (`safe_lists_pool_only`, cached across k). Returns True if it proves that no
     decomposition into k paths exists (then k is skipped). Statistics: `propagation_skipped_k`. Not run at k >= the
     number of paths of the greedy decomposition (statistic `propagation_precheck_greedy_skips`; on easy graphs the pool
@@ -968,7 +969,8 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
     """
     optimization_options = mfd.optimization_options
     if not (optimization_options.get("optimize_with_coverage_propagation", optimize_with_coverage_propagation)
-            or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)):
+            or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)
+            or optimization_options.get("optimize_with_interval_precheck", False)):
         return False
     if not optimization_options.get("propagation_skip_infeasible_k", propagation_skip_infeasible_k):
         return False
@@ -1010,4 +1012,20 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
         return True
     stats.setdefault("propagation_precheck", []).append(
         {"k": k, "anchors": res.p, "fixed_weights": len(res.weights), "rule1": res.rule1, "rule2": res.rule2})
+    # Opt-in: integer intervals of the weights and contributions after the propagation (flowpaths/utils/
+    # intervalpropagation.py); only an infeasibility verdict is used (k skipped), nothing is installed in the models
+    if optimization_options.get("optimize_with_interval_precheck", False):
+        from .intervalpropagation import mfd_pool_precheck
+        interval_start = time.perf_counter()
+        interval = mfd_pool_precheck(pool, res, k)
+        elapsed = time.perf_counter() - interval_start
+        stats["interval_precheck_time"] = stats.get("interval_precheck_time", 0.0) + elapsed
+        stats.setdefault("interval_precheck", []).append({
+            "k": k, "status": "unsupported" if interval is None else
+            ("infeasible" if interval.infeasible else "undecided"),
+            "rounds": 0 if interval is None else interval.rounds, "seconds": elapsed})
+        if interval is not None and interval.infeasible:
+            stats.setdefault("interval_skipped_k", []).append(k)
+            logger.info(f"{__name__}: integer intervals prove k = {k} infeasible ({interval.reason}); skipping it")
+            return True
     return False

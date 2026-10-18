@@ -111,6 +111,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_items_as_witnesses",
     "private_edge_bounds_warm_start",
     "propagation_skip_infeasible_k",
+    # MinFlowDecomp: integer interval precheck after the propagation (flowpaths/utils/intervalpropagation.py)
+    "optimize_with_interval_precheck",
     "flow_safe_sequences_seeds",
     "flow_safe_sequences_time_limit",
     # AbstractPathModelDAG: pool producers and extension (flowpaths/utils/safetyproducers.py): the k-cover safe lists
