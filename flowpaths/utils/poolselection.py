@@ -615,6 +615,8 @@ def pool_decomposition(G: nx.DiGraph, flow_attr: str, flows: dict, solver_option
     o = dict(DEFAULTS, **(options or {}))
     stats = stats if stats is not None else {}
     t0 = time.perf_counter()
+    stats["_t0"] = t0
+    stats["pool_trajectory"] = []
     deadline = t0 + time_budget
     decompositions = {}
     pool_deadline = t0 + o["pool_share"] * time_budget
@@ -635,6 +637,8 @@ def pool_decomposition(G: nx.DiGraph, flow_attr: str, flows: dict, solver_option
     stats["pool_size"] = len(pool)
     best = best_decomposition(decompositions)
     stats["pool_ub_sources"] = None if best is None else len(best["paths"])
+    if best is not None:
+        stats["pool_trajectory"].append(("sources", round(time.perf_counter() - t0, 3), len(best["paths"])))
     if best is None:
         stats["pool_num_paths"] = None
         stats["pool_time"] = time.perf_counter() - t0
@@ -650,12 +654,15 @@ def pool_decomposition(G: nx.DiGraph, flow_attr: str, flows: dict, solver_option
             best = {"paths": res["paths"], "weights": res["weights"]}
     stats["pool_ub_select"] = len(best["paths"])
     stats["pool_ub_select_at"] = time.perf_counter() - t0
+    if o["select_pool"]:
+        stats["pool_trajectory"].append(("select", round(time.perf_counter() - t0, 3), len(best["paths"])))
     if o["lns_moves"]:
         t1 = time.perf_counter()
         best = lns(G, flow_attr, pool, best, solver_options, deadline, lowerbound, o, stats)
         stats["pool_lns_time"] = time.perf_counter() - t1
     stats["pool_num_paths"] = len(best["paths"])
     stats["pool_time"] = time.perf_counter() - t0
+    stats.pop("_t0", None)
     return best, pool, decompositions
 
 
@@ -838,15 +845,22 @@ def lns(G: nx.DiGraph, flow_attr: str, pool: PathPool, best: dict, solver_option
         k0 = len(best["paths"])
         if lowerbound is not None and k0 <= lowerbound:
             break
+        t0 = stats.get("_t0", None)
         if "select" in o.get("lns_moves", ("select", "groups")):
+            k1 = len(best["paths"])
             best = improve(pool, pool.flows, best, solver_options, deadline, lowerbound=lowerbound,
                            free_paths=o["free_paths"], step_time_limit=o["improve_step_time_limit"], stats=stats,
                            candidates="best")
+            if t0 is not None and len(best["paths"]) < k1:
+                stats.setdefault("pool_trajectory", []).append(("select_move", round(time.perf_counter() - t0, 3), len(best["paths"])))
         if "groups" in o.get("lns_moves", ("select", "groups")):
+            k1 = len(best["paths"])
             best = redecompose_groups(G, flow_attr, best, solver_options, deadline, lowerbound,
                                       o.get("lns_group_time_limit", 1.0), stats, tried, pool)
             for p in best["paths"]:
                 pool.add(p, "lns")
+            if t0 is not None and len(best["paths"]) < k1:
+                stats.setdefault("pool_trajectory", []).append(("groups_move", round(time.perf_counter() - t0, 3), len(best["paths"])))
         if len(best["paths"]) >= k0:
             break
     return best
