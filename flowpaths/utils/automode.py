@@ -619,7 +619,9 @@ RESTRICTED_WEIGHTS_MIN_DEPTH_OVER_WIDTH = 50
 # (flowpaths-paper notes/61; 60 s, 1 thread). Rule at gap greedy - LB >= 1: hard +1 solved (Gurobi; HiGHS +0), no
 # standard instance lost, but the commonly solved standard instances slower (geometric-mean time ratio 1.11 HiGHS,
 # 1.14 Gurobi; at gap >= 2: 1.09 / 1.11; threshold 1.05): the budget is spent on instances that the search over k
-# solves anyway. Its upper bound at the time limit was better on 17 (HiGHS) / 26 (Gurobi) of the 70 hard graphs.
+# solves anyway. Its upper bound at the time limit was better on 17 (HiGHS) / 26 (Gurobi) of the 70 hard graphs; held
+# out (hard half B, 73 graphs): solved counts unchanged at 60 s, +1 per solver at 300 s (one HiGHS loss), upper bound at
+# the time limit better on 22-34 graphs.
 
 
 def _decide_fdsc_heuristic(f):
