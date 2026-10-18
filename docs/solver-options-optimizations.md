@@ -513,7 +513,7 @@ edges, for `kLeastAbsErrors` and `kLeastSquares`). Notes: `notes/21_safety_propa
 | `"optimize_with_partial_coverage_mandatory_edges"` | `False` | For coverage < 1 (edges or length): an edge of the constraint that every sufficiently covering source-to-sink path uses is mandatory, x(e, i) ≥ r(i, j); the mandatory edges are also an item of the propagation. | yes |
 | `"optimize_with_safety_items_as_witnesses"` | `False` | The items not added to any anchored path are imposed like subpath constraints on the paths that can still contain them (a witness per item, as above). | yes |
 | `"optimize_with_witness_order_symmetry_breaking"` | `False` | Orders the free paths by the first item they witness (bin-packing symmetry breaking on the witness variables). Not applied with the lexicographic or the weight order, with given weights, or when weights were assigned to free paths (antichain weights). | yes |
-| `"propagation_skip_infeasible_k"` | `True` | `MinFlowDecomp`, with the propagation on: run it on the pool of safe lists before building the model of each k. | yes |
+| `"propagation_skip_infeasible_k"` | `True` | `MinFlowDecomp`, with the propagation on: run it on the pool of safe lists before building the model of each k. Not run at k ≥ the number of paths of the greedy decomposition (the model of such k accepts the greedy, so k is feasible): there the pool and its safe lists were pure overhead (median +7 ms, up to seconds when flow-safe sequences are expensive). | yes |
 
 In our measurements (`MinFlowDecomp` on 248 hard DAGs, with and without subpath constraints; `kMinPathError`,
 `kLeastAbsErrors` and `kLeastSquares` on 149–163 graphs at k = width; HiGHS and Gurobi, 1 thread, 60 s) the

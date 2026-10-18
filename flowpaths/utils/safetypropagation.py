@@ -962,13 +962,25 @@ def mfd_k_is_infeasible(mfd, k: int) -> bool:
     """
     MinFlowDecomp, before building the kFlowDecomp model with k paths: the propagation (A, and B if on) on the pool of
     a kFlowDecomp model that builds no ILP (`safe_lists_pool_only`, cached across k). Returns True if it proves that no
-    decomposition into k paths exists (then k is skipped). Statistics: `propagation_skipped_k`.
+    decomposition into k paths exists (then k is skipped). Statistics: `propagation_skipped_k`. Not run at k >= the
+    number of paths of the greedy decomposition (statistic `propagation_precheck_greedy_skips`; on easy graphs the pool
+    and its safe lists were pure overhead there, notes/57 §6).
     """
     optimization_options = mfd.optimization_options
     if not (optimization_options.get("optimize_with_coverage_propagation", optimize_with_coverage_propagation)
             or optimization_options.get("optimize_with_private_edge_bounds", optimize_with_private_edge_bounds)):
         return False
     if not optimization_options.get("propagation_skip_infeasible_k", propagation_skip_infeasible_k):
+        return False
+    # The kFlowDecomp model with k paths accepts the greedy decomposition as soon as k reaches its number of paths
+    # (MinFlowDecomp._greedy_num_paths): such k is feasible, so the precheck could not skip it and is not run
+    greedy = getattr(mfd, "_precheck_greedy_num_paths", False)
+    if greedy is False:
+        greedy = mfd._greedy_num_paths()
+        mfd._precheck_greedy_num_paths = greedy
+    if greedy is not None and k >= greedy:
+        stats = mfd._bounds_statistics
+        stats["propagation_precheck_greedy_skips"] = stats.get("propagation_precheck_greedy_skips", 0) + 1
         return False
     start = time.perf_counter()
     pool = getattr(mfd, "_propagation_pool_model", None)
