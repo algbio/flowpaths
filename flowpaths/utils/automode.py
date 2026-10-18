@@ -503,7 +503,13 @@ SPLIT_WEIGHTS_EVIDENCE = (
     "Salmon time-outs Gurobi 43 -> 50, 1.92x. The lower bound alone: 1.17x / 1.11x, +2 / +4 solved; it raised L on 211 "
     "of 370 graphs. With subpath constraints (140 btad640 / SEA24 graphs) the lower bound was 0.96x / 0.90x: not enabled")
 ANCHORED_SPLIT_EVIDENCE = (
-    "TO BE FILLED from notes/58 (held-out half B)")
+    "vs auto c531347, 1 thread, from scratch (review/astra-hard, notes/58), chosen on md5 half A, held-out half B: 73 "
+    "hard MFD DAGs (catfish-LP graphs open before notes/46): 60 s HiGHS 3 -> 8 solved (+5 / -0), Gurobi 1 -> 10 "
+    "(+9 / -0); 300 s HiGHS 5 -> 9 (+4 / -0), Gurobi 3 -> 11 (+8 / -0). 919 standard MFD instances (notes/24), 60 s: "
+    "HiGHS 882 -> 882 (+1 / -1, both near 60 s), Gurobi 882 -> 883 (+1 / -0), geo-mean 0.99x / 1.00x (1.11x / 1.13x "
+    "where auto > 1 s). With the loop fix of cda797c (no split decision once the greedy meets k), all 1,831 standard "
+    "instances: HiGHS 1756 -> 1756, Gurobi 1758 -> 1759 (+2 / -1, at the limit), 1.05x / 1.01x (1.31x / 1.29x), none "
+    "slower by > 1.5x + 0.5 s. Bound scan <= 0.08 s; the anchored stage fired on 2 of 73 hard graphs, on no standard one")
 HEURISTIC_MIP_START_EVIDENCE = (
     "vs auto, 1 thread, 60 s (research/cover-weights, notes/29), kLAE (k = width, int), two independent runs (3e753ac, "
     "134d0f3): 140 btad640 / SEA24 graphs with their subpath constraints: HiGHS 31 -> 33 / 31 -> 33 solved (+2 / -0 "
