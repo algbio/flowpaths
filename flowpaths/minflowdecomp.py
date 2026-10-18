@@ -20,6 +20,7 @@ from flowpaths.utils import restrictedweights
 from flowpaths.utils import safetypropagation
 from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
+from flowpaths.utils import splitfreecover
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintflow
@@ -431,63 +432,79 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if incumbent is not None and len(incumbent.get_solution()["paths"]) <= i:
                     fd_model = incumbent
 
-            fd_solver_options = copy.deepcopy(self.solver_options)
-            if "time_limit" in fd_solver_options:
-                fd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
-
             if fd_model is None:
                 # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
-                if fd_solver_options.get("time_limit", float("inf")) <= 0:
-                    utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
+                if self._loop_time_limit_reached(i):
                     return False
                 # The split weights at k = w + j (see flowpaths/utils/splitweights.py): k decided exactly, without the
                 # kFlowDecomp model, by the candidates or a compact exact model
-                split_status, split_model = splitweights.mfd_decide_k(self, i)
+                try:
+                    split_status, split_model = self._decide_split_k(i)
+                except sw.ModelBuildTimeLimitError:
+                    utils.logger.info(f"{__name__}: build time limit reached in split decision with k = {i}")
+                    self._bounds_statistics["split_weights_build_time_limit_reached_k"] = i
+                    split_status, split_model = None, None
                 if split_status == "infeasible":
                     continue
                 if split_status == "solved":
                     fd_model = split_model
 
             if fd_model is None:
-                # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
-                if self._constrained_cover_is_infeasible(i, fd_solver_options):
-                    continue
-                # The propagation after the anchors proves k = i infeasible without an ILP (see utils/safetypropagation.py)
-                if safetypropagation.mfd_k_is_infeasible(self, i):
-                    continue
-                # The model must also be built within the remaining time (a model with large k and many edges can
-                # take longer to build than the whole time limit, bug E48)
-                if fd_solver_options.get("time_limit", float("inf")) != float("inf"):
-                    fd_solver_options["build_time_limit"] = fd_solver_options["time_limit"]
+                # One deadline for the whole loop, the outer deadline self.solve_time_start + self.time_limit: every
+                # stage below (cover check, propagation, construction, safe lists, probe, solve) first checks it, every
+                # child is built with the time left at its construction (_loop_solver_options, so a split decision that
+                # used time does not leave the fallback a stale limit), and the kFlowDecomp child inherits the absolute
+                # deadline (_solve_deadline, see utils/timebudget.py), so that the rows added right before its native
+                # solve and the probe count too (C7).
+                if self._loop_time_limit_reached(i):
+                    return False
                 try:
+                    # With subpath constraints: if no i paths cover the edges and the constraints, skip k = i
+                    if self._constrained_cover_is_infeasible(i, self._loop_solver_options()):
+                        continue
+                    if self._loop_time_limit_reached(i):
+                        return False
+                    # The propagation after the anchors proves k = i infeasible without an ILP (see utils/safetypropagation.py)
+                    if safetypropagation.mfd_k_is_infeasible(self, i):
+                        continue
+                    if self._loop_time_limit_reached(i):
+                        return False
+                    # The model must also be built within the remaining time (a model with large k and many edges can
+                    # take longer to build than the whole time limit, bug E48)
                     build_start = time.perf_counter()
-                    fd_model = self._new_kflowdecomp_model(i, self._get_optimization_options_with_cache(), fd_solver_options)
+                    fd_model = self._new_kflowdecomp_model(
+                        i, self._get_optimization_options_with_cache(), self._loop_solver_options())
                     self._bounds_statistics["layered_model_build_time"] = self._bounds_statistics.get(
                         "layered_model_build_time", 0) + time.perf_counter() - build_start
                     self._bounds_statistics["layered_models_built"] = self._bounds_statistics.get("layered_models_built", 0) + 1
+                    fd_model._solve_deadline = self.solve_time_start + self.time_limit
+                    if not fd_model.is_solved() and self._loop_time_limit_reached(i):
+                        return False
+                    if use_safe_lists_lowerbound and safe_lists_lowerbound is None:
+                        safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
+                        if safe_lists_lowerbound > i:
+                            continue
+                    if not fd_model.is_solved() and self._loop_time_limit_reached(i):
+                        return False
+                    # The restricted-weight probe at k = i (see flowpaths/utils/restrictedweights.py); it returns a
+                    # solved model of its own or fd_model itself
+                    fd_model = restrictedweights.run_probe(self, fd_model, i)
+                    if not fd_model.is_solved():
+                        if self._loop_time_limit_reached(i):
+                            return False
+                        solve_start = time.perf_counter()
+                        fd_model.solve()
+                        self._bounds_statistics["layered_model_solve_time"] = self._bounds_statistics.get(
+                            "layered_model_solve_time", 0) + time.perf_counter() - solve_start
                 except sw.ModelBuildTimeLimitError:
+                    # The cover and probe models, the construction and the rows added by the solve can reach their build
+                    # deadline: a time limit, never an infeasibility
+                    if fd_model is not None and getattr(fd_model, "solver", None) is not None:
+                        fd_model.solver.did_timeout = True
                     utils.logger.info(f"{__name__}: time limit reached while building the model with k = {i}")
                     self._bounds_statistics["build_time_limit_reached_k"] = i
                     self.solve_statistics.update(self._bounds_statistics)
                     return False
-                if use_safe_lists_lowerbound and safe_lists_lowerbound is None:
-                    safe_lists_lowerbound = self._safe_lists_lowerbound(fd_model, i)
-                    if safe_lists_lowerbound > i:
-                        continue
-                # The restricted-weight probe at k = i (see flowpaths/utils/restrictedweights.py)
-                fd_model = restrictedweights.run_probe(self, fd_model, i)
-                if not fd_model.is_solved():
-                    solve_start = time.perf_counter()
-                    fd_model._solve_deadline = self.solve_time_start + self.time_limit
-                    try:
-                        fd_model.solve()
-                    except sw.ModelBuildTimeLimitError:
-                        fd_model.solver.did_timeout = True
-                        self._bounds_statistics["build_time_limit_reached_k"] = i
-                        self.solve_statistics.update(self._bounds_statistics)
-                        return False
-                    self._bounds_statistics["layered_model_solve_time"] = self._bounds_statistics.get(
-                        "layered_model_solve_time", 0) + time.perf_counter() - solve_start
 
             if fd_model.is_solved():
                 return self._accept_decomposition(fd_model)
@@ -499,6 +516,45 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _decide_split_k(self, k: int):
+        """The exact split stages at k: the cut-anchored decision (`optimize_with_anchored_split`, only in its gate, see
+        flowpaths/utils/splitfreecover.py), else the split weights (`optimize_with_split_weights`). Returns
+        ("infeasible", None), ("solved", model) or (None, None).
+
+        Not run when a known decomposition already has at most k paths: the loop takes the MFDW / catfish incumbents
+        before this call, and the kFlowDecomp model at k accepts the greedy decomposition without an ILP, so a split
+        model would only find another optimum (it cost up to 1 s on small graphs whose lower bound meets the greedy,
+        notes/58 §5). Statistic: `split_decision_skipped_k`."""
+        upper = self._incumbent_upper_bound()
+        if upper is not None and upper <= k:
+            self._bounds_statistics["split_decision_skipped_k"] = k
+            return None, None
+        status, model = splitfreecover.mfd_decide_k(self, k)
+        if status == "unknown":
+            return None, None
+        if status is not None:
+            return status, model
+        return splitweights.mfd_decide_k(self, k)
+
+    def _loop_time_limit_reached(self, k: int) -> bool:
+        if self.time_limit - self.solve_time_elapsed > 0:
+            return False
+        utils.logger.info(f"{__name__}: time limit reached in iteration with k = {k}")
+        self._bounds_statistics["time_limit_reached_k"] = k
+        self.solve_statistics.update(self._bounds_statistics)
+        return True
+
+    def _loop_solver_options(self) -> dict:
+        """Fresh remaining budgets for the next child construction; caller checks that time remains."""
+        options = copy.deepcopy(self.solver_options)
+        remaining = self.time_limit - self.solve_time_elapsed
+        if remaining <= 0:
+            raise sw.ModelBuildTimeLimitError("the parent MFD time budget was exhausted")
+        if remaining != float("inf"):
+            options["time_limit"] = remaining
+            options["build_time_limit"] = min(options.get("build_time_limit", float("inf")), remaining)
+        return options
 
     def _accept_decomposition(self, fd_model) -> bool:
         """The solution of `fd_model` (a solved model with `get_solution()`) becomes the minimum flow decomposition."""
@@ -723,13 +779,16 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             elements_to_ignore=list(set(self.edges_to_ignore) | set(zero_flow_edges)),
             solver_options=solver_options,
         )
+        # (its construction is charged to the loop's outer deadline, as for the kFlowDecomp children)
+        cover_model._solve_deadline = self.solve_time_start + self.time_limit
+        if not cover_model.is_solved() and self._loop_time_limit_reached(k):
+            return False
         cover_model.solve()
         infeasible = (not cover_model.is_solved()) and cover_model.solver.get_model_status() == sw.SolverWrapper.infeasible_status
         statistics = self._bounds_statistics
         statistics["constrained_cover_time"] = statistics.get("constrained_cover_time", 0) + time.perf_counter() - start_time
-        # The time of the check is taken from the budget of the kFlowDecomp model with k paths
-        if "time_limit" in solver_options:
-            solver_options["time_limit"] = max(self.time_limit - self.solve_time_elapsed, 1e-3)
+        # (the time of the check is taken from the budget of the kFlowDecomp model with k paths: the loop builds it
+        # with the time left after the check, _loop_solver_options)
         if infeasible:
             statistics.setdefault("constrained_cover_skipped_k", []).append(k)
             utils.logger.info(f"{__name__}: no {k} paths cover the edges and the subpath constraints; skipping k = {k}")
@@ -1452,6 +1511,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # The split weights at k = w, w + 1, w + 2: no candidate weight multiset, no decomposition into k paths
         # (see flowpaths/utils/splitweights.py)
         self._lowerbound_k = splitweights.mfd_lower_bound(self, self._lowerbound_k)
+
+        # The mandatory-free antichain bound t + ceil(W/2) of a one-crossing cut with t edges (no ILP, see
+        # flowpaths/utils/splitfreecover.py)
+        self._lowerbound_k = splitfreecover.mfd_lower_bound(self, self._lowerbound_k)
 
         return self._lowerbound_k
 

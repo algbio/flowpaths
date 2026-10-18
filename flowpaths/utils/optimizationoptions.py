@@ -173,6 +173,14 @@ OPTIMIZATION_OPTIONS = {
     "split_weights_time_limit",
     "split_weights_mfdw_time_limit",
     "split_weights_max_values",
+    # MinFlowDecomp: the mandatory-free antichain bound and the cut-anchored decision (see flowpaths/utils/splitfreecover.py)
+    "use_mandatory_free_lowerbound",
+    "mandatory_free_time_limit",
+    "optimize_with_anchored_split",
+    "anchored_split_min_extra",
+    "anchored_split_max_extra",
+    "anchored_split_time_limit",
+    "anchored_split_static_pair_time_limit",
     # MinFlowDecomp: the path LP (column generation) as a lower bound (see flowpaths/utils/pathlp.py)
     "use_path_lp_lowerbound",
     "path_lp_time_limit",
