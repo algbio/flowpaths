@@ -109,9 +109,6 @@ class kPoissonDeviance(kLeastSquares):
                 out.add(float(p))
         return sorted(f - p for p in out if phi_lo <= p <= phi_hi)
 
-    def _edge_loss_upper_bound(self, edge, residual_range) -> float:
-        return max(self._edge_loss(edge, residual_range[0]), self._edge_loss(edge, residual_range[1]))
-
     def _add_edge_loss_tangents(self, edge, x, t, breakpoints, name_prefix) -> int:
         f = self.G.edges[edge][self.flow_attr]
         count = 0

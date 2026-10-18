@@ -707,12 +707,17 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             self.solve_statistics["pwl_tangents"] = 0
             return
 
-        # Piecewise-linear outer approximation of the squares
+        # Piecewise-linear outer approximation of the squares. The loss variables have no upper bound: each one has a
+        # positive coefficient in the objective (which is minimized) and only lower bounds (its tangents), so a bound
+        # (such as the loss at an end of the residual range) is redundant. Such a bound can also exceed 2^31 (a residual
+        # range beyond 46341), and HiGHS 1.15.1 then never returns from its root reduced-cost fixing, ignoring the time
+        # limit, if presolve finds the loss variable implied integer: the bound overflows its 32-bit cast
+        # (HighsRedcostFixing::addRootRedcost), and the loop over the lurking bounds never ends.
         self.squared_residual_vars = self.solver.add_variables(
             representatives,
             name_prefix="sqres",
             lb=0,
-            ub={edge: self._edge_loss_upper_bound(edge, residual_ranges[edge]) for edge in representatives},
+            ub=float("inf"),
             var_type="continuous",
         )
         num_tangents = 0
@@ -728,10 +733,6 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     def _edge_loss(self, edge, residual: float) -> float:
         """The loss of `edge` (without its error scaling factor) when its residual is `residual`."""
         return residual * residual
-
-    def _edge_loss_upper_bound(self, edge, residual_range) -> float:
-        """An upper bound on the loss of `edge` over its residual range (the loss is convex: its maximum is at an end)."""
-        return max(self._edge_loss(edge, residual_range[0]), self._edge_loss(edge, residual_range[1]))
 
     def _add_edge_loss_tangents(self, edge, x, t, breakpoints, name_prefix) -> int:
         """Adds the tangents of the loss of `edge` at the residuals `breakpoints`: t >= the loss of x (outer approximation)."""

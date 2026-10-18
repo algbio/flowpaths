@@ -529,12 +529,14 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             self.solve_statistics["pwl_tangents"] = 0
             return
 
-        # Piecewise-linear outer approximation of the squares
+        # Piecewise-linear outer approximation of the squares. No upper bound on the squared residuals (see
+        # kLeastSquares._encode_residuals): it is redundant, and the square of a large residual range can exceed 2^31,
+        # where HiGHS 1.15.1 never returns from its root reduced-cost fixing
         self.squared_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="sqres",
             lb=0,
-            ub={edge: max(residual_ranges[edge][0] ** 2, residual_ranges[edge][1] ** 2) for edge in self.edge_indexes_basic},
+            ub=float("inf"),
             var_type="continuous",
         )
         min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
