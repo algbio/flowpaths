@@ -259,3 +259,34 @@ def test_decide_split_k_never_turns_a_time_out_into_infeasibility(monkeypatch):
         assert m._bounds_statistics["anchored_split_decisions"][-1][2] == "kTimeLimit"
         checked += 1
     assert checked >= 5, checked
+
+
+def _decisions(stats):
+    """The [k, ...] entries of the split decisions (flattened over components)."""
+    out = []
+    for key in ("split_weights_decisions", "anchored_split_decisions"):
+        for d in stats.get(key, []):
+            out += d if d and isinstance(d[0], list) else [d]
+    return out
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("variant", ["auto", "no_split_weights_lowerbound"])
+def test_no_split_model_once_the_greedy_meets_k(solver, variant):
+    """When the lower bound (the mandatory-free bound, the split weights' bound, ...) reaches the number of paths of the
+    greedy decomposition, the kFlowDecomp model at k accepts the greedy without an ILP: no split model is solved at
+    k >= greedy (one cost 1 s on a small real graph whose mandatory-free bound met the greedy, notes/58 §5)."""
+    options = {} if variant == "auto" else {"use_split_weights_lowerbound": False}
+    met = met_mandatory_free = 0
+    for seed, G, opt in CASES + JUNCTIONS:
+        m = solve(G, solver, **options)
+        stats = m.solve_statistics
+        greedy = stats.get("greedy_num_paths")
+        assert len(m.get_solution()["paths"]) == opt, seed
+        assert greedy is None or all(d[0] < greedy for d in _decisions(stats)), (seed, _decisions(stats))
+        if greedy == opt and "split_decision_skipped_k" in stats:
+            met += 1
+            met_mandatory_free += stats.get("mandatory_free_lowerbound") == opt
+    assert met >= 20, met
+    if variant == "no_split_weights_lowerbound":
+        assert met_mandatory_free >= 3, met_mandatory_free

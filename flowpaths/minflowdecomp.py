@@ -505,7 +505,16 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     def _decide_split_k(self, k: int):
         """The exact split stages at k: the cut-anchored decision (`optimize_with_anchored_split`, only in its gate, see
         flowpaths/utils/splitfreecover.py), else the split weights (`optimize_with_split_weights`). Returns
-        ("infeasible", None), ("solved", model) or (None, None)."""
+        ("infeasible", None), ("solved", model) or (None, None).
+
+        Not run when a known decomposition already has at most k paths: the loop takes the MFDW / catfish incumbents
+        before this call, and the kFlowDecomp model at k accepts the greedy decomposition without an ILP, so a split
+        model would only find another optimum (it cost up to 1 s on small graphs whose lower bound meets the greedy,
+        notes/58 §5). Statistic: `split_decision_skipped_k`."""
+        upper = self._incumbent_upper_bound()
+        if upper is not None and upper <= k:
+            self._bounds_statistics["split_decision_skipped_k"] = k
+            return None, None
         status, model = splitfreecover.mfd_decide_k(self, k)
         if status == "unknown":
             return None, None

@@ -37,6 +37,8 @@ def fake_loop(monkeypatch, *, limit=20, costs=None, build_limit=None, fail_at=No
                               "safe_lists_lowerbound_first": False})
     monkeypatch.setattr(model, "_constraint_flow_is_infeasible", lambda: False)
     monkeypatch.setattr(model, "_best_incumbent", lambda: None)
+    # no known decomposition at all (otherwise the split stage is skipped once the greedy meets k)
+    monkeypatch.setattr(model, "_greedy_num_paths", lambda: None)
 
     def lowerbound():
         stage("lowerbound")
