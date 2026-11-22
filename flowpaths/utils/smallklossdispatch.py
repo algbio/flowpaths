@@ -8,7 +8,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, timebudget, solverwrapper
+from flowpaths.utils import smallkloss, timebudget, solverwrapper, onepathconstraints, exactflow
 
 KEY = "optimize_with_smallk_loss_dp"
 DEFAULT_TIME_LIMIT = 5.0
@@ -44,8 +44,13 @@ def try_solve(model, *, squared=False, boundary_changes=False):
     arguments = dict(integer_weights=model.weight_type is int, ignored=ignored,
                      scaling=model.edge_error_scaling, deadline=deadline)
     try:
-        result = (smallkloss.solve_one_squared(graph, model.flow_attr, **arguments) if squared
-                  else smallkloss.solve_l1(graph, model.k, model.flow_attr, **arguments))
+        if model.subpath_constraints:
+            result, reduction = onepathconstraints.solve(
+                graph, model.subpath_constraints, model.flow_attr, squared=squared,
+                minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
+        else:
+            result = (smallkloss.solve_one_squared(graph, model.flow_attr, **arguments) if squared
+                      else smallkloss.solve_l1(graph, model.k, model.flow_attr, **arguments))
     except (TimeoutError, ValueError) as error:
         stats.update(status="fallback", reason=str(error), seconds=time.perf_counter() - start)
         return False
@@ -53,6 +58,17 @@ def try_solve(model, *, squared=False, boundary_changes=False):
     if time.perf_counter() >= deadline or timebudget.remaining(model) <= 0:
         stats.update(status="fallback", reason="late result", seconds=time.perf_counter() - start)
         return False
+    if result is None:
+        model.solver = InfeasibleSolver(
+            math.inf, external_solver=model.solver_options.get("external_solver", solverwrapper.SolverWrapper.external_solver),
+            time_limit=timebudget.remaining(model))
+        model._smallk_loss_infeasible = True
+        stats.update(status="infeasible", seconds=time.perf_counter() - start, budget=budget,
+                     constraint_reduction=reduction)
+        model.solve_statistics["optimizations_applied"].add(KEY)
+        model.solve_statistics[f"milp_solver_status_for_num_paths_{model.k}"] = "kInfeasible"
+        model.solve_statistics[f"milp_solve_time_for_num_paths_{model.k}"] = 0.0
+        return True
     paths = [list(path) for path in result.paths]
     weights = [int(w) if model.weight_type is int else float(w) for w in result.weights]
     if model.weight_type is float:
@@ -117,15 +133,20 @@ def _ineligible(model, squared, boundary_changes):
         return "piecewise-linear objective"
     if getattr(model, "annotated_mode", False):
         return "annotated model"
-    if model.subpath_constraints or model.cover_every_edge:
+    if model.cover_every_edge:
         return "coverage constraints"
+    if model.subpath_constraints:
+        reason = _constraint_reason(model)
+        if reason:
+            return reason
     if model.solution_weights_superset is not None:
         return "given weights"
     if model.additional_edges or boundary_changes:
         return "additional edges or boundaries"
     if model.external_solution_paths is not None or model.external_safe_paths:
         return "external paths"
-    if model.trusted_edges_for_safety:
+    forced = {edge for path in model.subpath_constraints for edge in path}
+    if set(model.trusted_edges_for_safety or ()) - forced:
         return "trusted edges"
     if model.objective_upper_bound is not None:
         return "objective upper bound"
@@ -139,6 +160,34 @@ def _ineligible(model, squared, boundary_changes):
     if squared and any(value not in (0, 1) for value in model.edge_error_scaling.values()):
         return "non-unit squared-loss coefficients"
     return None
+
+
+def _constraint_reason(model):
+    if model.k != 1:
+        return "constrained path count"
+    if (model.subpath_constraints_coverage != 1 or model.subpath_constraints_coverage_length is not None
+            or model.subpath_constraints_used != 1 or model.subpath_constraints_used_length is not None):
+        return "partial or length-qualified constraints"
+    if len(model.subpath_constraints) != model.num_input_subpath_constraints:
+        return "differently qualified constraint witnesses"
+    if any(not p or any(a[1] != b[0] for a, b in zip(p, p[1:])) for p in model.subpath_constraints):
+        return "noncontiguous constraints"
+    floor = model._get_subpath_constraints_min_weight(model.weight_type)
+    if not isinstance(floor, (int, float)) or not math.isfinite(floor) or not 0 <= floor <= 2 ** 50:
+        return "unsupported constraint witness weight"
+    return None
+
+
+class InfeasibleSolver(exactflow.CertifiedSolver):
+    """A structural certificate has no incumbent and preserves native status."""
+
+    def get_model_status(self, raw=False):
+        if raw and self.external_solver == "gurobi":
+            return 3
+        return "kInfeasible"
+
+    def has_feasible_solution(self):
+        return False
 
 
 def _solver_options_reason(options):
