@@ -64,6 +64,16 @@ class GivenWeightQuotient:
                                                   timebudget.remaining(model))
         self.solver = sw.SolverWrapper(**solver_options)
         solver, G = self.solver, model.G_model
+        self.network_lp = False
+        if not self.exact and len(self.weights) == 1 and model.original_k > 0 \
+                and model.optimization_options.get('given_weight_quotient_single_class_lp', False) \
+                and (not model.additional_edges or model.additional_edges_lambda == 0):
+            self._error_groups()
+            weight = self.weights[0]
+            if all(math.isfinite(f/weight) for _, f, c, _ in model._edge_error_groups if c):
+                self._build_single_class_lp()
+                self._record_build(start, len(self.segment_vars))
+                return
         keys = [(u, v, j) for j in range(len(self.weights)) for u, v in G.edges()]
         self.flow = solver.add_variables(keys, name_prefix='qflow', lb=0,
                     ub={key: self.counts[self.weights[key[2]]] for key in keys}, var_type='integer')
@@ -87,9 +97,7 @@ class GivenWeightQuotient:
                     solver.add_constraint(explained[edge] == f)
             solver.set_objective(solver.quicksum(source_terms), sense='minimize')
         else:
-            model.edge_indexes_basic = [e for e in model.G.edges()
-                if e not in model.edges_to_ignore and e not in model.additional_edges]
-            model._compute_edge_error_groups()
+            self._error_groups()
             groups = model._edge_error_groups
             upper = sum(model.solution_weights_superset)
             self.error_vars = solver.add_variables([r for _, _, _, r in groups], name_prefix='qerr', lb=0,
@@ -114,12 +122,92 @@ class GivenWeightQuotient:
                     if any(e not in model.edges_to_ignore and e not in model.additional_edges
                            for e in model.contraction.get_terms(edge)):
                         solver.add_constraint(solver.quicksum(self.flow[(*edge, j)] for j in range(len(self.weights))) >= 1)
+        self._record_build(start, len(keys))
+
+    def _error_groups(self):
+        model = self.model
+        model.edge_indexes_basic = [e for e in model.G.edges()
+            if e not in model.edges_to_ignore and e not in model.additional_edges]
+        model._compute_edge_error_groups()
+
+    def _record_build(self, start, columns):
+        model = self.model
         model.solve_statistics.update(given_weight_quotient_status='built',
             given_weight_quotient_layers=len(model.solution_weights_superset),
-            given_weight_quotient_classes=len(self.weights), given_weight_quotient_flow_variables=len(keys),
+            given_weight_quotient_classes=len(self.weights), given_weight_quotient_flow_variables=columns,
             given_weight_quotient_build_time=time.perf_counter()-start,
-            given_weight_quotient_model_edges=G.number_of_edges())
+            given_weight_quotient_model_edges=model.G_model.number_of_edges(),
+            given_weight_quotient_network_lp=self.network_lp)
         model.solve_statistics['optimizations_applied'].add(OPTION)
+
+    def _build_single_class_lp(self):
+        """Discrete convex edge costs, as an integral-capacity network LP.
+
+        h_e(q)=sum_g c_g*|w*q-f_g| for integer path counts q. Its successive
+        differences are nondecreasing. Parallel segments with integer capacity
+        and those slopes interpolate the *integer* costs, rather than relaxing
+        the original absolute error at fractional counts. Network integrality
+        supplies an optimal integer flow, even for real w and observations.
+        """
+        m, G, solver = self.model, self.model.G_model, self.solver
+        w = self.weights[0]
+        cap = min(self.counts[w], m.original_k)
+        self.segment_edges, bounds, costs, lowers = {}, {}, {}, {}
+        constant = 0.0
+        for edge in G.edges():
+            groups = m._edge_error_groups_of_model_edge.get(edge, [])
+            positions = {0, cap}
+            for _, f, c, _ in groups:
+                constant += c*abs(f)
+                if c:
+                    q = math.floor(f/w)
+                    positions.update([max(0, min(cap, q)), max(0, min(cap, q+1))])
+            positions = sorted(positions)
+            keys = []
+            covered = m.cover_every_edge and any(e not in m.edges_to_ignore and e not in m.additional_edges
+                                                  for e in m.contraction.get_terms(edge))
+            for j, (a, b) in enumerate(zip(positions[:-1], positions[1:])):
+                key = (*edge, j)
+                slope = 0.0
+                for _, f, c, _ in groups:
+                    left, right = w*a-f, w*(a+1)-f
+                    slope += c*(-w if right <= 0 else w if left >= 0 else left+right)
+                bounds[key], costs[key] = b-a, slope
+                lowers[key] = 1 if covered and j == 0 else 0
+                keys.append(key)
+            self.segment_edges[edge] = keys
+        self.segment_vars = solver.add_variables(list(bounds), name_prefix='qsegment', lb=lowers,
+                                                 ub=bounds, var_type='continuous')
+        self.flow = None
+        for v in G:
+            if v in (G.source, G.sink):
+                continue
+            solver.add_constraint(solver.quicksum(self.segment_vars[key] for u in G.predecessors(v)
+                                                  for key in self.segment_edges[u, v]) ==
+                                  solver.quicksum(self.segment_vars[key] for t in G.successors(v)
+                                                  for key in self.segment_edges[v, t]))
+        solver.add_constraint(solver.quicksum(self.segment_vars[key] for v in G.successors(G.source)
+                                              for key in self.segment_edges[G.source, v]) <= cap)
+        solver.set_objective(solver.quicksum(costs[key]*var for key, var in self.segment_vars.items()) + constant)
+        self.network_lp = True
+
+    def _flow_values(self):
+        if self.flow is not None:
+            return self.solver.get_values(self.flow)
+        values = self.solver.get_values(self.segment_vars)
+        return {(*edge, 0): sum(values[key] for key in keys) for edge, keys in self.segment_edges.items()}
+
+    def _integer_fallback(self):
+        # An LP solver may return an interior point of a degenerate optimal
+        # face (e.g. crossover disabled). Select an integral optimal member
+        # within the remaining budget; never round a nonintegral routing.
+        keys = [(*edge, 0) for edge in self.model.G_model.edges()]
+        self.flow = self.solver.add_variables(keys, name_prefix='qinteger', lb=0,
+                     ub=min(self.counts[self.weights[0]], self.model.original_k), var_type='integer')
+        for edge, segments in self.segment_edges.items():
+            self.solver.add_constraint(self.flow[(*edge, 0)] ==
+                                      self.solver.quicksum(self.segment_vars[key] for key in segments))
+        self.model.solve_statistics['given_weight_quotient_integral_fallback'] = True
 
     def solve(self):
         m = self.model
@@ -129,6 +217,12 @@ class GivenWeightQuotient:
         timebudget.apply_to_solver(m)
         self.solver.optimize()
         status = self.solver.get_model_status()
+        if self.network_lp and self.flow is None and self.solver.has_feasible_solution() \
+                and any(abs(value-round(value)) > 1e-6 for value in self._flow_values().values()):
+            self._integer_fallback()
+            timebudget.apply_to_solver(m)
+            self.solver.optimize()
+            status = self.solver.get_model_status()
         m.solve_statistics.update(given_weight_quotient_status=status,
                                   given_weight_quotient_solve_time=time.perf_counter()-start)
         accepted = status in ('kOptimal', 2) or (status == 'kObjectiveTarget' and self.solver.has_feasible_solution())
@@ -156,7 +250,7 @@ class GivenWeightQuotient:
 
     def _decode(self):
         m, G = self.model, self.model.G_model
-        values = self.solver.get_values(self.flow)
+        values = self._flow_values()
         paths = [[] for _ in m.solution_weights_superset]
         slots = collections.defaultdict(collections.deque)
         for i, weight in enumerate(m.solution_weights_superset):
