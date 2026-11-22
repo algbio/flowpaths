@@ -126,6 +126,19 @@ def test_pair_certificate_and_zero_support(zero_structure):
     assert domain == {1, 5} and 20 not in {x + y for x in domain for y in domain}
 
 
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+def test_auxiliary_cutoff_cannot_exclude_a_feasible_four_path_instance(solver):
+    graph = serial([4, 4], [2, 2, 2, 2])
+    cut = list(graph.out_edges("s"))
+    antichain = list(graph.out_edges("m"))
+    options = {"external_solver": solver, "threads": 1, "time_limit": 10, "build_time_limit": None}
+    unrestricted = splitclasses.solve_saturated_classes(graph, "flow", cut, antichain, 4, solver_options=options)
+    assert unrestricted["status"] == "feasible"
+    limited = splitclasses.solve_saturated_classes(graph, "flow", cut, antichain, 4,
+                                                    solver_options={**options, "objective_cutoff": -1})
+    assert limited["status"] in ("unknown", "feasible")
+
+
 @pytest.mark.parametrize("mutation", ["bad_cut", "comparable_q", "nonmandatory", "fractional", "nonconserved"])
 def test_reject_invalid_premises(mutation):
     G, C, Q, k = saturated_example()

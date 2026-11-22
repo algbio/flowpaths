@@ -224,7 +224,8 @@ def _solve_prepared(data, prep, solver_options, deadline, max_columns):
     if left <= 0:
         raise _Limit("deadline")
     options["time_limit"] = min(options.get("time_limit", float("inf")), left)
-    options["build_time_limit"] = min(options.get("build_time_limit", float("inf")), left)
+    build_limit = options.get("build_time_limit")
+    options["build_time_limit"] = left if build_limit is None else min(build_limit, left)
     solver = SolverWrapper(**options)
     g = solver.add_variables(gi, name_prefix="singleton", lb=0, ub=gu, var_type="integer")
     h = solver.add_variables(hi, name_prefix="free", lb=0, ub=hu, var_type="integer")
@@ -258,6 +259,14 @@ def _solve_prepared(data, prep, solver_options, deadline, max_columns):
     _check(deadline)
     status = solver.get_model_status()
     result = dict(status="infeasible" if status == "kInfeasible" else "unknown", native_status=status, **stats)
+    if status == "kInfeasible":
+        # This auxiliary objective is zero. A native cutoff can exclude even a
+        # feasible decomposition; that verdict cannot advance the MFD lower bound.
+        highs_controls = options.get("highs_options") or {}
+        gurobi_controls = options.get("gurobi_params") or {}
+        if (options.get("objective_cutoff") is not None or "objective_bound" in highs_controls
+                or any(name.lower() == "cutoff" for name in gurobi_controls)):
+            result.update(status="unknown", reason="native infeasibility with an objective cutoff")
     if solver.has_feasible_solution():
         paths = []
         for variables in (g, h):
