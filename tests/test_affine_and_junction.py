@@ -155,3 +155,17 @@ def test_native_block_uses_integer_optimum_with_required_path():
     solution = model.get_solution()
     assert any(path[1:4] == ["a0", "v", "b2"] for path in solution["paths"])
     replay(graph, solution)
+
+
+def test_explicit_arithmetic_separates_ten_independent_exchanges():
+    # Ten disjoint two-by-two junctions between common terminals. Each needs two
+    # paths, and no route can contribute to more than one of the junctions.
+    paths = [(("s", f"a{i}.{j}", f"v{i}", f"b{i}.{j}", "t"), 2)
+             for i in range(10) for j in range(2)]
+    graph = graph_of(paths)
+    model = optimize(graph)
+    assert model.solve() and model.get_objective_value() == 20
+    assert model.solve_statistics["affine_dimension"] == 10
+    assert model.solve_statistics["affine_status"] == "certified"
+    assert not model.solve_statistics.get("affine_native_blocks")
+    replay(graph, model.get_solution())

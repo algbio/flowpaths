@@ -232,9 +232,6 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
                 return None
         dimension = counts[sink] - (graph.number_of_edges()-len(graph)+2)
         stats.update(affine_routes=counts[sink], affine_dimension=dimension)
-        if dimension > 8 and not allow_ilp:
-            stats["affine_status"] = "dimension limit"
-            return None
         paths, rows, edge_sets = _exchange_rows(graph, source, sink, order, deadline)
         total = sum(d['flow'] for _, _, d in graph.out_edges(source, data=True))
         route_rows = list(rows)
