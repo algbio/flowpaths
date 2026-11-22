@@ -212,3 +212,82 @@ def test_auto_and_lp_flag_alone_keep_the_backend_off(solver):
             solver_options={'external_solver':solver,'threads':1,'time_limit':5})
         assert not hasattr(m,'_given_weight_quotient')
         assert m.solve() and m.get_objective_value()==pytest.approx(.5)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('status,offset,solved,incumbent',[
+    ('kTimeLimit',1,False,True),
+    ('kObjectiveTarget',1,True,False),
+    ('kObjectiveTarget',-.5,False,True),
+    ('kOptimal',1,False,False)])
+def test_feasible_timeout_slack_is_distinct_from_optimality_and_target(solver,status,offset,solved,incumbent):
+    m=make(solver,network=False)
+    actual=m.solver.optimize
+    objective=m.solver.get_objective_value
+    def simulated_stop():
+        actual()
+        m.solver.get_model_status=lambda raw=False:status
+        # With f=.5 and the same integral path counts, the residual variable
+        # can feasibly be 1.5 although the actual path error is .5. The negative
+        # offset instead simulates a target invalidated by numerical decoding.
+        m.solver.get_objective_value=lambda:objective()+offset
+    m.solver.optimize=simulated_stop
+    assert m.solve()==solved
+    assert m.has_incumbent_solution()==incumbent
+    if solved:
+        assert m.is_valid_solution()
+        assert m.get_objective_value()==pytest.approx(.5)
+    elif incumbent:
+        assert m.get_incumbent_objective_value()==pytest.approx(.5)
+        assert m.get_incumbent_solution()['weights'] in ([],[1.])
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('boundary',[.25,.5])
+@pytest.mark.parametrize('kind',['cutoff','target'])
+def test_decoded_objective_controls_cutoff_and_target_boundary(solver,boundary,kind):
+    m=make(solver,network=False)
+    actual=m.solver.optimize
+    def rounded_native_point():
+        actual()
+        # Simulate a native point whose rounded paths cost .5, while its
+        # reported cost is zero. The actual .5 must meet the submitted bound.
+        m.solver.get_model_status=lambda raw=False:'kTimeLimit' if kind=='cutoff' else 'kObjectiveTarget'
+        m.solver.get_objective_value=lambda:0.
+        setattr(m.solver,'objective_'+kind,boundary)
+    m.solver.optimize=rounded_native_point
+    assert m.solve()==(kind=='target' and boundary==.5)
+    if boundary==.25:
+        assert m.has_incumbent_solution()==(kind=='target')
+        if kind=='target':
+            assert m.get_incumbent_objective_value()==pytest.approx(.5)
+    elif kind=='cutoff':
+        assert m.has_incumbent_solution()
+        assert m.get_incumbent_objective_value()==pytest.approx(.5)
+    else:
+        assert m.is_valid_solution() and m.get_objective_value()==pytest.approx(.5)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('kind',['fd','lae'])
+def test_same_named_subclass_keeps_its_own_constraints(solver,kind):
+    base=fp.kFlowDecomp if kind=='fd' else fp.kLeastAbsErrors
+    encoder='_encode_flow_decomposition_with_given_weights' if kind=='fd' else \
+            '_encode_leastabserrors_decomposition_with_given_weights'
+    def encode(self):
+        getattr(base,encoder)(self)
+        self.solver.add_constraint(self.solver.quicksum(self.edge_vars.values())==0)
+    # Same __name__ as the supported model, but an additional semantic rule.
+    custom=type(base.__name__,(base,),{encoder:encode})
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=1)
+    for enabled in [False,True]:
+        m=custom(G,'flow',k=1,weight_type=int,solution_weights_superset=[1],
+            optimization_options={OPTION:enabled,'given_weight_quotient_single_class_lp':True},
+            solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+        assert not hasattr(m,'_given_weight_quotient')
+        if enabled:
+            assert m.solve_statistics['given_weight_quotient_status']=='skipped: unsupported model'
+        assert m.solve()==(kind=='lae')
+        if kind=='lae':
+            assert m.get_objective_value()==pytest.approx(1)

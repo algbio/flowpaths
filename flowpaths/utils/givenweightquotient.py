@@ -20,9 +20,13 @@ OPTION = 'optimize_with_given_weight_quotient'
 def setup(model):
     if not model.optimization_options.get('optimize_with_given_weight_quotient', False):
         return False
+    # Exact identity matters: subclasses may add constraints in their encoder.
+    # Runtime imports avoid the constructor modules' import cycle.
+    from flowpaths.kflowdecomp import kFlowDecomp
+    from flowpaths.kleastabserrors import kLeastAbsErrors
     weights = getattr(model, 'solution_weights_superset', None)
     reason = None
-    if type(model).__name__ not in ('kLeastAbsErrors', 'kFlowDecomp'):
+    if type(model) not in (kLeastAbsErrors, kFlowDecomp):
         reason = 'unsupported model'
     elif weights is None or not weights:
         reason = 'given weights required'
@@ -54,13 +58,15 @@ def setup(model):
 
 class GivenWeightQuotient:
     def __init__(self, model):
+        from flowpaths.kflowdecomp import kFlowDecomp
         start = time.perf_counter()
         self.model = model
-        self.exact = type(model).__name__ == 'kFlowDecomp'
+        self.exact = type(model) is kFlowDecomp
         self.counts = collections.Counter(model.solution_weights_superset)
         self.weights = list(self.counts)
         self.incumbent = None
         self.objective = None
+        self.proven_optimal = False
         from flowpaths.abstractpathmodeldag import objective_cutoff_solver_options
         solver_options = timebudget.solver_options(model, objective_cutoff_solver_options(model))
         solver_options['build_time_limit'] = min(solver_options.get('build_time_limit', float('inf')),
@@ -238,7 +244,8 @@ class GivenWeightQuotient:
         m.solve_statistics.update(given_weight_quotient_status=status,
                                   given_weight_quotient_solve_time=time.perf_counter()-start)
         m._record_solve_once_statistics(start)
-        accepted = status in ('kOptimal', 2) or (status == 'kObjectiveTarget' and self.solver.has_feasible_solution())
+        self.proven_optimal = status in ('kOptimal', 2)
+        accepted = self.proven_optimal or (status == 'kObjectiveTarget' and self.solver.has_feasible_solution())
         if not accepted and not (status == 'kTimeLimit' and self.solver.has_feasible_solution()):
             return False
         try:
@@ -246,10 +253,25 @@ class GivenWeightQuotient:
         except (ValueError, IndexError):
             m.solve_statistics['given_weight_quotient_status'] = 'nonconserving numerical class flow'
             return False
-        if not self._valid(self.incumbent):
+        # A time-limited incumbent need not minimize its residual variables
+        # (or fill the cheapest parallel LP segments). Its decoded routes can
+        # still be feasible, with a better actual objective. Optimality needs
+        # equality with the native optimum; a feasible incumbent does not.
+        if not self._valid(self.incumbent, check_objective=self.proven_optimal):
             m.solve_statistics['given_weight_quotient_status'] = 'invalid numerical decomposition'
             self.incumbent, self.objective = None, None
             return False
+        native_objective = self.solver.get_objective_value()
+        m.solve_statistics.update(given_weight_quotient_native_objective=native_objective,
+                                  given_weight_quotient_decoded_objective=self.objective)
+        target = self.solver.objective_target
+        target = native_objective if target is None else target
+        if accepted and not self.proven_optimal \
+                and self.objective > target + 1e-6*max(1,abs(target)):
+            # A numerically rounded target point may no longer meet the target.
+            # Keep its actual feasible cost without asserting target success.
+            accepted = False
+            m.solve_statistics['given_weight_quotient_status'] = 'target not met after decoding'
         if accepted:
             m._solution = self.incumbent
             m.external_solution_paths = self.incumbent['paths']
@@ -302,8 +324,11 @@ class GivenWeightQuotient:
                         m.additional_edges_lambda * len(used & set(m.additional_edges))
         return solution, objective
 
-    def _valid(self, solution, tolerance=1e-6):
+    def _valid(self, solution, tolerance=1e-6, check_objective=True):
         m = self.model
+        cutoff = self.solver.objective_cutoff
+        if cutoff is not None and self.objective > cutoff + tolerance*max(1,abs(cutoff)):
+            return False
         if len([p for p in solution['paths'] if p]) > m.original_k:
             return False
         explained, used = collections.Counter(), set()
@@ -320,14 +345,15 @@ class GivenWeightQuotient:
                 return False
         elif m.cover_every_edge and any(e not in used for e in m.edge_indexes_basic):
             return False
-        return abs(self.objective-self.solver.get_objective_value()) <= tolerance*max(1, abs(self.objective))
+        return not check_objective or abs(self.objective-self.solver.get_objective_value()) <= tolerance*max(1, abs(self.objective))
 
     def get_objective_value(self):
         self.model.check_is_solved()
         return self.objective
 
     def is_valid_solution(self, tolerance=0.001):
-        return self.model.is_solved() and self._valid(self.model._solution, tolerance)
+        return self.model.is_solved() and self._valid(self.model._solution, tolerance,
+                                                   check_objective=self.proven_optimal)
 
     def get_incumbent_solution(self, remove_empty_paths=True):
         if self.incumbent is None or not self.model.has_incumbent_solution():
