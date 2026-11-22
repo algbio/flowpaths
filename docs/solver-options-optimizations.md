@@ -614,3 +614,17 @@ These default bounds are exact for integer weights on exact flows (`kFlowDecompC
 - `"walk_positive_weight_floor"`: a number `eta` > 0; every walk then has weight 0 or at least `eta` (a constraint of the model). For `kFlowDecompCycles` this alone gives exact bounds (flow value / `eta`); the error models need `"walk_multiplicity_cap"` as well.
 
 With these options, `walk_domain_completeness_certified` is `True`: the model is solved exactly over the declared walks (up to the solver tolerance).
+
+
+### Exact small-k loss dynamic programs
+
+`optimize_with_smallk_loss_dp=True` solves unconstrained DAG `kLeastAbsErrors` with one or two paths, and exact
+`kLeastSquares` with one path, using dynamic programming before constructing a solver model. It supports integer
+and real weights, ignored elements, and node or edge observations. The squared-loss program requires zero or unit
+error scaling and an exact objective: HiGHS's default piecewise-linear objective keeps its existing solver path.
+
+Annotations, coverage constraints, given weights, additional edges or boundaries, external paths, trusted edges,
+and objective bounds or termination thresholds use the existing formulation. An explicit `False` disables dispatch.
+`smallk_loss_dp_time_limit` (default 5 seconds) caps the attempt, which also receives at most 10% of the remaining
+model budget. Resource limits or expiry trigger the existing formulation with the remaining overall budget; they
+do not imply infeasibility. `solve_statistics["smallk_loss_dp"]` records applicability, fallback, or an exact optimum.

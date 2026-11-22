@@ -1,6 +1,6 @@
-"""Opt-in research algorithms for one/two unconstrained DAG loss paths.
+"""Exact algorithms for one/two unconstrained DAG loss paths.
 
-No production model dispatch uses these functions. Paths are source-to-sink,
+The public loss models use guarded dispatch in ``smallklossdispatch``. Paths are source-to-sink,
 weights are nonnegative, duplicate routes and zero weights are allowed. There
 are no hard path constraints, given weights, or extra-edge penalties here.
 """
