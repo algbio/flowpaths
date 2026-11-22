@@ -34,6 +34,8 @@ def setup(model):
         reason = 'path-dependent constraints'
     elif model.flow_attr_origin != 'edge':
         reason = 'edge-weighted integration only'
+    elif model.external_solution_paths is not None:
+        reason = 'external solution supplied'
     elif getattr(model, 'additional_edges_lambda', 0) < 0:
         reason = 'negative additional-edge penalty'
     elif any(not math.isfinite(c) or c < 0 for c in getattr(model, 'edge_error_scaling', {}).values()):
@@ -188,7 +190,12 @@ class GivenWeightQuotient:
                                                   for key in self.segment_edges[v, t]))
         solver.add_constraint(solver.quicksum(self.segment_vars[key] for v in G.successors(G.source)
                                               for key in self.segment_edges[G.source, v]) <= cap)
-        solver.set_objective(solver.quicksum(costs[key]*var for key, var in self.segment_vars.items()) + constant)
+        objective = solver.quicksum(costs[key]*var for key, var in self.segment_vars.items()) + constant
+        solver.set_objective(objective)
+        # Gurobi's Cutoff parameter is a MIP parameter. This backend is an LP,
+        # so preserve the public objective_cutoff contract with an explicit row.
+        if solver.objective_cutoff is not None:
+            solver.add_constraint(objective <= solver.objective_cutoff)
         self.network_lp = True
 
     def _flow_values(self):
@@ -214,7 +221,11 @@ class GivenWeightQuotient:
         if m._is_solved:
             return True
         start = time.perf_counter()
-        timebudget.apply_to_solver(m)
+        m._has_incumbent_solution = False
+        m._incumbent_objective_value = None
+        self.incumbent, self.objective = None, None
+        if not timebudget.apply_to_solver(m):
+            m.solve_statistics['time_budget_exhausted_before_solve'] = True
         self.solver.optimize()
         status = self.solver.get_model_status()
         if self.network_lp and self.flow is None and self.solver.has_feasible_solution() \
