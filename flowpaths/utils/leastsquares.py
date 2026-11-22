@@ -31,7 +31,8 @@ def resolve_exact(exact, solver_options: dict, caller: str) -> bool:
     """
     Decide whether a least-squares model is solved exactly (MIQP) or via the piecewise-linear approximation.
 
-    - `exact=None`: exact if `solver_options["external_solver"] == "gurobi"`, approximate otherwise (HiGHS).
+    - `exact=None`: exact for Gurobi, approximate for HiGHS, resolving an omitted
+      backend from `SolverWrapper.external_solver` like native model construction.
     - `exact=True`: requires Gurobi, raises `ValueError` otherwise.
     - `exact=False`: always use the piecewise-linear approximation (also with Gurobi).
     """
