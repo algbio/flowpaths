@@ -172,3 +172,17 @@ def test_numeric_validation_precedes_structural_infeasibility(invalid):
     if invalid=='scaling':kw['scaling']={('s','a'):math.nan}
     if invalid=='floor':kw['minimum_weight']=math.inf
     with pytest.raises(ValueError):onepathconstraints.solve(g,[[('s','a')],[('s','b')]],'flow',**kw)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('squared',[False,True])
+def test_default_real_witness_floor_is_not_zero(solver,squared):
+    g=nx.DiGraph();g.add_edge('s','a',flow=0);g.add_edge('a','t',flow=0)
+    for enabled in (False,True):
+        m=model(g,solver,squared,enabled,weight_type=float,subpath_constraints=[[('s','a')]])
+        assert m.solve() and m.is_valid_solution()
+        weight=m.get_solution()['weights'][0]
+        assert weight>=1e-4-1e-6
+        if enabled and (not squared or solver=='gurobi'):
+            assert weight==pytest.approx(1e-4,abs=1e-12)
+            assert m.get_objective_value()==pytest.approx(2*(1e-4)**(2 if squared else 1),abs=1e-12)
