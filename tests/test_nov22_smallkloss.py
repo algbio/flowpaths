@@ -171,3 +171,60 @@ def test_ignored_iterator_survives_component_factorization():
     answer = solve_l1(g, 2, ignored=iter([('a', 'b')]))
     assert answer.objective == 0
     assert replay(g, answer.paths, answer.weights, ignored=[('a', 'b')]) == 0
+
+
+@pytest.mark.parametrize('offset', [10**9, 10**18])
+@pytest.mark.parametrize('fraction', [0, .25])
+def test_squared_comparisons_do_not_cancel(offset, fraction):
+    from fractions import Fraction
+    g = nx.DiGraph()
+    values = [Fraction(offset) + Fraction(fraction), Fraction(offset), Fraction(offset + 2)]
+    for i, value in enumerate(values):
+        g.add_edge(str(i), str(i+1), flow=value)
+    for integer in (False, True):
+        answer = solve_one_squared(g, integer_weights=integer)
+        if integer:
+            # Independent direct residual summation around the mean, not C+Lw²-2Bw.
+            expected = min((sum((f-w)**2 for f in values), w) for w in range(offset-1, offset+4))
+            assert answer.objective == expected[0]
+            assert answer.weights == [expected[1]]
+        else:
+            mean = sum(values)/len(values)
+            assert answer.objective == sum((f-mean)**2 for f in values)
+
+
+def test_l1_large_signed_and_fractional_observations_exact():
+    from fractions import Fraction as F
+    g=nx.DiGraph()
+    # A huge negative observation contributes a constant. The exact residual
+    # oracle must retain the sub-unit difference deciding the positive route.
+    g.add_edge('x','y',flow=-10**18)
+    g.add_edge('s','a',flow=F(5,4))
+    g.add_edge('s','b',flow=F(7,4))
+    for integer in (False, True):
+        answer=solve_l1(g,1,integer_weights=integer)
+        weights=range(4) if integer else [F(0),F(5,4),F(7,4)]
+        expected=min(sum(abs(data['flow']-(w if edge in list(zip(path,path[1:])) else 0))
+                         for *edge_list,data in g.edges(data=True) for edge in [tuple(edge_list)])
+                     for path in all_paths(g) for w in weights)
+        assert answer.objective==expected
+
+
+@pytest.mark.parametrize('seed', range(12))
+def test_rational_signed_l1_grid_oracle(seed):
+    from fractions import Fraction as F
+    rng=random.Random(seed)
+    g=nx.DiGraph()
+    for edge in [('s','a'),('a','t'),('s','b'),('b','t')]:
+        g.add_edge(*edge,flow=F(rng.randrange(-4,9),4))
+    g.add_edge('negative','constant',flow=-10**18)
+    scaling={edge:F(rng.randrange(1,4),3) for edge in g.edges}
+    paths=all_paths(g)
+    weights=[F(i,4) for i in range(9)]
+    expected=min(sum(scaling[e]*abs(g.edges[e]['flow']-sum(w for p,w in zip(ps,ws) if e in list(zip(p,p[1:]))))
+                     for e in g.edges)
+                 for ps in itertools.combinations_with_replacement(paths,2)
+                 for ws in itertools.product(weights,repeat=2))
+    for split in [False,True]:
+        actual=solve_l1(g,2,integer_weights=False,scaling=scaling,split_components=split)
+        assert actual.objective==expected

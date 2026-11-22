@@ -7,6 +7,8 @@ are no hard path constraints, given weights, or extra-edge penalties here.
 import math
 import time
 from dataclasses import dataclass
+from fractions import Fraction
+from numbers import Integral
 
 import networkx as nx
 import numpy as np
@@ -18,6 +20,18 @@ class LossSolution:
     paths: list
     weights: list
     statistics: dict
+
+
+def _rational(value):
+    """Exact value of a Python/NumPy integer or finite binary floating input."""
+    if isinstance(value, Integral):
+        return int(value)
+    ratio = Fraction(value)
+    return ratio.numerator if ratio.denominator == 1 else ratio
+
+
+def _scalar(value):
+    return value.item() if hasattr(value, "item") else value
 
 
 def _prepare(graph, flow_attr, ignored, scaling):
@@ -47,7 +61,7 @@ def _prepare(graph, flow_attr, ignored, scaling):
         c = 0 if (u, v) in ignored else scaling.get((u, v), 1)
         if not math.isfinite(f) or not math.isfinite(c) or c < 0:
             raise ValueError("finite observations and nonnegative finite coefficients required")
-        arc(index[u], index[v], f, c)
+        arc(index[u], index[v], _rational(f) if c else 0, _rational(c))
     for v in live:
         if not live.in_degree(v):
             arc(0, index[v], 0, 0)
@@ -73,7 +87,7 @@ def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
     nodes, outgoing, f, c, _ = _prepare(graph, flow_attr, ignored, scaling or {})
     if any(value not in (0, 1) for value in c):
         raise ValueError("the length-indexed quadratic DP requires coefficients in {0,1}")
-    baseline = math.fsum(value * value * coefficient for value, coefficient in zip(f, c))
+    baseline = sum(value * value * coefficient for value, coefficient in zip(f, c))
     best = [dict() for _ in nodes]
     best[0][0] = 0
     parent = {}
@@ -89,10 +103,14 @@ def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
     sink = len(nodes) - 1
     candidates = []
     for length, total in best[sink].items():
-        mean = max(0, total / length) if length else 0
-        weights = {math.floor(mean), math.ceil(mean)} if integer_weights else {mean}
-        for weight in weights:
-            candidates.append((baseline + length * weight * weight - 2 * total * weight, weight, length))
+        mean = max(0, Fraction(total, length)) if length else 0
+        if integer_weights:
+            for weight in {math.floor(mean), math.ceil(mean)}:
+                candidates.append((baseline + length * weight * weight - 2 * total * weight, weight, length))
+        else:
+            # Compare exact gains; subtracting nearly equal floating squares can
+            # erase even a large absolute gap and choose the wrong path/weight.
+            candidates.append((baseline - total * mean, mean, length))
     objective, weight, length = min(candidates)
     path, vertex = [], sink
     while vertex:
@@ -107,13 +125,13 @@ def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
 
 def l1_weight_candidates(observations, coefficients, integer_weights, k, max_candidates=200000):
     """Arrangement vertices; integer lattice kinks are floor/ceil(f)."""
-    positive = [f for f, c in zip(observations, coefficients) if c and f > 0]
+    positive = [_rational(f) for f, c in zip(observations, coefficients) if c and f > 0]
     cap = max(positive, default=0)
     cap = math.ceil(cap) if integer_weights else cap
     knots = {0, cap}
     for value in positive:
         knots.update((math.floor(value), math.ceil(value)) if integer_weights else (value,))
-    knots = {int(value) if float(value).is_integer() else value for value in knots}
+    knots = {_rational(value) for value in knots}
     if k == 1:
         return [(w,) for w in sorted(knots)]
     if len(knots) * (len(knots) + 1) // 2 > max_candidates:
@@ -158,12 +176,12 @@ def _product_graph(outgoing, deadline=None):
 
 def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, product=None, parents=False, deadline=None):
     """Vectorized product-DAG DP over a bounded batch of weight choices."""
-    integral = all(float(x).is_integer() for x in f + c) and all(
-        float(x).is_integer() for weights in weight_pairs for x in weights)
+    integral = all(isinstance(x, int) for x in f + c) and all(
+        isinstance(x, int) for weights in weight_pairs for x in weights)
     magnitude = sum(abs(v) * factor for v, factor in zip(f, c)) + \
         2 * max((max(w) for w in weight_pairs), default=0) * sum(c)
     exact_int = integral and magnitude < 2 ** 60
-    dtype = np.int64 if exact_int else np.float64
+    dtype = np.int64 if exact_int else object
     infinity = 2 ** 62 if exact_int else math.inf
     observed = np.asarray(f, dtype=dtype)[:, None]
     factor = np.asarray(c, dtype=dtype)[:, None]
@@ -211,8 +229,9 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
              split_components=True, deadline=None):
     """Exact one/two-path L1 optimization on a DAG; no native solver needed.
 
-    For integral costs fitting int64, DP comparisons are exact integer arithmetic.
-    Otherwise normal floating arithmetic is used. k=2 memory is O(batch*n²).
+    Integral costs fitting int64 use vectorized integer arithmetic. Other finite
+    inputs use exact Python integers/rationals, with a slower object-array DP.
+    k=2 memory is O(batch*n²).
     Deadlines/resource omissions raise, and never produce an optimal verdict.
     """
     if k not in (1, 2) or batch_size < 1:
@@ -246,7 +265,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
             batch = unique[offset:offset + batch_size]
             values, _, exact = _fixed_l1(nodes, outgoing, f, c, [(w,) for w in batch], 1, deadline=deadline)
             exact_bounds &= exact
-            single.update((w, value.item()) for w, value in zip(batch, values))
+            single.update((w, _scalar(value)) for w, value in zip(batch, values))
         if exact_bounds:
             prefix, suffix = [0] * len(nodes), [0] * len(nodes)
             prefix[0] = suffix[-1] = 1
@@ -275,7 +294,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     if state_count > 2000000:
         raise ValueError("product graph exceeds the state resource limit")
     batch_size = min(batch_size, max(1, 2000000 // state_count))
-    baseline = math.fsum(abs(value) * coefficient for value, coefficient in zip(f, c))
+    baseline = sum(abs(value) * coefficient for value, coefficient in zip(f, c))
     evaluated = 0
     for offset in range(0, len(candidates), batch_size):
         _expired(deadline)
@@ -289,7 +308,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
         integer_arithmetic &= exact_int
         chosen = int(np.argmin(costs))
         if costs[chosen] < optimum:
-            optimum, selected = costs[chosen].item(), batch[chosen]
+            optimum, selected = _scalar(costs[chosen]), batch[chosen]
     reconstruct_k = k if product else 1
     reconstruct_weights = selected if k == 1 or product else (selected[1],)
     _, choices, _ = _fixed_l1(nodes, outgoing, f, c, [reconstruct_weights], reconstruct_k,
@@ -336,7 +355,7 @@ def _solve_components(components, flow_attr, integer_weights, ignored, scaling,
     for component in components:
         omitted = ignored & set(component.edges)
         answer = solve_l1(component, 1, flow_attr, ignored=omitted, **common)
-        baseline = sum(abs(component.edges[e][flow_attr]) * scaling.get(e, 1)
+        baseline = sum(abs(_rational(component.edges[e][flow_attr])) * _rational(scaling.get(e, 1))
                        for e in component.edges if e not in omitted)
         if answer.statistics['integer_dp']:
             baseline = sum(abs(int(component.edges[e][flow_attr])) * int(scaling.get(e, 1))
