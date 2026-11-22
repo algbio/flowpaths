@@ -39,7 +39,7 @@ def test_actual_auto_default_floor_matches_native(solver,squared,infeasible):
 
 @pytest.mark.parametrize('solver',SOLVERS)
 @pytest.mark.parametrize('kw',[
-    {'fractional_flow':True},{'error_scaling':{('s','a'):.5}},{'weight_type':float},{'k':2},
+    {'fractional_flow':True},{'error_scaling':{('s','a'):.5}},{'weight_type':float},{'k':3},
     {'subpath_constraints_coverage':.5},{'subpath_constraints_used':.5},
     {'subpath_constraints_coverage_length':1,'length_attr':'length'},
     {'subpath_constraints_used_length':1,'length_attr':'length'},
