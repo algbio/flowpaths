@@ -647,3 +647,7 @@ options dictionary, guarded build deadlines, backend parameter dictionaries, a d
 nondefault tolerance settings. Their validation and termination semantics are preserved. Internal loss comparisons
 use exact integer/rational arithmetic; public real weights are floats, and dispatch falls back if that conversion
 would lose more than 1e-6 in objective. Observations above 2^50 also retain native decoding.
+
+In AUTO mode, the rule is restricted to the measured regime: integer path weights, integral observations, zero/unit
+loss scaling, and the path counts above (exact kLS with Gurobi). Other supported cases remain available through an
+explicit True option. The static default mode is unchanged.

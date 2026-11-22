@@ -218,6 +218,11 @@ def compute_features(
 
     flows = {e: stG.edges[e].get(flow_attr, 0) for e in inner_edges if e not in edges_to_ignore}
     feats["distinct_flow_values"] = len({f for f in flows.values() if f != 0})
+    # Measured small-k loss regime. Broader rational/real cases remain available
+    # by explicit opt-in; their native fallback is guarded in smallklossdispatch.
+    feats["smallk_loss_integral_costs"] = model in {"klae", "kls"} and all(
+        math.isfinite(value) and value == int(value) and error_scaling.get(edge, 1) in (0, 1)
+        for edge, value in flows.items())
 
     # Cheap lower and upper bounds, and the fraction of trusted edges |T(U)|/m
     feats["lb"] = None
@@ -1101,8 +1106,29 @@ def _define_rules():
                  "(research/integration2, 146 TCBB24 noisy + IsoQuant raw graphs, on top of the other auto rules): "
                  "k = width + 1: HiGHS 67 -> 86, Gurobi 113 -> 117 solved (1.73x, 1.37x); k = width + 2: HiGHS 55 -> 90, "
                  "Gurobi 100 -> 114 (2.07x, 1.68x); at k = width it stays off (the slack family then adds little)"))
+    register_auto_rule(AutoRule(
+        name="smallk_loss_dp", keys=("optimize_with_smallk_loss_dp",),
+        models=frozenset({"klae", "kls"}),
+        mechanism="Exact DAG loss dynamic programs replace a solver model for one or two unconstrained paths.",
+        decide=_decide_smallk_loss_dp,
+        evidence="Natural k=width, integer weights, integral observations and unit loss scaling; frozen source/width "
+                 "panel in notes/nov22_loss_integration.md. Half A: all 204/334 eligible HiGHS/Gurobi cases solved, "
+                 "3.01x/2.64x aggregate speedup. Half-B promotion gate recorded separately."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
+
+
+def _decide_smallk_loss_dp(features):
+    k = features.get("k")
+    eligible = (features.get("weight_type") == "int"
+                and features.get("smallk_loss_integral_costs", False)
+                and not features.get("has_constraints", False)
+                and not features.get("given_weights", False)
+                and ((features.get("model") == "klae" and k in (1, 2))
+                     or (features.get("model") == "kls" and k == 1 and features.get("solver") == "gurobi")))
+    return ({"optimize_with_smallk_loss_dp": bool(eligible)},
+            "measured integer small-k loss regime; constructor checks remaining scope and budgets" if eligible
+            else "outside the measured small-k loss regime")
 
 
 def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",

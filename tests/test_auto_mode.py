@@ -337,7 +337,9 @@ def test_auto_mode_applies_product_flow_conservation_to_klae():
     G = nx.DiGraph()
     for u, v, f in [("s", "a", 6), ("a", "b", 3), ("a", "c", 4), ("b", "t", 3), ("c", "t", 2)]:
         G.add_edge(u, v, flow=f)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"mode": "auto"})
+    # Exercise the native formulation: exact small-k dispatch has no LP rows.
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int,
+                          optimization_options={"mode": "auto", "optimize_with_smallk_loss_dp": False})
     m.solve()
     assert m.is_solved()
     assert "optimize_with_product_flow_conservation" in m.solve_statistics["optimizations_applied"]
