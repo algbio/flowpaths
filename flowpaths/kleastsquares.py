@@ -417,7 +417,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                 and (subpath_constraints_min_weight is None or
                      isinstance(subpath_constraints_min_weight, (int, float)) and subpath_constraints_min_weight == 1)),
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
-            solver=(solver_options or {}).get("external_solver", "highs"))
+            solver=(solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver))
         self.cover_every_edge = cover_every_edge
 
         self.subpath_constraints_coverage = subpath_constraints_coverage

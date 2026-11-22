@@ -13,6 +13,7 @@ from flowpaths.utils import objectivebound
 from flowpaths.utils import subpathused
 from flowpaths.utils import exactflow
 from flowpaths.utils import smallklossdispatch, lossnumbers
+from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import annotatedpaths
 from flowpaths.utils import pathselection
 from flowpaths.utils import givenweightquotient
@@ -497,7 +498,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 and (subpath_constraints_min_weight is None or
                      isinstance(subpath_constraints_min_weight, (int, float)) and subpath_constraints_min_weight == 1)),
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
-            solver=(solver_options or {}).get("external_solver", "highs"))
+            solver=(solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver))
         if self.annotated_mode:
             # (without annotated paths, the component split stays: see annotatedpaths.can_split)
             annotatedpaths.restrict_options(self.optimization_options,
