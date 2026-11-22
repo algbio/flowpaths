@@ -258,6 +258,29 @@ def _greedy_capacity(stG, flows: dict) -> dict:
     return {e: (flows[e] if e in flows else max_flow) for e in inner if (flows.get(e, max_flow) or 0) > 0}
 
 
+def _small_route_dimension(stG, flows):
+    """Return the dimension of the positive route fiber when its complete routes fit the arithmetic probe."""
+    prefixes = {u: 1 for u in stG.successors(stG.source)}
+    dimension = routes = 0
+    for u in stG.topological_order:
+        if u not in prefixes:
+            continue
+        count = prefixes[u]
+        if count > 128:
+            return None
+        outgoing = 0
+        for v in stG[u]:
+            if v == stG.sink:
+                routes += count
+            elif flows.get((u, v), 0) > 0:
+                outgoing += 1
+                prefixes[v] = prefixes.get(v, 0) + count
+        dimension += (count - 1) * max(0, outgoing - 1)
+        if dimension > 8 or routes > 128:
+            return None
+    return dimension if routes else None
+
+
 def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_ignore, error_scaling, constraints):
     from flowpaths.utils import mfdbounds, objectivebound
     width = feats["width"]
@@ -289,6 +312,8 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
             stG.__dict__["_auto_mode_greedy"] = (flow_attr, [list(p) for p in paths], list(weights))
             feats["ub"] = len(paths)
             feats["gap"] = len(paths) - lb
+        if model == "mfd" and weight_type is int and not edges_to_ignore and len(flows) <= 256:
+            feats["small_route_dimension"] = _small_route_dimension(stG, flows)
         return
 
     if model in ERROR_MODELS:
@@ -600,6 +625,20 @@ def _decide_mfdw(f):
             + ": MFDW gives an upper bound that stops the search over k earlier", True)
 
 
+def _decide_affine_mfd(f):
+    dim = f.get("small_route_dimension")
+    eligible = dim is not None and (not f["has_constraints"] or f.get("contiguous_full_constraints"))
+    return ({"optimize_with_affine_decomposition": eligible}, f"small-route dimension = {dim}", eligible)
+
+
+def _decide_junction_mfd(f):
+    eligible = (f["weight_type"] == "int" and not f["has_constraints"] and not f["has_ignored_edges"]
+                and (f.get("width") or 0) >= 10 and (f.get("gap") or 0) >= 2 and f["m"] <= 1200)
+    return ({"optimize_with_junction_refinement": eligible},
+            "unconstrained integer flow, width >= 10 and greedy gap >= 2" if eligible else "outside refinement gate",
+            eligible)
+
+
 def _decide_catfish(f):
     # The catfish heuristic (flowpaths/utils/catfishheuristic.py): gated like MFDW, whose weights it extends
     key = "optimize_with_catfish"
@@ -867,6 +906,14 @@ def _define_rules():
                   "weights, added to the weights of MFDW, let MFDW find better upper bounds.",
         decide=_decide_catfish,
         evidence=CATFISH_EVIDENCE))
+    register_auto_rule(AutoRule(
+        name="affine_mfd", keys=("optimize_with_affine_decomposition",), models=frozenset({"mfd"}),
+        mechanism="At most two independent route exchanges per block can be optimized using lattice endpoints.",
+        decide=_decide_affine_mfd, evidence="November development candidate; arithmetic only."))
+    register_auto_rule(AutoRule(
+        name="junction_refinement", keys=("optimize_with_junction_refinement",), models=frozenset({"mfd"}),
+        mechanism="Reassign complete path segments at one or two junctions of the Catfish witness.",
+        decide=_decide_junction_mfd, evidence="November development candidate, 0.4 s maximum."))
     register_auto_rule(AutoRule(
         name="fdsc_heuristic", keys=("optimize_with_fdsc_heuristic",), models=frozenset({"mfd"}),
         mechanism="With contiguous subpath constraints, merging the constraints (Williams et al., Algorithm 1), "
