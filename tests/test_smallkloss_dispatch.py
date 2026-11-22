@@ -231,3 +231,30 @@ def test_unrepresentable_real_weight_uses_native_fallback(monkeypatch):
     with pytest.raises(RuntimeError,match='native fallback reached'):
         model(g,'gurobi',squared=True,weight_type=float,
               optimization_options={'optimize_with_exact_flow_certificate':False,'optimize_with_component_split':False})
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('squared', [False,True])
+@pytest.mark.parametrize('k', [1,2,3])
+def test_frozen_auto_scope_and_override(solver,squared,k):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    cls=fp.kLeastSquares if squared else fp.kLeastAbsErrors
+    expected=(k<=2 if not squared else k==1 and solver=='gurobi')
+    m=cls(g,'flow',k,weight_type=int,optimization_options={'mode':'auto'},
+          solver_options={'external_solver':solver,'threads':1,'tolerance':1e-6,'time_limit':60})
+    assert (m.solve_statistics.get('smallk_loss_dp',{}).get('status')=='optimal')==expected
+    off=model(g,solver,squared,False,k=k)
+    assert KEY not in off.solve_statistics['optimizations_applied']
+    assert m.solve() and off.solve()
+    assert m.get_objective_value()==pytest.approx(off.get_objective_value(),abs=1e-5)
+
+
+@pytest.mark.parametrize('change', ['real_weights','fractional_flow','fractional_scaling'])
+def test_auto_does_not_promote_unmeasured_rational_regime(change):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    kw={}
+    if change=='fractional_flow':g.edges['s','a']['flow']=2.25
+    if change=='fractional_scaling':kw['error_scaling']={('s','a'):.5}
+    m=fp.kLeastAbsErrors(g,'flow',1,weight_type=float if change=='real_weights' else int,
+                        optimization_options={'mode':'auto'},solver_options={'threads':1,'time_limit':60},**kw)
+    assert KEY not in m.solve_statistics['optimizations_applied']
