@@ -1,5 +1,6 @@
 """Public API preservation, independent path/weight oracles and native fallback."""
 import itertools
+import json
 import math
 import os
 
@@ -61,6 +62,7 @@ def test_public_origin_and_real_weights(solver, node_origin, weight_type):
             dp = model(g, solver, squared, True, **opts)
             assert native.solve() and dp.solve()
             assert native.is_valid_solution() and dp.is_valid_solution()
+            json.dumps(dp.solver.get_objective_value())
             assert dp.get_objective_value() == pytest.approx(native.get_objective_value(), abs=1e-5)
             if squared and solver == 'highs':
                 assert dp.solve_statistics['smallk_loss_dp']['reason'] == 'piecewise-linear objective'
@@ -213,3 +215,19 @@ def test_nondefault_sense_uses_native_model(solver):
     m=model(g,solver,solver_options={'optimization_sense':'maximize'})
     assert m.solve_statistics['smallk_loss_dp']['reason']=='solver objective sense'
     assert KEY not in m.solve_statistics['optimizations_applied']
+
+
+def test_unrepresentable_real_weight_uses_native_fallback(monkeypatch):
+    # Exercise constructor dispatch directly before any native solver is built.
+    # The exact optimum has weight 2^49+1/3; float conversion loses >1e-6 loss.
+    g=nx.DiGraph()
+    for i,value in enumerate([2**49,2**49,2**49+1]):
+        g.add_edge(str(i),str(i+1),flow=value)
+    def assert_fallback(self):
+        assert self.solve_statistics['smallk_loss_dp']['status']=='fallback'
+        assert self.solve_statistics['smallk_loss_dp']['reason']=='real weight not representable within tolerance'
+        raise RuntimeError('native fallback reached')
+    monkeypatch.setattr(fp.kLeastSquares,'create_solver_and_paths',assert_fallback)
+    with pytest.raises(RuntimeError,match='native fallback reached'):
+        model(g,'gurobi',squared=True,weight_type=float,
+              optimization_options={'optimize_with_exact_flow_certificate':False,'optimize_with_component_split':False})
