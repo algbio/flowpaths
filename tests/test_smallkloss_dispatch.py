@@ -147,3 +147,17 @@ def test_public_squared_large_offset_counterexample():
     assert m.get_solution()['weights']==[10**9+1]
     assert m.get_objective_value()==3
     assert m.solve_statistics['smallk_loss_dp']['status']=='optimal'
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_annotations_preserve_negative_residual_constant(solver):
+    g=nx.DiGraph()
+    for edge,flow in [(('s','a'),2),(('a','t'),1),(('s','b'),3),(('b','t'),6)]:
+        g.add_edge(*edge,flow=flow)
+    for enabled in (False,True):
+        m=model(g,solver,enabled=enabled,annotated_paths=[['s','a','t']],annotated_paths_weights=[4])
+        assert m.solve() and m.is_valid_solution()
+        # Direct original-graph residuals: fixed path contributes |2-4|+|1-4|=5;
+        # the best free path on the other branch contributes |3-w|+|6-w|=3.
+        assert m.get_objective_value()==8
+        assert m.get_solution()['annotated']['weights']==[4]
