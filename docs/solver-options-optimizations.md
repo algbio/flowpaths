@@ -434,6 +434,25 @@ These options are read by `kLeastAbsErrors`, `kMinPathError`, `kLeastSquares` an
 
 The statistics are in `solve_statistics`: `"given_weights_safety_status"` (`"applied"`, `"certified optimal"`, `"timed out"`, or `"skipped: <reason>"`), `"given_weights_safety_time"`, `"given_weights_safety_ilp_calls"`, `"given_weights_safety_ilp_time"`, `"given_weights_safety_upper_bound"`, `"given_weights_safety_lower_bound"`, `"given_weights_safety_num_safe_paths"`, `"given_weights_safety_safe_paths_total_length"` (in edges of the input graph) and `"given_weights_safety_certified"` (1 if $U$ = the lower bound). The safe paths (lists of edges of the model's internal graph) are in `model.given_weights_safety_paths`.
 
+### 2.8a Fixed path-weight multisets (opt-in)
+
+These options apply to `kFlowDecomp` and `kLeastAbsErrors` on edge-weighted
+DAGs with a supplied `solution_weights_superset` of positive finite weights,
+without subpath constraints. They preserve its multiplicities and original
+path-count cap. They are off in both default and auto modes; an unknown-weight
+problem is not converted into a fixed-weight problem.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_given_weight_quotient"` | `False` | One integral class flow per distinct supplied weight replaces the labeled path layers. Supports ignored edges, contraction and LAE edge coverage/additional-edge penalties. The decoder preserves duplicate routes as separate supplied-weight slots. Unsupported inputs retain the original backend/API. | yes |
+| `"given_weight_quotient_single_class_lp"` | `False` | With the preceding option, LAE with a single weight class and no paid additional edges uses a discrete convex-cost network LP with integral capacities. Supports fractional observations and supplied weights. Selects an integral optimal point if the LP returns a fractional point on a degenerate optimal face. | yes |
+
+See [Fixed-multiset path quotient](given-weight-quotient.md) for the public API,
+proof, guards, cutoff/deadline behavior and the measured reason for retaining
+opt-in status. This transfers the SEA24 MFDW class-flow formulation and the
+standard discrete convex-cost network construction; it is separate from
+given-weights safety above.
+
 ### 2.9 Safety beyond fixing: excess-flow cuts, weight-determining cuts, restarts
 
 These optimizations are implemented once in the core ([`AbstractPathModelDAG`](abstract-path-model.md) and

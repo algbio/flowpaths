@@ -267,7 +267,7 @@ class GivenWeightQuotient:
         target = self.solver.objective_target
         target = native_objective if target is None else target
         if accepted and not self.proven_optimal \
-                and self.objective > target + 1e-6*max(1,abs(target)):
+                and self.objective > target + 1e-6:
             # A numerically rounded target point may no longer meet the target.
             # Keep its actual feasible cost without asserting target success.
             accepted = False
@@ -326,8 +326,10 @@ class GivenWeightQuotient:
 
     def _valid(self, solution, tolerance=1e-6, check_objective=True):
         m = self.model
+        if self.objective is None or not math.isfinite(self.objective):
+            return False
         cutoff = self.solver.objective_cutoff
-        if cutoff is not None and self.objective > cutoff + tolerance*max(1,abs(cutoff)):
+        if cutoff is not None and self.objective > cutoff + tolerance:
             return False
         if len([p for p in solution['paths'] if p]) > m.original_k:
             return False
