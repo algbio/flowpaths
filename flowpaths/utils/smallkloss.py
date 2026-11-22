@@ -180,7 +180,7 @@ def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, product=None, parents=F
         isinstance(x, int) for weights in weight_pairs for x in weights)
     magnitude = sum(abs(v) * factor for v, factor in zip(f, c)) + \
         2 * max((max(w) for w in weight_pairs), default=0) * sum(c)
-    exact_int = integral and magnitude < 2 ** 60
+    exact_int = integral and magnitude < 2 ** 60 and all(abs(x) < 2 ** 60 for x in f + c)
     dtype = np.int64 if exact_int else object
     infinity = 2 ** 62 if exact_int else math.inf
     observed = np.asarray(f, dtype=dtype)[:, None]

@@ -16,10 +16,10 @@ KEY = 'optimize_with_smallk_loss_dp'
 def model(g, solver='highs', squared=False, enabled=True, **kw):
     cls = fp.kLeastSquares if squared else fp.kLeastAbsErrors
     opts = {'mode': 'auto', KEY: enabled, **kw.pop('optimization_options', {})}
+    solver_options = {'external_solver': solver, 'threads': 1, 'tolerance': 1e-6,
+                      'time_limit': kw.pop('time_limit', 60), **kw.pop('solver_options', {})}
     return cls(g, 'flow', kw.pop('k', 1), weight_type=kw.pop('weight_type', int),
-               optimization_options=opts,
-               solver_options={'external_solver': solver, 'threads': 1, 'tolerance': 1e-6,
-                               'time_limit': kw.pop('time_limit', 60)}, **kw)
+               optimization_options=opts, solver_options=solver_options, **kw)
 
 
 @pytest.mark.parametrize('solver', SOLVERS)
@@ -147,3 +147,69 @@ def test_public_squared_large_offset_counterexample():
     assert m.get_solution()['weights']==[10**9+1]
     assert m.get_objective_value()==3
     assert m.solve_statistics['smallk_loss_dp']['status']=='optimal'
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_fixed_annotations_preserve_negative_residual_constant(solver):
+    g=nx.DiGraph()
+    for edge,flow in [(('s','a'),2),(('a','t'),1),(('s','b'),3),(('b','t'),6)]:
+        g.add_edge(*edge,flow=flow)
+    for enabled in (False,True):
+        m=model(g,solver,enabled=enabled,annotated_paths=[['s','a','t']],annotated_paths_weights=[4])
+        assert m.solve() and m.is_valid_solution()
+        # Direct original-graph residuals: fixed path contributes |2-4|+|1-4|=5;
+        # the best free path on the other branch contributes |3-w|+|6-w|=3.
+        assert m.get_objective_value()==8
+        assert m.get_solution()['annotated']['weights']==[4]
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('squared', [False,True])
+@pytest.mark.parametrize('threshold,value', [('objective_cutoff',1),('objective_target',100)])
+def test_actual_solver_thresholds_preserved(solver,squared,threshold,value):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    answers=[]
+    for enabled in (False,True):
+        m=model(g,solver,squared,enabled,solver_options={threshold:value})
+        success=m.solve()
+        assert KEY not in m.solve_statistics['optimizations_applied']
+        answers.append((success,m.solver.get_model_status()))
+    assert answers[0]==answers[1]
+    if threshold=='objective_cutoff':
+        assert not answers[0][0]
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('squared', [False,True])
+@pytest.mark.parametrize('invalid', [
+    {'tolerance':0}, {'optimization_sense':'invalid'}, {'external_solver':'invalid'},
+    {'build_time_limit':0}, {'objective_cutoff':True}, {'objective_target':float('nan')},
+])
+def test_native_solver_validation_preserved(solver,squared,invalid):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    errors=[]
+    for enabled in (False,True):
+        try:
+            model(g,solver,squared,enabled,solver_options=invalid)
+        except Exception as error:
+            errors.append(type(error))
+        else:
+            pytest.fail('native validation should reject this option')
+    assert errors[0] is errors[1]
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_backend_options_not_hidden(solver):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    key='highs_options' if solver=='highs' else 'gurobi_params'
+    for enabled in (False,True):
+        with pytest.raises((ValueError,TypeError)):
+            model(g,solver,enabled=enabled,solver_options={key:[]})
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_nondefault_sense_uses_native_model(solver):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    m=model(g,solver,solver_options={'optimization_sense':'maximize'})
+    assert m.solve_statistics['smallk_loss_dp']['reason']=='solver objective sense'
+    assert KEY not in m.solve_statistics['optimizations_applied']

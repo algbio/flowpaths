@@ -228,3 +228,9 @@ def test_rational_signed_l1_grid_oracle(seed):
     for split in [False,True]:
         actual=solve_l1(g,2,integer_weights=False,scaling=scaling,split_components=split)
         assert actual.objective==expected
+
+
+def test_huge_zero_cost_coefficient_never_casts_to_int64():
+    g=nx.DiGraph();g.add_edge('s','t',flow=0)
+    answer=solve_l1(g,2,scaling={('s','t'):10**30})
+    assert answer.objective==0 and answer.weights==[0,0]

@@ -8,7 +8,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, timebudget
+from flowpaths.utils import smallkloss, timebudget, solverwrapper
 
 KEY = "optimize_with_smallk_loss_dp"
 DEFAULT_TIME_LIMIT = 5.0
@@ -106,8 +106,47 @@ def _ineligible(model, squared, boundary_changes):
         return "trusted edges"
     if model.objective_upper_bound is not None:
         return "objective upper bound"
-    if any(model.optimization_options.get(key) is not None for key in ("objective_cutoff", "objective_target")):
+    if any(options.get(key) is not None
+           for options in (model.optimization_options, model.solver_options)
+           for key in ("objective_cutoff", "objective_target")):
         return "objective termination threshold"
+    solver_reason = _solver_options_reason(model.solver_options)
+    if solver_reason:
+        return solver_reason
     if squared and any(value not in (0, 1) for value in model.edge_error_scaling.values()):
         return "non-unit squared-loss coefficients"
+    return None
+
+
+def _solver_options_reason(options):
+    """Keep native validation/semantics for every nonstandard solver request.
+
+    SolverWrapper accepts backend-specific parameters and build deadlines. A
+    solver-free optimum must not bypass their errors, cutoffs, sense or limits.
+    The shortcut accepts only the common, known-valid interface configuration;
+    other requests retain the native constructor and its validation unchanged.
+    """
+    if "build_time_limit" in options:
+        return "guarded solver build"
+    ordinary = {"external_solver", "time_limit", "threads", "tolerance", "log_to_console",
+                "optimization_sense", "objective_cutoff", "objective_target"}
+    if set(options) - ordinary:
+        return "custom solver options"
+    defaults = solverwrapper.SolverWrapper
+    if options.get("external_solver", defaults.external_solver) not in ("highs", "gurobi"):
+        return "unsupported solver"
+    if options.get("optimization_sense", defaults.optimization_sense) != "minimize":
+        return "solver objective sense"
+    # Backend tolerances have different ranges; nondefault requests keep their
+    # native validation instead of duplicating either backend's parameter table.
+    if options.get("tolerance", defaults.tolerance) != 1e-6:
+        return "nondefault solver tolerance"
+    threads = options.get("threads", defaults.threads)
+    if isinstance(threads, bool) or not isinstance(threads, int) or not 1 <= threads <= 64:
+        return "nonstandard solver threads"
+    limit = options.get("time_limit", defaults.time_limit)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not limit > 0:
+        return "invalid solver time limit"
+    if options.get("log_to_console", defaults.log_to_console) not in ("true", "false"):
+        return "nonstandard solver logging"
     return None
