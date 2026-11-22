@@ -260,7 +260,8 @@ def _greedy_capacity(stG, flows: dict) -> dict:
 
 def _small_route_dimension(stG, flows):
     """Return the dimension of the positive route fiber when its complete routes fit the arithmetic probe."""
-    prefixes = {u: 1 for u in stG.successors(stG.source)}
+    prefixes = {u: 1 for u in stG.successors(stG.source)
+                if any(flows.get((u, v), 0) > 0 for v in stG[u])}
     dimension = routes = 0
     for u in stG.topological_order:
         if u not in prefixes:
@@ -631,12 +632,28 @@ def _decide_affine_mfd(f):
     return ({"optimize_with_affine_decomposition": eligible}, f"small-route dimension = {dim}", eligible)
 
 
+def _hard_integer_mfd(f):
+    return (f["weight_type"] == "int" and not f["has_constraints"] and not f["has_ignored_edges"]
+            and (f.get("width") or 0) >= 10 and (f.get("gap") or 0) >= 2 and f["m"] <= 1200)
+
+
 def _decide_junction_mfd(f):
-    eligible = (f["weight_type"] == "int" and not f["has_constraints"] and not f["has_ignored_edges"]
-                and (f.get("width") or 0) >= 10 and (f.get("gap") or 0) >= 2 and f["m"] <= 1200)
+    eligible = _hard_integer_mfd(f)
     return ({"optimize_with_junction_refinement": eligible},
             "unconstrained integer flow, width >= 10 and greedy gap >= 2" if eligible else "outside refinement gate",
             eligible)
+
+
+def _decide_split_cut_scan(f):
+    eligible = _hard_integer_mfd(f)
+    return ({"use_split_cut_scan_lowerbound": eligible}, "hard integer MFD cut search" if eligible else
+            "outside cut search gate", eligible)
+
+
+def _decide_split_classes(f):
+    eligible = _hard_integer_mfd(f)
+    return ({"optimize_with_split_weight_classes": eligible}, "hard integer MFD weight classes" if eligible else
+            "outside weight-class gate", eligible)
 
 
 def _decide_catfish(f):
@@ -914,6 +931,14 @@ def _define_rules():
         name="junction_refinement", keys=("optimize_with_junction_refinement",), models=frozenset({"mfd"}),
         mechanism="Reassign complete path segments at one or two junctions of the Catfish witness.",
         decide=_decide_junction_mfd, evidence="November development candidate, 0.4 s maximum."))
+    register_auto_rule(AutoRule(
+        name="split_cut_scan", keys=("use_split_cut_scan_lowerbound",), models=frozenset({"mfd"}),
+        mechanism="Check necessary pairings at additional one-crossing cuts.",
+        decide=_decide_split_cut_scan, evidence="November development candidate."))
+    register_auto_rule(AutoRule(
+        name="split_weight_classes", keys=("optimize_with_split_weight_classes",), models=frozenset({"mfd"}),
+        mechanism="Route integral weight classes over a complete domain at a saturated cut.",
+        decide=_decide_split_classes, evidence="November development candidate."))
     register_auto_rule(AutoRule(
         name="fdsc_heuristic", keys=("optimize_with_fdsc_heuristic",), models=frozenset({"mfd"}),
         mechanism="With contiguous subpath constraints, merging the constraints (Williams et al., Algorithm 1), "
