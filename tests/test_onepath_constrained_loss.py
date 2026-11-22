@@ -101,7 +101,7 @@ def test_normal_api_matches_native_and_oracle(solver,seed,integer,squared):
     ({'subpath_constraints_used':.5},'partial or length-qualified constraints'),
     ({'subpath_constraints_coverage_length':1,'length_attr':'length'},'partial or length-qualified constraints'),
     ({'subpath_constraints_used_length':1,'length_attr':'length'},'partial or length-qualified constraints'),
-    ({'k':2},'constrained path count'),
+    ({'k':2, 'weight_type':float},'two constrained paths need integer weights'),
     ({'additional_starts':['a']},'additional edges or boundaries'),
     ({'trusted_edges_for_safety':[('s','b')]},'trusted edges'),
     ({'solver_options':{'objective_cutoff':1}},'objective termination threshold'),

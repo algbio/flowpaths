@@ -157,11 +157,13 @@ def l1_weight_candidates(observations, coefficients, integer_weights, k, max_can
     return sorted(pairs)
 
 
-def _product_graph(outgoing, deadline=None):
+def _product_graph(outgoing, deadline=None, *, second_outgoing=None):
     """Only synchronized states reachable from the source pair can be useful."""
+    right = outgoing if second_outgoing is None else second_outgoing
     sink = len(outgoing) - 1
     pending, transitions = [(0, 0)], {}
     seen = {(0, 0)}
+    arc_count = 0
     while pending:
         _expired(deadline)
         u, v = state = pending.pop()
@@ -170,9 +172,15 @@ def _product_graph(outgoing, deadline=None):
         elif u < v:
             arcs = [(a, v, e, None) for a, e in outgoing[u]]
         elif v < u:
-            arcs = [(u, b, None, e) for b, e in outgoing[v]]
+            arcs = [(u, b, None, e) for b, e in right[v]]
         else:
-            arcs = [(a, b, e, h) for a, e in outgoing[u] for b, h in outgoing[v]]
+            if second_outgoing is not None and arc_count + len(outgoing[u]) * len(right[v]) > 200000:
+                raise ValueError("constrained product exceeds the transition limit")
+            arcs = [(a, b, e, h) for a, e in outgoing[u] for b, h in right[v]]
+        if second_outgoing is not None:
+            arc_count += len(arcs)
+            if arc_count > 200000:
+                raise ValueError("constrained product exceeds the transition limit")
         transitions[state] = arcs
         for a, b, _, _ in arcs:
             target = a, b
@@ -349,13 +357,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
         if k == 2:
             paths = [path, path[:]]
     else:
-        paths, state = [[], []], (0, 0)
-        while state != (len(nodes) - 1,) * 2:
-            new = choices[state]
-            for i in range(2):
-                if new[i] != state[i] and new[i] != len(nodes) - 1:
-                    paths[i].append(nodes[new[i]])
-            state = new
+        paths = _reconstruct_pair(nodes, choices)
     _expired(deadline)
     if integer_arithmetic:
         baseline = sum(abs(int(value)) * int(coefficient) for value, coefficient in zip(f, c))
@@ -368,6 +370,17 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
                              product_states=state_count, dense_product_states=len(nodes) ** k,
                              integer_dp=integer_arithmetic,
                              algorithm=f"{k}_path_l1_arrangement_dp"))
+
+
+def _reconstruct_pair(nodes, choices):
+    paths, state = [[], []], (0, 0)
+    while state != (len(nodes) - 1,) * 2:
+        new = choices[state]
+        for i in range(2):
+            if new[i] != state[i] and new[i] != len(nodes) - 1:
+                paths[i].append(nodes[new[i]])
+        state = new
+    return paths
 
 
 def _solve_components(components, flow_attr, integer_weights, ignored, scaling,

@@ -8,7 +8,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, timebudget, solverwrapper, onepathconstraints, exactflow
+from flowpaths.utils import smallkloss, timebudget, solverwrapper, onepathconstraints, twopathconstraints, exactflow
 
 KEY = "optimize_with_smallk_loss_dp"
 DEFAULT_TIME_LIMIT = 5.0
@@ -44,7 +44,11 @@ def try_solve(model, *, squared=False, boundary_changes=False):
     arguments = dict(integer_weights=model.weight_type is int, ignored=ignored,
                      scaling=model.edge_error_scaling, deadline=deadline)
     try:
-        if model.subpath_constraints:
+        if model.subpath_constraints and model.k == 2:
+            result, reduction = twopathconstraints.solve(
+                graph, model.subpath_constraints, model.flow_attr,
+                minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
+        elif model.subpath_constraints:
             result, reduction = onepathconstraints.solve(
                 graph, model.subpath_constraints, model.flow_attr, squared=squared,
                 minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
@@ -163,8 +167,8 @@ def _ineligible(model, squared, boundary_changes):
 
 
 def _constraint_reason(model):
-    if model.k != 1:
-        return "constrained path count"
+    if model.k == 2 and model.weight_type is not int:
+        return "two constrained paths need integer weights"
     if (model.subpath_constraints_coverage != 1 or model.subpath_constraints_coverage_length is not None
             or model.subpath_constraints_used != 1 or model.subpath_constraints_used_length is not None):
         return "partial or length-qualified constraints"
@@ -175,6 +179,8 @@ def _constraint_reason(model):
     floor = model._get_subpath_constraints_min_weight(model.weight_type)
     if not isinstance(floor, (int, float)) or not math.isfinite(floor) or not 0 <= floor <= 2 ** 50:
         return "unsupported constraint witness weight"
+    if model.k == 2 and 0 < floor - math.floor(floor) <= 1e-9:
+        return "witness floor near an integer bound"
     return None
 
 

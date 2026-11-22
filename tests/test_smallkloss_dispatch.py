@@ -75,7 +75,7 @@ def test_public_origin_and_real_weights(solver, node_origin, weight_type):
 @pytest.mark.parametrize('solver', SOLVERS)
 @pytest.mark.parametrize('extra,reason', [
     ({'k': 3}, 'path count'),
-    ({'subpath_constraints': [[('a', 'b')]], 'k': 2}, 'constrained path count'),
+    ({'subpath_constraints': [[('a', 'b')]], 'k': 2, 'weight_type': float}, 'two constrained paths need integer weights'),
     ({'cover_every_edge': True}, 'coverage constraints'),
     ({'solution_weights_superset': [2, 3]}, 'given weights'),
     ({'additional_starts': ['b']}, 'additional edges or boundaries'),
