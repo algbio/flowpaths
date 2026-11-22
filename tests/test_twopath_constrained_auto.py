@@ -88,16 +88,20 @@ def test_explicit_optin_and_exhausted_resource_budget(solver):
 
 @pytest.mark.parametrize('solver',SOLVERS)
 @pytest.mark.parametrize('integer',[True,False])
-def test_default_solver_dictionary_and_omitted_weight_type(monkeypatch,solver,integer):
+@pytest.mark.parametrize('regime',['two_dp','one_dp','zero_certificate'])
+def test_default_solver_dictionary_and_omitted_weight_type(monkeypatch,solver,integer,regime):
     from flowpaths.utils.solverwrapper import SolverWrapper
     monkeypatch.setattr(SolverWrapper,'threads',1)
     monkeypatch.setattr(SolverWrapper,'external_solver',solver)
     kw={'weight_type':int} if integer else {}
-    a=fp.kLeastAbsErrors(graph(),'flow',2,subpath_constraints=[[('s','a')]],
+    g=graph((2,2,7,7)) if regime=='zero_certificate' else graph()
+    a=fp.kLeastAbsErrors(g,'flow',1 if regime=='one_dp' else 2,subpath_constraints=[[('s','a')]],
         optimization_options={'mode':'auto'},**kw)
     assert a.solve() and a.is_valid_solution()
     assert a.solver.external_solver==solver
-    assert (a.solve_statistics.get('smallk_loss_dp',{}).get('status')=='optimal')==integer
+    assert a.solve_statistics['auto_mode']['features']['solver']==solver
+    assert (a.solve_statistics.get('smallk_loss_dp',{}).get('status')=='optimal')==(integer and regime!='zero_certificate')
+    if regime=='zero_certificate':assert a.get_objective_value()==0
 
 
 @pytest.mark.parametrize('solver',SOLVERS)
@@ -112,3 +116,30 @@ def test_late_false_infeasibility_must_fall_back(monkeypatch,solver):
     assert a.solve() and a.is_valid_solution()
     assert a.solve_statistics['smallk_loss_dp']['status']=='fallback'
     assert not getattr(a,'_smallk_loss_infeasible',False)
+
+
+@pytest.mark.parametrize('default_backend',SOLVERS)
+@pytest.mark.parametrize('explicit_backend',[None,'highs','gurobi'])
+@pytest.mark.parametrize('exact',[None,True,False])
+def test_default_and_explicit_backends_select_the_requested_square_objective(monkeypatch,default_backend,explicit_backend,exact):
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    monkeypatch.setattr(SolverWrapper,'threads',1)
+    monkeypatch.setattr(SolverWrapper,'external_solver',default_backend)
+    backend=explicit_backend or default_backend
+    options={} if explicit_backend is None else {'external_solver':explicit_backend}
+    args=dict(weight_type=int,subpath_constraints=[[('s','a')]],exact=exact,
+        solver_options=options,optimization_options={'mode':'auto'})
+    if exact is True and backend=='highs':
+        with pytest.raises(ValueError,match='requires'):fp.kLeastSquares(graph(),'flow',1,**args)
+        return
+    a=fp.kLeastSquares(graph(),'flow',1,**args)
+    expected_exact=backend=='gurobi' if exact is None else exact
+    assert a.exact==expected_exact
+    assert a.solve_statistics['auto_mode']['features']['solver']==backend
+    assert a.solve() and a.is_valid_solution() and a.solver.external_solver==backend
+    if expected_exact:
+        assert a.get_objective_value()==38
+        assert a.solve_statistics['smallk_loss_dp']['status']=='optimal'
+    else:
+        assert KEY not in a.solve_statistics['optimizations_applied']
+        assert 'pwl_objective_value' in a.solve_statistics
