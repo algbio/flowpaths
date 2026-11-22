@@ -371,6 +371,7 @@ class MFDWModel:
     - `upperbound: int`: if given, only solutions with at most this number of paths are searched (for example, one
       less than the size of a known decomposition); the model is infeasible if there is none.
     - `solver_options: dict`: the solver options.
+    - `deadline: float`: optional absolute perf_counter deadline, also covering constructor preprocessing.
     - `weight_count_bounds: dict`: optional `{weight: (lo, hi)}`: the number of paths of that weight is between `lo`
       and `hi` (valid rows when every decomposition searched for has these multiplicities, e.g. the complete candidate
       multisets of the split weights, `flowpaths/utils/splitweights.py`).
@@ -388,9 +389,12 @@ class MFDWModel:
         upperbound: int = None,
         solver_options: dict = None,
         weight_count_bounds: dict = None,
+        deadline: float = None,
     ):
         self._budget_started = time.perf_counter()
         self._budget_limit = (solver_options or {}).get("time_limit", float("inf"))
+        if deadline is not None:
+            self._budget_limit = min(self._budget_limit, deadline - self._budget_started)
         import flowpaths.stdag as stdag
 
         self.stG = stdag.stDAG(G)
