@@ -181,6 +181,14 @@ OPTIMIZATION_OPTIONS = {
     "anchored_split_max_extra",
     "anchored_split_time_limit",
     "anchored_split_static_pair_time_limit",
+    # Optional non-widest cut scan and complete saturated residual-weight classes.
+    "use_split_cut_scan_lowerbound",
+    "optimize_with_split_weight_classes",
+    "split_cut_scan_time_limit",
+    "split_cut_scan_max_extra",
+    "split_weight_classes_time_limit",
+    "split_weight_classes_max_values",
+    "split_weight_classes_max_columns",
     # MinFlowDecomp: the path LP (column generation) as a lower bound (see flowpaths/utils/pathlp.py)
     "use_path_lp_lowerbound",
     "path_lp_time_limit",
