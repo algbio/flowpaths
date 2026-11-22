@@ -988,11 +988,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self.optimization_options.get("affine_max_paths", self.affine_max_paths),
             self.optimization_options.get("affine_use_ilp", self.affine_use_ilp),
             self.solver_options, deadline, self._bounds_statistics)
-        self._bounds_statistics["affine_time"] = time.perf_counter() - start
-        if solution is None:
+        certificate = _GivenDecomposition(self, solution, solution["weights"]) if solution is not None else None
+        finish = time.perf_counter()
+        self._bounds_statistics["affine_time"] = finish - start
+        if finish >= deadline:
+            self._bounds_statistics["affine_status"] = "budget"
             return None
-        certificate = _GivenDecomposition(self, solution, solution["weights"])
-        return certificate if certificate.is_valid_solution() else None
+        return certificate if certificate is not None and certificate.is_valid_solution() else None
 
     def _refine_catfish_incumbent(self):
         """Reuse a valid smaller decomposition in the existing upper-bound and MFDW stages."""

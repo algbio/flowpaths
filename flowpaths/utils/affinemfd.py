@@ -54,8 +54,9 @@ def _positive_support(G, attr, deadline):
 
 def _exchange_rows(graph, source, sink, order, deadline):
     """Give each noncanonical route one four-entry integral exchange column."""
-    previous = {v:next(iter(graph.predecessors(v))) for v in order[1:]}
-    following = {v:next(iter(graph[v])) for v in order[:-1]}
+    previous = {v: next(iter(graph.predecessors(v))) for v in order[1:]}
+    following = {v: next(iter(graph[v])) for v in order[:-1]}
+
     def chain(v, pointers):
         nodes = [v]
         while v in pointers:
@@ -123,6 +124,7 @@ def _arithmetic(rows, variables, deadline):
     second = variables[1] if len(variables) == 2 else None
     terms = [(r.constant, r.coefficients.get(first, 0), r.coefficients.get(second, 0),
               r.upper, r.counts_path) for r in rows]
+
     def score(point):
         x, y = point
         return sum(1 for c, a, b, _, cost in terms if cost and c+a*x+b*y > 0)
@@ -145,7 +147,7 @@ def _arithmetic(rows, variables, deadline):
             x = ((-c//g)*pow(a//g, -1, modulus)) % modulus if modulus > 1 else 0
             y = (-c-a*x)//b
         dx, dy = b//g, -a//g
-        bounds = _interval((v+h*x+k*y, h*dx+k*dy, upper) for v,h,k,upper,_ in terms)
+        bounds = _interval((v+h*x+k*y, h*dx+k*dy, upper) for v, h, k, upper, _ in terms)
         for t in bounds or ():
             point = (x+dx*t, y+dy*t)
             value = score(point)
@@ -159,26 +161,27 @@ def _native(rows, variables, total, options, deadline):
     remaining = deadline-perf_counter()
     if remaining <= 0 or total > 2**40:
         return None
-    opts = dict(options, time_limit=remaining, build_time_limit=min(remaining, options.get('build_time_limit') if options.get('build_time_limit') is not None else remaining))
+    opts = dict(options, time_limit=remaining, build_time_limit=min(remaining, options.get(
+        'build_time_limit') if options.get('build_time_limit') is not None else remaining))
     solver = sw.SolverWrapper(**opts)
     weights = solver.add_variables(variables, 'exchange_', lb=0, ub=total)
-    support = solver.add_variables([i for i,r in enumerate(rows) if r.counts_path], 'used_', var_type='binary')
+    support = solver.add_variables([i for i, r in enumerate(rows) if r.counts_path], 'used_', var_type='binary')
     for i, row in enumerate(rows):
         _check_time(deadline)
-        value = row.constant + solver.quicksum(a*weights[j] for j,a in row.coefficients.items())
+        value = row.constant + solver.quicksum(a*weights[j] for j, a in row.coefficients.items())
         solver.add_constraint(value >= 0)
         solver.add_constraint(value <= (row.upper * support[i] if row.counts_path else row.upper))
-    solver.set_objective(solver.quicksum(support[i] for i,r in enumerate(rows) if r.counts_path))
+    solver.set_objective(solver.quicksum(support[i] for i, r in enumerate(rows) if r.counts_path))
     _check_time(deadline)
     solver.set_time_limit(max(0., deadline-perf_counter()))
     solver.optimize()
     if solver.get_model_status() != 'kOptimal':
         return None
     estimated = solver.get_values(weights)
-    values = {j:round(estimated[j]) for j in variables}
+    values = {j: round(estimated[j]) for j in variables}
     active = 0
     for row in rows:
-        value = row.constant + sum(a*values[j] for j,a in row.coefficients.items())
+        value = row.constant + sum(a*values[j] for j, a in row.coefficients.items())
         if not 0 <= value <= row.upper:
             return None
         active += row.counts_path and value > 0
@@ -202,7 +205,7 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
             return None
         graph, source, sink = prepared
         order = list(nx.topological_sort(graph))
-        counts = {source:1}
+        counts = {source: 1}
         for v in order[1:]:
             _check_time(deadline)
             counts[v] = sum(counts[u] for u in graph.predecessors(v))
@@ -215,17 +218,17 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
             stats["affine_status"] = "dimension limit"
             return None
         paths, rows, edge_sets = _exchange_rows(graph, source, sink, order, deadline)
-        total = sum(d['flow'] for _,_,d in graph.out_edges(source,data=True))
+        total = sum(d['flow'] for _, _, d in graph.out_edges(source, data=True))
         route_rows = list(rows)
         for requirement in constraints:
             _check_time(deadline)
             edges = set(map(tuple, requirement))
-            compatible = [row for row, path in zip(route_rows,edge_sets) if edges <= path]
+            compatible = [row for row, path in zip(route_rows, edge_sets) if edges <= path]
             coefficients = Counter()
             for row in compatible:
                 coefficients.update(row.coefficients)
             rows.append(_Row(sum(row.constant for row in compatible)-1,
-                             {j:a for j,a in coefficients.items() if a}, total-1, False))
+                             {j: a for j, a in coefficients.items() if a}, total-1, False))
         groups = nx.utils.UnionFind(range(dimension))
         for row in rows:
             if row.coefficients:
@@ -248,8 +251,8 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
                 stats['affine_status'] = 'unresolved block'
                 return None
             solution.update(zip(variables, values))
-        weights = [r.constant + sum(a*solution[j] for j,a in r.coefficients.items()) for r in rows]
-        if any(not 0 <= w <= r.upper for w,r in zip(weights,rows)):
+        weights = [r.constant + sum(a*solution[j] for j, a in r.coefficients.items()) for r in rows]
+        if any(not 0 <= w <= r.upper for w, r in zip(weights, rows)):
             return None
         _check_time(deadline)
         replay = Counter()
@@ -260,8 +263,8 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
         if any(replay[e] != graph.edges[e]['flow'] for e in graph.edges):
             return None
         stats['affine_status'] = 'certified'
-        return {'paths':[list(p[1:-1]) for p,w in zip(paths,weights) if w],
-                'weights':[w for w in weights[:len(paths)] if w]}
+        return {'paths': [list(p[1:-1]) for p, w in zip(paths, weights) if w],
+                'weights': [w for w in weights[:len(paths)] if w]}
     except (TimeoutError, sw.ModelBuildTimeLimitError):
         stats['affine_status'] = 'budget'
         return None
