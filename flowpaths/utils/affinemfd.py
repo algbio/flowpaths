@@ -178,9 +178,8 @@ def _native(rows, variables, total, options, deadline):
     remaining = deadline-perf_counter()
     if remaining <= 0 or total > 2**40:
         return None
-    build_limit = options.get("build_time_limit")
-    opts = dict(options, time_limit=remaining, build_time_limit=remaining if build_limit is None
-                else min(remaining, build_limit))
+    build_limit = options.get("build_time_limit", float("inf"))
+    opts = dict(options, time_limit=remaining, build_time_limit=min(remaining, build_limit))
     solver = sw.SolverWrapper(**opts)
     weights = solver.add_variables(variables, 'exchange_', lb=0, ub=total)
     support = solver.add_variables([i for i, r in enumerate(rows) if r.counts_path], 'used_', var_type='binary')

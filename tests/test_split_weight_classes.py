@@ -131,7 +131,7 @@ def test_auxiliary_cutoff_cannot_exclude_a_feasible_four_path_instance(solver):
     graph = serial([4, 4], [2, 2, 2, 2])
     cut = list(graph.out_edges("s"))
     antichain = list(graph.out_edges("m"))
-    options = {"external_solver": solver, "threads": 1, "time_limit": 10, "build_time_limit": None}
+    options = {"external_solver": solver, "threads": 1, "time_limit": 10}
     unrestricted = splitclasses.solve_saturated_classes(graph, "flow", cut, antichain, 4, solver_options=options)
     assert unrestricted["status"] == "feasible"
     limited = splitclasses.solve_saturated_classes(graph, "flow", cut, antichain, 4,

@@ -224,8 +224,7 @@ def _solve_prepared(data, prep, solver_options, deadline, max_columns):
     if left <= 0:
         raise _Limit("deadline")
     options["time_limit"] = min(options.get("time_limit", float("inf")), left)
-    build_limit = options.get("build_time_limit")
-    options["build_time_limit"] = left if build_limit is None else min(build_limit, left)
+    options["build_time_limit"] = min(options.get("build_time_limit", float("inf")), left)
     solver = SolverWrapper(**options)
     g = solver.add_variables(gi, name_prefix="singleton", lb=0, ub=gu, var_type="integer")
     h = solver.add_variables(hi, name_prefix="free", lb=0, ub=hu, var_type="integer")
