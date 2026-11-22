@@ -614,3 +614,10 @@ These default bounds are exact for integer weights on exact flows (`kFlowDecompC
 - `"walk_positive_weight_floor"`: a number `eta` > 0; every walk then has weight 0 or at least `eta` (a constraint of the model). For `kFlowDecompCycles` this alone gives exact bounds (flow value / `eta`); the error models need `"walk_multiplicity_cap"` as well.
 
 With these options, `walk_domain_completeness_certified` is `True`: the model is solved exactly over the declared walks (up to the solver tolerance).
+
+### Route exchanges for exact integer flow decomposition
+
+`MinFlowDecomp` supports two additional optimizations on DAGs.
+
+- `optimize_with_affine_decomposition` tries to solve a small complete-route system using integer arithmetic. It applies to exact integer edge flows, with no ignored edges. Contiguous subpaths are supported when they all require full coverage by a positive-weight path and a weight of one suffices. The method counts routes before enumerating them. `affine_max_paths` defaults to 128 and `affine_time_limit` to 2 seconds within the parent's remaining budget. With `affine_use_ilp=True`, a larger unresolved block can use the configured external solver within the same limit. An unresolved block falls back to the usual exact MFD search.
+- `optimize_with_junction_refinement` tries to reduce the number of paths in the Catfish decomposition. It reassigns complete segments at one or two shared junctions, preserving integer flow and retaining a witness only after validation. The improved witness supplies an upper bound and candidate weights to the existing search. The option enables Catfish if the caller leaves its setting unspecified. Explicitly turning Catfish off disables the refinement. `junction_refinement_time_limit` defaults to 0.4 seconds within the remaining solve budget. Catfish's existing checks for subpath constraints, ignored edges and conserved integer flow apply.

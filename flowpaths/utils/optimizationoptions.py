@@ -148,6 +148,12 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp: the catfish heuristic as an upper bound and as a source of MFDW weights (see flowpaths/utils/catfishheuristic.py)
     "optimize_with_catfish",
     "catfish_time_limit",
+    "optimize_with_affine_decomposition",
+    "affine_max_paths",
+    "affine_time_limit",
+    "affine_use_ilp",
+    "optimize_with_junction_refinement",
+    "junction_refinement_time_limit",
     "catfish_mfdw_weights",
     # MinFlowDecomp with contiguous subpath constraints: the bridge reduction of Williams et al. as an upper bound (see
     # flowpaths/utils/fdscsafety.py)

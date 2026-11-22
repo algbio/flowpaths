@@ -741,6 +741,15 @@ class CatfishModel:
         self.solve_statistics["catfish_num_paths"] = len(solution["paths"])
         return True
 
+    def accept_shorter_decomposition(self, solution: dict) -> bool:
+        """Keep a refinement only if it shortens the current valid integer decomposition."""
+        if (not self._is_solved or len(solution["paths"]) >= len(self._solution["paths"])
+                or len(solution["paths"]) != len(solution["weights"])
+                or any(w != int(w) for w in solution["weights"]) or not self._is_valid_decomposition(solution)):
+            return False
+        self._solution = {"paths": [list(p) for p in solution["paths"]], "weights": list(solution["weights"])}
+        return True
+
     def _is_valid_decomposition(self, solution: dict) -> bool:
         explained = {e: 0 for e in self.flows}
         for path, weight in zip(solution["paths"], solution["weights"]):

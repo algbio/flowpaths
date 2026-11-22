@@ -18,6 +18,7 @@ from flowpaths.utils import antichains
 from flowpaths.utils import safetycuts
 from flowpaths.utils import restrictedweights
 from flowpaths.utils import safetypropagation
+from flowpaths.utils import affinemfd, junctionrefinement
 from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
 from flowpaths.utils import splitfreecover
@@ -54,6 +55,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # an upper bound of the loop over k, and its path weights are added to the weights of MFDW (see _solve_with_catfish)
     optimize_with_catfish = False
     catfish_time_limit = 5
+    # Exact exchanges of full-route weights on low-dimensional positive support.
+    optimize_with_affine_decomposition = False
+    affine_max_paths = 128
+    affine_use_ilp = False
+    affine_time_limit = 2.0
+    # Improve a valid Catfish witness by reassigning its path segments at two junctions.
+    optimize_with_junction_refinement = False
+    junction_refinement_time_limit = 0.4
     # "union": one MFDW with W = the default weights and catfish's weights; "second_run": the default MFDW, then a second
     # MFDW with W = catfish's weights and the flow values, below the best decomposition found
     catfish_mfdw_weights = "union"
@@ -337,6 +346,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._preprocessing_cache = preprocessingcache.new_cache_if_enabled(self.optimization_options)
         self._reuse_auto_mode_st_graph()
 
+        if self.optimization_options.get("optimize_with_affine_decomposition", self.optimize_with_affine_decomposition):
+            certificate = self._affine_certificate()
+            if certificate is not None:
+                k = len(certificate.get_solution()["paths"])
+                self._lowerbound_k = k
+                max_k = self.optimization_options.get("exact_flow_max_k")
+                if max_k is not None and k > max_k:
+                    self._bounds_statistics["exact_flow_max_k_exceeded"] = True
+                    self.solve_statistics.update(self._bounds_statistics)
+                    return False
+                return self._accept_decomposition(certificate)
+
         if self._constraint_flow_is_infeasible():
             self._bounds_statistics["constraint_flow_infeasible"] = True
             self.solve_statistics.update(self._bounds_statistics)
@@ -388,8 +409,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         catfish_mfdw_weights = self.optimization_options.get("catfish_mfdw_weights", MinFlowDecomp.catfish_mfdw_weights)
         if catfish_mfdw_weights not in ("union", "second_run"):
             raise ValueError(f"catfish_mfdw_weights must be 'union' or 'second_run', not {catfish_mfdw_weights!r}")
-        if self.optimization_options.get("optimize_with_catfish", MinFlowDecomp.optimize_with_catfish):
+        refine = self.optimization_options.get("optimize_with_junction_refinement", self.optimize_with_junction_refinement)
+        if self.optimization_options.get("optimize_with_catfish", self.optimize_with_catfish or refine):
             self._solve_with_catfish()
+            if refine and self._catfish_model is not None:
+                self._refine_catfish_incumbent()
 
         self._heuristic_model = None
         if self.optimization_options.get("optimize_with_heuristic_weights", MinFlowDecomp.optimize_with_heuristic_weights):
@@ -936,6 +960,49 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if incumbent is not None:
             bounds.append(len(incumbent.get_solution()["paths"]))
         return min(bounds) if bounds else None
+
+    def _affine_certificate(self):
+        """An exact low-dimensional solution or None if the native k-loop is needed."""
+        if self.weight_type is not int or self.edges_to_ignore or self.flow_attr_origin != "edge":
+            return None
+        if self.subpath_constraints:
+            min_weight = componentsplit.constraint_min_weight(self.weight_type, self.subpath_constraints_min_weight,
+                                                             self.solver_options)
+            if (self._subpath_constraints_relaxed or self.subpath_constraints_coverage != 1
+                    or self.subpath_constraints_coverage_length is not None or not 0 < min_weight <= 1):
+                return None
+            if any(not path or any(a[1] != b[0] for a, b in zip(path, path[1:])) for path in self.subpath_constraints):
+                return None
+        start = time.perf_counter()
+        limit = self.optimization_options.get("affine_time_limit", self.affine_time_limit)
+        deadline = min(self.solve_time_start + self.time_limit, start + limit)
+        solution = affinemfd.decompose(
+            self.G, self.flow_attr, self.subpath_constraints,
+            self.optimization_options.get("affine_max_paths", self.affine_max_paths),
+            self.optimization_options.get("affine_use_ilp", self.affine_use_ilp),
+            self.solver_options, deadline, self._bounds_statistics)
+        self._bounds_statistics["affine_time"] = time.perf_counter() - start
+        if solution is None:
+            return None
+        certificate = _GivenDecomposition(self, solution, solution["weights"])
+        return certificate if certificate.is_valid_solution() else None
+
+    def _refine_catfish_incumbent(self):
+        """Reuse a valid smaller decomposition in the existing upper-bound and MFDW stages."""
+        model = self._catfish_model
+        solution = model.get_solution()
+        before = len(solution["paths"])
+        target = self.get_lowerbound_k()
+        start = time.perf_counter()
+        limit = self.optimization_options.get("junction_refinement_time_limit", self.junction_refinement_time_limit)
+        deadline = min(self.solve_time_start + self.time_limit, start + limit)
+        if before <= target or deadline <= start:
+            return
+        refined = junctionrefinement.refine(self.G, solution, target, deadline)
+        model.accept_shorter_decomposition(refined)
+        self._bounds_statistics.update(junction_initial_paths=before,
+                                       junction_final_paths=len(self._catfish_model.get_solution()["paths"]),
+                                       junction_time=time.perf_counter() - start)
 
     def _solve_with_catfish(self):
         """
