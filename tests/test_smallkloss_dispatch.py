@@ -136,3 +136,14 @@ def test_late_result_rejected_and_budget_shared(monkeypatch):
 def test_bad_budget(cap):
     with pytest.raises(ValueError, match='smallk_loss_dp_time_limit'):
         model(graph(1), optimization_options={'smallk_loss_dp_time_limit': cap})
+
+
+def test_public_squared_large_offset_counterexample():
+    g=nx.DiGraph()
+    for i,value in enumerate([10**9,10**9,10**9+2]):
+        g.add_edge(str(i),str(i+1),flow=value)
+    m=model(g,'gurobi',squared=True)
+    assert m.solve() and m.is_valid_solution()
+    assert m.get_solution()['weights']==[10**9+1]
+    assert m.get_objective_value()==3
+    assert m.solve_statistics['smallk_loss_dp']['status']=='optimal'
