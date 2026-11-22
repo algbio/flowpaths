@@ -1,6 +1,6 @@
 # Junction MFDW rescue: a bounded primal retry
 
-The A3 development candidate uses the normal `MinFlowDecomp` entry point:
+The bounded retry is available through the normal `MinFlowDecomp` entry point.
 
 ```python
 model = fp.MinFlowDecomp(
@@ -12,11 +12,9 @@ model = fp.MinFlowDecomp(
 model.solve()
 ```
 
-The classic default is off. AUTO enables the candidate under the existing
-hard-MFD gate: integer weights, no constraints or ignored edges, width at least
-10, initial greedy gap at least2, and at most1200 edges. Explicit `False`
-overrides AUTO. The candidate neither enables a disabled MFDW nor bypasses an
-explicitly disabled Catfish/refinement option.
+The classic default is off. AUTO enables this option for hard MFD instances with integer weights, no constraints or ignored edges, width at least
+10, initial greedy gap at least 2, and at most 1,200 edges. Explicit `False`
+overrides AUTO. The retry requires MFDW, Catfish and junction refinement to be enabled.
 
 The original MFDW runs before refinement, unchanged. Its complete actual weight
 domain (including default weights when the input was `None`) is recorded. After

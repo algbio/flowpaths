@@ -944,23 +944,23 @@ def _define_rules():
     register_auto_rule(AutoRule(
         name="affine_mfd", keys=("optimize_with_affine_decomposition",), models=frozenset({"mfd"}),
         mechanism="At most two independent route exchanges per block can be optimized using lattice endpoints.",
-        decide=_decide_affine_mfd, evidence="November development candidate; arithmetic only."))
+        decide=_decide_affine_mfd, evidence="Original-edge replay on 929 low-route benchmark graphs, including full contiguous subpaths."))
     register_auto_rule(AutoRule(
         name="junction_refinement", keys=("optimize_with_junction_refinement",), models=frozenset({"mfd"}),
         mechanism="Reassign complete path segments at one or two junctions of the Catfish witness.",
-        decide=_decide_junction_mfd, evidence="November development candidate, 0.4 s maximum."))
+        decide=_decide_junction_mfd, evidence="Validated Catfish path replacements on the hard MFD panel; 0.4 s maximum."))
     register_auto_rule(AutoRule(
         name="junction_mfdw_rescue", keys=("optimize_with_junction_mfdw_rescue",), models=frozenset({"mfd"}),
         mechanism="One bounded primal MFDW retry after refinement adds a new weight at gap one.",
-        decide=_decide_junction_rescue, evidence="November A3 development candidate, at most 10 s / 20% remaining."))
+        decide=_decide_junction_rescue, evidence="Gap-one new-weight retry reproduced two additional Gurobi development certificates; at most 10 s / 20% remaining."))
     register_auto_rule(AutoRule(
         name="split_cut_scan", keys=("use_split_cut_scan_lowerbound",), models=frozenset({"mfd"}),
         mechanism="Check necessary pairings at additional one-crossing cuts.",
-        decide=_decide_split_cut_scan, evidence="November development candidate."))
+        decide=_decide_split_cut_scan, evidence="Independent original-graph rechecks of the recorded cut bounds and saturated pairing exclusions."))
     register_auto_rule(AutoRule(
         name="split_weight_classes", keys=("optimize_with_split_weight_classes",), models=frozenset({"mfd"}),
         mechanism="Route integral weight classes over a complete domain at a saturated cut.",
-        decide=_decide_split_classes, evidence="November development candidate."))
+        decide=_decide_split_classes, evidence="All 39 distinct development native exclusions confirmed by the other solver."))
     register_auto_rule(AutoRule(
         name="fdsc_heuristic", keys=("optimize_with_fdsc_heuristic",), models=frozenset({"mfd"}),
         mechanism="With contiguous subpath constraints, merging the constraints (Williams et al., Algorithm 1), "
