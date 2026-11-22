@@ -13,6 +13,9 @@ from numbers import Integral
 import networkx as nx
 import numpy as np
 
+# Bound each dominant batch array, including edge costs as well as DP states.
+MAX_BATCH_CELLS = 2000000
+
 
 @dataclass
 class LossSolution:
@@ -26,7 +29,16 @@ def _rational(value):
     """Exact value of a Python/NumPy integer or finite binary floating input."""
     if isinstance(value, Integral):
         return int(value)
-    ratio = Fraction(value)
+    try:
+        ratio = Fraction(value)
+    except TypeError:
+        # NumPy float32/longdouble expose an exact ratio but are not accepted
+        # directly by Fraction on all supported Python versions.
+        try:
+            numerator, denominator = value.as_integer_ratio()
+            ratio = Fraction(int(numerator), int(denominator))
+        except (AttributeError, TypeError) as error:
+            raise ValueError("unsupported exact observation type") from error
     return ratio.numerator if ratio.denominator == 1 else ratio
 
 
@@ -241,6 +253,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     # when the caller supplies a one-shot iterator of ignored edges.
     ignored = set(ignored)
     nodes, outgoing, f, c, _ = _prepare(graph, flow_attr, ignored, scaling or {})
+    batch_size = min(batch_size, max(1, MAX_BATCH_CELLS // max(len(nodes), len(f))))
     if k == 2 and split_components:
         components = [graph.subgraph(vertices).copy() for vertices in nx.weakly_connected_components(graph)
                       if graph.subgraph(vertices).number_of_edges()]
@@ -293,7 +306,7 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     state_count = len(product[0]) if product else len(nodes)
     if state_count > 2000000:
         raise ValueError("product graph exceeds the state resource limit")
-    batch_size = min(batch_size, max(1, 2000000 // state_count))
+    batch_size = min(batch_size, max(1, MAX_BATCH_CELLS // max(state_count, len(f))))
     baseline = sum(abs(value) * coefficient for value, coefficient in zip(f, c))
     evaluated = 0
     for offset in range(0, len(candidates), batch_size):

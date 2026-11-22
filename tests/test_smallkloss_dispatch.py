@@ -5,6 +5,7 @@ import math
 import os
 
 import networkx as nx
+import numpy as np
 import pytest
 import flowpaths as fp
 from flowpaths.utils import smallklossdispatch
@@ -258,3 +259,65 @@ def test_auto_does_not_promote_unmeasured_rational_regime(change):
     m=fp.kLeastAbsErrors(g,'flow',1,weight_type=float if change=='real_weights' else int,
                         optimization_options={'mode':'auto'},solver_options={'threads':1,'time_limit':60},**kw)
     assert KEY not in m.solve_statistics['optimizations_applied']
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('squared', [False,True])
+def test_nonintegral_k_keeps_native_constructor_error(solver,squared):
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    for enabled in (False,True):
+        with pytest.raises(TypeError,match='integer'):
+            model(g,solver,squared,enabled,k=1.0)
+
+
+def test_subclass_with_same_name_is_not_the_original_model():
+    custom=type('kLeastAbsErrors',(fp.kLeastAbsErrors,),{})
+    g=nx.DiGraph();g.add_edge('s','a',flow=2);g.add_edge('a','t',flow=7)
+    m=custom(g,'flow',1,weight_type=int,optimization_options={KEY:True},
+             solver_options={'threads':1,'time_limit':60})
+    assert m.solve_statistics['smallk_loss_dp']['reason']=='subclass'
+    assert m.solve() and m.get_objective_value()==5
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('dtype',[np.float32,np.float64,np.int64])
+@pytest.mark.parametrize('weight_type',[int,float])
+@pytest.mark.parametrize('squared',[False,True])
+def test_numpy_scalar_observations_preserve_native_objective(solver,dtype,weight_type,squared):
+    g=nx.DiGraph();g.add_edge('s','a',flow=dtype(2));g.add_edge('a','t',flow=dtype(7))
+    values=[]
+    for enabled in (False,True):
+        m=model(g,solver,squared,enabled,weight_type=weight_type)
+        assert m.solve() and m.is_valid_solution()
+        values.append(m.get_objective_value())
+        if enabled and (not squared or solver=='gurobi'):
+            assert m.solve_statistics['smallk_loss_dp']['status']=='optimal'
+    assert values[0]==pytest.approx(values[1],abs=1e-6)
+
+
+
+def test_loss_numeric_normalization_preserves_precision_and_caller_objects():
+    from decimal import Decimal
+    from fractions import Fraction
+    from flowpaths.utils import lossnumbers
+    large=2**100+1
+    extended=np.longdouble(1)+np.finfo(np.longdouble).eps
+    values=[large,Fraction(1,3),Fraction(1,4),Decimal('1.0000000000000000000001'),extended]
+    for value in values:
+        assert lossnumbers.native_scalar(value) is value
+    assert lossnumbers.native_scalar(np.uint64(2**64-1))==2**64-1
+    assert type(lossnumbers.native_scalar(np.uint64(2**64-1))) is int
+    for dtype in (np.float16,np.float32,np.float64):
+        value=dtype(.25)
+        converted=lossnumbers.native_scalar(value)
+        assert type(converted) is float and converted==value
+    g=nx.DiGraph();original=np.float32(2.25);scale=np.float32(.5)
+    g.add_edge('s','a',flow=original);g.add_edge('a','t',flow=np.int64(7))
+    scaling={('s','a'):scale}
+    m=model(g,enabled=True,error_scaling=scaling)
+    assert m.solve() and m.is_valid_solution()
+    assert g.edges['s','a']['flow'] is original and scaling[('s','a')] is scale
+    assert type(g.edges['a','t']['flow']) is np.int64
+    assert type(m.G_internal.edges['s','a']['flow']) is float
+    assert type(m.G_internal.edges['a','t']['flow']) is int
+    assert type(m.edge_error_scaling['s','a']) is float

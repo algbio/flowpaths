@@ -27,7 +27,9 @@ def solvers():
     return [s for s in SOLVERS if s != "gurobi" or _gurobi_available()]
 
 
-ALL_ON = {"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": 5, "exact_flow_pfc_gate": True}
+# These comparisons exercise the exact-flow certificate independently of small-k loss DP.
+ALL_ON = {"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": 5, "exact_flow_pfc_gate": True,
+          "optimize_with_smallk_loss_dp": False}
 MODELS = {"klae": fp.kLeastAbsErrors, "kls": fp.kLeastSquares, "kmpe": fp.kMinPathError}
 
 
@@ -389,7 +391,8 @@ def test_flow_status_with_free_edges():
 
 def test_auto_rules():
     G, truth = random_dag_with_paths(18)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=len(truth), weight_type=int, optimization_options={"mode": "auto"})
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=len(truth), weight_type=int,
+                           optimization_options={"mode": "auto", "optimize_with_smallk_loss_dp": False})
     rules = {r["rule"]: r for r in m.solve_statistics["auto_mode"]["rules"]}
     assert rules["exact_flow_certificate"]["fired"] and rules["exact_flow_pfc_gate"]["fired"]
     assert m.solve_statistics["exact_flow"]["certificate"] is not None
