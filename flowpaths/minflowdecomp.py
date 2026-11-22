@@ -1325,7 +1325,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if num_paths < lowerbound:
                 utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
             incumbent = self._best_incumbent()
-            if incumbent is None or num_paths < len(incumbent.get_solution()["paths"]):
+            improves = incumbent is None or num_paths < len(incumbent.get_solution()["paths"])
+            if deadline is not None and time.perf_counter() >= deadline:
+                return
+            if improves:
                 self._mfdw_model = mfdw_model
         else:
             utils.logger.info(f"{__name__}: MFDW ({key}) found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")

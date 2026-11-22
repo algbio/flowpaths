@@ -85,7 +85,7 @@ def test_restricted_infeasibility_and_invalid_primal_do_not_raise_lb(monkeypatch
     assert m._bounds_statistics["junction_rescue_status"] == "no improved primal"
 
 
-@pytest.mark.parametrize("phase", ["preparation", "construction", "solve", "validation"])
+@pytest.mark.parametrize("phase", ["preparation", "construction", "solve", "validation", "extraction"])
 def test_original_deadline_is_not_refreshed(monkeypatch, phase):
     m = prepared(monkeypatch); m.solve_time_start = 100.0
     clock = SimpleNamespace(now=109.0)
@@ -107,7 +107,11 @@ def test_original_deadline_is_not_refreshed(monkeypatch, phase):
         def valid(**kw):
             if phase == "validation": clock.now += .3
             return True
-        return SimpleNamespace(solve=solve, solve_statistics={}, is_solved=lambda: True, is_valid_solution=valid)
+        def extract():
+            if phase == "extraction": clock.now += .3
+            return {"paths": [["s", "a", "t"], ["s", "b", "t"]], "weights": [2, 2]}
+        return SimpleNamespace(solve=solve, solve_statistics={}, is_solved=lambda: True,
+                               is_valid_solution=valid, get_solution=extract)
     monkeypatch.setattr(mfdbounds, "MFDWModel", constructor)
     m._rescue_junction_mfdw(4)
     assert m._bounds_statistics["junction_rescue_status"] == "time limit"
