@@ -15,6 +15,7 @@ from flowpaths.utils import exactflow
 from flowpaths.utils import smallklossdispatch
 from flowpaths.utils import annotatedpaths
 from flowpaths.utils import pathselection
+from flowpaths.utils import givenweightquotient
 import copy
 
 
@@ -592,6 +593,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Annotated mode without annotated paths, every used free path one of given source-to-sink paths: the
         # path-selection model (opt-in, see flowpaths/utils/pathselection.py)
         if self.annotated_mode and pathselection.setup_selection(self):
+            return
+
+        if givenweightquotient.setup(self):
             return
 
         # Solve the weakly connected components of the graph separately, if possible (see utils/componentsplit.py)
