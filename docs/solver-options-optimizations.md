@@ -695,3 +695,10 @@ records gave identical outcomes in both arms (48 positive optima, 52 infeasible)
 of 10.36x for HiGHS L1, 7.51x for Gurobi L1 and 26.50x for exact Gurobi L2. All 64 unconstrained and 60 unsupported
 or opt-out controls preserved outcomes and passed the frozen no-harm gates. Timings include cold construction,
 solution and independent validation. The record is `notes/nov22_constrained_loss_auto.md`.
+
+For two integer-weight paths with the same full contiguous requirement semantics, the explicit option also
+supports absolute loss. A conflict between two requirements means they cannot share one route. An odd cycle
+in the conflict graph proves infeasibility. Otherwise the algorithm assigns compatible groups of requirements
+to each path and minimizes loss in the product of the two resulting DAGs. The common witness floor applies to
+each path assigned a requirement. The shortcut tries at most 64 assignments within the ordinary preprocessing
+budget. A larger search falls back to the native model. Benchmark details are in `notes/nov22_two_constrained.md`.
