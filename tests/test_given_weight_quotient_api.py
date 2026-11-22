@@ -243,7 +243,7 @@ def test_feasible_timeout_slack_is_distinct_from_optimality_and_target(solver,st
 
 
 @pytest.mark.parametrize('solver',SOLVERS)
-@pytest.mark.parametrize('boundary',[.25,.5])
+@pytest.mark.parametrize('boundary',[.25,.5,float('-inf'),float('inf')])
 @pytest.mark.parametrize('kind',['cutoff','target'])
 def test_decoded_objective_controls_cutoff_and_target_boundary(solver,boundary,kind):
     m=make(solver,network=False)
@@ -256,16 +256,34 @@ def test_decoded_objective_controls_cutoff_and_target_boundary(solver,boundary,k
         m.solver.get_objective_value=lambda:0.
         setattr(m.solver,'objective_'+kind,boundary)
     m.solver.optimize=rounded_native_point
-    assert m.solve()==(kind=='target' and boundary==.5)
-    if boundary==.25:
-        assert m.has_incumbent_solution()==(kind=='target')
-        if kind=='target':
-            assert m.get_incumbent_objective_value()==pytest.approx(.5)
-    elif kind=='cutoff':
-        assert m.has_incumbent_solution()
+    hit=.5<=boundary
+    assert m.solve()==(kind=='target' and hit)
+    assert m.has_incumbent_solution()==((kind=='target' and not hit) or (kind=='cutoff' and hit))
+    if m.has_incumbent_solution():
         assert m.get_incumbent_objective_value()==pytest.approx(.5)
-    else:
+    elif m.is_solved():
         assert m.is_valid_solution() and m.get_objective_value()==pytest.approx(.5)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('kind',['cutoff','target'])
+def test_one_unit_bound_crossing_is_rejected_at_large_objectives(solver,kind):
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=2000000.5)
+    m=fp.kLeastAbsErrors(G,'flow',k=2,weight_type=float,solution_weights_superset=[1,1],
+        optimization_options={OPTION:True},
+        solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    actual=m.solver.optimize
+    def rounded_native_point():
+        actual()
+        m.solver.get_model_status=lambda raw=False:'kTimeLimit' if kind=='cutoff' else 'kObjectiveTarget'
+        m.solver.get_objective_value=lambda:1999997.5
+        setattr(m.solver,'objective_'+kind,1999997.5)
+    m.solver.optimize=rounded_native_point
+    assert not m.solve()
+    assert m.has_incumbent_solution()==(kind=='target')
+    if kind=='target':
+        assert m.get_incumbent_objective_value()==pytest.approx(1999998.5)
 
 
 @pytest.mark.parametrize('solver',SOLVERS)
