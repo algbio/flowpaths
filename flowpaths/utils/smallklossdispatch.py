@@ -123,6 +123,7 @@ def try_solve(model, *, squared=False, boundary_changes=False):
 def _ineligible(model, squared, boundary_changes):
     from flowpaths.kleastabserrors import kLeastAbsErrors
     from flowpaths.kleastsquares import kLeastSquares
+    from flowpaths.utils import coverweights
     if type(model) is not (kLeastSquares if squared else kLeastAbsErrors):
         return "subclass"
     # Public accessors/native solvers use floats for explained flows. Beyond
@@ -139,6 +140,11 @@ def _ineligible(model, squared, boundary_changes):
         return "annotated model"
     if model.cover_every_edge:
         return "coverage constraints"
+    # A requested anchored MIP start needs the native model and its start statistics.
+    if (not squared and model.optimization_options.get("optimize_with_anchored_heuristic_start",
+                                                       coverweights.optimize_with_anchored_heuristic_start)
+            and coverweights.heuristic_mip_start_enabled(model)):
+        return "anchored heuristic MIP start"
     if model.subpath_constraints:
         reason = _constraint_reason(model)
         if reason:
