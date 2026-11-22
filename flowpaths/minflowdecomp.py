@@ -415,8 +415,6 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         refine = self.optimization_options.get("optimize_with_junction_refinement", self.optimize_with_junction_refinement)
         if self.optimization_options.get("optimize_with_catfish", self.optimize_with_catfish or refine):
             self._solve_with_catfish()
-            if refine and self._catfish_model is not None:
-                self._refine_catfish_incumbent()
 
         self._heuristic_model = None
         if self.optimization_options.get("optimize_with_heuristic_weights", MinFlowDecomp.optimize_with_heuristic_weights):
@@ -431,6 +429,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if before is not None and before < self.get_lowerbound_k():
                 mfdw_lowerbound = before if mfdw_lowerbound is None else min(mfdw_lowerbound, before)
             self._solve_with_mfdw(mfdw_lowerbound)
+
+        # Preserve the original Catfish upper bound and weight domain in MFDW.
+        # Refining first can make that native search harder even with a smaller
+        # incumbent. The valid refined witness is still available to the k-loop.
+        if refine and self._catfish_model is not None:
+            self._refine_catfish_incumbent()
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges. With subpath constraints, at most one more path per constraint: if a
@@ -998,11 +1002,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         return certificate if certificate is not None and certificate.is_valid_solution() else None
 
     def _refine_catfish_incumbent(self):
-        """Reuse a valid smaller decomposition in the existing upper-bound and MFDW stages."""
+        """Refine after MFDW, retaining its original inputs and the shared solve deadline."""
         model = self._catfish_model
         solution = model.get_solution()
         before = len(solution["paths"])
         target = self.get_lowerbound_k()
+        upper = self._incumbent_upper_bound()
+        if upper is not None and upper <= target:
+            self._bounds_statistics["junction_status"] = "skipped: incumbent meets lower bound"
+            return
         start = time.perf_counter()
         limit = self.optimization_options.get("junction_refinement_time_limit", self.junction_refinement_time_limit)
         deadline = min(self.solve_time_start + self.time_limit, start + limit)
