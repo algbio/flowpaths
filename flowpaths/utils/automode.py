@@ -120,6 +120,7 @@ def compute_features(
     weight_type_converted: bool = False,
     solver: str = None,
     constraints_relaxed: bool = False,
+    smallk_loss_counted_constraints: bool = False,
 ) -> dict:
     """
     Computes the features used by the rules of the auto mode.
@@ -147,6 +148,9 @@ def compute_features(
         "weight_type": getattr(weight_type, "__name__", str(weight_type)),
         "has_constraints": len(constraints) > 0,
         "num_constraints": len(constraints),
+        # Set only by the loss constructors for full by-count coverage/use and
+        # the default integer witness floor. Remaining API guards run later.
+        "smallk_loss_counted_constraints": bool(smallk_loss_counted_constraints),
         # the constraints are contiguous paths of edges that must be covered entirely: the polynomial minimum path cover
         # with subpath constraints applies (flowpaths/utils/constrainedcovers.py)
         "contiguous_full_constraints": len(constraints) > 0 and bool(full_coverage) and not constraints_relaxed and all(
@@ -1043,6 +1047,14 @@ def _define_rules():
                  "panel in notes/nov22_loss_integration.md. Half A: all 204/334 eligible HiGHS/Gurobi cases solved, "
                  "3.01x/2.64x aggregate speedup. Untouched half B: eligible 165/263 solved in both arms, "
                  "5.35x/4.51x; all 381/400 and 388/400 solved unchanged. Controls passed the frozen gates."))
+    register_auto_rule(AutoRule(
+        name="onepath_mandatory_loss_dp", keys=("optimize_with_smallk_loss_dp",),
+        models=frozenset({"klae", "kls"}),
+        mechanism="A forced-edge DAG reduction and exact one-path loss DP handle mandatory contiguous constraints.",
+        decide=_decide_onepath_mandatory_loss_dp,
+        evidence="Experimental frozen candidate: opt-in public API agrees on 705 original RNA graphs and a "
+                 "prospective constructed-constraint transfer panel. Actual AUTO on new original RNA constraints "
+                 "and no-harm controls must pass before promotion; notes/nov22_constrained_loss_auto.md."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
@@ -1058,6 +1070,22 @@ def _decide_smallk_loss_dp(features):
     return ({"optimize_with_smallk_loss_dp": bool(eligible)},
             "measured integer small-k loss regime; constructor checks remaining scope and budgets" if eligible
             else "outside the measured small-k loss regime")
+
+
+def _decide_onepath_mandatory_loss_dp(features):
+    eligible = (features.get("weight_type") == "int" and features.get("k") == 1
+                and features.get("smallk_loss_integral_costs", False)
+                and features.get("smallk_loss_counted_constraints", False)
+                and features.get("contiguous_full_constraints", False)
+                and not features.get("given_weights", False)
+                and (features.get("model") == "klae"
+                     or (features.get("model") == "kls" and features.get("solver") == "gurobi")))
+    # Leave the preceding unconstrained C2 decision exactly as it was whenever
+    # this disjoint constrained scope does not apply. Explicit user keys skip
+    # both rules in resolve_options().
+    return ({"optimize_with_smallk_loss_dp": True} if eligible else {},
+            "one mandatory full-counted path with default integer witness floor" if eligible
+            else "outside the constrained one-path regime")
 
 
 def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",

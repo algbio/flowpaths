@@ -490,6 +490,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             constraints=self.subpath_constraints,
             full_coverage=subpathused.full_coverage(self.G, self.subpath_constraints, subpath_constraints_coverage, subpath_constraints_coverage_length, length_attr),
             constraints_relaxed=constraints_relaxed,
+            smallk_loss_counted_constraints=(subpath_constraints_coverage == 1
+                and subpath_constraints_coverage_length is None and subpath_constraints_used == 1
+                and subpath_constraints_used_length is None
+                and (subpath_constraints_min_weight is None or
+                     isinstance(subpath_constraints_min_weight, (int, float)) and subpath_constraints_min_weight == 1)),
             edges_to_ignore=self.edges_to_ignore, error_scaling=self.edge_error_scaling, given_weights=self.solution_weights_superset,
             solver=(solver_options or {}).get("external_solver", "highs"))
         if self.annotated_mode:
