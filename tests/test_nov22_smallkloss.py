@@ -135,3 +135,29 @@ def test_overlap_and_zero_weight_padding():
     chain.add_edge('s', 't', flow=5)
     answer = solve_l1(chain, 2)
     assert answer.objective == 0 and sum(answer.weights) == 5
+
+
+@pytest.mark.parametrize('seed', range(40))
+def test_negative_residuals_and_convex_bound(seed):
+    g = graph(3000 + seed)
+    for _, _, data in g.edges(data=True):
+        data['flow'] -= 3
+    upper = max(0, math.ceil(max(d['flow'] for _, _, d in g.edges(data=True))))
+    expected = min(replay(g, paths, weights)
+                   for paths in itertools.combinations_with_replacement(all_paths(g), 2)
+                   for weights in itertools.product(range(upper + 1), repeat=2))
+    for prune in (True, False):
+        answer = solve_l1(g, 2, prune_weight_pairs=prune)
+        assert answer.objective == expected
+        assert replay(g, answer.paths, answer.weights) == expected
+
+
+def test_mandatory_overlap_bound_can_avoid_product_graph():
+    g = nx.DiGraph()
+    for i, f in enumerate([7, 11, 17]):
+        g.add_edge(str(i), str(i + 1), flow=f)
+    answer = solve_l1(g, 2)
+    assert answer.objective == 10
+    assert answer.statistics['mandatory_overlap_edges'] == 3
+    assert answer.statistics['evaluated_candidates'] == 0
+    assert replay(g, answer.paths, answer.weights) == 10

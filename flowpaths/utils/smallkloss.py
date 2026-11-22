@@ -113,6 +113,7 @@ def l1_weight_candidates(observations, coefficients, integer_weights, k, max_can
     knots = {0, cap}
     for value in positive:
         knots.update((math.floor(value), math.ceil(value)) if integer_weights else (value,))
+    knots = {int(value) if float(value).is_integer() else value for value in knots}
     if k == 1:
         return [(w,) for w in sorted(knots)]
     if len(knots) * (len(knots) + 1) // 2 > max_candidates:
@@ -206,7 +207,8 @@ def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, product=None, parents=F
 
 
 def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), scaling=None,
-             batch_size=256, max_candidates=200000, deadline=None):
+             batch_size=256, max_candidates=200000, prune_weight_pairs=True,
+             split_components=True, deadline=None):
     """Exact one/two-path L1 optimization on a DAG; no native solver needed.
 
     For integral costs fitting int64, DP comparisons are exact integer arithmetic.
@@ -217,32 +219,87 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
         raise ValueError("k must be 1 or 2 and batch_size positive")
     start = time.perf_counter()
     nodes, outgoing, f, c, _ = _prepare(graph, flow_attr, ignored, scaling or {})
+    if k == 2 and split_components:
+        components = [graph.subgraph(vertices).copy() for vertices in nx.weakly_connected_components(graph)
+                      if graph.subgraph(vertices).number_of_edges()]
+        if len(components) > 1:
+            return _solve_components(components, flow_attr, integer_weights, ignored, scaling or {},
+                                     batch_size, max_candidates, prune_weight_pairs, deadline, start)
     candidates = l1_weight_candidates(f, c, integer_weights, k, max_candidates)
     if len(candidates) > max_candidates:
         raise ValueError("weight arrangement exceeds the candidate resource limit")
-    product = _product_graph(outgoing, deadline) if k == 2 else None
+    bound_stats = {}
+    optimum, selected, integer_arithmetic = math.inf, None, True
+    if k == 2 and prune_weight_pairs:
+        # Convexity gives g(x+y)+g(0)>=g(x)+g(y). Independent shortest
+        # routes therefore give a lower bound on the two-route objective.
+        # On edges present in EVERY source-sink route, restore the exact
+        # unavoidable overlap penalty. Pruning is used only with integer
+        # arithmetic; floating instances retain complete enumeration.
+        unique = sorted({w for pair in candidates for w in pair})
+        single = {}
+        exact_bounds = True
+        for offset in range(0, len(unique), batch_size):
+            batch = unique[offset:offset + batch_size]
+            values, _, exact = _fixed_l1(nodes, outgoing, f, c, [(w,) for w in batch], 1, deadline=deadline)
+            exact_bounds &= exact
+            single.update((w, value.item()) for w, value in zip(batch, values))
+        if exact_bounds:
+            prefix, suffix = [0] * len(nodes), [0] * len(nodes)
+            prefix[0] = suffix[-1] = 1
+            for u, arcs in enumerate(outgoing):
+                for v, _ in arcs:
+                    prefix[v] += prefix[u]
+            for u in range(len(nodes) - 2, -1, -1):
+                suffix[u] = sum(suffix[v] for v, _ in outgoing[u])
+            mandatory = [e for u, arcs in enumerate(outgoing) for v, e in arcs
+                         if c[e] and prefix[u] * suffix[v] == prefix[-1]]
+            solo_weight = min(unique, key=single.get)
+            optimum, selected = single[solo_weight], (0, solo_weight)
+            scored = []
+            for pair in candidates:
+                x, y = map(int, pair)
+                correction = sum(int(c[e]) * (abs(int(f[e]) - x - y) + abs(int(f[e]))
+                                 - abs(int(f[e]) - x) - abs(int(f[e]) - y)) for e in mandatory)
+                scored.append((single[x] + single[y] + correction, pair))
+            scored.sort()
+            bound_stats = dict(single_path_bound=True, mandatory_overlap_edges=len(mandatory),
+                               initial_candidates=len(candidates))
+            candidates = [pair for lower, pair in scored if lower < optimum]
+            lower_bounds = {pair: lower for lower, pair in scored}
+    product = _product_graph(outgoing, deadline) if k == 2 and candidates else None
     state_count = len(product[0]) if product else len(nodes)
     if state_count > 2000000:
         raise ValueError("product graph exceeds the state resource limit")
     batch_size = min(batch_size, max(1, 2000000 // state_count))
     baseline = math.fsum(abs(value) * coefficient for value, coefficient in zip(f, c))
-    optimum, selected, integer_arithmetic = math.inf, None, True
+    evaluated = 0
     for offset in range(0, len(candidates), batch_size):
         _expired(deadline)
         batch = candidates[offset:offset + batch_size]
+        if bound_stats:
+            batch = [pair for pair in batch if lower_bounds[pair] < optimum]
+        if not batch:
+            continue
+        evaluated += len(batch)
         costs, _, exact_int = _fixed_l1(nodes, outgoing, f, c, batch, k, product=product, deadline=deadline)
         integer_arithmetic &= exact_int
         chosen = int(np.argmin(costs))
         if costs[chosen] < optimum:
             optimum, selected = costs[chosen].item(), batch[chosen]
-    _, choices, _ = _fixed_l1(nodes, outgoing, f, c, [selected], k, product=product, parents=True, deadline=deadline)
-    if k == 1:
+    reconstruct_k = k if product else 1
+    reconstruct_weights = selected if k == 1 or product else (selected[1],)
+    _, choices, _ = _fixed_l1(nodes, outgoing, f, c, [reconstruct_weights], reconstruct_k,
+                             product=product, parents=True, deadline=deadline)
+    if reconstruct_k == 1:
         path, u = [], 0
         while u != len(nodes) - 1:
             u = choices[u]
             if u != len(nodes) - 1:
                 path.append(nodes[u])
         paths = [path]
+        if k == 2:
+            paths = [path, path[:]]
     else:
         paths, state = [[], []], (0, 0)
         while state != (len(nodes) - 1,) * 2:
@@ -255,7 +312,57 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     if integer_arithmetic:
         baseline = sum(abs(int(value)) * int(coefficient) for value, coefficient in zip(f, c))
     return LossSolution(baseline + optimum, paths, list(selected),
-                        dict(seconds=time.perf_counter() - start, candidates=len(candidates),
+                        dict(seconds=time.perf_counter() - start,
+                             candidates=bound_stats.get('initial_candidates', len(candidates)),
+                             evaluated_candidates=evaluated,
+                             pruned_candidates=bound_stats.get('initial_candidates', len(candidates)) - evaluated,
+                             **bound_stats,
                              product_states=state_count, dense_product_states=len(nodes) ** k,
                              integer_dp=integer_arithmetic,
                              algorithm=f"{k}_path_l1_arrangement_dp"))
+
+
+def _solve_components(components, flow_attr, integer_weights, ignored, scaling,
+                      batch_size, max_candidates, prune_weight_pairs, deadline, start):
+    """Two paths either share one weak component or occupy two distinct ones."""
+    items, baselines = [], []
+    ignored = set(ignored)
+    common = dict(integer_weights=integer_weights, scaling=scaling, batch_size=batch_size,
+                  max_candidates=max_candidates, prune_weight_pairs=prune_weight_pairs,
+                  split_components=False, deadline=deadline)
+    for component in components:
+        omitted = ignored & set(component.edges)
+        answer = solve_l1(component, 1, flow_attr, ignored=omitted, **common)
+        baseline = sum(abs(component.edges[e][flow_attr]) * scaling.get(e, 1)
+                       for e in component.edges if e not in omitted)
+        if answer.statistics['integer_dp']:
+            baseline = sum(abs(int(component.edges[e][flow_attr])) * int(scaling.get(e, 1))
+                           for e in component.edges if e not in omitted)
+        items.append((answer.objective - baseline, answer, omitted))
+        baselines.append(baseline)
+    order = sorted(range(len(items)), key=lambda i: items[i][0])
+    first, second = (items[i] for i in order[:2])
+    optimum = first[0] + second[0]
+    paths = first[1].paths + second[1].paths
+    weights = first[1].weights + second[1].weights
+    tested, skipped, states, candidates, evaluated = 0, 0, 0, 0, 0
+    for i in order:
+        gain, single, omitted = items[i]
+        if prune_weight_pairs and single.statistics['integer_dp'] and 2 * gain >= optimum:
+            skipped += 1
+            continue
+        answer = solve_l1(components[i], 2, flow_attr, ignored=omitted, **common)
+        tested += 1
+        states += answer.statistics['product_states']
+        candidates += answer.statistics['candidates']
+        evaluated += answer.statistics['evaluated_candidates']
+        if answer.objective - baselines[i] < optimum:
+            optimum = answer.objective - baselines[i]
+            paths, weights = answer.paths, answer.weights
+    _expired(deadline)
+    return LossSolution(sum(baselines) + optimum, paths, weights,
+                        dict(seconds=time.perf_counter() - start, algorithm='component_two_path_l1_dp',
+                             components=len(components), components_tested=tested, components_pruned=skipped,
+                             candidates=candidates, evaluated_candidates=evaluated,
+                             pruned_candidates=candidates - evaluated, product_states=states,
+                             integer_dp=all(item[1].statistics['integer_dp'] for item in items)))
