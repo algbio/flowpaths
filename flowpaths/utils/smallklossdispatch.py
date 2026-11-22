@@ -54,7 +54,24 @@ def try_solve(model, *, squared=False, boundary_changes=False):
         stats.update(status="fallback", reason="late result", seconds=time.perf_counter() - start)
         return False
     paths = [list(path) for path in result.paths]
-    weights = result.weights
+    weights = [int(w) if model.weight_type is int else float(w) for w in result.weights]
+    if model.weight_type is float:
+        # Public real-weight accessors return floats. Certify that conversion
+        # does not lose more than the normal solver objective tolerance.
+        exact_load = {edge: 0 for edge in graph.edges if edge not in ignored}
+        for path, weight in zip(paths, weights):
+            for edge in zip(path, path[1:]):
+                if edge in exact_load:
+                    exact_load[edge] += smallkloss._rational(weight)
+        represented = sum(smallkloss._rational(model.edge_error_scaling.get(edge, 1)) *
+                          abs(smallkloss._rational(graph.edges[edge][model.flow_attr]) - value) ** (2 if squared else 1)
+                          for edge, value in exact_load.items())
+        gap = represented - result.objective
+        if gap > smallkloss._rational(1e-6):
+            stats.update(status="fallback", reason="real weight not representable within tolerance",
+                         seconds=time.perf_counter() - start)
+            return False
+        stats["real_weight_rounding_gap"] = float(gap)
     explained = {edge: 0 for edge in graph.edges if edge not in ignored}
     for path, weight in zip(result.paths, weights):
         for edge in zip(path, path[1:]):
@@ -86,6 +103,10 @@ def try_solve(model, *, squared=False, boundary_changes=False):
 def _ineligible(model, squared, boundary_changes):
     if type(model).__name__ != ("kLeastSquares" if squared else "kLeastAbsErrors"):
         return "subclass"
+    # Public accessors/native solvers use floats for explained flows. Beyond
+    # this range even small integer residuals may be lost during decoding.
+    if model.max_flow_value > 2 ** 50:
+        return "observation range for public float decoding"
     if model.G_internal.is_multigraph():
         return "multigraph"
     if model.k not in ((1,) if squared else (1, 2)):

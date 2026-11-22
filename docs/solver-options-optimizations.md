@@ -628,3 +628,9 @@ and objective bounds or termination thresholds use the existing formulation. An 
 `smallk_loss_dp_time_limit` (default 5 seconds) caps the attempt, which also receives at most 10% of the remaining
 model budget. Resource limits or expiry trigger the existing formulation with the remaining overall budget; they
 do not imply infeasibility. `solve_statistics["smallk_loss_dp"]` records applicability, fallback, or an exact optimum.
+
+The shortcut keeps nonstandard native solver requests on the native path: this includes cutoffs and targets in either
+options dictionary, guarded build deadlines, backend parameter dictionaries, a different objective sense, and
+nondefault tolerance settings. Their validation and termination semantics are preserved. Internal loss comparisons
+use exact integer/rational arithmetic; public real weights are floats, and dispatch falls back if that conversion
+would lose more than 1e-6 in objective. Observations above 2^50 also retain native decoding.
