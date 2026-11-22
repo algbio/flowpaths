@@ -125,7 +125,37 @@ def l1_weight_candidates(observations, coefficients, integer_weights, k, max_can
     return sorted(pairs)
 
 
-def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, parents=False, deadline=None):
+def _product_graph(outgoing, deadline=None):
+    """Only synchronized states reachable from the source pair can be useful."""
+    sink = len(outgoing) - 1
+    pending, transitions = [(0, 0)], {}
+    seen = {(0, 0)}
+    while pending:
+        _expired(deadline)
+        u, v = state = pending.pop()
+        if u == v == sink:
+            arcs = []
+        elif u < v:
+            arcs = [(a, v, e, None) for a, e in outgoing[u]]
+        elif v < u:
+            arcs = [(u, b, None, e) for b, e in outgoing[v]]
+        else:
+            arcs = [(a, b, e, h) for a, e in outgoing[u] for b, h in outgoing[v]]
+        transitions[state] = arcs
+        for a, b, _, _ in arcs:
+            target = a, b
+            if target not in seen:
+                seen.add(target)
+                pending.append(target)
+                if len(seen) > 2000000:
+                    raise ValueError("product graph exceeds the state resource limit")
+    states = sorted(seen, key=lambda pair: sum(pair), reverse=True)
+    index = {state: i for i, state in enumerate(states)}
+    rows = [[(index[a, b], e, h) for a, b, e, h in transitions[state]] for state in states]
+    return states, rows, index[0, 0]
+
+
+def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, product=None, parents=False, deadline=None):
     """Vectorized product-DAG DP over a bounded batch of weight choices."""
     integral = all(float(x).is_integer() for x in f + c) and all(
         float(x).is_integer() for weights in weight_pairs for x in weights)
@@ -154,26 +184,25 @@ def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, parents=False, deadline
         return dist[0], choices, exact_int
     second = factor * (np.abs(observed - weights[:, 1]) - zero)
     both = factor * (np.abs(observed - weights.sum(axis=1)) - zero)
-    dist = np.full((n, n, count), infinity, dtype=dtype)
-    dist[-1, -1] = 0
-    for u in range(n - 1, -1, -1):
+    states, rows, source = product
+    dist = np.full((len(states), count), infinity, dtype=dtype)
+    for position, (state, arcs) in enumerate(zip(states, rows)):
         _expired(deadline)
-        for v in range(n - 1, -1, -1):
-            if u == v == n - 1:
-                continue
-            if u < v:
-                transitions = [(a, v, first[e]) for a, e in outgoing[u]]
-            elif v < u:
-                transitions = [(u, b, second[e]) for b, e in outgoing[v]]
+        if not arcs:
+            assert state == (n - 1, n - 1)
+            dist[position] = 0
+        for target, e, h in arcs:
+            if e is None:
+                cost = second[h]
+            elif h is None:
+                cost = first[e]
             else:
-                transitions = [(a, b, both[e] if e == h else first[e] + second[h])
-                               for a, e in outgoing[u] for b, h in outgoing[v]]
-            for a, b, cost in transitions:
-                values = cost + dist[a, b]
-                if parents and values[0] < dist[u, v, 0]:
-                    choices[u, v] = (a, b)
-                dist[u, v] = np.minimum(dist[u, v], values)
-    return dist[0, 0], choices, exact_int
+                cost = both[e] if e == h else first[e] + second[h]
+            values = cost + dist[target]
+            if parents and values[0] < dist[position, 0]:
+                choices[state] = states[target]
+            dist[position] = np.minimum(dist[position], values)
+    return dist[source], choices, exact_int
 
 
 def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), scaling=None,
@@ -191,20 +220,22 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     candidates = l1_weight_candidates(f, c, integer_weights, k, max_candidates)
     if len(candidates) > max_candidates:
         raise ValueError("weight arrangement exceeds the candidate resource limit")
-    if len(nodes) ** k > 2000000:
+    product = _product_graph(outgoing, deadline) if k == 2 else None
+    state_count = len(product[0]) if product else len(nodes)
+    if state_count > 2000000:
         raise ValueError("product graph exceeds the state resource limit")
-    batch_size = min(batch_size, max(1, 2000000 // len(nodes) ** k))
+    batch_size = min(batch_size, max(1, 2000000 // state_count))
     baseline = math.fsum(abs(value) * coefficient for value, coefficient in zip(f, c))
     optimum, selected, integer_arithmetic = math.inf, None, True
     for offset in range(0, len(candidates), batch_size):
         _expired(deadline)
         batch = candidates[offset:offset + batch_size]
-        costs, _, exact_int = _fixed_l1(nodes, outgoing, f, c, batch, k, deadline=deadline)
+        costs, _, exact_int = _fixed_l1(nodes, outgoing, f, c, batch, k, product=product, deadline=deadline)
         integer_arithmetic &= exact_int
         chosen = int(np.argmin(costs))
         if costs[chosen] < optimum:
             optimum, selected = costs[chosen].item(), batch[chosen]
-    _, choices, _ = _fixed_l1(nodes, outgoing, f, c, [selected], k, parents=True, deadline=deadline)
+    _, choices, _ = _fixed_l1(nodes, outgoing, f, c, [selected], k, product=product, parents=True, deadline=deadline)
     if k == 1:
         path, u = [], 0
         while u != len(nodes) - 1:
@@ -225,5 +256,6 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
         baseline = sum(abs(int(value)) * int(coefficient) for value, coefficient in zip(f, c))
     return LossSolution(baseline + optimum, paths, list(selected),
                         dict(seconds=time.perf_counter() - start, candidates=len(candidates),
-                             product_states=len(nodes) ** k, integer_dp=integer_arithmetic,
+                             product_states=state_count, dense_product_states=len(nodes) ** k,
+                             integer_dp=integer_arithmetic,
                              algorithm=f"{k}_path_l1_arrangement_dp"))
