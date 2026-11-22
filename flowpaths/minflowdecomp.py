@@ -22,6 +22,7 @@ from flowpaths.utils import affinemfd, junctionrefinement
 from flowpaths.utils import catfishheuristic
 from flowpaths.utils import splitweights
 from flowpaths.utils import splitfreecover
+from flowpaths.utils import splitcutscan
 from flowpaths.utils import pathlp
 from flowpaths.utils import constrainedcovers
 from flowpaths.utils import constraintflow
@@ -290,6 +291,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._subpath_constraints_relaxed = subpathused.relaxed_for(
             self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        splitcutscan.validate_options(self.optimization_options)
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
         # the resolved options (without "mode")
@@ -553,6 +555,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         upper = self._incumbent_upper_bound()
         if upper is not None and upper <= k:
             self._bounds_statistics["split_decision_skipped_k"] = k
+            return None, None
+        status, model = splitcutscan.mfd_decide_k(self, k)
+        if status is not None:
+            return status, model
+        if self.time_limit - self.solve_time_elapsed <= 0:
             return None, None
         status, model = splitfreecover.mfd_decide_k(self, k)
         if status == "unknown":
@@ -1582,6 +1589,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # The mandatory-free antichain bound t + ceil(W/2) of a one-crossing cut with t edges (no ILP, see
         # flowpaths/utils/splitfreecover.py)
         self._lowerbound_k = splitfreecover.mfd_lower_bound(self, self._lowerbound_k)
+
+        # Optional non-widest one-crossing cuts and exact empty-guard pairing.
+        self._lowerbound_k = splitcutscan.mfd_lower_bound(self, self._lowerbound_k)
 
         return self._lowerbound_k
 

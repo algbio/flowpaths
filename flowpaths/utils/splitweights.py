@@ -363,19 +363,28 @@ def _dead_edges(stG, flows: dict, tolerance: float) -> set:
 
 
 def one_crossing_cuts(stG, flows: dict, tolerance: float = 0.0, max_middle: int = MAX_MIDDLE_COMPONENTS,
-                      include_level_cuts: bool = True, with_edges: bool = False) -> list:
+                      include_level_cuts: bool = True, with_edges: bool = False, deadline: float = None) -> list:
     """
     The value multisets (Counters of integer values) of the one-crossing cuts of `stG` used for the split weights
     (module documentation, §1): the maximum antichains of the closed sets of a minimum flow (leftmost, rightmost, and
     two per middle component with different in- and out-values, at most `max_middle` of them) and the level cuts whose
     edges are all exact (or dead). Returns a list of `(name, Counter)`, distinct multisets only, largest first (with
     `with_edges`, `(name, Counter, edges)`).
+    An optional absolute perf_counter `deadline` stops discovery cooperatively;
+    every returned cut is complete and valid, even if later cuts were omitted.
     """
+    def expired():
+        return deadline is not None and time.perf_counter() >= deadline
+
+    if expired():
+        return []
     dead = _dead_edges(stG, flows, tolerance)
     result = []
     seen = set()
 
     def add(name, edges):
+        if expired():
+            return
         for e in edges:
             if e not in flows and e not in dead:
                 return
@@ -387,11 +396,11 @@ def one_crossing_cuts(stG, flows: dict, tolerance: float = 0.0, max_middle: int 
 
     demand = {e for e, f in flows.items() if f > tolerance and stG.has_edge(*e)}
     zero = {e for e, f in flows.items() if f <= tolerance and stG.has_edge(*e)}
-    if demand:
+    if demand and not expired():
         lower = {e: 1 for e in demand}
         upper = {e: 0 for e in zero}
         mf = mfdbounds.min_flow(stG, lower, upper)
-        if mf is not None:
+        if mf is not None and not expired():
             width, g = mf
             R = antichains._residual_graph(stG, g, lower, upper)
             C = nx.condensation(R)
@@ -426,11 +435,15 @@ def one_crossing_cuts(stG, flows: dict, tolerance: float = 0.0, max_middle: int 
             middle = [c for c in order if not (left >> c) & 1 and c not in right_set
                       and sorted(in_values.get(c, [])) != sorted(out_values.get(c, []))]
             for c in middle[:max_middle]:
+                if expired():
+                    break
                 S2 = left | reach[c]
                 add(f"antichain_mid{c}_in", leaving(S2 & ~(1 << c)))
                 add(f"antichain_mid{c}_out", leaving(S2))
-    if include_level_cuts:
+    if include_level_cuts and not expired():
         for i, cut in enumerate(stG.get_level_cuts()):
+            if expired():
+                break
             add(f"level{i}", cut)
     result.sort(key=lambda item: -_size(item[1]))
     return result
