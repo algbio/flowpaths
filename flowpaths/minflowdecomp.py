@@ -292,6 +292,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self.G, self.subpath_constraints, length_attr, subpath_constraints_used, subpath_constraints_used_length, __name__)
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         splitcutscan.validate_options(self.optimization_options)
+        affinemfd.validate_options(self.optimization_options)
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
         # the resolved options (without "mode")

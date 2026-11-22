@@ -130,3 +130,28 @@ def test_explicit_catfish_opt_out_prevents_junction_work(monkeypatch):
     monkeypatch.setattr(model, "_solve_with_catfish", lambda: pytest.fail("explicit Catfish opt-out"))
     assert model.solve()
     replay(graph, model.get_solution())
+
+
+@pytest.mark.parametrize("name,value", [
+    ("affine_max_paths", -1), ("affine_max_paths", 2.5), ("affine_use_ilp", "yes"),
+    ("affine_time_limit", float("nan")), ("junction_refinement_time_limit", float("inf")),
+    ("optimize_with_junction_refinement", "False"),
+])
+def test_invalid_exchange_options(name, value):
+    with pytest.raises(ValueError, match=name):
+        optimize(graph_of([(("s", "t"), 1)]), opts={name: value})
+
+
+def test_native_block_uses_integer_optimum_with_required_path():
+    # All nine routes exist. Three positive rows on either side force at least three paths;
+    # the required cross-route rules out the diagonal solution and still permits a perfect matching.
+    graph = graph_of([(("s", f"a{i}", "v", f"b{i}", "t"), 2) for i in range(3)])
+    required = [[("a0", "v"), ("v", "b2")]]
+    model = optimize(graph, opts={"affine_use_ilp": True}, subpath_constraints=required)
+    assert model.solve()
+    assert model.solve_statistics["affine_native_blocks"] == 1
+    assert model.solve_statistics["affine_status"] == "certified"
+    assert model.get_objective_value() == 3
+    solution = model.get_solution()
+    assert any(path[1:4] == ["a0", "v", "b2"] for path in solution["paths"])
+    replay(graph, solution)

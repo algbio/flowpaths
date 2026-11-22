@@ -2,7 +2,8 @@
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
-from math import gcd
+from math import gcd, isfinite
+from numbers import Integral, Real
 from time import perf_counter
 
 import networkx as nx
@@ -16,6 +17,22 @@ class _Row:
     coefficients: dict
     upper: int
     counts_path: bool
+
+
+def validate_options(options):
+    """Check public route-exchange and junction option values before optimizing."""
+    for name in ("optimize_with_affine_decomposition", "affine_use_ilp", "optimize_with_junction_refinement"):
+        if name in options and not isinstance(options[name], bool):
+            raise ValueError(f"{name} must be a boolean")
+    if "affine_max_paths" in options:
+        cap = options["affine_max_paths"]
+        if isinstance(cap, bool) or not isinstance(cap, Integral) or cap < 0:
+            raise ValueError("affine_max_paths must be a nonnegative integer")
+    for name in ("affine_time_limit", "junction_refinement_time_limit"):
+        if name in options:
+            limit = options[name]
+            if isinstance(limit, bool) or not isinstance(limit, Real) or not isfinite(limit) or limit < 0:
+                raise ValueError(f"{name} must be a finite nonnegative number")
 
 
 def _check_time(deadline):
@@ -161,8 +178,9 @@ def _native(rows, variables, total, options, deadline):
     remaining = deadline-perf_counter()
     if remaining <= 0 or total > 2**40:
         return None
-    opts = dict(options, time_limit=remaining, build_time_limit=min(remaining, options.get(
-        'build_time_limit') if options.get('build_time_limit') is not None else remaining))
+    build_limit = options.get("build_time_limit")
+    opts = dict(options, time_limit=remaining, build_time_limit=remaining if build_limit is None
+                else min(remaining, build_limit))
     solver = sw.SolverWrapper(**opts)
     weights = solver.add_variables(variables, 'exchange_', lb=0, ub=total)
     support = solver.add_variables([i for i, r in enumerate(rows) if r.counts_path], 'used_', var_type='binary')
@@ -246,6 +264,7 @@ def decompose(G, flow_attr, constraints, max_paths, allow_ilp, solver_options, d
             block = blocks[groups[variables[0]]]
             values = _arithmetic(block, variables, deadline)
             if values is None and allow_ilp:
+                stats["affine_native_blocks"] = stats.get("affine_native_blocks", 0) + 1
                 values = _native(block, variables, total, solver_options, deadline)
             if values is None:
                 stats['affine_status'] = 'unresolved block'
