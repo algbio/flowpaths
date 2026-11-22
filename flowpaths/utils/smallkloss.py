@@ -218,6 +218,9 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     if k not in (1, 2) or batch_size < 1:
         raise ValueError("k must be 1 or 2 and batch_size positive")
     start = time.perf_counter()
+    # Reuse the same domain in preprocessing and every component, including
+    # when the caller supplies a one-shot iterator of ignored edges.
+    ignored = set(ignored)
     nodes, outgoing, f, c, _ = _prepare(graph, flow_attr, ignored, scaling or {})
     if k == 2 and split_components:
         components = [graph.subgraph(vertices).copy() for vertices in nx.weakly_connected_components(graph)

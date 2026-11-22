@@ -161,3 +161,13 @@ def test_mandatory_overlap_bound_can_avoid_product_graph():
     assert answer.statistics['mandatory_overlap_edges'] == 3
     assert answer.statistics['evaluated_candidates'] == 0
     assert replay(g, answer.paths, answer.weights) == 10
+
+
+def test_ignored_iterator_survives_component_factorization():
+    g = nx.DiGraph()
+    for u, v, f in [('a', 'b', 10), ('c', 'd', 3), ('e', 'f', 2)]:
+        g.add_edge(u, v, flow=f)
+    # Two routes exactly fit the only counted observations, 3 and 2.
+    answer = solve_l1(g, 2, ignored=iter([('a', 'b')]))
+    assert answer.objective == 0
+    assert replay(g, answer.paths, answer.weights, ignored=[('a', 'b')]) == 0
