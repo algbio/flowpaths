@@ -227,6 +227,17 @@ def compute_features(
     feats["smallk_loss_integral_costs"] = model in {"klae", "kls"} and all(
         math.isfinite(value) and value == int(value) and error_scaling.get(edge, 1) in (0, 1)
         for edge, value in flows.items())
+    # A two-path zero-error explanation has positive edge loads among x, y,
+    # x+y. Preserve the existing native zero certificate whenever this cheap
+    # necessary condition holds; conservation alone says nothing about k.
+    two_scope = (model == "klae" and k == 2 and bool(constraints)
+                 and feats["smallk_loss_integral_costs"]
+                 and len(flows) == m and all(error_scaling.get(e, 1) == 1 for e in inner_edges))
+    positive = sorted({int(value) for value in flows.values() if value > 0}) if two_scope else []
+    feats["two_path_loss_bounded_domain"] = bool(two_scope and m <= 128 and feats["n"] <= 128
+        and len(constraints) <= 16 and len(positive) <= 32)
+    feats["two_path_loss_zero_possible"] = (len(positive) <= 2 or
+        len(positive) == 3 and positive[0] + positive[1] == positive[2]) if two_scope else None
 
     # Cheap lower and upper bounds, and the fraction of trusted edges |T(U)|/m
     feats["lb"] = None
@@ -1142,6 +1153,13 @@ def _define_rules():
                  "feasible-only 10.36x HiGHS L1, 7.51x Gurobi L1, 26.50x Gurobi exact L2. "
                  "64 unconstrained and 60 unsupported/opt-out controls pass no-harm gates; "
                  "notes/nov22_constrained_loss_auto.md."))
+    register_auto_rule(AutoRule(
+        name="twopath_mandatory_loss_dp", keys=("optimize_with_smallk_loss_dp",),
+        models=frozenset({"klae"}),
+        mechanism="Bounded integer two-path L1 DP with full mandatory reads, when the input edge values rule out zero loss.",
+        decide=_decide_twopath_mandatory_loss_dp,
+        evidence="Prospective isolated candidate; notes/nov22_two_constrained_auto.md. Native zero-flow handling and "
+                 "the unconstrained and constrained-one-path AUTO decisions are preserved."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
@@ -1173,6 +1191,19 @@ def _decide_onepath_mandatory_loss_dp(features):
     return ({"optimize_with_smallk_loss_dp": True} if eligible else {},
             "one mandatory full-counted path with default integer witness floor" if eligible
             else "outside the constrained one-path regime")
+
+
+def _decide_twopath_mandatory_loss_dp(features):
+    eligible = (features.get("model") == "klae" and features.get("k") == 2
+                and features.get("weight_type") == "int"
+                and features.get("smallk_loss_counted_constraints", False)
+                and features.get("contiguous_full_constraints", False)
+                and not features.get("given_weights", False)
+                and features.get("two_path_loss_bounded_domain", False)
+                and features.get("two_path_loss_zero_possible") is False)
+    return ({"optimize_with_smallk_loss_dp": True} if eligible else {},
+            "bounded integer two-path full-read regime; input values exclude a zero-error fit" if eligible
+            else "outside the bounded positive-error two-path regime; preserve preceding decisions")
 
 
 def rule_given_weights_safety(key: str = "optimize_with_given_weights_safety",
