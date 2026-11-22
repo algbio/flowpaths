@@ -62,7 +62,12 @@ def test_every_option_read_by_the_code_is_registered():
     key_access = re.compile(r"optimization_options(?:\.get\(|\[)\s*[\"'](\w+)[\"']")
     keys_in_code = set()
     for path in pathlib.Path(fp.__file__).parent.rglob("*.py"):
-        keys_in_code.update(key_access.findall(path.read_text()))
+        source = path.read_text()
+        keys_in_code.update(key_access.findall(source))
+        if path.name == "splitcutscan.py":
+            # This helper reads mfd.optimization_options and supplies the shared defaults.
+            # Collect its literal call sites so an unused registered key still fails the audit.
+            keys_in_code.update(re.findall(r"""_option\(mfd,\s*["'](\w+)["']""", source))
     assert "optimize_with_safe_sequences" in keys_in_code
 
     unregistered = keys_in_code - optimizationoptions.get_known_optimization_options()
