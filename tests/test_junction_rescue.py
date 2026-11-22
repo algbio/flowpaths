@@ -1,5 +1,6 @@
 """The optional second MFDW is a bounded primal probe, never a lower bound."""
 import time
+import json
 from types import SimpleNamespace
 
 import networkx as nx
@@ -31,6 +32,9 @@ def test_native_rescue_is_valid_and_bounded(monkeypatch, solver):
     assert m._mfdw_model.is_valid_solution()
     assert len(m._mfdw_model.get_solution()["paths"]) == 2
     assert m._bounds_statistics["junction_rescue_seconds"] <= m._bounds_statistics["junction_rescue_budget"]
+    m._accept_decomposition(m._mfdw_model)
+    json.dumps(m.solve_statistics, default=str)  # acceptance must not create a cycle
+    assert m.solve_statistics["junction_rescue_native"]["mfdw_num_paths"] == 2
     m._try_junction_rescue(4)
     assert "already tried" in m._bounds_statistics["junction_rescue_status"]
 

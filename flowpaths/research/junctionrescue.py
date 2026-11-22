@@ -112,7 +112,9 @@ class JunctionRescueMFD(MinFlowDecomp):
                 finish("time limit")
                 return
             model.solve()
-            stats["junction_rescue_native"] = model.solve_statistics
+            # Acceptance aliases the child's statistics and then appends parent
+            # statistics. Snapshot here to avoid making a self-referential dict.
+            stats["junction_rescue_native"] = dict(model.solve_statistics)
             if time.perf_counter() >= deadline:
                 finish("time limit")
                 return
