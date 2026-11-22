@@ -145,6 +145,7 @@ OPTIMIZATION_OPTIONS = {
     # MinFlowDecomp
     "optimize_with_mfdw",
     "optimize_with_given_weight_quotient",
+    "given_weight_quotient_single_class_lp",
     "mfdw_time_limit",
     # MinFlowDecomp: the catfish heuristic as an upper bound and as a source of MFDW weights (see flowpaths/utils/catfishheuristic.py)
     "optimize_with_catfish",

@@ -13,8 +13,9 @@ SOLVERS = os.environ.get('QUOTIENT_SOLVERS', 'highs').split(',')
 OPT = 'optimize_with_given_weight_quotient'
 
 
-def options(quotient=True, contract=False):
+def options(quotient=True, contract=False, network=False):
     return {OPT: quotient, 'optimize_with_greedy': False,
+            'given_weight_quotient_single_class_lp': network,
             'optimize_with_unitig_contraction': contract,
             'optimize_with_symmetry_breaking_lexicographic_paths': False,
             'optimize_with_symmetry_breaking_weight_order': False,
@@ -49,7 +50,7 @@ def brute(G, weights, cap, exact, integer=False, ignored=(), additional=(), pena
     return best
 
 
-def check(G,weights,cap,kind,solver,contract=False,**kwargs):
+def check(G,weights,cap,kind,solver,contract=False,network=False,**kwargs):
     integer=all(w==round(w) for w in weights) and kwargs.pop('integer',True)
     typ=int if integer else float
     exact=kind=='fd'
@@ -58,7 +59,7 @@ def check(G,weights,cap,kind,solver,contract=False,**kwargs):
     for enabled in (False,True):
         cls=fp.kFlowDecomp if exact else fp.kLeastAbsErrors
         model=cls(G,flow_attr='flow',k=cap,weight_type=typ,solution_weights_superset=weights,
-                  optimization_options=options(enabled,contract),
+                  optimization_options=options(enabled,contract,network),
                   solver_options={'external_solver':solver,'threads':1,'time_limit':5,'tolerance':1e-6},**kwargs)
         model.solve()
         assert model.is_solved()==math.isfinite(truth),(kind,solver,truth,model.solve_statistics)
@@ -216,3 +217,62 @@ def test_natural_lp_projection_is_identical_without_label_cuts():
             assert lp.getModelStatus()==highspy.HighsModelStatus.kOptimal
             values.append(lp.getObjectiveValue())
         assert values[0]==pytest.approx(values[1],abs=1e-6)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_single_class_convex_network_lp_against_enumeration(solver):
+    rnd=random.Random(221122)
+    for trial in range(20):
+        G=nx.DiGraph()
+        G.add_edges_from([('s','a'),('a','t'),('s','b'),('b','t')])
+        if trial%2:G.add_edge('a','b')
+        nx.set_edge_attributes(G,{e:rnd.randrange(5)+rnd.choice([0,.2,.5]) for e in G.edges()},'flow')
+        w=rnd.choice([1,.7,2.5])
+        check(G,[w,w,w],rnd.choice([1,2,3]),'lae',solver,contract=bool(trial%2),network=True)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_network_lp_keeps_integer_costs_at_fractional_observations(solver):
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=.5)
+    m=fp.kLeastAbsErrors(G,flow_attr='flow',k=2,weight_type=float,solution_weights_superset=[1,1],
+        optimization_options=options(network=True),solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    m.solve()
+    assert m.is_solved() and m.get_objective_value()==pytest.approx(.5)
+    assert m.solve_statistics['given_weight_quotient_network_lp']
+    assert m.is_valid_solution()
+    if solver=='highs':
+        import highspy
+        assert all(t==highspy.HighsVarType.kContinuous for t in m.solver.solver.getLp().integrality_)
+    else:
+        assert m.solver.solver.IsMIP==0
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_network_lp_selects_integral_point_if_solver_returns_optimal_face_interior(solver):
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=.5)
+    m=fp.kLeastAbsErrors(G,flow_attr='flow',k=2,weight_type=float,solution_weights_superset=[1,1],
+        optimization_options=options(network=True),solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    engine=m._given_weight_quotient
+    original=engine._flow_values
+    # 0.5 on every arc is an actual optimal point of the interpolated-cost
+    # network LP, though not a valid unit-path count. Simulate this LP output.
+    engine._flow_values=lambda: {(*e,0):.5 for e in m.G_model.edges()} if engine.flow is None else original()
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    assert m.get_objective_value()==pytest.approx(.5)
+    assert m.solve_statistics['given_weight_quotient_integral_fallback']
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_single_class_lp_preserves_edge_cover_with_contraction(solver):
+    G=nx.DiGraph()
+    for u,v,f in [('s','a',1.1),('a','t',.3),('s','b',2.4),('b','t',.5)]:G.add_edge(u,v,flow=f)
+    truth=brute(G,[.7,.7,.7],2,False,cover=True)
+    m=fp.kLeastAbsErrors(G,flow_attr='flow',k=2,weight_type=float,solution_weights_superset=[.7,.7,.7],
+        cover_every_edge=True,optimization_options=options(contract=True,network=True),
+        solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    m.solve()
+    assert m.is_solved() and m.is_valid_solution()
+    assert m.get_objective_value()==pytest.approx(truth)

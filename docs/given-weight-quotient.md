@@ -43,3 +43,29 @@ count, model edges, build/solve time and status. Time limits include building;
 timeout incumbents can be replayed through the usual incumbent API. Full
 theory, scope counterexamples and natural-graph comparisons are recorded in
 `flowpaths-paper/notes/nov22_quotient.md`.
+
+## One weight: exact discrete convex-cost network LP
+
+The additional option `given_weight_quotient_single_class_lp=True` (also off
+by default) applies to LAE with one distinct given weight and no paid
+additional edges. It replaces h_e(q)=sum_g c_g*abs(w*q-f_g), defined on
+integer counts q, by its linear interpolation between consecutive integers.
+The successive slopes are nondecreasing. Parallel arc segments with integer
+capacities encode this interpolated cost using continuous variables and
+network conservation only. Breaks are needed just at floor(f_g/w) and its
+successor, clipped to the path-count cap. An integral optimal flow exists by
+network integrality, and its cost is exactly the original discrete cost.
+
+This is exact with arbitrary positive real fixed weight and fractional
+observations. It is **not** the continuous relaxation of absolute errors:
+for f=0.5 and w=1, that relaxation falsely attains zero, whereas the correct
+integer-count cost and this network LP attain 0.5. Edge coverage becomes an
+integer lower bound on the first segment. If an LP solver returns a
+fractional point of a degenerate optimal face, the backend selects an
+integral optimum with aggregate integer variables within the remaining
+budget; it does not round a fractional routing. The optional fast path is a
+standard discrete-convex network-flow transfer, not a new general network
+algorithm. The same lattice-interpolation principle is already used by
+`MinErrorFlow`'s fractional-observation chord and grid correction. This fast
+path adds the supplied multiplicity/source cap, a continuous segment-flow
+formulation, and reconstruction of the original fixed-weight path slots.
