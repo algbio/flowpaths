@@ -1158,8 +1158,11 @@ def _define_rules():
         models=frozenset({"klae"}),
         mechanism="Bounded integer two-path L1 DP with full mandatory reads, when the input edge values rule out zero loss.",
         decide=_decide_twopath_mandatory_loss_dp,
-        evidence="Prospective isolated candidate; notes/nov22_two_constrained_auto.md. Native zero-flow handling and "
-                 "the unconstrained and constrained-one-path AUTO decisions are preserved."))
+        evidence="80 unused original native-read RNA records: 80/80 outcomes preserved on each backend, complete "
+                 "pipeline 1.83x HiGHS/1.70x Gurobi; feasible fits 1.94x/1.66x. All10 zero fits retain native "
+                 "handling. 24 richer read controls include resource fallbacks; 836 paired calls have identical "
+                 "objectives/statuses. Existing k1/unconstrained rules and unsupported controls are unchanged; "
+                 "notes/nov22_two_constrained_auto.md."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 

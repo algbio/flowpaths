@@ -682,6 +682,17 @@ constructor-plus-solve measurements, including first native environment creation
 or fractional-cost cases are supported but were not promoted automatically from those measurements.
 
 
+The separate constrained two-path AUTO rule applies to integer `kLeastAbsErrors(k=2)`, full contiguous
+mandatory reads and the default integer witness floor, integral observed values, unit coefficients and no original
+ignored edges. Its measured scope has at most 128 vertices, 128 edges, 16 requirements and 32 distinct positive
+observations; the dispatcher still checks all other unsupported options and the shared deadline. The rule enables
+DP only when the observed positive values cannot be contained in `{x, y, x+y}` for two nonnegative weights.
+When zero loss remains possible, AUTO retains its existing validated zero-error certificate and native pipeline.
+Conserved observations alone do not prove a zero-error fit into two paths. The one-path and unconstrained AUTO
+rules are unchanged; explicit True/False still overrides AUTO. On 80 previously unused original RNA/read records,
+both backends preserved all outcomes and the complete pipeline was 1.83x/1.70x faster (HiGHS/Gurobi), including
+native controls. Richer read controls and resource fallbacks are reported in `notes/nov22_two_constrained_auto.md`.
+
 With explicit `optimize_with_smallk_loss_dp=True`, one-path models also support mandatory full contiguous subpath
 constraints by edge count (`subpath_constraints_coverage=1`, `subpath_constraints_used=1`, no length quotas).
 The route must contain every required edge and its weight must meet the ordinary `subpath_constraints_min_weight`
