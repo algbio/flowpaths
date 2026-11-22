@@ -10,6 +10,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import restrictedweights
 from flowpaths.utils import subpathused
 from flowpaths.utils import givenweightquotient
+from flowpaths.utils import timebudget
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # storing some defaults
@@ -149,6 +150,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         """
 
         utils.logger.info(f"{__name__}: START initializing with graph id = {utils.fpid(G)}, k = {k}")
+        timebudget.start(self, solver_options)
 
         # Handling node-weighted graphs
         self.flow_attr_origin = flow_attr_origin
