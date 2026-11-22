@@ -623,7 +623,7 @@ With these options, `walk_domain_completeness_certified` is `True`: the model is
 and real weights, ignored elements, and node or edge observations. The squared-loss program requires zero or unit
 error scaling and an exact objective: HiGHS's default piecewise-linear objective keeps its existing solver path.
 
-Annotations, coverage constraints, given weights, additional edges or boundaries, external paths, trusted edges,
+Annotations, hard edge coverage, given weights, additional edges or boundaries, external paths, extra trusted edges,
 and objective bounds or termination thresholds use the existing formulation. An explicit `False` disables dispatch.
 `smallk_loss_dp_time_limit` (default 5 seconds) caps the attempt, which also receives at most 10% of the remaining
 model budget. Resource limits or expiry trigger the existing formulation with the remaining overall budget; they
@@ -646,3 +646,12 @@ calls solved in both arms. Full-panel solved counts were unchanged (381/400 and 
 ratios were only 1.0008x and 1.0050x because the expensive controls are outside the rule's scope. These are cold
 constructor-plus-solve measurements, including first native environment creation. Explicitly requested real-weight
 or fractional-cost cases are supported but were not promoted automatically from those measurements.
+
+
+With explicit `optimize_with_smallk_loss_dp=True`, one-path models also support mandatory full contiguous subpath
+constraints by edge count (`subpath_constraints_coverage=1`, `subpath_constraints_used=1`, no length quotas).
+The route must contain every required edge and its weight must meet the ordinary `subpath_constraints_min_weight`
+floor, including the default real-weight floor. Pruning preserves original terminals and the zero-load cost of every
+removed edge. A structural infeasibility certificate returns `False` from `solve()` and status `kInfeasible`, with
+no incumbent. Partial/length-qualified constraints and differently qualified witnesses keep the native formulation.
+This constrained extension is opt-in only: the established unconstrained AUTO rule is unchanged.

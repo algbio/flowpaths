@@ -887,6 +887,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Hook of the component split (see flowpaths/utils/componentsplit.py, called from the constructor)
         return componentsplit.kLeastAbsErrorsAdapter()
 
+    def solve(self) -> bool:
+        if getattr(self, "_smallk_loss_infeasible", False):
+            return False
+        return super().solve()
+
     def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
         self._install_loss_solution(paths, weights, errors)
 
