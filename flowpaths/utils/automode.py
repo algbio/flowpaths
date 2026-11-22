@@ -1041,7 +1041,8 @@ def _define_rules():
         decide=_decide_smallk_loss_dp,
         evidence="Natural k=width, integer weights, integral observations and unit loss scaling; frozen source/width "
                  "panel in notes/nov22_loss_integration.md. Half A: all 204/334 eligible HiGHS/Gurobi cases solved, "
-                 "3.01x/2.64x aggregate speedup. Half-B promotion gate recorded separately."))
+                 "3.01x/2.64x aggregate speedup. Untouched half B: eligible 165/263 solved in both arms, "
+                 "5.35x/4.51x; all 381/400 and 388/400 solved unchanged. Controls passed the frozen gates."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
