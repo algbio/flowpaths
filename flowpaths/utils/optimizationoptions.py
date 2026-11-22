@@ -159,6 +159,8 @@ OPTIMIZATION_OPTIONS = {
     "affine_use_ilp",
     "optimize_with_junction_refinement",
     "junction_refinement_time_limit",
+    "optimize_with_junction_mfdw_rescue",
+    "junction_mfdw_rescue_time_limit",
     "catfish_mfdw_weights",
     # MinFlowDecomp with contiguous subpath constraints: the bridge reduction of Williams et al. as an upper bound (see
     # flowpaths/utils/fdscsafety.py)

@@ -651,6 +651,13 @@ def _decide_junction_mfd(f):
             eligible)
 
 
+def _decide_junction_rescue(f):
+    eligible = _hard_integer_mfd(f)
+    return ({"optimize_with_junction_mfdw_rescue": eligible},
+            "hard integer MFD; runtime requires improved gap-one witness and a new MFDW weight" if eligible
+            else "outside refinement gate", eligible)
+
+
 def _decide_split_cut_scan(f):
     eligible = _hard_integer_mfd(f)
     return ({"use_split_cut_scan_lowerbound": eligible}, "hard integer MFD cut search" if eligible else
@@ -938,6 +945,10 @@ def _define_rules():
         name="junction_refinement", keys=("optimize_with_junction_refinement",), models=frozenset({"mfd"}),
         mechanism="Reassign complete path segments at one or two junctions of the Catfish witness.",
         decide=_decide_junction_mfd, evidence="November development candidate, 0.4 s maximum."))
+    register_auto_rule(AutoRule(
+        name="junction_mfdw_rescue", keys=("optimize_with_junction_mfdw_rescue",), models=frozenset({"mfd"}),
+        mechanism="One bounded primal MFDW retry after refinement adds a new weight at gap one.",
+        decide=_decide_junction_rescue, evidence="November A3 development candidate, at most 10 s / 20% remaining."))
     register_auto_rule(AutoRule(
         name="split_cut_scan", keys=("use_split_cut_scan_lowerbound",), models=frozenset({"mfd"}),
         mechanism="Check necessary pairings at additional one-crossing cuts.",

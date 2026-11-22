@@ -21,7 +21,8 @@ class _Row:
 
 def validate_options(options):
     """Check public route-exchange and junction option values before optimizing."""
-    for name in ("optimize_with_affine_decomposition", "affine_use_ilp", "optimize_with_junction_refinement"):
+    for name in ("optimize_with_affine_decomposition", "affine_use_ilp", "optimize_with_junction_refinement",
+                 "optimize_with_junction_mfdw_rescue"):
         if name in options and not isinstance(options[name], bool):
             raise ValueError(f"{name} must be a boolean")
     if "affine_max_paths" in options:

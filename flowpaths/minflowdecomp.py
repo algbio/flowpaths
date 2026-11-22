@@ -64,6 +64,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # Improve a valid Catfish witness by reassigning its path segments at two junctions.
     optimize_with_junction_refinement = False
     junction_refinement_time_limit = 0.4
+    # One primal-only MFDW retry after refinement introduces a new weight at gap one.
+    optimize_with_junction_mfdw_rescue = False
+    junction_mfdw_rescue_time_limit = 10.0
     # "union": one MFDW with W = the default weights and catfish's weights; "second_run": the default MFDW, then a second
     # MFDW with W = catfish's weights and the flow values, below the best decomposition found
     catfish_mfdw_weights = "union"
@@ -293,6 +296,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         splitcutscan.validate_options(self.optimization_options)
         affinemfd.validate_options(self.optimization_options)
+        rescue_cap = self.optimization_options.get("junction_mfdw_rescue_time_limit", self.junction_mfdw_rescue_time_limit)
+        if isinstance(rescue_cap, bool) or not isinstance(rescue_cap, (int, float)) or not math.isfinite(rescue_cap) or rescue_cap < 0:
+            raise ValueError("junction_mfdw_rescue_time_limit must be finite and nonnegative")
         # A copy of the options. With the auto mode (optimization_options={"mode": "auto"}, see utils/automode.py), the
         # options that the user did not set are chosen from features of the graph; the models created internally receive
         # the resolved options (without "mode")
@@ -319,6 +325,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._given_weights_model = None
         self._source_flow = None
         self._mfdw_model = None
+        self._junction_original_mfdw = None
+        self._junction_rescue_used = False
         self._catfish_model = None
         self._heuristic_model = None
         self._fdsc_model = None
@@ -438,7 +446,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # Refining first can make that native search harder even with a smaller
         # incumbent. The valid refined witness is still available to the k-loop.
         if refine and self._catfish_model is not None:
+            before_refinement = self._incumbent_upper_bound()
             self._refine_catfish_incumbent()
+            if self.optimization_options.get("optimize_with_junction_mfdw_rescue", self.optimize_with_junction_mfdw_rescue):
+                self._rescue_junction_mfdw(before_refinement)
 
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges. With subpath constraints, at most one more path per constraint: if a
@@ -1227,13 +1238,67 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 weights = sorted(set(catfish_weights) | {int(round(f)) for f in flows.values() if f > 0})
                 self._run_mfdw(lowerbound, None if upperbound is None else upperbound - 1, weights, key="mfdw_catfish")
 
-    def _run_mfdw(self, lowerbound: int, upperbound: int, weights: list, key: str):
+    def _rescue_junction_mfdw(self, previous_upper):
+        """One primal-only retry when refinement adds a weight and leaves exactly gap one."""
+        start = time.perf_counter()
+        stats = self._bounds_statistics
+
+        def finish(status):
+            stats["junction_rescue_status"] = status
+            stats["junction_rescue_seconds"] = time.perf_counter() - start
+
+        original = self._junction_original_mfdw
+        if self._junction_rescue_used or original is None:
+            finish("already tried or no original MFDW")
+            return
+        if (self.weight_type is not int or self.flow_attr_origin != "edge" or self.subpath_constraints
+                or self.edges_to_ignore or self._catfish_model is None
+                or self.optimization_options.get("catfish_mfdw_weights", self.catfish_mfdw_weights) != "union"):
+            finish("out of scope")
+            return
+        current, lower = self._incumbent_upper_bound(), self.get_lowerbound_k()
+        stats.update(junction_rescue_previous_upper=previous_upper, junction_rescue_upper=current,
+                     junction_rescue_lower=lower)
+        if previous_upper is None or current is None or current >= previous_upper or current - lower != 1:
+            finish("no strict improvement at gap one")
+            return
+        cap = self.optimization_options.get("junction_mfdw_rescue_time_limit", self.junction_mfdw_rescue_time_limit)
+        budget = min(10.0, cap, 0.2 * max(0, self.time_limit - self.solve_time_elapsed))
+        deadline = min(start + budget, self.solve_time_start + self.time_limit)
+        if budget <= 0:
+            finish("time limit or disabled cap")
+            return
+        flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+        values = set(mfdbounds.get_mfdw_default_weights(flows)) | set(self._catfish_model.get_weights())
+        if self._heuristic_model is not None:
+            values.update(self._heuristic_model.get_weights())
+        added = values - original[2]
+        if not added:
+            finish("no new weight")
+            return
+        if time.perf_counter() >= deadline:
+            finish("time limit")
+            return
+        self._junction_rescue_used = True
+        constraint_lower = min(lower, original[0]) if original[0] is not None else lower
+        stats.update(junction_rescue_new_weights=sorted(added), junction_rescue_budget=budget,
+                     junction_rescue_constraint_lower=constraint_lower, junction_rescue_constraint_upper=current - 1)
+        self._run_mfdw(constraint_lower, current - 1, sorted(values), key="junction_rescue_mfdw",
+                       deadline=deadline, validate_solution=True)
+        finish("time limit" if time.perf_counter() >= deadline else
+               "improved" if self._incumbent_upper_bound() < current else "no improved primal")
+
+    def _run_mfdw(self, lowerbound: int, upperbound: int, weights: list, key: str, *,
+                  deadline: float = None, validate_solution: bool = False):
         """One MFDW model (weights `weights`, default if None) within the remaining time and `mfdw_time_limit`; if it
         finds a decomposition with fewer paths than the current incumbent, it becomes `self._mfdw_model`. The
         statistics are prefixed by `key` (`mfdw_*`, or `mfdw_catfish_*` for the second run)."""
         mfdw_solver_options = copy.deepcopy(self.solver_options)
         mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
         remaining_time = self.time_limit - self.solve_time_elapsed
+        if deadline is not None:
+            deadline = min(deadline, self.solve_time_start + self.time_limit)
+            remaining_time = min(remaining_time, deadline - time.perf_counter())
         if remaining_time <= 0:
             utils.logger.info(f"{__name__}: time limit reached, not solving MFDW")
             return
@@ -1247,19 +1312,35 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 lowerbound=lowerbound,
                 upperbound=upperbound,
                 solver_options=mfdw_solver_options,
+                **({"deadline": deadline} if deadline is not None else {}),
             )
         except ValueError as e:
             utils.logger.info(f"{__name__}: not solving MFDW: {e}")
             return
+        if key == "mfdw" and self.optimization_options.get("optimize_with_junction_mfdw_rescue", self.optimize_with_junction_mfdw_rescue):
+            # The complete actual domain also covers weights=None and default generation.
+            self._junction_original_mfdw = (lowerbound, upperbound, frozenset(mfdw_model.weights))
+        if deadline is not None and time.perf_counter() >= deadline:
+            return
         mfdw_model.solve()
         self._bounds_statistics.update({key + k[len("mfdw"):]: v for k, v in mfdw_model.solve_statistics.items()})
+        if deadline is not None and time.perf_counter() >= deadline:
+            return
         if mfdw_model.is_solved():
+            if validate_solution and not mfdw_model.is_valid_solution(tolerance=self.solver_options.get("tolerance", 1e-6)):
+                self._bounds_statistics[key + "_invalid_primal"] = True
+                return
+            if deadline is not None and time.perf_counter() >= deadline:
+                return
             num_paths = len(mfdw_model.get_solution()["paths"])
             utils.logger.info(f"{__name__}: MFDW ({key}) found a flow decomposition with {num_paths} paths (lower bound {lowerbound})")
             if num_paths < lowerbound:
                 utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
             incumbent = self._best_incumbent()
-            if incumbent is None or num_paths < len(incumbent.get_solution()["paths"]):
+            improves = incumbent is None or num_paths < len(incumbent.get_solution()["paths"])
+            if deadline is not None and time.perf_counter() >= deadline:
+                return
+            if improves:
                 self._mfdw_model = mfdw_model
         else:
             utils.logger.info(f"{__name__}: MFDW ({key}) found no flow decomposition (status {mfdw_model.solve_statistics.get('mfdw_status')})")
