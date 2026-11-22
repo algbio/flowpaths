@@ -670,3 +670,11 @@ would lose more than 1e-6 in objective. Observations above 2^50 also retain nati
 In AUTO mode, the rule is restricted to the measured regime: integer path weights, integral observations, zero/unit
 loss scaling, and the path counts above (exact kLS with Gurobi). Other supported cases remain available through an
 explicit True option. The static default mode is unchanged.
+
+
+The frozen natural-k validation used 472 noisy DAGs from eight sources, including ineligible larger-k controls.
+On the untouched seven-source half B, eligible calls were 5.35x faster with HiGHS and 4.51x with Gurobi; all eligible
+calls solved in both arms. Full-panel solved counts were unchanged (381/400 and 388/400), and full-panel runtime
+ratios were only 1.0008x and 1.0050x because the expensive controls are outside the rule's scope. These are cold
+constructor-plus-solve measurements, including first native environment creation. Explicitly requested real-weight
+or fractional-cost cases are supported but were not promoted automatically from those measurements.
