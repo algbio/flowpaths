@@ -27,9 +27,10 @@ def make(solver, network=True, **kwargs):
 
 @pytest.mark.parametrize('solver', SOLVERS)
 @pytest.mark.parametrize('network', [False, True])
-def test_objective_cutoff_on_both_backends(solver, network):
-    for cutoff, feasible in [(.25, False), (1, True)]:
-        m = make(solver, network, solver_options={'objective_cutoff': cutoff})
+@pytest.mark.parametrize('source', ['solver_options', 'optimization_options'])
+def test_objective_cutoff_on_both_backends(solver, network, source):
+    for cutoff, feasible in [(.25, False), (.5, True), (1, True)]:
+        m = make(solver, network, **{source:{'objective_cutoff':cutoff}})
         assert m.solve() == feasible
         if feasible:
             assert m.get_objective_value() == pytest.approx(.5, abs=1e-6)
@@ -39,12 +40,14 @@ def test_objective_cutoff_on_both_backends(solver, network):
 
 
 @pytest.mark.parametrize('solver', SOLVERS)
-def test_target_repeat_and_slot_order(solver):
-    m = make(solver, solver_options={'objective_target': 1})
+@pytest.mark.parametrize('source', ['solver_options', 'optimization_options'])
+def test_target_repeat_and_slot_order(solver, source):
+    m = make(solver, **{source:{'objective_target':1}})
     assert m.solve() and m.solve()
     assert m.get_objective_value() == pytest.approx(.5)
     assert m.get_solution(False)['weights'] == [1., 1.]
     assert m.is_valid_solution()
+    assert m.solve_statistics['milp_solver_status_for_num_paths_2'] in ('kOptimal',2,'kObjectiveTarget')
 
 
 @pytest.mark.parametrize('solver', SOLVERS)
@@ -148,3 +151,38 @@ def test_unsupported_domains_preserve_labeled_api(solver, domain):
         assert m.solve() and m.is_valid_solution()
         values.append(m.get_objective_value())
     assert values[0] == pytest.approx(values[1], abs=1e-6)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_paid_additional_edges_use_integral_class_flow(solver):
+    G = nx.DiGraph()
+    G.add_edges_from([('s','a'),('a','t'),('s','b'),('b','t')],flow=1)
+    m = fp.kLeastAbsErrors(G,'flow',k=2,weight_type=int,solution_weights_superset=[1,1],
+        additional_edges=[('a','b')], additional_edges_lambda=.5,
+        optimization_options={OPTION:True,'given_weight_quotient_single_class_lp':True},
+        solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    assert not m.solve_statistics['given_weight_quotient_network_lp']
+    assert m.solve() and m.is_valid_solution()
+    assert m.get_objective_value() == pytest.approx(0)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+def test_exact_y_to_v_keeps_original_paths(solver):
+    G = nx.DiGraph()
+    for u,v,f in [('s','a',1),('a','v',1),('s','b',2),('b','v',2),('v','t',3)]:
+        G.add_edge(u,v,flow=f)
+    values = []
+    for enabled in [False,True]:
+        m = fp.kFlowDecomp(G,'flow',k=3,weight_type=int,solution_weights_superset=[1,1,2],
+            optimization_options={OPTION:enabled,'optimize_with_y_to_v_contraction':True},
+            solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+        assert m.solve() and m.is_valid_solution()
+        assert not m.contraction.is_identity
+        values.append(m.solver.get_objective_value())
+    assert values == pytest.approx([2,2])
+
+
+def test_annotations_keep_the_existing_public_argument_restriction():
+    for enabled in [False,True]:
+        with pytest.raises(ValueError, match='annotated_paths cannot be combined'):
+            make('highs', optimization_options={OPTION:enabled}, annotated_paths=[['s','t']])
