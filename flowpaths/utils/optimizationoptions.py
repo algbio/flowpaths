@@ -19,7 +19,8 @@ from flowpaths.utils.logging import logger
 OPTIMIZATION_OPTIONS = {
     # "default" (the static defaults below) or "auto" (the feature-based choice, see flowpaths/utils/automode.py)
     "mode",
-    # Exact unconstrained small-k loss DP (DAG kLAE: k <= 2; exact kLS: k = 1).
+    # Exact small-k loss DP (DAG kLAE: k <= 2; exact kLS: k = 1), including
+    # one path with mandatory full contiguous constraints.
     "optimize_with_smallk_loss_dp",
     "smallk_loss_dp_time_limit",
     # kLeastAbsErrors with fixed annotated weights: the residual reformulation (flowpaths/utils/annotatedpaths.py)

@@ -688,7 +688,10 @@ The route must contain every required edge and its weight must meet the ordinary
 floor, including the default real-weight floor. Pruning preserves original terminals and the zero-load cost of every
 removed edge. A structural infeasibility certificate returns `False` from `solve()` and status `kInfeasible`, with
 no incumbent. Partial/length-qualified constraints and differently qualified witnesses keep the native formulation.
-This research branch additionally evaluates a separate constrained AUTO rule for integer weights, integral observations,
-zero/unit coefficients and the default integer witness floor, with full mandatory counted-edge constraints. It leaves
-the established unconstrained C2 decision unchanged. Promotion awaits the frozen actual-AUTO original-RNA transfer
-and unsupported/control panel recorded in `notes/nov22_constrained_loss_auto.md`.
+AUTO also enables a separate constrained rule for integer weights, integral observations, zero/unit coefficients and
+the default integer witness floor, with full mandatory contiguous counted-edge constraints. It leaves the established
+unconstrained C2 decision unchanged. In the prospective normal-API validation, 100 new original RNA graph/constraint
+records gave identical outcomes in both arms (48 positive optima, 52 infeasible), with feasible-fit aggregate speedups
+of 10.36x for HiGHS L1, 7.51x for Gurobi L1 and 26.50x for exact Gurobi L2. All 64 unconstrained and 60 unsupported
+or opt-out controls preserved outcomes and passed the frozen no-harm gates. Timings include cold construction,
+solution and independent validation. The record is `notes/nov22_constrained_loss_auto.md`.

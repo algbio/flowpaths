@@ -1137,9 +1137,11 @@ def _define_rules():
         models=frozenset({"klae", "kls"}),
         mechanism="A forced-edge DAG reduction and exact one-path loss DP handle mandatory contiguous constraints.",
         decide=_decide_onepath_mandatory_loss_dp,
-        evidence="Experimental frozen candidate: opt-in public API agrees on 705 original RNA graphs and a "
-                 "prospective constructed-constraint transfer panel. Actual AUTO on new original RNA constraints "
-                 "and no-harm controls must pass before promotion; notes/nov22_constrained_loss_auto.md."))
+        evidence="Actual AUTO on 100 prospectively selected original RNA records, default integer witness floor: "
+                 "100/100 certified in each arm (48 positive optima, 52 infeasible), no disagreements; "
+                 "feasible-only 10.36x HiGHS L1, 7.51x Gurobi L1, 26.50x Gurobi exact L2. "
+                 "64 unconstrained and 60 unsupported/opt-out controls pass no-harm gates; "
+                 "notes/nov22_constrained_loss_auto.md."))
     # Placeholder: the given-weights safety R_agg (flowpaths/research, notes/09 §1) is registered here once it is an
     # option of the models, e.g. register_auto_rule(rule_given_weights_safety(), before="tight_weight_bounds").
 
