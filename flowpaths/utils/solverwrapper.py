@@ -1073,11 +1073,23 @@ class SolverWrapper:
             except Exception:
                 return False
 
-        # HiGHS: best-effort incumbent check under time limit.
+        # HiGHS can expose a finite (often zero) objective and a full-sized
+        # zero value vector after a timeout with NO primal solution. Neither
+        # object establishes feasibility. Its native primal status is defined
+        # for LPs and MIPs alike (for a MIP it concerns the integer incumbent).
+        # Do not require a dual solution or a finite MIP gap: feasible LPs need
+        # neither, and an incumbent may exist without a useful dual bound.
         try:
+            info = self.solver.getInfo()
+            if not info.valid or info.primal_solution_status != highspy.SolutionStatus.kSolutionStatusFeasible:
+                return False
+            solution = self.solver.getSolution()
+            if not solution.value_valid:
+                return False
             objective_value = float(self.solver.getObjectiveValue())
-            variable_values = self.solver.allVariableValues()
-            return math.isfinite(objective_value) and len(variable_values) > 0
+            variable_values = solution.col_value
+            return math.isfinite(objective_value) and len(variable_values) == self.solver.getNumCol() \
+                and all(math.isfinite(value) for value in variable_values)
         except Exception:
             return False
 

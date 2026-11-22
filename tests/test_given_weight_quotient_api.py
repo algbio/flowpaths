@@ -186,3 +186,29 @@ def test_annotations_keep_the_existing_public_argument_restriction():
     for enabled in [False,True]:
         with pytest.raises(ValueError, match='annotated_paths cannot be combined'):
             make('highs', optimization_options={OPTION:enabled}, annotated_paths=[['s','t']])
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('network',[False,True])
+def test_build_limit_uses_the_documented_float_contract(solver,network):
+    for enabled in [False,True]:
+        # None is not an unrestricted sentinel in this SolverWrapper version.
+        # Both public routes preserve its rejection; omitted/infinity work.
+        with pytest.raises(TypeError):
+            make(solver,network,optimization_options={OPTION:enabled},
+                 solver_options={'build_time_limit':None})
+        for solver_options in [{},{'build_time_limit':float('inf')}]:
+            m=make(solver,network,optimization_options={OPTION:enabled},solver_options=solver_options)
+            assert m.solve() and m.get_objective_value()==pytest.approx(.5)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_auto_and_lp_flag_alone_keep_the_backend_off(solver):
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=.5)
+    for opts in [{'mode':'auto'}, {'mode':'auto','given_weight_quotient_single_class_lp':True}]:
+        m=fp.kLeastAbsErrors(G,'flow',k=2,weight_type=float,solution_weights_superset=[1,1],
+            optimization_options=opts,
+            solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+        assert not hasattr(m,'_given_weight_quotient')
+        assert m.solve() and m.get_objective_value()==pytest.approx(.5)
