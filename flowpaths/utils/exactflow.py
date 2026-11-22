@@ -694,8 +694,9 @@ def _remember_decomposition(record: dict, source: str, paths: list, weights: lis
 
 def install_solver(model, objective_value: float):
     """Sets `model.solver` to a `CertifiedSolver` (see `_install_exact_flow_certificate` of the models)."""
+    from flowpaths.utils.solverwrapper import SolverWrapper
     solver_options = getattr(model, "solver_options", None) or {}
-    model.solver = CertifiedSolver(objective_value, solver_options.get("external_solver", "highs"),
+    model.solver = CertifiedSolver(objective_value, solver_options.get("external_solver", SolverWrapper.external_solver),
                                    solver_options.get("time_limit", float("inf")))
 
 

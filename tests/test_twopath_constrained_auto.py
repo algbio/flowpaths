@@ -84,3 +84,31 @@ def test_explicit_optin_and_exhausted_resource_budget(solver):
     b=fit(graph(),solver,optimization_options={'smallk_loss_dp_time_limit':0})
     assert b.solve() and b.is_valid_solution()
     assert b.solve_statistics['smallk_loss_dp']['status']=='skipped'
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('integer',[True,False])
+def test_default_solver_dictionary_and_omitted_weight_type(monkeypatch,solver,integer):
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    monkeypatch.setattr(SolverWrapper,'threads',1)
+    monkeypatch.setattr(SolverWrapper,'external_solver',solver)
+    kw={'weight_type':int} if integer else {}
+    a=fp.kLeastAbsErrors(graph(),'flow',2,subpath_constraints=[[('s','a')]],
+        optimization_options={'mode':'auto'},**kw)
+    assert a.solve() and a.is_valid_solution()
+    assert a.solver.external_solver==solver
+    assert (a.solve_statistics.get('smallk_loss_dp',{}).get('status')=='optimal')==integer
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+def test_late_false_infeasibility_must_fall_back(monkeypatch,solver):
+    import time
+    from flowpaths.utils import twopathconstraints
+    def late(*args,**kwargs):
+        time.sleep(.003)
+        return None,{}
+    monkeypatch.setattr(twopathconstraints,'solve',late)
+    a=fit(graph(),solver,optimization_options={'smallk_loss_dp_time_limit':.001})
+    assert a.solve() and a.is_valid_solution()
+    assert a.solve_statistics['smallk_loss_dp']['status']=='fallback'
+    assert not getattr(a,'_smallk_loss_infeasible',False)
