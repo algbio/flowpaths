@@ -350,6 +350,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._reuse_auto_mode_st_graph()
 
         if self.optimization_options.get("optimize_with_affine_decomposition", self.optimize_with_affine_decomposition):
+            # The public constrained-width option requests a separately recorded cover
+            # bound. Compute it through its normal cached path even if affine closes k.
+            if self._uses_constrained_width():
+                self.get_lowerbound_k()
             certificate = self._affine_certificate()
             if certificate is not None:
                 k = len(certificate.get_solution()["paths"])
