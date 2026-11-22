@@ -88,7 +88,7 @@ def _expired(deadline):
 
 
 def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
-                      ignored=(), scaling=None, deadline=None):
+                      ignored=(), scaling=None, deadline=None, minimum_weight=0):
     """Exact quadratic loss for one path with unit/zero loss coefficients.
 
     For a path with L counted edges and observation sum B, its gain over the
@@ -96,6 +96,7 @@ def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
     other path for all w>=0, so a longest-sum DP indexed by L suffices.
     """
     start = time.perf_counter()
+    minimum_weight = _weight_floor(minimum_weight, integer_weights)
     nodes, outgoing, f, c, _ = _prepare(graph, flow_attr, ignored, scaling or {})
     if any(value not in (0, 1) for value in c):
         raise ValueError("the length-indexed quadratic DP requires coefficients in {0,1}")
@@ -115,14 +116,14 @@ def solve_one_squared(graph, flow_attr="flow", *, integer_weights=True,
     sink = len(nodes) - 1
     candidates = []
     for length, total in best[sink].items():
-        mean = max(0, Fraction(total, length)) if length else 0
+        mean = max(minimum_weight, Fraction(total, length)) if length else minimum_weight
         if integer_weights:
             for weight in {math.floor(mean), math.ceil(mean)}:
                 candidates.append((baseline + length * weight * weight - 2 * total * weight, weight, length))
         else:
             # Compare exact gains; subtracting nearly equal floating squares can
             # erase even a large absolute gap and choose the wrong path/weight.
-            candidates.append((baseline - total * mean, mean, length))
+            candidates.append((baseline + length * mean * mean - 2 * total * mean, mean, length))
     objective, weight, length = min(candidates)
     path, vertex = [], sink
     while vertex:
@@ -236,9 +237,16 @@ def _fixed_l1(nodes, outgoing, f, c, weight_pairs, k, *, product=None, parents=F
     return dist[source], choices, exact_int
 
 
+def _weight_floor(value, integer_weights):
+    if not math.isfinite(value) or value < 0:
+        raise ValueError("minimum path weight must be finite and nonnegative")
+    value = _rational(value)
+    return math.ceil(value) if integer_weights else value
+
+
 def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), scaling=None,
              batch_size=256, max_candidates=200000, prune_weight_pairs=True,
-             split_components=True, deadline=None):
+             split_components=True, deadline=None, minimum_weight=0):
     """Exact one/two-path L1 optimization on a DAG; no native solver needed.
 
     Integral costs fitting int64 use vectorized integer arithmetic. Other finite
@@ -248,6 +256,9 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
     """
     if k not in (1, 2) or batch_size < 1:
         raise ValueError("k must be 1 or 2 and batch_size positive")
+    minimum_weight = _weight_floor(minimum_weight, integer_weights)
+    if k != 1 and minimum_weight:
+        raise ValueError("a positive minimum weight is supported only for one path")
     start = time.perf_counter()
     # Reuse the same domain in preprocessing and every component, including
     # when the caller supplies a one-shot iterator of ignored edges.
@@ -261,6 +272,8 @@ def solve_l1(graph, k=1, flow_attr="flow", *, integer_weights=True, ignored=(), 
             return _solve_components(components, flow_attr, integer_weights, ignored, scaling or {},
                                      batch_size, max_candidates, prune_weight_pairs, deadline, start)
     candidates = l1_weight_candidates(f, c, integer_weights, k, max_candidates)
+    if minimum_weight:
+        candidates = sorted({(max(w, minimum_weight),) for w, in candidates})
     if len(candidates) > max_candidates:
         raise ValueError("weight arrangement exceeds the candidate resource limit")
     bound_stats = {}

@@ -871,6 +871,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         - `"incumbent_true_objective_value"`: if the solver stopped at the time limit with a feasible incumbent,
           the least-squares objective value of this incumbent, computed exactly from its paths and weights.
         """
+        if getattr(self, "_smallk_loss_infeasible", False):
+            return False
         solved = super().solve()
         split = getattr(self, "_component_split", None)
         if solved:
