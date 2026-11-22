@@ -81,3 +81,13 @@ def test_missing_or_infeasible_primal_metadata_is_conservative(valid,value_valid
         getObjectiveValue=lambda:0.,getNumCol=lambda:1,allVariableValues=lambda:[0.])
     m.get_model_status = lambda:'kTimeLimit'
     assert not m.has_feasible_solution()
+
+
+def test_feasible_fractional_lp_needs_neither_dual_nor_mip_information():
+    m=SolverWrapper(external_solver='highs',threads=1,time_limit=5)
+    m.solver=SimpleNamespace(
+        getInfo=lambda:SimpleNamespace(valid=True,primal_solution_status=2),
+        getSolution=lambda:SimpleNamespace(value_valid=True,col_value=[.5]),
+        getObjectiveValue=lambda:.5,getNumCol=lambda:1)
+    m.get_model_status=lambda:'kTimeLimit'
+    assert m.has_feasible_solution()
