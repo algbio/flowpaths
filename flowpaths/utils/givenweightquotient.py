@@ -20,9 +20,13 @@ OPTION = 'optimize_with_given_weight_quotient'
 def setup(model):
     if not model.optimization_options.get('optimize_with_given_weight_quotient', False):
         return False
+    # Exact identity matters: subclasses may add constraints in their encoder.
+    # Runtime imports avoid the constructor modules' import cycle.
+    from flowpaths.kflowdecomp import kFlowDecomp
+    from flowpaths.kleastabserrors import kLeastAbsErrors
     weights = getattr(model, 'solution_weights_superset', None)
     reason = None
-    if type(model).__name__ not in ('kLeastAbsErrors', 'kFlowDecomp'):
+    if type(model) not in (kLeastAbsErrors, kFlowDecomp):
         reason = 'unsupported model'
     elif weights is None or not weights:
         reason = 'given weights required'
@@ -54,9 +58,10 @@ def setup(model):
 
 class GivenWeightQuotient:
     def __init__(self, model):
+        from flowpaths.kflowdecomp import kFlowDecomp
         start = time.perf_counter()
         self.model = model
-        self.exact = type(model).__name__ == 'kFlowDecomp'
+        self.exact = type(model) is kFlowDecomp
         self.counts = collections.Counter(model.solution_weights_superset)
         self.weights = list(self.counts)
         self.incumbent = None
