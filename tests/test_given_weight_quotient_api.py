@@ -266,3 +266,28 @@ def test_decoded_objective_controls_cutoff_and_target_boundary(solver,boundary,k
         assert m.get_incumbent_objective_value()==pytest.approx(.5)
     else:
         assert m.is_valid_solution() and m.get_objective_value()==pytest.approx(.5)
+
+
+@pytest.mark.parametrize('solver',SOLVERS)
+@pytest.mark.parametrize('kind',['fd','lae'])
+def test_same_named_subclass_keeps_its_own_constraints(solver,kind):
+    base=fp.kFlowDecomp if kind=='fd' else fp.kLeastAbsErrors
+    encoder='_encode_flow_decomposition_with_given_weights' if kind=='fd' else \
+            '_encode_leastabserrors_decomposition_with_given_weights'
+    def encode(self):
+        getattr(base,encoder)(self)
+        self.solver.add_constraint(self.solver.quicksum(self.edge_vars.values())==0)
+    # Same __name__ as the supported model, but an additional semantic rule.
+    custom=type(base.__name__,(base,),{encoder:encode})
+    G=nx.DiGraph()
+    G.add_edge('s','t',flow=1)
+    for enabled in [False,True]:
+        m=custom(G,'flow',k=1,weight_type=int,solution_weights_superset=[1],
+            optimization_options={OPTION:enabled,'given_weight_quotient_single_class_lp':True},
+            solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+        assert not hasattr(m,'_given_weight_quotient')
+        if enabled:
+            assert m.solve_statistics['given_weight_quotient_status']=='skipped: unsupported model'
+        assert m.solve()==(kind=='lae')
+        if kind=='lae':
+            assert m.get_objective_value()==pytest.approx(1)
