@@ -61,7 +61,8 @@ class GivenWeightQuotient:
         self.weights = list(self.counts)
         self.incumbent = None
         self.objective = None
-        solver_options = timebudget.solver_options(model, model.solver_options)
+        from flowpaths.abstractpathmodeldag import objective_cutoff_solver_options
+        solver_options = timebudget.solver_options(model, objective_cutoff_solver_options(model))
         solver_options['build_time_limit'] = min(solver_options.get('build_time_limit', float('inf')),
                                                   timebudget.remaining(model))
         self.solver = sw.SolverWrapper(**solver_options)
@@ -236,6 +237,7 @@ class GivenWeightQuotient:
             status = self.solver.get_model_status()
         m.solve_statistics.update(given_weight_quotient_status=status,
                                   given_weight_quotient_solve_time=time.perf_counter()-start)
+        m._record_solve_once_statistics(start)
         accepted = status in ('kOptimal', 2) or (status == 'kObjectiveTarget' and self.solver.has_feasible_solution())
         if not accepted and not (status == 'kTimeLimit' and self.solver.has_feasible_solution()):
             return False
