@@ -1,0 +1,138 @@
+"""Public API preservation, independent path/weight oracles and native fallback."""
+import itertools
+import math
+import os
+
+import networkx as nx
+import pytest
+import flowpaths as fp
+from flowpaths.utils import smallklossdispatch
+from test_nov22_smallkloss import graph, all_paths, replay
+
+SOLVERS = os.environ.get('AUDIT_SOLVERS', 'highs').split(',')
+KEY = 'optimize_with_smallk_loss_dp'
+
+
+def model(g, solver='highs', squared=False, enabled=True, **kw):
+    cls = fp.kLeastSquares if squared else fp.kLeastAbsErrors
+    opts = {'mode': 'auto', KEY: enabled, **kw.pop('optimization_options', {})}
+    return cls(g, 'flow', kw.pop('k', 1), weight_type=kw.pop('weight_type', int),
+               optimization_options=opts,
+               solver_options={'external_solver': solver, 'threads': 1, 'tolerance': 1e-6,
+                               'time_limit': kw.pop('time_limit', 60)}, **kw)
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('seed', range(12))
+@pytest.mark.parametrize('k', [1, 2])
+def test_public_l1_against_exhaustive_and_native(solver, seed, k):
+    g = graph(seed, fractional=True)
+    paths = all_paths(g)
+    cap = math.ceil(max(d['flow'] for _, _, d in g.edges(data=True)))
+    ignored = [list(g.edges)[-1]] if seed % 3 == 0 else []
+    scaling = {list(g.edges)[0]: .5} if seed % 4 == 0 else {}
+    expected = min(replay(g, ps, ws, ignored=ignored, scaling=scaling)
+                   for ps in itertools.combinations_with_replacement(paths, k)
+                   for ws in itertools.product(range(cap + 1), repeat=k))
+    for enabled in (False, True):
+        m = model(g, solver, enabled=enabled, k=k, elements_to_ignore=ignored, error_scaling=scaling)
+        assert m.solve() and m.is_valid_solution()
+        assert m.get_objective_value() == pytest.approx(expected, abs=1e-6)
+        assert m.solver.get_model_status() == 'kOptimal'
+        assert (m.solve_statistics.get('smallk_loss_dp', {}).get('status') == 'optimal') == enabled
+        assert m.get_solution() == m.get_solution()
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('node_origin', [False, True])
+@pytest.mark.parametrize('weight_type', [int, float])
+def test_public_origin_and_real_weights(solver, node_origin, weight_type):
+    g = nx.DiGraph()
+    if node_origin:
+        g.add_edge('a', 'b'); g.add_edge('b', 'c')
+        nx.set_node_attributes(g, {'a': 2.25, 'b': 5.5, 'c': 3.25}, 'flow')
+    else:
+        g.add_edge('a', 'b', flow=2.25); g.add_edge('b', 'c', flow=5.5)
+        g.add_edge('d', 'e', flow=3.25); g.add_node('isolated')
+    for squared in (False, True):
+        for k in ((1,) if squared else (1, 2)):
+            opts = dict(flow_attr_origin='node' if node_origin else 'edge', weight_type=weight_type, k=k)
+            native = model(g, solver, squared, False, **opts)
+            dp = model(g, solver, squared, True, **opts)
+            assert native.solve() and dp.solve()
+            assert native.is_valid_solution() and dp.is_valid_solution()
+            assert dp.get_objective_value() == pytest.approx(native.get_objective_value(), abs=1e-5)
+            if squared and solver == 'highs':
+                assert dp.solve_statistics['smallk_loss_dp']['reason'] == 'piecewise-linear objective'
+                assert dp.solve_statistics['pwl_objective_value'] == pytest.approx(native.solve_statistics['pwl_objective_value'])
+            else:
+                assert dp.solve_statistics['smallk_loss_dp']['status'] == 'optimal'
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('extra,reason', [
+    ({'k': 3}, 'path count'),
+    ({'subpath_constraints': [[('a', 'b')]]}, 'coverage constraints'),
+    ({'cover_every_edge': True}, 'coverage constraints'),
+    ({'solution_weights_superset': [2, 3]}, 'given weights'),
+    ({'additional_starts': ['b']}, 'additional edges or boundaries'),
+    ({'additional_ends': ['b']}, 'additional edges or boundaries'),
+    ({'additional_edges': [('a', 'c')]}, 'additional edges or boundaries'),
+    ({'annotated_paths': []}, 'annotated model'),
+    ({'objective_upper_bound': 10}, 'objective upper bound'),
+    ({'trusted_edges_for_safety': [('a', 'b')]}, 'trusted edges'),
+    ({'optimization_options': {'objective_cutoff': 10}}, 'objective termination threshold'),
+])
+def test_ineligible_is_native(solver, extra, reason):
+    g = nx.DiGraph(); g.add_edge('a', 'b', flow=2); g.add_edge('b', 'c', flow=5)
+    dp = model(g, solver, **extra)
+    native = model(g, solver, enabled=False, **extra)
+    assert dp.solve_statistics['smallk_loss_dp']['status'] == 'ineligible'
+    assert dp.solve_statistics['smallk_loss_dp']['reason'] == reason
+    assert dp.solve() == native.solve()
+    if dp.solver.get_model_status() == 'kOptimal':
+        assert dp.get_objective_value() == pytest.approx(native.get_objective_value(), abs=1e-6)
+
+
+def test_explicit_optout_and_preprocessing_failures(monkeypatch):
+    g = graph(8)
+    def fail(*args, **kw):
+        raise AssertionError('must not enter DP')
+    with monkeypatch.context() as patch:
+        patch.setattr(smallklossdispatch.smallkloss, 'solve_l1', fail)
+        assert model(g, enabled=False).solve()
+        zero = model(g, optimization_options={'smallk_loss_dp_time_limit': 0})
+        assert zero.solve_statistics['smallk_loss_dp']['status'] == 'skipped'
+    expected = model(g, enabled=False); assert expected.solve()
+    for error in (TimeoutError('expired'), ValueError('resource limit')):
+        def abort(*args, **kwargs):
+            raise error
+        with monkeypatch.context() as patch:
+            patch.setattr(smallklossdispatch.smallkloss, 'solve_l1', abort)
+            fallback = model(g)
+            assert fallback.solve_statistics['smallk_loss_dp']['status'] == 'fallback'
+            assert fallback.solve()
+            assert fallback.get_objective_value() == expected.get_objective_value()
+
+
+def test_late_result_rejected_and_budget_shared(monkeypatch):
+    g = graph(8)
+    solve = smallklossdispatch.smallkloss.solve_l1
+    remaining = []
+    def late(*args, **kw):
+        remaining.append(kw['deadline'])
+        answer = solve(*args, **kw)
+        monkeypatch.setattr(smallklossdispatch.timebudget, 'remaining', lambda model: -1)
+        return answer
+    monkeypatch.setattr(smallklossdispatch.smallkloss, 'solve_l1', late)
+    m = model(g)
+    assert remaining and m.solve_statistics['smallk_loss_dp']['status'] == 'fallback'
+    assert not m.solve()
+    assert m.solve_statistics['time_budget_exhausted_before_solve']
+    assert KEY not in m.solve_statistics['optimizations_applied']
+
+
+@pytest.mark.parametrize('cap', [-1, float('inf'), float('nan'), True, '5'])
+def test_bad_budget(cap):
+    with pytest.raises(ValueError, match='smallk_loss_dp_time_limit'):
+        model(graph(1), optimization_options={'smallk_loss_dp_time_limit': cap})

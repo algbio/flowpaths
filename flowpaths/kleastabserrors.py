@@ -12,6 +12,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
 from flowpaths.utils import subpathused
 from flowpaths.utils import exactflow
+from flowpaths.utils import smallklossdispatch
 from flowpaths.utils import annotatedpaths
 from flowpaths.utils import pathselection
 import copy
@@ -574,6 +575,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             solve_statistics=self.solve_statistics
         )
 
+        # Exact loss DP, before any solver or component models are built.
+        if smallklossdispatch.try_solve(self, squared=False,
+                                       boundary_changes=bool(additional_starts or additional_ends)):
+            return
+
         # Zero-error certificate on exact flows (see utils/exactflow.py): solved without an (M)ILP
         if not self.annotated_mode and exactflow.try_certificate(self):
             return
@@ -880,8 +886,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         return componentsplit.kLeastAbsErrorsAdapter()
 
     def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        self._install_loss_solution(paths, weights, errors)
+
+    def _install_loss_solution(self, paths: list, weights: list, errors: dict):
         """
-        Hook of the zero-error certificate (see `flowpaths/utils/exactflow.py`): the solution `paths` (k paths of
+        Installer shared by exact-flow certificates and exact loss DP: the solution `paths` (k paths of
         `self.G`) with `weights` and the edge `errors` becomes the solution of the model, without an (M)ILP. The
         variables are dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
         """

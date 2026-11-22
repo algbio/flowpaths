@@ -1,0 +1,113 @@
+"""Guarded exact small-k loss dispatch for the public DAG models.
+
+Timeouts/resource limits mean "use the normal model", never infeasibility. The
+preprocessing attempt consumes the constructor's existing wall-time budget.
+"""
+import math
+import time
+
+import networkx as nx
+
+from flowpaths.utils import smallkloss, timebudget
+
+KEY = "optimize_with_smallk_loss_dp"
+DEFAULT_TIME_LIMIT = 5.0
+MAX_TIME_SHARE = 0.1
+
+
+def try_solve(model, *, squared=False, boundary_changes=False):
+    optimization_options = model.optimization_options
+    enabled = optimization_options.get("optimize_with_smallk_loss_dp", False)
+    model.optimize_with_smallk_loss_dp = bool(enabled)
+    if not enabled:
+        return False
+    cap = optimization_options.get("smallk_loss_dp_time_limit", DEFAULT_TIME_LIMIT)
+    if isinstance(cap, bool) or not isinstance(cap, (int, float)) or not math.isfinite(cap) or cap < 0:
+        raise ValueError("smallk_loss_dp_time_limit must be a finite nonnegative number")
+    stats = model.solve_statistics.setdefault("smallk_loss_dp", {})
+    reason = _ineligible(model, squared, boundary_changes)
+    if reason:
+        stats.update(status="ineligible", reason=reason)
+        return False
+    left = timebudget.remaining(model)
+    budget = min(cap, MAX_TIME_SHARE * left)
+    if budget <= 0:
+        stats.update(status="skipped", reason="no preprocessing budget")
+        return False
+    start = time.perf_counter()
+    deadline = start + budget
+    graph = nx.DiGraph(model.G_internal)
+    ignored = model.edges_to_ignore.intersection(graph.edges)
+    # Node-expanded adjacency edges have zero loss and need no observation.
+    for edge in ignored:
+        graph.edges[edge].setdefault(model.flow_attr, 0)
+    arguments = dict(integer_weights=model.weight_type is int, ignored=ignored,
+                     scaling=model.edge_error_scaling, deadline=deadline)
+    try:
+        result = (smallkloss.solve_one_squared(graph, model.flow_attr, **arguments) if squared
+                  else smallkloss.solve_l1(graph, model.k, model.flow_attr, **arguments))
+    except (TimeoutError, ValueError) as error:
+        stats.update(status="fallback", reason=str(error), seconds=time.perf_counter() - start)
+        return False
+    # A late result is not an optimality claim within the allocated budget.
+    if time.perf_counter() >= deadline or timebudget.remaining(model) <= 0:
+        stats.update(status="fallback", reason="late result", seconds=time.perf_counter() - start)
+        return False
+    paths = [list(path) for path in result.paths]
+    weights = result.weights
+    explained = {edge: 0 for edge in graph.edges if edge not in ignored}
+    for path, weight in zip(result.paths, weights):
+        for edge in zip(path, path[1:]):
+            if edge in explained:
+                explained[edge] += weight
+    errors = {edge: abs(graph.edges[edge][model.flow_attr] - value)
+              for edge, value in explained.items()}
+    if time.perf_counter() >= deadline or timebudget.remaining(model) <= 0:
+        stats.update(status="fallback", reason="late reconstruction", seconds=time.perf_counter() - start)
+        return False
+    model._install_loss_solution(paths, weights, errors)
+    if timebudget.remaining(model) <= 0:
+        model.external_solution_paths = None
+        stats.update(status="fallback", reason="late installation", seconds=time.perf_counter() - start)
+        return False
+    model._is_solved = True
+    stats.update(status="optimal", seconds=time.perf_counter() - start,
+                 budget=budget, **{key: value for key, value in result.statistics.items() if key != "seconds"})
+    model.solve_statistics["optimizations_applied"].add(KEY)
+    model.solve_statistics[f"milp_solve_time_for_num_paths_{model.k}"] = 0.0
+    model.solve_statistics[f"milp_solver_status_for_num_paths_{model.k}"] = "kOptimal"
+    model.solve_statistics["edge_number"] = model.G.number_of_edges()
+    model.solve_statistics["node_number"] = model.G.number_of_nodes()
+    if squared:
+        model.solve_statistics["least_squares_method"] = "one_path_length_dp"
+    return True
+
+
+def _ineligible(model, squared, boundary_changes):
+    if type(model).__name__ != ("kLeastSquares" if squared else "kLeastAbsErrors"):
+        return "subclass"
+    if model.G_internal.is_multigraph():
+        return "multigraph"
+    if model.k not in ((1,) if squared else (1, 2)):
+        return "path count"
+    if squared and not model.exact:
+        return "piecewise-linear objective"
+    if getattr(model, "annotated_mode", False):
+        return "annotated model"
+    if model.subpath_constraints or model.cover_every_edge:
+        return "coverage constraints"
+    if model.solution_weights_superset is not None:
+        return "given weights"
+    if model.additional_edges or boundary_changes:
+        return "additional edges or boundaries"
+    if model.external_solution_paths is not None or model.external_safe_paths:
+        return "external paths"
+    if model.trusted_edges_for_safety:
+        return "trusted edges"
+    if model.objective_upper_bound is not None:
+        return "objective upper bound"
+    if any(model.optimization_options.get(key) is not None for key in ("objective_cutoff", "objective_target")):
+        return "objective termination threshold"
+    if squared and any(value not in (0, 1) for value in model.edge_error_scaling.values()):
+        return "non-unit squared-loss coefficients"
+    return None
