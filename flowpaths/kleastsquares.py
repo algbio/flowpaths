@@ -12,7 +12,7 @@ from flowpaths.utils import componentsplit
 from flowpaths.utils import subpathused
 from flowpaths.utils import timebudget
 from flowpaths.utils import exactflow
-from flowpaths.utils import smallklossdispatch
+from flowpaths.utils import smallklossdispatch, lossnumbers
 from flowpaths.utils import solverwrapper as sw
 import copy
 
@@ -347,13 +347,15 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # Add additional edges to the internal graph
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
+        lossnumbers.normalize_graph(self.G_internal, self.flow_attr)
 
         self.G = stdag.stDAG(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.trusted_edges_for_safety = trusted_edges_for_safety_internal
         self.additional_edges = additional_edges_internal
-        self.edge_error_scaling = error_scaling_internal
+        self.edge_error_scaling = {edge: lossnumbers.native_scalar(value)
+                                   for edge, value in error_scaling_internal.items()}
         self.least_squares_breakpoints = least_squares_breakpoints_internal
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}

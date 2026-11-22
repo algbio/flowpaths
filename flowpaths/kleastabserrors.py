@@ -12,7 +12,7 @@ from flowpaths.utils import preprocessingcache
 from flowpaths.utils import objectivebound
 from flowpaths.utils import subpathused
 from flowpaths.utils import exactflow
-from flowpaths.utils import smallklossdispatch
+from flowpaths.utils import smallklossdispatch, lossnumbers
 from flowpaths.utils import annotatedpaths
 from flowpaths.utils import pathselection
 import copy
@@ -411,6 +411,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         # Add additional edges to the internal graph
         self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
+        lossnumbers.normalize_graph(self.G_internal, self.flow_attr)
 
         # With the cache shared by the models of a loop over k (see utils/preprocessingcache.py), the stDAG is built once
         self.G = preprocessingcache.cached_st_graph(
@@ -431,7 +432,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 self.subpath_constraints, self.annotated_constraints_dropped, self.annotated_constraint_groups = \
                     annotatedpaths.drop_covered_constraints(self.subpath_constraints, annotated_expanded)
             self.trusted_edges_for_safety = []
-        self.edge_error_scaling = error_scaling_internal
+        self.edge_error_scaling = {edge: lossnumbers.native_scalar(value)
+                                   for edge, value in error_scaling_internal.items()}
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}
         

@@ -234,3 +234,20 @@ def test_huge_zero_cost_coefficient_never_casts_to_int64():
     g=nx.DiGraph();g.add_edge('s','t',flow=0)
     answer=solve_l1(g,2,scaling={('s','t'):10**30})
     assert answer.objective==0 and answer.weights==[0,0]
+
+
+
+def test_batch_memory_bound_includes_edge_costs_and_lower_bound_pass(monkeypatch):
+    from flowpaths.utils import smallkloss as module
+    g=graph(1,fractional=True)
+    reference=module.solve_l1(g,2)
+    calls=[];original=module._fixed_l1
+    def checked(nodes,outgoing,f,c,weights,k,**kwargs):
+        states=len(kwargs['product'][0]) if kwargs.get('product') else len(nodes)
+        calls.append(max(states,len(f))*len(weights))
+        return original(nodes,outgoing,f,c,weights,k,**kwargs)
+    monkeypatch.setattr(module,'MAX_BATCH_CELLS',50)
+    monkeypatch.setattr(module,'_fixed_l1',checked)
+    actual=module.solve_l1(g,2,batch_size=100000,prune_weight_pairs=True)
+    assert calls and max(calls)<=50
+    assert actual.objective==reference.objective

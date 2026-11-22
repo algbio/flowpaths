@@ -101,7 +101,9 @@ def try_solve(model, *, squared=False, boundary_changes=False):
 
 
 def _ineligible(model, squared, boundary_changes):
-    if type(model).__name__ != ("kLeastSquares" if squared else "kLeastAbsErrors"):
+    from flowpaths.kleastabserrors import kLeastAbsErrors
+    from flowpaths.kleastsquares import kLeastSquares
+    if type(model) is not (kLeastSquares if squared else kLeastAbsErrors):
         return "subclass"
     # Public accessors/native solvers use floats for explained flows. Beyond
     # this range even small integer residuals may be lost during decoding.
@@ -109,7 +111,7 @@ def _ineligible(model, squared, boundary_changes):
         return "observation range for public float decoding"
     if model.G_internal.is_multigraph():
         return "multigraph"
-    if model.k not in ((1,) if squared else (1, 2)):
+    if type(model.k) is not int or model.k not in ((1,) if squared else (1, 2)):
         return "path count"
     if squared and not model.exact:
         return "piecewise-linear objective"
