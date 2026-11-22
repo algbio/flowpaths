@@ -263,17 +263,17 @@ def _greedy_capacity(stG, flows: dict) -> dict:
     return {e: (flows[e] if e in flows else max_flow) for e in inner if (flows.get(e, max_flow) or 0) > 0}
 
 
-def _small_route_dimension(stG, flows):
-    """Return the dimension of the positive route fiber when its complete routes fit the arithmetic probe."""
+def _small_route_dimensions(stG, flows):
+    """Return the total exchange dimension and the largest contribution at one vertex."""
     prefixes = {u: 1 for u in stG.successors(stG.source)
                 if any(flows.get((u, v), 0) > 0 for v in stG[u])}
-    dimension = routes = 0
+    dimension = routes = largest_local = 0
     for u in stG.topological_order:
         if u not in prefixes:
             continue
         count = prefixes[u]
         if count > 128:
-            return None
+            return None, largest_local
         outgoing = 0
         for v in stG[u]:
             if v == stG.sink:
@@ -281,10 +281,12 @@ def _small_route_dimension(stG, flows):
             elif flows.get((u, v), 0) > 0:
                 outgoing += 1
                 prefixes[v] = prefixes.get(v, 0) + count
-        dimension += (count - 1) * max(0, outgoing - 1)
+        local = (count - 1) * max(0, outgoing - 1)
+        largest_local = max(largest_local, local)
+        dimension += local
         if dimension > 8 or routes > 128:
-            return None
-    return dimension if routes else None
+            return None, largest_local
+    return (dimension if routes else None), largest_local
 
 
 def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_ignore, error_scaling, constraints):
@@ -319,7 +321,7 @@ def _bound_features(feats, stG, model, flow_attr, weight_type, flows, edges_to_i
             feats["ub"] = len(paths)
             feats["gap"] = len(paths) - lb
         if model == "mfd" and weight_type is int and not edges_to_ignore and len(flows) <= 256:
-            feats["small_route_dimension"] = _small_route_dimension(stG, flows)
+            feats["small_route_dimension"], feats["largest_local_exchange_dimension"] = _small_route_dimensions(stG, flows)
         return
 
     if model in ERROR_MODELS:

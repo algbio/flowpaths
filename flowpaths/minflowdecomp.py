@@ -981,6 +981,13 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         """An exact low-dimensional solution or None if the native k-loop is needed."""
         if self.weight_type is not int or self.edges_to_ignore or self.flow_attr_origin != "edge":
             return None
+        allow_ilp = self.optimization_options.get("affine_use_ilp", self.affine_use_ilp)
+        features = (self._auto_mode_report or {}).get("features") or {}
+        # All exchanges at one vertex share its canonical default-route row. Three
+        # such exchanges must be in a single block, beyond the arithmetic solver.
+        if not allow_ilp and features.get("largest_local_exchange_dimension", 0) > 2:
+            self._bounds_statistics["affine_status"] = "unresolved local block"
+            return None
         if self.subpath_constraints:
             min_weight = componentsplit.constraint_min_weight(self.weight_type, self.subpath_constraints_min_weight,
                                                              self.solver_options)
@@ -995,7 +1002,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         solution = affinemfd.decompose(
             self.G, self.flow_attr, self.subpath_constraints,
             self.optimization_options.get("affine_max_paths", self.affine_max_paths),
-            self.optimization_options.get("affine_use_ilp", self.affine_use_ilp),
+            allow_ilp,
             self.solver_options, deadline, self._bounds_statistics)
         certificate = _GivenDecomposition(self, solution, solution["weights"]) if solution is not None else None
         finish = time.perf_counter()

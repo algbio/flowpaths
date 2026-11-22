@@ -169,3 +169,29 @@ def test_explicit_arithmetic_separates_ten_independent_exchanges():
     assert model.solve_statistics["affine_status"] == "certified"
     assert not model.solve_statistics.get("affine_native_blocks")
     replay(graph, model.get_solution())
+
+
+@pytest.mark.parametrize("native", [False, True])
+def test_auto_local_exchange_block_skips_only_arithmetic(monkeypatch, native):
+    graph = graph_of([(("s", f"a{i}", "v", f"b{i}", "t"), 2) for i in range(3)])
+    required = [[("a0", "v"), ("v", "b2")]]
+    model = MinFlowDecomp(graph, "flow", weight_type=int, subpath_constraints=required,
+                          optimization_options={"mode": "auto", "affine_use_ilp": native},
+                          solver_options={"external_solver": "highs", "time_limit": 10, "threads": 1})
+    assert model._auto_mode_report["features"]["largest_local_exchange_dimension"] == 4
+    if not native:
+        monkeypatch.setattr(affinemfd, "decompose", lambda *args: pytest.fail("unresolvable arithmetic attempt"))
+    assert model.solve() and model.get_objective_value() == 3
+    assert model.solve_statistics["affine_status"] == ("certified" if native else "unresolved local block")
+    replay(graph, model.get_solution())
+
+
+def test_auto_keeps_separate_small_exchange_blocks():
+    graph = graph_of([(("s", f"a{i}.{j}", f"v{i}", f"b{i}.{j}", "t"), 2)
+                      for i in range(4) for j in range(2)])
+    model = optimize(graph, opts={"mode": "auto"})
+    assert model.solve() and model.get_objective_value() == 8
+    assert model.solve_statistics["affine_dimension"] == 4
+    assert model._auto_mode_report["features"]["largest_local_exchange_dimension"] == 1
+    assert model.solve_statistics["affine_status"] == "certified"
+    replay(graph, model.get_solution())
