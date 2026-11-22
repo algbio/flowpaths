@@ -2064,7 +2064,10 @@ class AbstractPathModelDAG(abstractsourcesinkmodel.AbstractSourceSinkModel):
             return self._given_weight_quotient.get_incumbent_solution(remove_empty_paths)
         paths = self.get_incumbent_solution_paths()
         weights = None
-        if getattr(self, "path_weights_vars", None) is not None:
+        if self.given_weights is not None:
+            as_int = getattr(self, "weight_type", float) == int
+            weights = [round(w) if as_int else float(w) for w in self.given_weights]
+        elif getattr(self, "path_weights_vars", None) is not None:
             try:
                 values = self.solver.get_values(self.path_weights_vars)
                 as_int = getattr(self, "weight_type", float) == int

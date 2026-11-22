@@ -80,6 +80,29 @@ def test_repeated_unknown_solve_clears_old_incumbent(solver):
 
 
 @pytest.mark.parametrize('solver', SOLVERS)
+@pytest.mark.parametrize('kind', ['fd','lae'])
+def test_labeled_timeout_retains_given_weights(solver, kind):
+    G = nx.DiGraph()
+    G.add_edge('s', 't', flow=2)
+    cls = fp.kFlowDecomp if kind == 'fd' else fp.kLeastAbsErrors
+    m = cls(G, flow_attr='flow', k=3, weight_type=float,
+        solution_weights_superset=[1.,1.,1.],
+        optimization_options={OPTION:False},
+        solver_options={'external_solver':solver,'threads':1,'time_limit':5})
+    actual = m.solver.optimize
+    def timeout():
+        actual()
+        m.solver.get_model_status = lambda raw=False:'kTimeLimit'
+    m.solver.optimize = timeout
+    assert not m.solve() and m.has_incumbent_solution()
+    full = m.get_incumbent_solution(False)
+    assert full['weights'] == [1.,1.,1.]
+    sol = m.get_incumbent_solution()
+    assert len(sol['paths']) == len(sol['weights']) == 2
+    assert sum(sol['weights']) == 2
+
+
+@pytest.mark.parametrize('solver', SOLVERS)
 @pytest.mark.parametrize('network', [False, True])
 def test_additional_terminals_and_error_scaling(solver, network):
     G = nx.DiGraph()
