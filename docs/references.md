@@ -40,4 +40,10 @@ Francisco Sena, Romeo Rizzi, Alexandru I. Tomescu
 3. Francisco Sena, Alexandru I. Tomescu
 [**Fast and Flexible Flow Decompositions in General Graphs via Dominators**](https://arxiv.org/abs/2511.19153), arXiv, 2025
 
+The Sparse Least-Squares Error model and its Frank-Wolfe solution method appeared in:
+
+1. Mathieu Besançon
+[**Efficient Sparse Flow Decomposition Methods for RNA Multi-Assembly**](https://arxiv.org/abs/2501.14662),
+ECAI 2025 - 28th European Conference on Artificial Intelligence, 2025
+
 See the page of each decomposition model for some references to papers introducing them.

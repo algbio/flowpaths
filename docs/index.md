@@ -83,6 +83,8 @@ if mfd_solver.is_solved():
     
 - [**_k_-Least Absolute Errors**](https://algbio.github.io/flowpaths/k-least-absolute-errors.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of each edge is minimized. 
     - The *error of an edge* is defined as the weight of the edge minus the sum of the weights of the paths / walks going through it.
+
+- [**Sparse Least-Squares Error**](https://algbio.github.io/flowpaths/sparse-least-squares.html): Given an acyclic graph with weights on its edges, find a sparse set of weighted paths such that the sum of the squared errors of each edge is minimized. It is solved with a Frank-Wolfe algorithm, without an (M)ILP solver and without fixing the number of paths in advance.
       
 - [**_k_-Minimum Path Error**](https://algbio.github.io/flowpaths/k-min-path-error.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks, with associated *slack* values, such that:
     - The error of each edge (defined as in $k$-Least Absolute Errors above) is at most the sum of the slacks of the paths / walks going through the edge, and
