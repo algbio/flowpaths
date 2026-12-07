@@ -1,3 +1,6 @@
+from pathlib import Path
+import csv
+import platform
 from itertools import count
 import networkx as nx
 import flowpaths.utils as utils
@@ -6,6 +9,242 @@ import flowpaths.utils as utils
 # stdigraph inside functions that need it (e.g. read_graph) after this module is fully loaded.
 
 bigNumber = 1 << 32
+
+
+def _read_tsv_rows(file_path: Path) -> list:
+    with file_path.open("r", newline="") as handle:
+        reader = csv.DictReader(handle, delimiter="\t")
+        return list(reader)
+
+
+def _parse_path_simple_nodes(path_simple: str) -> list:
+    if path_simple is None:
+        return []
+
+    stripped = path_simple.strip()
+    if stripped == "":
+        return []
+
+    return [node.strip() for node in stripped.split(",") if node.strip()]
+
+
+def _nodes_to_edges(nodes: list) -> list:
+    return [(u, v) for u, v in zip(nodes, nodes[1:])]
+
+
+def read_intron_graph(graph_dir) -> nx.DiGraph:
+    """
+    Read one node-weighted graph from a folder produced in the intron-graph TSV format.
+
+    Expected files inside `graph_dir`:
+    - `vertices.tsv`: node list. Each row becomes one graph node, with:
+      - node id from `vertex_id`
+      - node weight stored in `G.nodes[node]["flow"]` from the `weight` column
+      - extra metadata copied from the row (`type`, `chr`, `start`, `end`)
+    - `edges.tsv`: directed graph edges. The `u` and `v` columns define edges.
+      If a third `weight` column is present, it is stored on the edge as `flow`.
+        - `read_subpaths.tsv` (optional): subpath constraints. Each non-empty `path_simple`
+      value is parsed as a comma-separated node list and appended to
+      `G.graph["constraints"]`.
+        - `paths.tsv` (optional): ground-truth transcript paths. For each row,
+            `path_simple` is parsed as a node list and stored in:
+            - `G.graph["groundtruth_paths_nodes"]` (list of node lists)
+            - `G.graph["groundtruth_paths_edges"]` (list of edge lists between consecutive nodes)
+            and `count_scaled` is stored in `G.graph["groundtruth_weights"]`.
+        - `ref_edges.tsv` (optional): reference edge metadata. Rows with concrete
+            `u_id`, `v_id` values are collected in two groups:
+            - `status == "in_graph"` -> `G.graph["reference_edges"]`
+            - `status == "missing_edge"` -> `G.graph["additional_edges"]`
+
+    The returned graph uses node weights (`flow`) in the same spirit as `read_ngraph`.
+    It also stores:
+    - `G.graph["id"]`: folder name
+    - `G.graph["source_folder"]`: absolute folder path
+    - `G.graph["constraints"]`: list of node lists from `read_subpaths.tsv:path_simple`
+    - `G.graph["groundtruth_paths_nodes"]`: list of node lists from `paths.tsv:path_simple`
+    - `G.graph["groundtruth_paths_edges"]`: list of edge lists induced by `groundtruth_paths_nodes`
+    - `G.graph["groundtruth_weights"]`: list of `count_scaled` values from `paths.tsv`
+    - `G.graph["reference_edges"]`: list of in-graph `(u_id, v_id)` pairs from `ref_edges.tsv`
+    - `G.graph["additional_edges"]`: list of missing-edge `(u_id, v_id)` pairs from `ref_edges.tsv`
+    - `G.graph["n"]`, `G.graph["m"]`, `G.graph["w"]`: node count, edge count, width
+    """
+
+    graph_path = Path(graph_dir)
+    if not graph_path.is_dir():
+        utils.logger.error(f"{__name__}: Graph directory not found: {graph_path}")
+        raise ValueError(f"Graph directory not found: {graph_path}")
+
+    vertices_path = graph_path / "vertices.tsv"
+    edges_path = graph_path / "edges.tsv"
+    read_subpaths_path = graph_path / "read_subpaths.tsv"
+    paths_path = graph_path / "paths.tsv"
+    ref_edges_path = graph_path / "ref_edges.tsv"
+
+    if not vertices_path.is_file():
+        utils.logger.error(f"{__name__}: Missing vertices.tsv in {graph_path}")
+        raise ValueError(f"Missing vertices.tsv in {graph_path}")
+    if not edges_path.is_file():
+        utils.logger.error(f"{__name__}: Missing edges.tsv in {graph_path}")
+        raise ValueError(f"Missing edges.tsv in {graph_path}")
+
+    G = nx.DiGraph()
+    G.graph["id"] = graph_path.name
+    G.graph["source_folder"] = str(graph_path.resolve())
+    G.graph["constraints"] = []
+    G.graph["groundtruth_paths_nodes"] = []
+    G.graph["groundtruth_paths_edges"] = []
+    G.graph["groundtruth_weights"] = []
+    G.graph["reference_edges"] = []
+    G.graph["additional_edges"] = []
+
+    for row in _read_tsv_rows(vertices_path):
+        node_id = row["vertex_id"].strip()
+        try:
+            weight = float(row["weight"])
+        except (TypeError, ValueError):
+            utils.logger.error(f"{__name__}: Invalid node weight in {vertices_path}: {row}")
+            raise
+
+        G.add_node(
+            node_id,
+            flow=weight,
+            type=row.get("type"),
+            chr=row.get("chr"),
+            start=row.get("start"),
+            end=row.get("end"),
+        )
+
+    for row in _read_tsv_rows(edges_path):
+        u = row["u"].strip()
+        v = row["v"].strip()
+        if u not in G.nodes or v not in G.nodes:
+            utils.logger.error(
+                f"{__name__}: Edge ({u}, {v}) references unknown node in {graph_path}"
+            )
+            raise ValueError(f"Edge ({u}, {v}) references unknown node in {graph_path}")
+
+        edge_attrs = {}
+        if row.get("weight") not in [None, ""]:
+            try:
+                edge_attrs["flow"] = float(row["weight"])
+            except ValueError:
+                utils.logger.error(f"{__name__}: Invalid edge weight in {edges_path}: {row}")
+                raise
+        G.add_edge(u, v, **edge_attrs)
+
+    constraints = []
+    constraints_seen = set()
+    if read_subpaths_path.is_file():
+        for row in _read_tsv_rows(read_subpaths_path):
+            nodes = _parse_path_simple_nodes(row.get("path_simple", ""))
+            if len(nodes) == 0:
+                continue
+            if not all(node in G.nodes for node in nodes):
+                missing_nodes = [node for node in nodes if node not in G.nodes]
+                utils.logger.error(
+                    f"{__name__}: Constraint references unknown nodes {missing_nodes} in {graph_path}"
+                )
+                raise ValueError(f"Constraint references unknown nodes {missing_nodes} in {graph_path}")
+
+            key = tuple(nodes)
+            if key in constraints_seen:
+                continue
+            constraints_seen.add(key)
+            constraints.append(nodes)
+    G.graph["constraints"] = constraints
+
+    groundtruth_paths_nodes = []
+    groundtruth_paths_edges = []
+    groundtruth_weights = []
+    if paths_path.is_file():
+        for row in _read_tsv_rows(paths_path):
+            nodes = _parse_path_simple_nodes(row.get("path_simple", ""))
+            if len(nodes) > 0 and not all(node in G.nodes for node in nodes):
+                missing_nodes = [node for node in nodes if node not in G.nodes]
+                utils.logger.error(
+                    f"{__name__}: Groundtruth path references unknown nodes {missing_nodes} in {graph_path}"
+                )
+                raise ValueError(
+                    f"Groundtruth path references unknown nodes {missing_nodes} in {graph_path}"
+                )
+
+            try:
+                weight = int(row.get("count_scaled", 0))
+            except (TypeError, ValueError):
+                utils.logger.error(f"{__name__}: Invalid count_scaled value in {paths_path}: {row}")
+                raise
+
+            groundtruth_paths_nodes.append(nodes)
+            groundtruth_paths_edges.append(_nodes_to_edges(nodes))
+            groundtruth_weights.append(weight)
+
+    G.graph["groundtruth_paths_nodes"] = groundtruth_paths_nodes
+    G.graph["groundtruth_paths_edges"] = groundtruth_paths_edges
+    G.graph["groundtruth_weights"] = groundtruth_weights
+
+    reference_edges = []
+    reference_edges_seen = set()
+    additional_edges = []
+    additional_edges_seen = set()
+    if ref_edges_path.is_file():
+        for row in _read_tsv_rows(ref_edges_path):
+            u = (row.get("u_id") or "").strip()
+            v = (row.get("v_id") or "").strip()
+            if u in ["", "*"] or v in ["", "*"]:
+                continue
+            if u not in G.nodes or v not in G.nodes:
+                utils.logger.error(
+                    f"{__name__}: Reference edge ({u}, {v}) references unknown node in {graph_path}"
+                )
+                raise ValueError(f"Reference edge ({u}, {v}) references unknown node in {graph_path}")
+
+            edge = (u, v)
+            status = row.get("status")
+
+            if status == "in_graph":
+                if edge in reference_edges_seen:
+                    continue
+                reference_edges_seen.add(edge)
+                reference_edges.append(edge)
+            elif status == "missing_edge":
+                if edge in additional_edges_seen:
+                    continue
+                additional_edges_seen.add(edge)
+                additional_edges.append(edge)
+
+    G.graph["reference_edges"] = reference_edges
+    G.graph["additional_edges"] = additional_edges
+    G.graph["n"] = G.number_of_nodes()
+    G.graph["m"] = G.number_of_edges()
+    from flowpaths import stdigraph as _stdigraph  # type: ignore
+    G.graph["w"] = _stdigraph.stDiGraph(G).get_width()
+
+    return G
+
+
+def read_intron_graphs(foldername) -> list:
+    """
+    Read all intron-format graph folders inside `foldername`.
+
+    Behavior:
+    - If `foldername` itself contains `vertices.tsv`, it is parsed as one graph folder.
+    - Otherwise, every immediate child directory containing `vertices.tsv` is parsed.
+
+    Returns a list of graphs in lexicographic folder-name order.
+    """
+
+    folder_path = Path(foldername)
+    if not folder_path.is_dir():
+        utils.logger.error(f"{__name__}: Folder not found: {folder_path}")
+        raise ValueError(f"Folder not found: {folder_path}")
+
+    if (folder_path / "vertices.tsv").is_file():
+        return [read_intron_graph(folder_path)]
+
+    graph_dirs = sorted(
+        child for child in folder_path.iterdir() if child.is_dir() and (child / "vertices.tsv").is_file()
+    )
+    return [read_intron_graph(graph_dir) for graph_dir in graph_dirs]
 
 def fpid(G) -> str:
     """
@@ -178,6 +417,199 @@ def read_graphs(filename):
 
         graphs.append(read_graph(lines[start:j]))
         i = j
+
+    return graphs
+
+
+def read_ngraph(graph_raw) -> nx.DiGraph:
+    """
+    Parse a single node-weighted ngraph block from a list of lines.
+
+    Expected block structure:
+        - one or more leading header lines starting with '#'
+          (optional #S constraints can appear here)
+        - one line with the number of nodes n
+        - a marker line starting with '#NODES'
+        - exactly n node lines: "node_id node_weight"
+        - a marker line starting with '#EDGES'
+        - zero or more edge lines: "u v edge_weight"
+
+    Constraint lines:
+        - '#S n1 n2 n3 ...' lines define subpath constraints.
+        - Duplicates are filtered by exact node sequence.
+        - Constraints are stored in G.graph['constraints'] as node lists.
+    """
+
+    idx = 0
+    header_lines = []
+    constraint_subpaths = []
+    subpaths_seen = set()
+
+    # Parse leading header lines and #S constraints.
+    while idx < len(graph_raw) and graph_raw[idx].lstrip().startswith("#"):
+        stripped = graph_raw[idx].lstrip()
+        if stripped.startswith("#S"):
+            nodes_part = stripped[2:].strip()
+            if nodes_part:
+                nodes_seq = nodes_part.split()
+                seq_key = tuple(nodes_seq)
+                if seq_key not in subpaths_seen:
+                    subpaths_seen.add(seq_key)
+                    if len(nodes_seq) >= 2:
+                        constraint_subpaths.append(nodes_seq)
+        else:
+            header_lines.append(stripped.lstrip("#").strip())
+        idx += 1
+
+    graph_id = header_lines[0] if header_lines else str(id(graph_raw))
+
+    while idx < len(graph_raw) and graph_raw[idx].strip() == "":
+        idx += 1
+
+    if idx >= len(graph_raw):
+        error_msg = "ngraph block missing node-count line."
+        utils.logger.error(f"{__name__}: {error_msg}")
+        raise ValueError(error_msg)
+
+    try:
+        n = int(graph_raw[idx].strip())
+    except ValueError:
+        utils.logger.error(f"{__name__}: Invalid ngraph node-count line: {graph_raw[idx].rstrip()}.")
+        raise
+
+    idx += 1
+    while idx < len(graph_raw) and graph_raw[idx].strip() == "":
+        idx += 1
+
+    if idx >= len(graph_raw) or not graph_raw[idx].lstrip().startswith("#NODES"):
+        error_msg = "ngraph block missing #NODES section marker."
+        utils.logger.error(f"{__name__}: {error_msg}")
+        raise ValueError(error_msg)
+    idx += 1
+
+    G = nx.DiGraph()
+    G.graph["id"] = graph_id
+    G.graph["constraints"] = constraint_subpaths
+
+    # Read exactly n node lines.
+    nodes_read = 0
+    while idx < len(graph_raw) and nodes_read < n:
+        line = graph_raw[idx].strip()
+        idx += 1
+        if line == "":
+            continue
+        if line.lstrip().startswith("#"):
+            utils.logger.error(f"{__name__}: Unexpected comment in #NODES section: {line}")
+            raise ValueError(f"Unexpected comment in #NODES section: {line}")
+        elements = line.split()
+        if len(elements) != 2:
+            utils.logger.error(f"{__name__}: Invalid node format in ngraph: {line}")
+            raise ValueError(f"Invalid node format in ngraph: {line}")
+        node_id, weight_str = elements
+        try:
+            weight = float(weight_str)
+        except ValueError:
+            utils.logger.error(f"{__name__}: Invalid node weight in ngraph: {line}")
+            raise
+        G.add_node(node_id.strip(), flow=weight)
+        nodes_read += 1
+
+    if nodes_read != n:
+        error_msg = f"ngraph node section ended early: expected {n}, read {nodes_read}."
+        utils.logger.error(f"{__name__}: {error_msg}")
+        raise ValueError(error_msg)
+
+    while idx < len(graph_raw) and graph_raw[idx].strip() == "":
+        idx += 1
+
+    if idx >= len(graph_raw) or not graph_raw[idx].lstrip().startswith("#EDGES"):
+        error_msg = "ngraph block missing #EDGES section marker."
+        utils.logger.error(f"{__name__}: {error_msg}")
+        raise ValueError(error_msg)
+    idx += 1
+
+    # Parse edges until the end of the block.
+    for line in graph_raw[idx:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+
+        if line.lstrip().startswith("#"):
+            comment = line.lstrip()
+            # Allow additional #S lines after #EDGES for flexibility.
+            if comment.startswith("#S"):
+                nodes_part = comment[2:].strip()
+                if nodes_part:
+                    nodes_seq = nodes_part.split()
+                    seq_key = tuple(nodes_seq)
+                    if seq_key not in subpaths_seen:
+                        subpaths_seen.add(seq_key)
+                        if len(nodes_seq) >= 2:
+                            constraint_subpaths.append(nodes_seq)
+            continue
+
+        elements = stripped.split()
+        if len(elements) != 3:
+            utils.logger.error(f"{__name__}: Invalid edge format in ngraph: {line.rstrip()}")
+            raise ValueError(f"Invalid edge format in ngraph: {line.rstrip()}")
+
+        u, v, w_str = elements
+        try:
+            w = float(w_str)
+        except ValueError:
+            utils.logger.error(f"{__name__}: Invalid edge weight in ngraph: {line.rstrip()}")
+            raise
+
+        if u not in G.nodes or v not in G.nodes:
+            utils.logger.error(
+                f"{__name__}: Edge ({u}, {v}) references unknown node in graph {graph_id}."
+            )
+            raise ValueError(f"Edge ({u}, {v}) references unknown node in ngraph.")
+
+        G.add_edge(u.strip(), v.strip(), flow=w)
+
+    # For ngraph, constraints can encode node-pair evidence (MultiTrans R),
+    # which is not necessarily an existing edge. Validate only node existence.
+    for subpath in constraint_subpaths:
+        for node_id in subpath:
+            if node_id not in G.nodes:
+                utils.logger.error(
+                    f"{__name__}: Constraint references unknown node {node_id} in ngraph {graph_id}."
+                )
+                raise ValueError(f"Constraint references unknown node {node_id}.")
+
+    G.graph["n"] = G.number_of_nodes()
+    G.graph["m"] = G.number_of_edges()
+    from flowpaths import stdigraph as _stdigraph  # type: ignore
+    G.graph["w"] = _stdigraph.stDiGraph(G).get_width()
+
+    return G
+
+
+def read_ngraphs(filename):
+    """
+    Read one or more ngraph blocks from a file.
+
+    Graph blocks are delimited by lines starting with '# graph' (case-insensitive).
+    If no such delimiter exists, the whole file is parsed as one ngraph block.
+    """
+
+    with open(filename, "r") as f:
+        lines = f.readlines()
+
+    starts = []
+    for i, line in enumerate(lines):
+        stripped = line.lstrip().lower()
+        if stripped.startswith("# graph") or stripped.startswith("#graph"):
+            starts.append(i)
+
+    if len(starts) == 0:
+        return [read_ngraph(lines)]
+
+    graphs = []
+    for idx, start in enumerate(starts):
+        end = starts[idx + 1] if idx + 1 < len(starts) else len(lines)
+        graphs.append(read_ngraph(lines[start:end]))
 
     return graphs
 
@@ -361,15 +793,21 @@ def draw(
         weights: list = [], 
         additional_starts: list = [],
         additional_ends: list = [],
+        additional_edges: list = [],
         subpath_constraints: list = [],
         draw_options: dict = {
             "show_graph_edges": True,
             "show_edge_weights": False,
             "show_node_weights": False,
+            "show_graph_title": False,
             "show_path_weights": False,
             "show_path_weight_on_first_edge": True,
             "pathwidth": 3.0,
             "style": "default",
+            "color_nodes": False,
+            "sankey_arrowlen": 0,
+            "sankey_color_toggle": False,
+            "sankey_arrow_toggle": False,
         },
         ):
         """
@@ -406,9 +844,19 @@ def draw(
 
                 A list of additional nodes to highlight in red as ending nodes. Default is an empty list.
         
+        - `additional_edges`: list
+
+                A list of additional edges to draw as dashed black lines if `show_graph_edges` is True. 
+                Each edge should be a tuple `(u, v)`. Default is an empty list.
+        
         - `subpath_constraints`: list
 
-            A list of subpaths to highlight in the graph as dashed edges, of various colors. Each subpath is a list of edges. Default is an empty list. There is no association between the subpath colors and the path colors.
+            A list of subpaths to highlight in the graph, of various colors. Each subpath can be:
+            
+            - A list of nodes: `['n1', 'n2', 'n3', ...]` — the nodes are highlighted with the constraint color, and edges between consecutive nodes are drawn as dashed lines.
+            - A list of edges: `[('n1', 'n2'), ('n2', 'n3'), ...]` — edges are drawn as dashed lines (existing behavior).
+            
+            Default is an empty list. There is no association between the subpath colors and the path colors.
         
         - `draw_options`: dict
 
@@ -426,6 +874,11 @@ def draw(
 
                 Whether to show the node weights in the graph from the `flow_attr`. Default is `False`.
 
+            - `show_graph_title`: bool
+
+                Whether to show the graph title (from graph id) in the figure.
+                Default is `False`.
+
             - `show_path_weights`: bool
 
                 Whether to show the path weights in the graph on every edge. Default is `False`.
@@ -440,20 +893,270 @@ def draw(
 
             - `style`: str
 
-                The style of the drawing. Available options: `default`, `points`.
+                The style of the drawing. Available options: `default`, `points`, `sankey`.
+                
+                - `default`: Standard graphviz rendering with nodes as rounded rectangles
+                - `points`: Graphviz rendering with nodes as points
+                - `sankey`: Interactive Sankey diagram using plotly (requires acyclic graph). 
+                  Saves as HTML by default (interactive) or static image formats (png, pdf, svg) if kaleido is installed.
+                  Automatically displays in Jupyter notebooks.
+
+            - `color_nodes`: bool
+
+                    Whether to use the existing node coloring behavior.
+                    If `False` (default), all nodes use a neutral color.
+                    If `True`, nodes are colored as before (including `additional_starts`
+                    in green and `additional_ends` in red for graphviz styles).
+
+            - `sankey_arrowlen`: float
+
+                Length of arrowheads for Sankey links (Plotly `arrowlen`).
+                Default is `0` (no arrowheads).
+
+            - `sankey_color_toggle`: bool
+
+                Whether to add an interactive toggle (buttons) to switch Sankey
+                links between colored and monochrome gray.
+                Default is `False`.
+
+            - `sankey_arrow_toggle`: bool
+
+                Whether to add an interactive toggle (buttons) to switch Sankey
+                link arrowheads on/off.
+                Default is `False`.
 
         """
 
         if len(paths) != len(weights) and len(weights) > 0:
             raise ValueError(f"{__name__}: Paths and weights must have the same length, if provided.")
 
+        style = draw_options.get("style", "default")
+        
+        # Handle Sankey diagram separately
+        if style == "sankey":
+            # Check if graph is acyclic
+            if not nx.is_directed_acyclic_graph(G):
+                utils.logger.error(f"{__name__}: Sankey diagram requires an acyclic graph.")
+                raise ValueError("Sankey diagram requires an acyclic graph.")
+
+            try:
+                sankey_arrowlen = float(draw_options.get("sankey_arrowlen", 0))
+            except (TypeError, ValueError):
+                utils.logger.error(f"{__name__}: draw_options['sankey_arrowlen'] must be numeric.")
+                raise ValueError("draw_options['sankey_arrowlen'] must be numeric.")
+
+            if sankey_arrowlen < 0:
+                utils.logger.error(f"{__name__}: draw_options['sankey_arrowlen'] must be >= 0.")
+                raise ValueError("draw_options['sankey_arrowlen'] must be >= 0.")
+
+            sankey_color_toggle = bool(draw_options.get("sankey_color_toggle", False))
+            sankey_arrow_toggle = bool(draw_options.get("sankey_arrow_toggle", False))
+            color_nodes = bool(draw_options.get("color_nodes", False))
+            show_graph_title = bool(draw_options.get("show_graph_title", False))
+            default_arrowlen_for_toggle = sankey_arrowlen if sankey_arrowlen > 0 else 15.0
+            
+            try:
+                import plotly.graph_objects as go
+            except ImportError:
+                utils.logger.error(f"{__name__}: plotly module not found. It should be installed with flowpaths. Try reinstalling: pip install --force-reinstall flowpaths")
+                raise ImportError("plotly module not found. It should be installed with flowpaths. Try reinstalling: pip install --force-reinstall flowpaths")
+            
+            # Create node list in topological order, with sources and sinks at the end
+            # This ordering can help preserve link ordering in the Sankey layout
+            topo_order = list(nx.topological_sort(G))
+            longest_path_len = nx.algorithms.dag.dag_longest_path_length(G)
+            sankey_width = max(900, 500 + 50 * max(1, longest_path_len))
+            
+            # Identify sources (in-degree 0) and sinks (out-degree 0)
+            sources = [node for node in topo_order if G.in_degree(node) == 0]
+            sinks = [node for node in topo_order if G.out_degree(node) == 0]
+            
+            # Middle nodes (neither pure source nor pure sink)
+            middle_nodes = [node for node in topo_order if node not in sources and node not in sinks]
+            
+            # Build node list: middle nodes in topo order, then sources, then sinks
+            node_list = middle_nodes + sources + sinks
+            node_dict = {node: idx for idx, node in enumerate(node_list)}
+            
+            # Define colors for paths (with transparency for blending)
+            colors = [
+                "rgba(255, 0, 0, 0.4)",      # red
+                "rgba(0, 0, 255, 0.4)",      # blue
+                "rgba(0, 128, 0, 0.4)",      # green
+                "rgba(128, 0, 128, 0.4)",    # purple
+                "rgba(165, 42, 42, 0.4)",    # brown
+                "rgba(0, 255, 255, 0.4)",    # cyan
+                "rgba(255, 255, 0, 0.4)",    # yellow
+                "rgba(255, 192, 203, 0.4)",  # pink
+                "rgba(128, 128, 128, 0.4)",  # grey
+                "rgba(210, 105, 30, 0.4)",   # chocolate
+                "rgba(0, 0, 139, 0.4)",      # darkblue
+                "rgba(85, 107, 47, 0.4)",    # darkolivegreen
+                "rgba(47, 79, 79, 0.4)",     # darkslategray
+                "rgba(0, 191, 255, 0.4)",    # deepskyblue
+                "rgba(95, 158, 160, 0.4)",   # cadetblue
+                "rgba(139, 0, 139, 0.4)",    # darkmagenta
+                "rgba(255, 193, 37, 0.4)",   # goldenrod 
+            ]
+            
+            # Build links with path information to maintain consistent ordering at nodes
+            # Structure: list of (source, target, weight, color, path_idx)
+            links_with_metadata = []
+            
+            for path_idx, path in enumerate(paths):
+                path_weight = weights[path_idx] if path_idx < len(weights) else 1
+                path_color = colors[path_idx % len(colors)]
+                
+                # Add each edge in the path
+                for i in range(len(path) - 1):
+                    source = node_dict[path[i]]
+                    target = node_dict[path[i + 1]]
+                    links_with_metadata.append((source, target, path_weight, path_color, path_idx))
+            
+            # Sort links by path index to maintain consistent ordering throughout the diagram
+            # This ensures edges from the same path appear in the same relative order at all nodes
+            links_with_metadata.sort(key=lambda x: x[4])
+            
+            # Extract sorted components
+            link_sources = [link[0] for link in links_with_metadata]
+            link_targets = [link[1] for link in links_with_metadata]
+            link_values = [link[2] for link in links_with_metadata]
+            link_colors = [link[3] for link in links_with_metadata]
+            
+            # Create Sankey diagram
+            link_dict = dict(
+                source=link_sources,
+                target=link_targets,
+                value=link_values,
+                color=link_colors,
+            )
+            if sankey_arrowlen > 0:
+                link_dict["arrowlen"] = sankey_arrowlen
+
+            node_color = "rgba(99, 110, 120, 0.85)" if not color_nodes else "rgba(31, 119, 180, 0.8)"
+
+            base_fig = go.Figure(data=[go.Sankey(
+                node=dict(
+                    pad=15,
+                    thickness=20,
+                    line=dict(color="black", width=0.5),
+                    label=[str(node) for node in node_list],
+                    color=[node_color] * len(node_list),
+                ),
+                link=link_dict
+            )])
+            
+            # Use graph ID as title if available
+            graph_id = G.graph.get("id", fpid(G))
+            title_text = f"{graph_id}" if show_graph_title and graph_id and graph_id != str(id(G)) else ""
+            
+            base_fig.update_layout(
+                title_text=title_text,
+                font_size=10,
+                width=sankey_width,
+                height=600,
+            )
+
+            fig = go.Figure(base_fig)
+
+            updatemenus = []
+
+            if sankey_color_toggle and len(link_colors) > 0:
+                monochrome_colors = ["rgba(150, 150, 150, 0.6)"] * len(link_colors)
+                updatemenus.append(
+                    dict(
+                        type="buttons",
+                        direction="left",
+                        x=0.0,
+                        y=1.12,
+                        showactive=True,
+                        buttons=[
+                            dict(
+                                label="Colored links",
+                                method="restyle",
+                                args=[{"link.color": [link_colors]}],
+                            ),
+                            dict(
+                                label="Monochrome links",
+                                method="restyle",
+                                args=[{"link.color": [monochrome_colors]}],
+                            ),
+                        ],
+                    )
+                )
+
+            if sankey_arrow_toggle:
+                updatemenus.append(
+                    dict(
+                        type="buttons",
+                        direction="left",
+                        x=0.0,
+                        y=1.05,
+                        showactive=True,
+                        buttons=[
+                            dict(
+                                label="Arrowheads on",
+                                method="restyle",
+                                args=[{"link.arrowlen": [default_arrowlen_for_toggle]}],
+                            ),
+                            dict(
+                                label="Arrowheads off",
+                                method="restyle",
+                                args=[{"link.arrowlen": [0]}],
+                            ),
+                        ],
+                    )
+                )
+
+            if len(updatemenus) > 0:
+                fig.update_layout(updatemenus=updatemenus)
+            
+            # Determine base filename and extension
+            file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
+            base_filename = filename.rsplit('.', 1)[0] if '.' in filename else filename
+            
+            # Always save HTML (interactive version)
+            html_filename = base_filename + '.html'
+            fig.write_html(html_filename)
+            utils.logger.info(f"{__name__}: Sankey diagram (HTML) saved as {html_filename}")
+            
+            # Also save static image (PDF by default, or specified format)
+            static_format = file_ext if file_ext in ['png', 'pdf', 'svg', 'jpg', 'jpeg'] else 'pdf'
+            static_filename = base_filename + '.' + static_format
+            
+            try:
+                static_fig = go.Figure(base_fig)
+                if static_format == 'pdf':
+                    static_fig.update_layout(
+                        width=sankey_width,
+                        height=900,
+                    )
+
+                static_fig.write_image(static_filename, format=static_format)
+                utils.logger.info(f"{__name__}: Sankey diagram (static) saved as {static_filename}")
+            except Exception as e:
+                utils.logger.warning(f"{__name__}: Could not save static image. Error: {e}")
+                utils.logger.warning(f"{__name__}: Static image export may require additional system dependencies.")
+            
+            # Check if we're in a Jupyter notebook and show the figure
+            if "get_ipython" in globals():
+                try:
+                    if globals()["get_ipython"]() is not None:
+                        fig.show()
+                except Exception:
+                    pass  # Not in a notebook, just save
+            
+            return
+
         try:
             import graphviz as gv
+
+            color_nodes = bool(draw_options.get("color_nodes", False))
         
             dot = gv.Digraph(format="pdf")
             dot.graph_attr["rankdir"] = "LR"  # Display the graph in landscape mode
             
-            style = draw_options.get("style", "default")
+            # style already extracted above
             if style == "default":
                 dot.node_attr["shape"] = "rectangle"  # Rectangle nodes
                 dot.node_attr["style"] = "rounded"  # Rounded rectangle nodes
@@ -488,14 +1191,17 @@ def draw(
             if draw_options.get("show_graph_edges", True):
                 # drawing nodes
                 for node in G.nodes():
-                    color = "black"
+                    neutral_node_color = "gray40"
+                    color = neutral_node_color
                     penwidth = "1.0"
-                    if node in additional_starts:
-                        color = "green"
-                        penwidth = "2.0"
-                    elif node in additional_ends:
-                        color = "red"
-                        penwidth = "2.0"
+                    if color_nodes:
+                        color = "black"
+                        if node in additional_starts:
+                            color = "green"
+                            penwidth = "2.0"
+                        elif node in additional_ends:
+                            color = "red"
+                            penwidth = "2.0"
 
                     if draw_options.get("show_node_weights", False) and flow_attr is not None and flow_attr in G.nodes[node]:
                         label = f"{G.nodes[node][flow_attr]}\\n{node}" if style != "points" else ""
@@ -525,6 +1231,16 @@ def draw(
                         dot.edge(
                             tail_name=str(u), 
                             head_name=str(v))
+                
+                # drawing additional edges as dashed black lines
+                for u, v in additional_edges:
+                    dot.edge(
+                        tail_name=str(u),
+                        head_name=str(v),
+                        color="black",
+                        style="dashed",
+                        penwidth="2.0"
+                    )
 
             for index, path in enumerate(paths):
                 pathColor = colors[index % len(colors)]
@@ -550,25 +1266,125 @@ def draw(
                 if len(path) == 1:
                     dot.node(str(path[0]), color=pathColor, penwidth=str(draw_options.get("pathwidth", 3.0)))        
                 
-            for index, path in enumerate(subpath_constraints):
-                pathColor = colors[index % len(colors)]
-                for i in range(len(path)):
-                    if len(path[i]) != 2:
-                        utils.logger.error(f"{__name__}: Subpaths must be lists of edges.")
-                        raise ValueError("Subpaths must be lists of edges.")
-                    dot.edge(
-                        str(path[i][0]),
-                        str(path[i][1]),
-                        color=pathColor,
-                        style="dashed",
-                        penwidth="2.0"
+            # Process subpath constraints: auto-detect node-based vs edge-based
+            # Build mapping of nodes to constraint colors for node-based constraints
+            node_constraint_colors = {}  # node -> list of (index, color) tuples
+            
+            for index, constraint in enumerate(subpath_constraints):
+                if not constraint:
+                    continue
+                    
+                constraint_color = colors[index % len(colors)]
+                
+                # Detect if this constraint is node-based or edge-based
+                is_edge_based = isinstance(constraint[0], (tuple, list)) and len(constraint[0]) == 2
+                
+                if is_edge_based:
+                    # Edge-based constraint: draw dashed edges
+                    for i in range(len(constraint)):
+                        if len(constraint[i]) != 2:
+                            utils.logger.error(f"{__name__}: Subpath edges must be 2-tuples.")
+                            raise ValueError("Subpath edges must be 2-tuples.")
+                        dot.edge(
+                            str(constraint[i][0]),
+                            str(constraint[i][1]),
+                            color=constraint_color,
+                            style="dashed",
+                            penwidth="2.0"
                         )
+                else:
+                    # Node-based constraint: nodes are a sequence
+                    # Highlight nodes with constraint color (no dashed edges)
+                    for node in constraint:
+                        if node not in node_constraint_colors:
+                            node_constraint_colors[node] = []
+                        node_constraint_colors[node].append((index, constraint_color))
+            
+            # Re-draw nodes with constraint colors if any node-based constraints exist
+            if node_constraint_colors:
+                for node in node_constraint_colors:
+                    constraint_list = node_constraint_colors[node]
+                    # Use the color of the first constraint this node is in
+                    # (or could use a blended approach if desired)
+                    first_color = constraint_list[0][1]
+                    
+                    # Re-draw the node with the constraint color as fillcolor
+                    # Preserve node label (including weights) and styling
+                    label = str(node) if style != "points" else ""
+                    if draw_options.get("show_node_weights", False) and flow_attr is not None and flow_attr in G.nodes[node]:
+                        label = f"{G.nodes[node][flow_attr]}\\n{node}" if style != "points" else ""
+                    
+                    # Determine the style based on the drawing style
+                    if style == "default":
+                        node_style = "rounded,filled"
+                    elif style == "points":
+                        node_style = "filled"
+                    else:
+                        node_style = "filled"
+                    
+                    dot.node(
+                        name=str(node),
+                        label=label,
+                        color="black",
+                        fillcolor=first_color,
+                        style=node_style,
+                        penwidth="1.5"
+                    )
                     
             dot.render(outfile=filename, view=False, cleanup=True)
         
         except ImportError:
-            utils.logger.error(f"{__name__}: graphviz module not found. Please install it via pip (pip install graphviz).")
-            raise ImportError("graphviz module not found. Please install it via pip (pip install graphviz).")
+            utils.logger.error(f"{__name__}: graphviz Python package not found. Install it with: pip install graphviz")
+            raise ImportError("graphviz Python package not found. Install it with: pip install graphviz")
+        except Exception as e:
+            if "ExecutableNotFound" in type(e).__name__ or "dot" in str(e).lower():
+                _os = platform.system()
+                if _os == "Darwin":
+                    _install_instructions = (
+                        "  Option 1 – Homebrew (recommended):\n"
+                        "    brew install graphviz\n"
+                        "    (If Homebrew is not installed: https://brew.sh — one-line install, no sudo needed)\n"
+                        "  Option 2 – MacPorts:\n"
+                        "    sudo port install graphviz\n"
+                        "  Option 3 – Conda (no sudo needed):\n"
+                        "    conda install -c conda-forge graphviz"
+                    )
+                elif _os == "Linux":
+                    _install_instructions = (
+                        "  Option 1 – apt (Debian/Ubuntu, requires sudo):\n"
+                        "    sudo apt install graphviz\n"
+                        "  Option 2 – dnf/yum (Fedora/RHEL/CentOS, requires sudo):\n"
+                        "    sudo dnf install graphviz\n"
+                        "  Option 3 – Conda (no sudo needed, works on any Linux):\n"
+                        "    conda install -c conda-forge graphviz"
+                    )
+                elif _os == "Windows":
+                    _install_instructions = (
+                        "  Option 1 – winget:\n"
+                        "    winget install graphviz\n"
+                        "  Option 2 – Chocolatey:\n"
+                        "    choco install graphviz\n"
+                        "  Option 3 – Conda (no admin rights needed):\n"
+                        "    conda install -c conda-forge graphviz\n"
+                        "  Option 4 – Download installer from https://graphviz.org/download/"
+                    )
+                else:
+                    _install_instructions = (
+                        "  Conda (no sudo/admin rights needed):\n"
+                        "    conda install -c conda-forge graphviz\n"
+                        "  Or see https://graphviz.org/download/ for your platform."
+                    )
+                msg = (
+                    "The Graphviz 'dot' executable was not found on PATH.\n"
+                    "The 'graphviz' Python package is only a thin wrapper — it requires the "
+                    "Graphviz system binaries to be installed separately.\n"
+                    f"{_install_instructions}\n"
+                    "After installing, make sure 'dot' is on your PATH "
+                    "(open a new terminal and run: dot -V)"
+                )
+                utils.logger.error(f"{__name__}: {msg}")
+                raise RuntimeError(msg) from e
+            raise
 
 def get_subgraph_between_topological_nodes(graph: nx.DiGraph, topo_order: list, left: int, right: int) -> nx.DiGraph:
     """

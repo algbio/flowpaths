@@ -5,7 +5,7 @@ import networkx as nx
 from pathlib import Path
 
 weight_type = [float]
-solvers = ["gurobi"]
+solvers = ["highs"]
 settings_flags = {
     "optimize_with_safety_as_subset_constraints": [True, False],
 }
@@ -62,3 +62,80 @@ for graph_file in sorted(graphs_dir.glob("*.graph")):
 @pytest.mark.parametrize("graph, idx", [(g, i) for i, g in enumerate(graphs)])
 def test(graph, idx):
     run_test(graph, idx, params)
+
+
+def test_additional_edges_lambda_validation_cycles():
+    G = nx.DiGraph()
+    G.add_edge("s", "a", flow=2)
+    G.add_edge("a", "t", flow=2)
+
+    with pytest.raises(ValueError, match="additional_edges_lambda must be non-negative"):
+        fp.kLeastAbsErrorsCycles(
+            G=G,
+            flow_attr="flow",
+            k=1,
+            additional_edges_lambda=-1,
+        )
+
+    with pytest.raises(ValueError, match=r"endpoint\(s\) not in the input graph"):
+        fp.kLeastAbsErrorsCycles(
+            G=G,
+            flow_attr="flow",
+            k=1,
+            additional_edges=[("s", "x")],
+        )
+
+
+def test_additional_edges_objective_cycles():
+    # Configure logging
+    fp.utils.configure_logging(
+        level=fp.utils.logging.DEBUG,
+        log_to_console=True,
+    )
+    
+    G = nx.DiGraph()
+    G.add_edge("s", "a", flow=40)
+    G.add_edge("a", "b", flow=4)
+    G.add_edge("b", "a", flow=3)
+    G.add_edge("b", "t", flow=4)
+
+    model = fp.kLeastAbsErrorsCycles(
+        G=G,
+        flow_attr="flow",
+        k=1,
+        additional_edges=[("a", "t")],
+        additional_edges_lambda=1.0,
+        # solver_options={"external_solver": "highs"},
+    )
+    model.solve()
+    assert model.get_solution()["walks"] == [['s', 'a', 't']], "Expected walk not found"
+    assert model.get_solution()["weights"] == [40.0], "Expected weight not found"
+    assert model.get_objective_value() == 12, "Objective value should be 12 with the additional edge a->t used to resolve the cycle and the error on edge a->b."
+
+    assert model.is_solved()
+    assert model.is_valid_solution()
+    assert abs(model.get_objective_value() - model.solver.get_objective_value()) < 1e-6
+
+
+def test_k_none_uses_constrained_width_with_subset_constraints_lae_cycles():
+    g = nx.DiGraph()
+    g.add_edge("s", "a", flow=1)
+    g.add_edge("a", "t", flow=1)
+    g.add_edge("s", "b", flow=1)
+    g.add_edge("b", "t", flow=1)
+
+    edges_to_ignore = [("s", "b"), ("b", "t")]
+    subset_constraints = [[("s", "b"), ("b", "t")]]
+
+    model = fp.kLeastAbsErrorsCycles(
+        G=g,
+        flow_attr="flow",
+        k=None,
+        elements_to_ignore=edges_to_ignore,
+        subset_constraints=subset_constraints,
+        solver_options={"external_solver": "highs"},
+    )
+
+    assert model.k == 2
+    model.solve()
+    assert model.is_solved()

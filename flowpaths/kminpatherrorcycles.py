@@ -22,6 +22,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         error_scaling: dict = {},
         additional_starts: list = [],
         additional_ends: list = [],
+        additional_edges: list = [],
+        additional_edges_lambda: float | None = None,
         optimization_options: dict = None,
         solver_options: dict = {},
         trusted_edges_for_safety_percentile: float = None,
@@ -100,6 +102,19 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
             List of additional end nodes of the walks. Default is an empty list.
 
+        - `additional_edges: list`, optional
+
+            List of additional edges that can be used in the solution, but are not in the original graph. Default is an empty list.
+            See [additional edges and usage penalty documentation](additional-edges-penalty.md).
+
+        - `additional_edges_lambda: float | None`, optional
+
+            Multiplicative penalty weight for selecting additional edges in the objective.
+            If `None` (default), it is set automatically to:
+            `max(1.0, 0.1 * (Q90(flow values) / graph_width))`,
+            where `Q90` is the 90th percentile of edge flows (or node flows when `flow_attr_origin="node"`).
+            See [additional edges and usage penalty documentation](additional-edges-penalty.md).
+
         - `optimization_options: dict`, optional
 
             Dictionary with the optimization options. Default is `None`. See [optimization options documentation](solver-options-optimizations.md).
@@ -125,8 +140,34 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             - ValueError: If `flow_attr_origin` is not "node" or "edge".
             - If `elements_to_ignore_percentile` is set and is not in `[0, 100]`.
             - If `elements_to_ignore_percentile` is set together with `elements_to_ignore`.
+            - If `additional_edges_lambda` is provided and is not numeric or is negative.
         """
-    
+
+        # Validate additional_edges_lambda early before any graph processing
+        if additional_edges_lambda is not None:
+            if not isinstance(additional_edges_lambda, (int, float)):
+                utils.logger.error(f"{__name__}: additional_edges_lambda must be numeric, not {type(additional_edges_lambda)}")
+                raise ValueError(f"additional_edges_lambda must be numeric, not {type(additional_edges_lambda)}")
+            if additional_edges_lambda < 0:
+                utils.logger.error(f"{__name__}: additional_edges_lambda must be non-negative, not {additional_edges_lambda}")
+                raise ValueError(f"additional_edges_lambda must be non-negative, not {additional_edges_lambda}")
+            self.additional_edges_lambda = float(additional_edges_lambda)
+        else:
+            self.additional_edges_lambda = None
+
+        # Handle additional edges
+        self.additional_edges = set(additional_edges or [])
+        for edge in self.additional_edges:
+            if not isinstance(edge, tuple) or len(edge) != 2:
+                utils.logger.error(f"{__name__}: additional_edges must be a list of edges (i.e. tuples of nodes), not {additional_edges}")
+                raise ValueError(f"additional_edges must be a list of edges (i.e. tuples of nodes), not {additional_edges}")
+            if edge[0] not in G.nodes() or edge[1] not in G.nodes():
+                utils.logger.error(f"{__name__}: additional edge {edge} has endpoint(s) not in the input graph")
+                raise ValueError(f"additional edge {edge} has endpoint(s) not in the input graph")
+            if G.has_edge(edge[0], edge[1]):
+                utils.logger.error(f"{__name__}: additional edge {edge} is already in the original graph")
+                raise ValueError(f"additional edge {edge} is already in the original graph")
+
         # Handling node-weighted graphs
         self.flow_attr_origin = flow_attr_origin
         if self.flow_attr_origin == "node":
@@ -144,6 +185,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             edges_to_ignore_internal = self.G_internal.edges_to_ignore
             edges_to_ignore_internal += [self.G_internal.get_expanded_edge(node) for node in elements_to_ignore]
             edges_to_ignore_internal = list(set(edges_to_ignore_internal))
+            additional_edges_internal = set([self.G_internal.get_expanded_edge(edge, check_in_graph=False) for edge in self.additional_edges])
 
             error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
 
@@ -151,7 +193,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             if G.number_of_edges() == 0:
                 utils.logger.error(f"{__name__}: The input graph G has no edges. Please provide a graph with at least one edge.")
                 raise ValueError(f"The input graph G has no edges. Please provide a graph with at least one edge.")
-            self.G_internal = G
+            self.G_internal = copy.deepcopy(G)
             subset_constraints_internal = subset_constraints
             if not all(isinstance(edge, tuple) and len(edge) == 2 for edge in elements_to_ignore):
                 utils.logger.error(f"elements_to_ignore must be a list of edges (i.e. tuples of nodes), not {elements_to_ignore}")
@@ -159,13 +201,28 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             edges_to_ignore_internal = elements_to_ignore
             additional_starts_internal = additional_starts
             additional_ends_internal = additional_ends
+            additional_edges_internal = self.additional_edges
             error_scaling_internal = error_scaling
         else:
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
+        self.flow_attr = flow_attr
+
+        if self.additional_edges_lambda is None:
+            self.additional_edges_lambda = utils.auto_additional_edges_lambda(
+                G,
+                flow_attr=self.flow_attr,
+                flow_attr_origin=self.flow_attr_origin,
+            )
+            utils.logger.info(f"{__name__}: additional_edges_lambda set automatically to {self.additional_edges_lambda}")
+
+        # Add additional edges with default flow_attr 0
+        self.G_internal.add_edges_from(additional_edges_internal, **{self.flow_attr: 0})
+
         self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
         self.subset_constraints = subset_constraints_internal
+        self.additional_edges = additional_edges_internal
 
         if elements_to_ignore_percentile is not None:
             if elements_to_ignore_percentile < 0 or elements_to_ignore_percentile > 100:
@@ -178,13 +235,15 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             # Select edges where the flow_attr value is >= elements_to_ignore_percentile (using self.G)
             flow_values = [self.G.edges[edge][flow_attr] for edge in self.G.edges() if flow_attr in self.G.edges[edge]]
             percentile = np.percentile(flow_values, elements_to_ignore_percentile) if flow_values else 0
-            edges_to_ignore_internal = [edge for edge in edges_to_ignore_internal if self.G.edges[edge][flow_attr] < percentile]
+            edges_to_ignore_internal = [edge for edge in self.G.edges() if flow_attr in self.G.edges[edge] and self.G.edges[edge][flow_attr] < percentile]
+
+        utils.logger.debug(f"{__name__}: edges_to_ignore_internal set to {edges_to_ignore_internal}")
 
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         self.edge_error_scaling = error_scaling_internal
         # If the error scaling factor is 0, we ignore the edge
         self.edges_to_ignore |= {edge for edge, factor in self.edge_error_scaling.items() if factor == 0}
-        
+
         # Checking that every entry in self.error_scaling is between 0 and 1
         for key, value in error_scaling.items():
             if value < 0 or value > 1:
@@ -199,12 +258,17 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.k = k
         # If k is not specified, we set k to the edge width of the graph
         if self.k is None:
-            self.k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
+            self.k = self.G.get_width(
+                edges_to_ignore=set(self.edges_to_ignore).union(self.additional_edges),
+                subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
+                subset_constraints_coverage=subset_constraints_coverage,
+                solver_options=solver_options,
+            )
             utils.logger.info(f"{__name__}: k received as None, we set it to {self.k} (edge width of the graph)")
         self.optimization_options = optimization_options or {}
         self.subset_constraints_coverage = subset_constraints_coverage
         
-        self.flow_attr = flow_attr
         self.w_max = self.k * self.weight_type(
             self.G.get_max_flow_value_and_check_non_negative_flow(
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
@@ -214,6 +278,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.pi_vars = {}
         self.path_weights_vars = {}
         self.path_slacks_vars = {}
+        self.additional_edges_used_vars = {}
 
         self.path_weights_sol = None
         self.path_slacks_sol = None
@@ -234,13 +299,16 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             percentile = np.percentile(flow_values, trusted_edges_for_safety_percentile) if flow_values else 0
             self.trusted_edges_for_safety = list(edge for edge in self.G.edges() if flow_attr in self.G.edges[edge] and self.G.edges[edge][flow_attr] >= percentile)
             # Remove from trusted_edges_for_safety the edges in edges_to_ignore
-            self.trusted_edges_for_safety = set(edge for edge in self.trusted_edges_for_safety if edge not in self.edges_to_ignore)
+            self.trusted_edges_for_safety = set(
+                edge for edge in self.trusted_edges_for_safety
+                if edge not in self.edges_to_ignore and edge not in self.additional_edges
+            )
             utils.logger.info(f"{__name__}: trusted_edges_for_safety set using using percentile {trusted_edges_for_safety_percentile} = {percentile} to {self.trusted_edges_for_safety}")
         else:
             # We trust for safety all edges with non-zero flow and which are not in edges_to_ignore
             self.trusted_edges_for_safety = self.G.get_non_zero_flow_edges(
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
-            ).difference(self.edges_to_ignore)
+            ).difference(self.edges_to_ignore).difference(self.additional_edges)
 
         self.optimization_options["trusted_edges_for_safety"] = self.trusted_edges_for_safety
         
@@ -251,6 +319,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 for constraint in self.subset_constraints:
                     # Convert to set if it's a list
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
+        self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
         # Call the constructor of the parent class AbstractWalkModelDiGraph
         super().__init__(
@@ -318,6 +387,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 
         for u, v, data in self.G.edges(data=True):
             if (u, v) in self.edges_to_ignore:
+                continue
+            if (u, v) in self.additional_edges:
                 continue
 
             f_u_v = data[self.flow_attr]
@@ -391,8 +462,32 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_objective(self):
 
+        self.additional_edges_used_vars = {}
+        if len(self.additional_edges) > 0:
+            self.additional_edges_used_vars = self.solver.add_variables(
+                self.additional_edges,
+                name_prefix="edge_used",
+                lb=0,
+                ub=1,
+                var_type="binary",
+            )
+
+            # Link integer edge_vars to used binary: if any walk uses this edge, used must be 1.
+            for (u, v) in self.additional_edges:
+                ub_edge = self.edge_upper_bounds[(u, v)]
+                for i in range(self.k):
+                    self.solver.add_constraint(
+                        self.edge_vars[(u, v, i)] <= ub_edge * self.additional_edges_used_vars[(u, v)],
+                        name=f"edge_used_link_u={u}_v={v}_i={i}",
+                    )
+
         self.solver.set_objective(
-            self.solver.quicksum(self.path_slacks_vars[(i)] for i in range(self.k)), sense="minimize"
+            self.solver.quicksum(self.path_slacks_vars[(i)] for i in range(self.k))
+            + self.additional_edges_lambda
+            * self.solver.quicksum(
+                self.additional_edges_used_vars[(u, v)] for (u, v) in self.additional_edges
+            ),
+            sense="minimize"
         )
 
     def _remove_empty_walks(self, solution):
@@ -543,7 +638,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     num_edge_walks_on_edges[e] += 1
 
         for u, v, data in self.G.edges(data=True):
-            if self.flow_attr in data and (u,v) not in self.edges_to_ignore:
+            if self.flow_attr in data and (u,v) not in self.edges_to_ignore and (u, v) not in self.additional_edges:
                 if (
                     abs(data[self.flow_attr] - weight_from_walks[(u, v)])
                     > tolerance * num_edge_walks_on_edges[(u, v)] + slack_from_walks[(u, v)]
@@ -560,7 +655,11 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
                     return False
 
-        if abs(self.get_objective_value() - self.solver.get_objective_value()) > tolerance * self.k:
+        obj_tolerance = tolerance * self.k
+        if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
+            obj_tolerance += self.additional_edges_lambda * len(self.additional_edges) * tolerance
+
+        if abs(self.get_objective_value() - self.solver.get_objective_value()) > obj_tolerance:
             utils.logger.info(f"{__name__}: self.get_objective_value() = {self.get_objective_value()} self.solver.get_objective_value() = {self.solver.get_objective_value()}")
             return False
         
@@ -574,13 +673,27 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             self.get_solution()
 
         # sum of slacks
-        return sum(self._solution["slacks"])
+        objective_value = sum(self._solution["slacks"])
+
+        if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
+            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
+            objective_value += self.additional_edges_lambda * sum(
+                additional_edges_used_sol[(u, v)]
+                for (u, v) in self.additional_edges
+            )
+
+        return objective_value
     
     def get_lowerbound_k(self):
 
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width(edges_to_ignore=self.edges_to_ignore)
+        self._lowerbound_k = self.G.get_width(
+            edges_to_ignore=self.edges_to_ignore,
+            subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
+            subset_constraints_coverage=self.subset_constraints_coverage,
+            solver_options=getattr(self, "solver_options", None),
+        )
 
         return self._lowerbound_k

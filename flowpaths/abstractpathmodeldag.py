@@ -1,5 +1,6 @@
 import flowpaths.stdag as stdag
 from flowpaths.utils import safetypathcovers
+from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 import flowpaths.utils as utils
 import time
@@ -52,12 +53,14 @@ class AbstractPathModelDAG(ABC):
         which can speed up the solving process, while guaranteeing global optimality.
     """
     # storing some defaults
-    optimize_with_safe_paths = True
-    optimize_with_safe_sequences = False
+    optimize_with_safe_paths = False
+    optimize_with_safe_sequences = True
     optimize_with_safe_zero_edges = True
     optimize_with_subpath_constraints_as_safe_sequences = True
     optimize_with_safety_as_subpath_constraints = False
     optimize_with_safety_from_largest_antichain = False
+    optimize_with_symmetry_breaking_lexicographic_paths = True
+    optimize_with_lp_tightening_constraints = True
 
     def __init__(
         self,
@@ -138,7 +141,7 @@ class AbstractPathModelDAG(ABC):
             
                 External solution paths, as a list of paths, where every path is a list of nodes. Defaults to `None`.
                 If you provide this, this class skip the solver creation and encoding of paths, and just return these paths. 
-                This is useful when the child class managed to solver the problem in a different way, 
+                This is useful when the child class managed to solve the problem in a different way, 
                 and needs to let this class know them, in order to have a consistent API.
 
         - `solver_options: dict`, optional
@@ -188,6 +191,7 @@ class AbstractPathModelDAG(ABC):
                     raise ValueError("If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
 
         self.solve_statistics = solve_statistics
+        self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
         self.subpaths_vars = {}
@@ -210,6 +214,8 @@ class AbstractPathModelDAG(ABC):
         self.external_safe_paths = optimization_options.get("external_safe_paths", None)
         self.optimize_with_safe_sequences = optimization_options.get("optimize_with_safe_sequences", AbstractPathModelDAG.optimize_with_safe_sequences)
         self.optimize_with_subpath_constraints_as_safe_sequences = optimization_options.get("optimize_with_subpath_constraints_as_safe_sequences", AbstractPathModelDAG.optimize_with_subpath_constraints_as_safe_sequences)
+        self.optimize_with_symmetry_breaking_lexicographic_paths = optimization_options.get("optimize_with_symmetry_breaking_lexicographic_paths", AbstractPathModelDAG.optimize_with_symmetry_breaking_lexicographic_paths)
+        self.optimize_with_lp_tightening_constraints = optimization_options.get("optimize_with_lp_tightening_constraints", AbstractPathModelDAG.optimize_with_lp_tightening_constraints)
         self.trusted_edges_for_safety = optimization_options.get("trusted_edges_for_safety", None)
         self.optimize_with_safe_zero_edges = optimization_options.get("optimize_with_safe_zero_edges", AbstractPathModelDAG.optimize_with_safe_zero_edges)
         self.external_solution_paths = optimization_options.get("external_solution_paths", None)
@@ -218,57 +224,11 @@ class AbstractPathModelDAG(ABC):
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
         
         self._is_solved = False
+        self._has_incumbent_solution = False
+        self._incumbent_objective_value = None
+        self._incumbent_edge_vars_sol = None
         if self.external_solution_paths is not None:
             self._is_solved = True
-
-        # some checks
-        if self.optimize_with_safe_paths and self.external_safe_paths is None and self.trusted_edges_for_safety is None:
-            utils.logger.error(f"{__name__}: trusted_edges_for_safety must be provided when optimizing with safe paths")
-            raise ValueError("trusted_edges_for_safety must be provided when optimizing with safe lists")        
-        if self.optimize_with_safe_sequences and self.external_safe_paths is not None:
-            utils.logger.error(f"{__name__}: Cannot optimize with both external safe paths and safe sequences")
-            raise ValueError("Cannot optimize with both external safe paths and safe sequences")
-
-        if self.optimize_with_safe_paths and self.optimize_with_safe_sequences:
-            utils.logger.error(f"{__name__}: Cannot optimize with both safe paths and safe sequences")
-            raise ValueError("Cannot optimize with both safe paths and safe sequences")        
-                
-        self.safe_lists = []
-        if self.external_safe_paths is not None:
-            self.safe_lists = self.external_safe_paths
-        elif self.optimize_with_safe_paths and not self.is_solved() and self.trusted_edges_for_safety is not None:
-            start_time = time.perf_counter()
-            self.safe_lists += safetypathcovers.safe_paths(
-                G=self.G,
-                edges_to_cover=self.trusted_edges_for_safety,
-                no_duplicates=False,
-                threads=self.threads,
-            )
-            self.solve_statistics["safe_paths_time"] = time.perf_counter() - start_time
-
-        if self.optimize_with_safe_sequences and not self.is_solved():
-            start_time = time.perf_counter()
-            self.safe_lists += safetypathcovers.safe_sequences(
-                G=self.G,
-                edges_or_subpath_constraints_to_cover=self.trusted_edges_for_safety,
-                no_duplicates=False,
-                threads=self.threads,
-            )
-            self.solve_statistics["safe_sequences_time"] = time.perf_counter() - start_time
-
-        if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0 and not self.is_solved():
-            if self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in [1, None]:
-                start_time = time.perf_counter()
-                self.safe_lists += safetypathcovers.safe_sequences(
-                    G=self.G,
-                    edges_or_subpath_constraints_to_cover=self.subpath_constraints,
-                    no_duplicates=False,
-                    threads=self.threads,
-                )
-                self.solve_statistics["optimize_with_subpath_constraints_as_safe_sequences"] = time.perf_counter() - start_time
-
-        if self.optimize_with_safety_as_subpath_constraints:
-            self.subpath_constraints += self.safe_lists
 
     def create_solver_and_paths(self):
         """
@@ -290,8 +250,19 @@ class AbstractPathModelDAG(ABC):
         self.solver = sw.SolverWrapper(**self.solver_options)
 
         self._encode_paths()
+        self._encode_subpath_constraints()
+        self._encode_edge_position_variables()
 
-        self._apply_safety_optimizations_fix_zero_edges()
+        start_time = time.perf_counter()
+        self._apply_safety_optimizations()
+        self.solve_statistics["safety_optimizations_time"] = time.perf_counter() - start_time
+        utils.logger.debug(f"{__name__}: Applied safety optimizations in {self.solve_statistics['safety_optimizations_time']} seconds.")
+
+        self._apply_symmetry_breaking_lexicographic_paths()
+
+        self.solve_statistics["graph_width"] = self.G.get_width()
+        self.solve_statistics["edge_number"] = self.G.number_of_edges()
+        self.solve_statistics["node_number"] = self.G.number_of_nodes()
 
     def _encode_paths(self):
         
@@ -318,7 +289,7 @@ class AbstractPathModelDAG(ABC):
 
         # The identifiers of the constraints come from https://arxiv.org/pdf/2201.10923 page 14-15
 
-        self.edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=1, var_type="integer")
+        self.edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=1, var_type="binary")
 
         for i in range(self.k):
             
@@ -361,6 +332,55 @@ class AbstractPathModelDAG(ABC):
                     f"10c_v={v}_i={i}",
                 )
 
+        self._apply_lp_tightening_constraints()
+
+    def _apply_lp_tightening_constraints(self):
+        """
+        Add LP-tightening constraints that preserve integer-feasible solutions while
+        improving the linear relaxation.
+
+        The added constraints are:
+        1) For each internal node v and path i:
+           - sum_in(v, i) <= 1
+           - sum_out(v, i) <= 1
+        2) For each path i, explicit source/sink flow balance:
+           - sum_out(source, i) == sum_in(sink, i)
+        """
+
+        if not self.optimize_with_lp_tightening_constraints:
+            return
+
+        for i in range(self.k):
+            source_out_i = self.solver.quicksum(
+                self.edge_vars[(self.G.source, v, i)]
+                for v in self.G.successors(self.G.source)
+            )
+            sink_in_i = self.solver.quicksum(
+                self.edge_vars[(u, self.G.sink, i)]
+                for u in self.G.predecessors(self.G.sink)
+            )
+            self.solver.add_constraint(
+                source_out_i == sink_in_i,
+                name=f"lp_tight_source_sink_balance_i={i}",
+            )
+
+            for v in self.G.nodes:
+                if v == self.G.source or v == self.G.sink:
+                    continue
+
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G.predecessors(v)) <= 1,
+                    name=f"lp_tight_in_deg_v={v}_i={i}",
+                )
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G.successors(v)) <= 1,
+                    name=f"lp_tight_out_deg_v={v}_i={i}",
+                )
+
+        self.solve_statistics["optimizations_applied"].add("optimize_with_lp_tightening_constraints")
+
+    def _encode_subpath_constraints(self):
+
         ################################
         #                              #
         # Encoding subpath constraints #
@@ -371,7 +391,7 @@ class AbstractPathModelDAG(ABC):
 
         if len(self.subpath_constraints) > 0:
             self.subpaths_vars = self.solver.add_variables(
-                self.subpath_indexes, name_prefix="r", lb=0, ub=1, var_type="integer")
+                self.subpath_indexes, name_prefix="r", lb=0, ub=1, var_type="binary")
         
             for i in range(self.k):
                 for j in range(len(self.subpath_constraints)):
@@ -405,6 +425,8 @@ class AbstractPathModelDAG(ABC):
                     self.solver.quicksum(self.subpaths_vars[(i, j)] for i in range(self.k)) >= 1,
                     name=f"7b_j={j}",
                 )
+
+    def _encode_edge_position_variables(self):
 
         ###############################
         #                             #
@@ -452,12 +474,75 @@ class AbstractPathModelDAG(ABC):
                     name=f"path_length_constr_i={i}"
                 )
 
+    def _get_safe_lists(self):
+        """
+            Build and return the aggregated list of "safe" edge/path constraints used by optimization.
+
+            This method combines multiple optional sources into a single list:
+
+                - `self.external_safe_paths` (if provided),
+                - safe paths computed when `self.optimize_with_safe_paths` is enabled,
+                - maximal safe sequences via dominators when `self.optimize_with_safe_sequences` is enabled,
+                - safe sequences derived by extending each subpath constraint in `self.subpath_constraints` when `self.optimize_with_subpath_constraints_as_safe_sequences` is enabled 
+                (and coverage settings match: `self.subpath_constraints_coverage == 1` and `self.subpath_constraints_coverage_length in [1, None]`).
+
+            If `self.trusted_edges_for_safety` is not set, a warning is logged.
+
+            Returns:
+                    list: A concatenated list of safe path/sequence collections to be used by downstream optimization routines. If no safe paths or sequences are generated, returns an empty list.
+        """
+
+        safe_lists = []
+        
+        if self.external_safe_paths is not None:
+            safe_lists += self.external_safe_paths
+
+        if self.trusted_edges_for_safety is None:
+            utils.logger.warning(f"{__name__}: No trusted edges provided for safety optimizations.")
+
+        if self.optimize_with_safe_paths:
+            safe_lists += safetypathcovers.safe_paths(
+                G=self.G,
+                edges_to_cover=self.trusted_edges_for_safety,
+                no_duplicates=False,
+                threads=self.threads,
+            )
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safe_paths")
+
+        if self.optimize_with_safe_sequences:
+            safe_lists += safetypathcoverscycles.maximal_safe_sequences_via_dominators(
+                G=self.G,
+                X=self.trusted_edges_for_safety,
+            )
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safe_sequences")
+
+        if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0:
+            if self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in [1, None]:
+                safe_lists += safetypathcovers.safe_sequences(
+                    G=self.G,
+                    edges_or_subpath_constraints_to_cover=self.subpath_constraints,
+                    no_duplicates=False,
+                    threads=self.threads,
+                )
+                self.solve_statistics["optimizations_applied"].add("optimize_with_subpath_constraints_as_safe_sequences")
+
+        return safe_lists
+
     def _apply_safety_optimizations(self):
 
-        if self.safe_lists is not None:
-            self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
+        if self.is_solved():
+            return
 
-        if not self.optimize_with_safety_as_subpath_constraints:
+        self.safe_lists = self._get_safe_lists()
+        self.paths_to_fix = []
+
+        if self.optimize_with_safety_as_subpath_constraints:
+            self.subpath_constraints += self.safe_lists
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
+        else:
+            self.paths_to_fix = self._get_paths_to_fix_from_safe_lists()
+            self.solve_statistics["edge_variables=1"] = 0
+
             # iterating over safe lists
             for i in range(min(len(self.paths_to_fix), self.k)):
                 # print("Fixing variables for safe list #", i)
@@ -468,18 +553,22 @@ class AbstractPathModelDAG(ABC):
                         name=f"safe_list_u={u}_v={v}_i={i}",
                     )
                     self.edges_set_to_one[(u, v, i)] = True
+                    self.solve_statistics["edge_variables=1"] += 1
+            if len(self.paths_to_fix) > 0:
+                self.solve_statistics["optimizations_applied"].add("optimize_with_safe_lists")
+            utils.logger.debug(f"{__name__}: Fixed {self.solve_statistics['edge_variables=1']} edge variables to 1 via safety optimizations.")
 
             self._apply_safety_optimizations_fix_zero_edges()
 
     def _apply_safety_optimizations_fix_zero_edges(self):
         """
-        Prune layer-edge variables to zero using safe-walk reachability while
-        preserving edges that can be part of the walk or its connectors.
+        Prune layer-edge variables to zero using safe path/sequence reachability while
+        preserving edges that can be part of the path/sequence or its connectors.
 
-        For each walk i in `walks_to_fix` we build a protection set of edges that
+        For each path/sequence i in `self.paths_to_fix` we build a protection set of edges that
         must not be fixed to 0 for layer i:
-            1) Protect all edges that appear in the walk itself.
-            2) Whole-walk reachability: let first_node be the first node of the walk
+            1) Protect all edges that appear in the path/sequence itself.
+            2) Whole path/sequence reachability: let first_node be the first node of the path/sequence
                     and last_node the last node. Protect any edge (u,v) such that
                         - u is reachable (forward) from last_node, OR
                         - v can reach (backward) first_node.
@@ -497,6 +586,10 @@ class AbstractPathModelDAG(ABC):
         Notes:
         - Requires `self.paths_to_fix` already computed and `self.edge_vars` created.
         """
+        
+        if not self.optimize_with_safe_zero_edges:
+            return
+
         if not hasattr(self, "paths_to_fix") or self.paths_to_fix is None:
             return
 
@@ -516,7 +609,7 @@ class AbstractPathModelDAG(ABC):
             first_node = path[0][0]
             last_node = path[-1][1]
             for (u, v) in self.G.edges:
-                if (u in self.G.reachable_nodes_from[last_node]) or (v in self.G.nodes_reaching(first_node)):
+                if (u in self.G.reachable_nodes_from[last_node]) or (v in self.G.nodes_reaching[first_node]):
                     protected_edges.add((u, v))
 
             # Collect pairs of non-contiguous consecutive edges (gaps)
@@ -532,7 +625,7 @@ class AbstractPathModelDAG(ABC):
             # For each gap, add edges that can lie on some path bridging the gap
             for (current_last, current_start) in gap_pairs:
                 for (u, v) in self.G.edges:
-                    if (u in self.G.nodes_reachable(current_last)) and (v in self.G.nodes_reaching(current_start)):
+                    if (u in self.G.reachable_nodes_from[current_last]) and (v in self.G.nodes_reaching[current_start]):
                     # if (u in reachable_from_last) and (v in can_reach_start):
                         protected_edges.add((u, v))
 
@@ -549,12 +642,10 @@ class AbstractPathModelDAG(ABC):
                 self.edges_set_to_zero[(u, v, i)] = True
                 fixed_zero_count += 1
 
-        if fixed_zero_count:
-            # Accumulate into solve statistics
-            self.solve_statistics["edge_variables=0"] = self.solve_statistics.get("edge_variables=0", 0) + fixed_zero_count
-            utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
-
-
+        # Accumulate into solve statistics
+        self.solve_statistics["optimizations_applied"].add("optimize_with_safe_zero_edges")
+        self.solve_statistics["edge_variables=0"] = self.solve_statistics.get("edge_variables=0", 0) + fixed_zero_count
+        utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
 
     def _get_paths_to_fix_from_safe_lists(self) -> list:
         
@@ -564,13 +655,6 @@ class AbstractPathModelDAG(ABC):
         # If we have no safe lists, we return an empty list
         if self.safe_lists is None or len(self.safe_lists) == 0:
             return []
-
-        # for i, safe_list in enumerate(self.safe_lists):
-        #     utils.logger.debug(f"{__name__}: safe_list {i}: {safe_list}")        
-
-        # utils.draw(self.G, 
-        #            filename = "debug_safe_lists.pdf", 
-        #            subpath_constraints = self.safe_lists)
 
         large_constant = 0
         if self.optimize_with_safety_from_largest_antichain:
@@ -594,25 +678,120 @@ class AbstractPathModelDAG(ABC):
         _, edge_antichain = self.G.compute_max_edge_antichain(
             get_antichain=True, weight_function=len_of_longest_safe_list
         )
+        if self.optimize_with_safety_from_largest_antichain:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
         utils.logger.debug(f"{__name__}: edge_antichain from safe lists SIZE: {len(edge_antichain)}")
         # utils.logger.debug(f"{__name__}: edge_antichain from safe lists: {len(edge_antichain)}")
 
-        # paths_to_fix = list(
-        #     map(lambda edge: self.safe_lists[longest_safe_list[edge]], edge_antichain)
-        # )
         paths_to_fix = []
         for edge in edge_antichain:
             # utils.logger.debug(f"{__name__}: edge {edge} in edge_antichain, longest safe list idx: {longest_safe_list[edge]}, safe list: {self.safe_lists[longest_safe_list[edge]]}")
             paths_to_fix.append(self.safe_lists[longest_safe_list[edge]])
 
         utils.logger.debug(f"{__name__}: paths_to_fix from safe lists SIZE: {len(paths_to_fix)}")
-        # utils.logger.debug(f"{__name__}: paths_to_fix from safe lists: {paths_to_fix}")
-        
-        # utils.draw(self.G, 
-        #            filename = "debug_paths_to_fix.pdf", 
-        #            subpath_constraints = paths_to_fix)
+        utils.logger.debug(f"{__name__}: paths_to_fix from safe lists: {paths_to_fix}")
 
         return paths_to_fix
+    
+    def _apply_symmetry_breaking_lexicographic_paths(self):
+        """
+        Add constraints that break symmetry among paths that are not already ordered through the safety optimisations.
+
+        Imposes a lexicographic ordering x^i >=_lex x^{i-1} on the binary edge vectors of
+        consecutive free paths with O(|E| * k) constraints.
+
+        For each consecutive free pair of paths (i-1, i) and each edge position p:
+          - tied[(p, i)] = 1 iff paths i-1 and i agree on all edges before position p
+          - diff[(p, i)] >= |x[edge_p, i] - x[edge_p, i-1]|  (unsigned difference)
+
+        tied[(0, i)] = 1, per definition, so only p = 1..m are variables.
+
+        Constraints per position p, per pair (i-1, i):
+          (1) x[p,i] - x[p,i-1]         >= tied[p,i] - 1          (lex: if still tied, can't decrease)
+          (2) diff[p,i]                 >= x[p,i] - x[p,i-1]      (diff captures increase)
+          (3) diff[p,i]                 >= x[p,i-1] - x[p,i]      (diff captures decrease)
+          (4) tied[p+1,i]               <= tied[p,i]              (monotone: once untied, stays untied)
+          (5) tied[p+1,i] + diff[p,i]   <= 1                      (tie breaks on any difference)
+          (6) tied[p+1,i]               >= tied[p,i] - diff[p,i]  (tie persists when equal)
+        """
+        if self.is_solved():
+            return
+        
+        if not self.optimize_with_symmetry_breaking_lexicographic_paths:
+            return    
+
+        utils.logger.info(f"{__name__}: Applying symmetry breaking (lex, tie-propagation). Solver size before: {len(self.solver.get_all_variable_names())}")
+
+        edge_list = list(self.G.edges())
+        m = len(edge_list)
+
+        # We store the number of paths that have already been fixed (e.g. by the safety optimizations)
+        if hasattr(self, "paths_to_fix") and self.paths_to_fix is not None:
+            n_fixed = len(self.paths_to_fix)
+
+        free_pair_indices = list(range(n_fixed + 1, self.k))
+
+        self.solve_statistics["optimizations_applied"].add("optimize_with_symmetry_breaking_lexicographic_paths")
+        if len(free_pair_indices) >= 1:
+            utils.logger.info(f"{__name__}: Symmetry breaking: breaking symmetry between {len(free_pair_indices)} path pairs")
+        else:
+            utils.logger.info(f"{__name__}: Symmetry breaking: no free path pairs to order.")
+            return
+
+        # sym_tied[(p, i)]: 1 iff paths i-1 and i agree on edges 0..p-1.
+        # p=0 is always 1 (constant), so variables run from p=1 to p=m.
+        tied_indexes = [(p, i) for i in free_pair_indices for p in range(1, m + 1)]
+        self.symmetry_tied_vars = self.solver.add_variables(
+            tied_indexes, name_prefix="sym_tied", lb=0, ub=1, var_type="binary"
+        )
+
+        # sym_diff[(p, i)]: |x[edge_p, i] - x[edge_p, i-1]|, one per edge position.
+        diff_indexes = [(p, i) for i in free_pair_indices for p in range(m)]
+        self.symmetry_diff_vars = self.solver.add_variables(
+            diff_indexes, name_prefix="sym_diff", lb=0, ub=1, var_type="binary"
+        )
+
+        for i in free_pair_indices:
+            for p, (u, v) in enumerate(edge_list):
+                x_i   = self.edge_vars[(u, v, i)]
+                x_im1 = self.edge_vars[(u, v, i - 1)]
+                diff   = self.symmetry_diff_vars[(p, i)]
+                # tied[0] = 1 is a constant; for p >= 1 use the variable
+                tied_p  = 1 if p == 0 else self.symmetry_tied_vars[(p, i)]
+                tied_p1 = self.symmetry_tied_vars[(p + 1, i)]
+
+                # (1) lex: if still tied at p, x[i] cannot go below x[i-1]
+                self.solver.add_constraint(
+                    x_i - x_im1 >= tied_p - 1,
+                    name=f"sym_lex_p={p}_i={i}",
+                )
+                # (2) diff captures increase
+                self.solver.add_constraint(
+                    diff >= x_i - x_im1,
+                    name=f"sym_diff_up_p={p}_i={i}",
+                )
+                # (3) diff captures decrease
+                self.solver.add_constraint(
+                    diff >= x_im1 - x_i,
+                    name=f"sym_diff_dn_p={p}_i={i}",
+                )
+                # (4) tied is monotone
+                self.solver.add_constraint(
+                    tied_p1 <= tied_p,
+                    name=f"sym_tied_mono_p={p}_i={i}",
+                )
+                # (5) tie breaks on any difference
+                self.solver.add_constraint(
+                    tied_p1 + diff <= 1,
+                    name=f"sym_tied_break_p={p}_i={i}",
+                )
+                # (6) tie persists when equal
+                self.solver.add_constraint(
+                    tied_p1 >= tied_p - diff,
+                    name=f"sym_tied_persist_p={p}_i={i}",
+                )
+
+        utils.logger.info(f"{__name__}: Solver size after: {len(self.solver.get_all_variable_names())}")
     
     def _check_valid_subpath_constraints(self):
         """
@@ -650,7 +829,6 @@ class AbstractPathModelDAG(ABC):
                     utils.logger.error(f"{__name__}: subpath {subpath} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subpath {subpath} contains the edge {e} which is not in the graph.")
 
-
     def solve(self) -> bool:
         """
         Solves the optimization model for the current instance.
@@ -686,16 +864,36 @@ class AbstractPathModelDAG(ABC):
             self.solver.get_model_status()
         )
 
-        if (
-            self.solver.get_model_status() == "kOptimal"
-            or self.solver.get_model_status() == 2
-        ):
+        self._has_incumbent_solution = False
+        self._incumbent_objective_value = None
+        self._incumbent_edge_vars_sol = None
+
+        solver_status = self.solver.get_model_status()
+        if solver_status == "kOptimal" or solver_status == 2:
             self._is_solved = True
             utils.logger.info(f"{__name__}: solved successfully. Objective value: {self.get_objective_value()}")
             return True
 
+        # Store best incumbent on timeout (without marking solved).
+        if solver_status == "kTimeLimit" and self.solver.has_feasible_solution():
+            self._store_incumbent_solution()
+            self._is_solved = False
+            utils.logger.warning(
+                f"{__name__}: solver reached time limit; stored best feasible incumbent. Objective value: {self._incumbent_objective_value}",
+            )
+            return False
+
         self._is_solved = False
         return False
+
+    def _store_incumbent_solution(self):
+        """Capture the current solver incumbent into dedicated instance variables."""
+        self._incumbent_edge_vars_sol = self.solver.get_values(self.edge_vars, binary_values=True)
+        self._has_incumbent_solution = True
+        try:
+            self._incumbent_objective_value = self.solver.get_objective_value()
+        except Exception:
+            self._incumbent_objective_value = None
 
     def check_is_solved(self):
         if not self.is_solved():
@@ -706,6 +904,14 @@ class AbstractPathModelDAG(ABC):
         
     def is_solved(self):
         return self._is_solved
+
+    def has_incumbent_solution(self) -> bool:
+        return self._has_incumbent_solution
+
+    def get_incumbent_objective_value(self):
+        if not self.has_incumbent_solution():
+            raise Exception("No incumbent solution stored.")
+        return self._incumbent_objective_value
     
     def set_solved(self):
         self._is_solved = True
@@ -744,13 +950,23 @@ class AbstractPathModelDAG(ABC):
         if self.edge_vars_sol == {}:
             self.edge_vars_sol = self.solver.get_values(self.edge_vars, binary_values=True)
 
+        return self._decode_solution_paths_from_values(self.edge_vars_sol)
+
+    def get_incumbent_solution_paths(self) -> list:
+        if not self.has_incumbent_solution():
+            raise Exception("No incumbent solution stored.")
+        return self._decode_solution_paths_from_values(self._incumbent_edge_vars_sol)
+
+    def _decode_solution_paths_from_values(self, edge_values) -> list:
+        """Decode source-to-sink paths from edge binary values for all layers."""
+
         paths = []
         for i in range(self.k):
             vertex = self.G.source
             # checking if there is a path from source to sink
             found_path = False
             for out_neighbor in self.G.successors(vertex):
-                if self.edge_vars_sol[(str(vertex), str(out_neighbor), i)] == 1:
+                if edge_values[(str(vertex), str(out_neighbor), i)] == 1:
                     found_path = True
                     break
             if not found_path:
@@ -761,7 +977,7 @@ class AbstractPathModelDAG(ABC):
                 path = [vertex]
                 while vertex != self.G.sink:
                     for out_neighbor in self.G.successors(vertex):
-                        if self.edge_vars_sol[(str(vertex), str(out_neighbor), i)] == 1:
+                        if edge_values[(str(vertex), str(out_neighbor), i)] == 1:
                             vertex = out_neighbor
                             break
                     path.append(vertex)

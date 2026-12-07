@@ -1,8 +1,13 @@
 import time
+import copy
 import flowpaths.abstractpathmodeldag as pathmodel
+import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
+import flowpaths.utils.solverwrapper as sw
 
-class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inherit from AbstractPathModelDAG to be able to use this class to also compute safe paths, 
+class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWalkModelDiGraph):
+    # We inherit both abstract bases so this optimizer can wrap either DAG path
+    # models or cyclic walk models while exposing a unified API.
     
     # Storing some status names
     solved_status_name = "solved"
@@ -12,25 +17,28 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
 
     def __init__(
         self,
-        model_type: pathmodel.AbstractPathModelDAG,
+        model_type,
         stop_on_first_feasible: bool = None,
         stop_on_delta_abs: float = None,
         stop_on_delta_rel: float = None,
+        stop_on_infeasible_on_delta: bool = True,
         min_num_paths: int = 1,
         max_num_paths: int = 2**64,
         time_limit: float = float("inf"),
         **kwargs,
     ):
         """
-        This is a generic class to find the "best" number of paths optimization problems implemented using `AbstractPathModelDAG`,
-        and which are parameterized by the number of paths to be considered.
-        The class iterates over a range of path numbers `k`, creating and  
-        solving a model for each path number until one of the stopping conditions is met.
+        This is a generic class to find the "best" number of path/walks for optimization
+        problems implemented using `AbstractPathModelDAG` or
+        `AbstractWalkModelDiGraph`, and parameterized by the number of
+        paths/walks considered.
+        The class iterates over a range of `k` values, creating and
+        solving a model for each path/walk count until one of the stopping conditions is met.
         
         Parameters
         ----------
 
-        - `model_type : AbstractPathModelDAG`
+        - `model_type`
 
             The type of the model used for optimization.
 
@@ -53,14 +61,22 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
             !!! warning "Pass at least one stopping criterion"
                 At least one of the stopping criterion must be set: `stop_on_first_feasible`, `stop_on_delta_abs`, `stop_on_delta_rel`.
 
+        - `stop_on_infeasible_on_delta : bool`, optional
+
+            If True (default), and a delta-based stopping mode is enabled
+            (`stop_on_delta_abs` or `stop_on_delta_rel`), stop immediately and
+            report infeasible when an iteration becomes infeasible (including
+            the first tried iteration).
+
         - `min_num_paths : int`, optional
 
-            Minimum number of paths to be considered in the optimization.
-            Default is 1. The class will also call `get_lowerbound_k()` on the `model_type` and the provided arguments to get a better lower bound for the number of paths.
+            Minimum number of paths/walks to be considered in the optimization.
+            Default is 1. The class will also call `get_lowerbound_k()` on the
+            `model_type` and the provided arguments to get a better lower bound.
 
         - `max_num_paths : int`, optional
             
-            Maximum number of paths to be computed.
+            Maximum number of paths/walks to be computed.
             Default is `2**64`.
 
         - `time_limit : float`, optional
@@ -89,6 +105,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
         self.stop_on_first_feasible = stop_on_first_feasible
         self.stop_on_delta_abs = stop_on_delta_abs
         self.stop_on_delta_rel = stop_on_delta_rel
+        self.stop_on_infeasible_on_delta = stop_on_infeasible_on_delta
         self.min_num_paths = min_num_paths
         self.max_num_paths = max_num_paths
         self.time_limit = time_limit
@@ -102,22 +119,44 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
             )
         
         if 'k' in self.kwargs:
-            raise ValueError("Do not pass the parameter `k` in the keyword arguments of NumPathsOptimization. This will be iterated over internally to find the best number of paths according to the stopping criteria.")
+            raise ValueError("Do not pass the parameter `k` in the keyword arguments of NumPathsOptimization. This will be iterated over internally to find the best number of paths/walks according to the stopping criteria.")
         
         self.lowerbound_k = None
         self._solution = None
+        self._incumbent_solution = None
+        self._incumbent_objective_value = None
         self.solve_statistics = None
+        self._is_solved = False
 
         utils.logger.info(f"{__name__}: created NumPathsOptimization with model_type = {model_type}")
 
+    def _get_unfiltered_solution_from_model(self, model):
+        """
+        Retrieve solution from wrapped model without removing empty paths/walks,
+        regardless of whether the model exposes `remove_empty_paths` or
+        `remove_empty_walks`.
+        """
+
+        try:
+            return model.get_solution(remove_empty_paths=False)
+        except TypeError:
+            pass
+
+        try:
+            return model.get_solution(remove_empty_walks=False)
+        except TypeError:
+            pass
+
+        return model.get_solution()
+
     def solve(self) -> bool:
         """
-        Attempts to solve the optimization problem by iterating over a range of path counts, creating and
+        Attempts to solve the optimization problem by iterating over a range of `k` values, creating and
         solving a model for each count until one of the stopping conditions is met.
         The method iterates from the maximum between the minimum allowed paths and a lower bound (via
         `get_lowerbound_k()` of the model) to the maximum allowed paths. For each iteration:
 
-        - Creates a model instance with the current number of paths (`k`).
+        - Creates a model instance with the current number of paths/walks (`k`).
         - Solves the model, and checks if it has been successfully solved.
         - Applies various stopping criteria including:
 
@@ -152,36 +191,110 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
         previous_solution_objective_value = None
         solve_status = None
         found_feasible = False
+        previous_feasible_model = None
+        selected_model = None
+        self._incumbent_solution = None
+        self._incumbent_objective_value = None
 
         for k in range(max(self.min_num_paths,self.get_lowerbound_k()), self.max_num_paths+1):
+            remaining_time = self.time_limit - self.solve_time_elapsed
+            if remaining_time <= 0:
+                solve_status = NumPathsOptimization.timeout_status_name
+                utils.logger.info(
+                    f"{__name__}: model id = {id(self)}, no remaining time before iteration k = {k}, stopping with timeout"
+                )
+                break
+
+            model_kwargs = copy.deepcopy(self.kwargs)
+            # Enforce a global wall-clock budget by capping each per-k model with
+            # the remaining time (without overriding a stricter caller-provided cap).
+            if self.time_limit != float("inf"):
+                if "solver_options" in model_kwargs and isinstance(model_kwargs["solver_options"], dict):
+                    solver_time_limit = model_kwargs["solver_options"].get("time_limit", float("inf"))
+                    model_kwargs["solver_options"]["time_limit"] = min(solver_time_limit, remaining_time)
+                if "time_limit" in model_kwargs:
+                    model_time_limit = model_kwargs.get("time_limit", float("inf"))
+                    model_kwargs["time_limit"] = min(model_time_limit, remaining_time)
+
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
-            model = self.model_type(**self.kwargs, k=k)
+            model = self.model_type(**model_kwargs, k=k)
             model.solve()
+
+            model_status = None
+            if hasattr(model, "solver") and hasattr(model.solver, "get_model_status"):
+                model_status = model.solver.get_model_status()
+            elif hasattr(model, "solve_statistics") and isinstance(model.solve_statistics, dict):
+                model_status = model.solve_statistics.get("model_status")
+
             if model.is_solved():
                 found_feasible = True
                 current_solution_objective_value = model.get_objective_value()
                 utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}, current_solution_objective_value = {current_solution_objective_value}")
                 if self.stop_on_first_feasible:
                     solve_status = NumPathsOptimization.solved_status_name
+                    selected_model = model
                     break
-                if self.stop_on_delta_abs:
-                    if previous_solution_objective_value is None:
-                        previous_solution_objective_value = current_solution_objective_value
-                    else:
+                if previous_solution_objective_value is not None:
+                    if self.stop_on_delta_abs is not None:
                         if abs(previous_solution_objective_value - current_solution_objective_value) <= self.stop_on_delta_abs:
                             solve_status = NumPathsOptimization.solved_status_name
+                            selected_model = previous_feasible_model
                             break
-                if self.stop_on_delta_rel:
-                    if previous_solution_objective_value is None:
-                        previous_solution_objective_value = current_solution_objective_value
-                    else:
-                        if abs(previous_solution_objective_value - current_solution_objective_value) / previous_solution_objective_value <= self.stop_on_delta_rel:
+                    if self.stop_on_delta_rel is not None:
+                        abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
+                        if previous_solution_objective_value == 0:
+                            if abs_delta == 0:
+                                solve_status = NumPathsOptimization.solved_status_name
+                                selected_model = previous_feasible_model
+                                break
+                        elif abs_delta / abs(previous_solution_objective_value) <= self.stop_on_delta_rel:
                             solve_status = NumPathsOptimization.solved_status_name
+                            selected_model = previous_feasible_model
                             break
+
+                previous_feasible_model = model
+                previous_solution_objective_value = current_solution_objective_value
+
+                # Preserve paper-like timeout semantics: when current k hits the
+                # time limit but has an incumbent, return best-so-far.
+                if model_status == "kTimeLimit":
+                    solve_status = NumPathsOptimization.timeout_status_name
+                    selected_model = model
+                    utils.logger.info(
+                        f"{__name__}: model id = {id(self)}, iteration with k = {k}, solver reported time limit with feasible incumbent"
+                    )
+                    break
             else:
                 utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}, model is not solved")
-            if self.solve_time_elapsed > self.time_limit:
+                if model_status == "kTimeLimit":
+                    solve_status = NumPathsOptimization.timeout_status_name
+                    if hasattr(model, "has_incumbent_solution") and model.has_incumbent_solution():
+                        if hasattr(model, "get_incumbent_solution_paths"):
+                            self._incumbent_solution = {
+                                "paths": model.get_incumbent_solution_paths(),
+                            }
+                        elif hasattr(model, "get_incumbent_solution_walks"):
+                            self._incumbent_solution = {
+                                "walks": model.get_incumbent_solution_walks(),
+                            }
+                        if hasattr(model, "get_incumbent_objective_value"):
+                            self._incumbent_objective_value = model.get_incumbent_objective_value()
+                    utils.logger.info(
+                        f"{__name__}: model id = {id(self)}, iteration with k = {k}, solver reported time limit"
+                    )
+                    break
+                if (
+                    self.stop_on_infeasible_on_delta
+                    and (self.stop_on_delta_abs is not None or self.stop_on_delta_rel is not None)
+                    and model_status == sw.SolverWrapper.infeasible_status
+                ):
+                    solve_status = NumPathsOptimization.infeasible_status_name
+                    utils.logger.info(
+                        f"{__name__}: model id = {id(self)}, iteration with k = {k}, stopping on infeasible model while running delta-based stopping"
+                    )
+                    break
+            if self.solve_time_elapsed >= self.time_limit:
                 solve_status = NumPathsOptimization.timeout_status_name
                 utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}, time out")
                 break
@@ -198,24 +311,74 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
             }
 
         if solve_status == NumPathsOptimization.solved_status_name:
-            self._solution = model.get_solution()
+            if selected_model is None:
+                selected_model = previous_feasible_model if previous_feasible_model is not None else model
+            # Store the unfiltered solution when the wrapped model supports it,
+            # so callers can decide whether to remove empty paths/walks.
+            self._solution = self._get_unfiltered_solution_from_model(selected_model)
             self.set_solved()
-            self.solve_statistics.update(model.solve_statistics)
-            self.model = model
+            self.solve_statistics.update(selected_model.solve_statistics)
+            self.model = selected_model
             return True
             
         return False
 
-    def get_solution(self):
+    def _remove_empty_sequences(self, solution):
         """
-        Retrieves the solution for the flow decomposition problem.
+        Removes empty paths/walks from a solution dictionary.
+
+        A path/walk is considered non-empty if it has at least two nodes.
+        Lists aligned with the sequence list (for example, "weights" and
+        "slacks")
+        are filtered consistently.
+        """
+
+        if solution is None:
+            return solution
+
+        sequence_key = None
+        if "paths" in solution:
+            sequence_key = "paths"
+        elif "walks" in solution:
+            sequence_key = "walks"
+
+        if sequence_key is None:
+            return solution
+
+        solution_copy = copy.deepcopy(solution)
+        keep_indices = [
+            idx
+            for idx, seq in enumerate(solution_copy[sequence_key])
+            if len(seq) > 1
+        ]
+
+        solution_copy[sequence_key] = [solution_copy[sequence_key][idx] for idx in keep_indices]
+
+        for key, value in solution_copy.items():
+            if key == sequence_key:
+                continue
+            if isinstance(value, list) and len(value) == len(solution[sequence_key]):
+                solution_copy[key] = [value[idx] for idx in keep_indices]
+
+        return solution_copy
+
+    def get_solution(self, remove_empty_paths=False):
+        """
+        Retrieves the solution from the wrapped model.
+
+        Parameters
+        ----------
+        - `remove_empty_paths: bool`, optional
+
+            If True, remove empty paths/walks (fewer than two nodes)
+            and filter aligned list fields consistently. Default is False.
 
         Returns
         -------
 
         - `solution: dict`
         
-            The solution obtained from the model
+            The solution obtained from the wrapped model.
 
         Raises
         -------
@@ -224,7 +387,25 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
         """
 
         self.check_is_solved()
-        return self._solution
+        if self._solution is not None:
+            return self._remove_empty_sequences(self._solution) if remove_empty_paths else self._solution
+
+        self._solution = self._get_unfiltered_solution_from_model(self.model)
+
+        return self._remove_empty_sequences(self._solution) if remove_empty_paths else self._solution
+
+    def has_incumbent_solution(self) -> bool:
+        return self._incumbent_solution is not None
+
+    def get_incumbent_solution(self, remove_empty_paths=False):
+        if not self.has_incumbent_solution():
+            raise Exception("No incumbent solution stored.")
+        return self._remove_empty_sequences(self._incumbent_solution) if remove_empty_paths else self._incumbent_solution
+
+    def get_incumbent_objective_value(self):
+        if not self.has_incumbent_solution():
+            raise Exception("No incumbent solution stored.")
+        return self._incumbent_objective_value
     
     def get_objective_value(self):
         """
@@ -243,7 +424,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG): # Note that we inher
     
     def get_lowerbound_k(self):
         
-        # Returns the lowerbound for the number of paths, by calling the `get_lowerbound_k()` method of the model.
+        # Returns the lower bound for number of paths/walks using wrapped model's `get_lowerbound_k()`.
 
         if self.lowerbound_k != None:
             return self.lowerbound_k

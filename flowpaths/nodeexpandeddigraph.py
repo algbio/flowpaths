@@ -180,8 +180,6 @@ class NodeExpandedDiGraph(nx.DiGraph):
         if try_filling_in_missing_flow_attr:
             self._try_filling_in_missing_flow_values()
 
-        nx.freeze(self)    
-
     def _try_filling_in_missing_flow_values(self):
         
         # Fills in missing flow values in the expanded graph, by setting them to the flow values of a maximum flow
@@ -368,7 +366,7 @@ class NodeExpandedDiGraph(nx.DiGraph):
 
         return expanded_constraints
 
-    def get_expanded_edge(self, graph_element):
+    def get_expanded_edge(self, graph_element, check_in_graph: bool = True):
         """
         Given a node or an edge in the original graph, return the corresponding expanded edge in the expanded graph.
         
@@ -376,18 +374,30 @@ class NodeExpandedDiGraph(nx.DiGraph):
         - If `graph_element` is some `edge`, it returns the edge `('edge[0].1', 'edge[1].0')`.
         
         This is useful for converting nodes and edges in the original graph to the corresponding edges in the expanded graph.
+
+        Parameters
+        ----------
+        - `graph_element`
+
+            A node (string) or edge (tuple of two strings) from the original graph.
+
+        - `check_in_graph: bool`, optional
+
+            If `True` (default), raises `ValueError` when `graph_element` is not present in the original graph.
+            Set to `False` to skip this check — useful for additional edges/nodes that are not (yet) part of the
+            original graph but whose endpoints are known to be valid.
         """
 
         if isinstance(graph_element, str):   
             node = graph_element         
-            if node not in self.original_G.nodes:
+            if check_in_graph and node not in self.original_G.nodes:
                 utils.logger.error(f"{__name__}: Node {node} not in the original graph.")
                 raise ValueError(f"Node {node} not in the original graph.")
             return (node + '.0', node + '.1')
         
         elif isinstance(graph_element, tuple):
             edge = graph_element
-            if edge not in self.original_G.edges:
+            if check_in_graph and edge not in self.original_G.edges:
                 utils.logger.error(f"{__name__}: Edge {edge} not in the original graph.")
                 raise ValueError(f"Edge {edge} not in the original graph.")
             return (edge[0] + '.1', edge[1] + '.0')
@@ -465,4 +475,46 @@ class NodeExpandedDiGraph(nx.DiGraph):
                     condensed_graph.nodes[node][self.node_length_attr] = self.edges[expanded_edge][self.node_length_attr]
                 
         return condensed_graph
+
+    def get_condensed_node(self, expanded_edge):
+        """
+        Condense a single expanded-graph edge to the corresponding original node.
+
+        If `expanded_edge` is not an expanded node-edge of the form `(node.0, node.1)`,
+        this returns `None`.
+
+        Parameters
+        ----------
+        - `expanded_edge : tuple`
+
+            Expanded-graph edge `(u, v)`.
+
+        Returns
+        -------
+        - `str | None`
+
+            Original node name if `expanded_edge` corresponds to a node edge,
+            otherwise `None`.
+        """
+
+        if not (isinstance(expanded_edge, tuple) and len(expanded_edge) == 2):
+            utils.logger.error(f"{__name__}: expanded_edge must be a tuple (u, v), not {expanded_edge}.")
+            raise ValueError(f"expanded_edge must be a tuple (u, v), not {expanded_edge}.")
+
+        u, v = expanded_edge
+        if not (isinstance(u, str) and isinstance(v, str)):
+            return None
+        if not (u.endswith('.0') and v.endswith('.1')):
+            return None
+
+        original_u = u[:-2]
+        original_v = v[:-2]
+        if original_u != original_v:
+            return None
+        if original_u in [self.global_source_id, self.global_sink_id]:
+            return None
+        if original_u not in self.original_G.nodes:
+            return None
+
+        return original_u
     
