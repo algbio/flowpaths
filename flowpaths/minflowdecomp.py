@@ -7,6 +7,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
+from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
 import math
@@ -190,7 +191,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.length_attr = length_attr
-        self.optimization_options = optimization_options
+        self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -224,7 +225,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         """
         self.solve_time_start = time.perf_counter()
 
-        if self.optimization_options.get("optimize_with_guessed_weights", MinFlowDecomp.optimize_with_given_weights):            
+        if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
