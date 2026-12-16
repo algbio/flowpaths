@@ -5,22 +5,34 @@ import flowpaths.utils.dominators as dominators
 from queue import Queue
 
 def find_path(adj_dict, s, t):
-    """Find a path from s to t using DFS."""
-    def dfs_path(node, path: list, visited: set):
-        if node == t:
-            return True
-        visited.add(node)
-        for neighbor in adj_dict[node]:
+    """
+    Find a path from s to t using DFS. Returns the list of nodes of the path, or `[s]` if t is not reachable from s.
+
+    The DFS is iterative (with an explicit stack of neighbor iterators), so that it works also on graphs with paths
+    longer than Python's recursion limit. It explores the neighbors in the same order as a recursive DFS would.
+    """
+    path = [s]
+    if s == t:
+        return path
+    visited = {s}
+    # stack[i] iterates over the out-neighbors of path[i] not yet explored
+    stack = [iter(adj_dict[s])]
+    while stack:
+        advanced = False
+        for neighbor in stack[-1]:
             if neighbor not in visited:
                 path.append(neighbor)
-                if dfs_path(neighbor, path, visited):
-                    return True
-                path.pop()  # Backtrack if this path doesn't lead to t
-        return False
-    
-    path = [s]
-    visited = set()
-    dfs_path(s, path, visited)
+                if neighbor == t:
+                    return path
+                visited.add(neighbor)
+                stack.append(iter(adj_dict[neighbor]))
+                advanced = True
+                break
+        if not advanced:
+            # Backtrack, since the last node of the path does not lead to t
+            stack.pop()
+            if stack:
+                path.pop()
     return path
 
 def find_idom(adj_dict, s, t) -> list:
