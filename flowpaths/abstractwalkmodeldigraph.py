@@ -20,6 +20,9 @@ class AbstractWalkModelDiGraph(ABC):
     optimize_with_max_safe_antichain_as_subset_constraints = False
     optimize_with_safety_from_largest_antichain = False
     allow_empty_walks = False
+    # For float walk weights, the default minimum weight of a walk covering a subset constraint is this multiple of the
+    # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int walk weights it is 1
+    subset_constraints_min_weight_tolerance_factor = 100
 
     def __init__(
         self,
@@ -29,6 +32,7 @@ class AbstractWalkModelDiGraph(ABC):
         max_edge_repetition_dict: dict = None,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1,
+        subset_constraints_min_weight: float = None,
         optimization_options: dict = None,
         solver_options: dict = {},
         solve_statistics: dict = {},
@@ -73,6 +77,13 @@ class AbstractWalkModelDiGraph(ABC):
             
             Coverage fraction of the subset constraints that must be covered by some solution walk, in terms of number of edges. 
                 - Defaults to 1 (meaning that 100% of the edges of the constraint need to be covered by some solution walk).
+
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint, so that zero-weight walks cannot cover subset constraints. 
+            Defaults to `None`, meaning 1 for integer walk weights, and `subset_constraints_min_weight_tolerance_factor` (100) times the 
+            solver tolerance (that is, 1e-4 with the default tolerance) for float walk weights. A smaller value would not be enforced by the solvers.
+            The child classes with walk weights enforce it via `_encode_subset_constraints_min_weight()`.
                 
         - `optimization_options: dict`, optional 
             
@@ -133,12 +144,20 @@ class AbstractWalkModelDiGraph(ABC):
         self.subset_constraints = copy.deepcopy(subset_constraints)
         if self.subset_constraints is not None:
             self._check_valid_subset_constraints()
+        # The number of subset constraints given as input (safe lists can be appended to self.subset_constraints,
+        # see optimize_with_safety_as_subset_constraints)
+        self.num_input_subset_constraints = len(self.subset_constraints)
 
         self.subset_constraints_coverage = subset_constraints_coverage
         if len(subset_constraints) > 0:
             if self.subset_constraints_coverage <= 0 or self.subset_constraints_coverage > 1:
                 utils.logger.error(f"{__name__}: subset_constraints_coverage must be in the range (0, 1]")
                 raise ValueError("subset_constraints_coverage must be in the range (0, 1]")
+
+        self.subset_constraints_min_weight = subset_constraints_min_weight
+        if self.subset_constraints_min_weight is not None and self.subset_constraints_min_weight < 0:
+            utils.logger.error(f"{__name__}: subset_constraints_min_weight must be non-negative, not {self.subset_constraints_min_weight}")
+            raise ValueError(f"subset_constraints_min_weight must be non-negative, not {self.subset_constraints_min_weight}")
 
         self.solve_statistics = solve_statistics if solve_statistics is not None else {}
         self.solve_statistics["optimizations_applied"] = set()
@@ -384,6 +403,63 @@ class AbstractWalkModelDiGraph(ABC):
                 self.solver.quicksum(self.subset_vars[(i, j)] for i in range(self.k)) >= 1,
                 name=f"7b_j={j}",
             )
+
+    def _get_subset_constraints_min_weight(self, weight_type: type) -> float:
+        """
+        Returns the minimum weight of a solution walk covering a subset constraint: `subset_constraints_min_weight`, if set, 
+        otherwise 1 if `weight_type` is `int`, and `subset_constraints_min_weight_tolerance_factor` times the solver tolerance 
+        if `weight_type` is `float`.
+        """
+        if self.subset_constraints_min_weight is not None:
+            return self.subset_constraints_min_weight
+        if weight_type == int:
+            return 1
+        return AbstractWalkModelDiGraph.subset_constraints_min_weight_tolerance_factor * self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+
+    def _encode_subset_constraints_min_weight(self, weight_type: type, path_weights_vars: dict):
+        """
+        Encodes that a solution walk covering a subset constraint has weight at least 
+        `_get_subset_constraints_min_weight(weight_type)`, so that zero-weight walks cannot cover subset constraints. 
+        For every walk `i` and every subset constraint `j` given as input, it adds
+
+            path_weights_vars[i] >= min_weight * subset_vars[(i, j)]
+
+        Child classes with walk weights must call this method after creating their walk weight variables.
+        """
+        if len(self.subset_vars) == 0:
+            return
+
+        min_weight = self._get_subset_constraints_min_weight(weight_type)
+        for i in range(self.k):
+            for j in range(self.num_input_subset_constraints):
+                self.solver.add_constraint(
+                    path_weights_vars[i] >= min_weight * self.subset_vars[(i, j)],
+                    name=f"7c_min_weight_i={i}_j={j}",
+                )
+
+    def _verify_subset_constraints_min_weight(self, walks: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
+        """
+        Checks that every subset constraint given as input is covered (with the required coverage) by some solution walk
+        of weight at least `_get_subset_constraints_min_weight(weight_type)`, up to a relative `tolerance` and the solver tolerance.
+
+        `walks` are lists of nodes of `self.G` (without the global source and sink), and `weights` are their weights.
+        """
+        min_weight = self._get_subset_constraints_min_weight(weight_type)
+        solver_tolerance = self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+        walks_edges = [set(zip(walk[:-1], walk[1:])) for walk in walks]
+
+        for constraint in self.subset_constraints[:self.num_input_subset_constraints]:
+            constraint_as_set = set(constraint)
+            required_edges = len(constraint_as_set) * self.subset_constraints_coverage
+            if not any(
+                weight >= min_weight * (1 - tolerance) - solver_tolerance
+                and len(constraint_as_set & walk_edges) >= required_edges - tolerance
+                for walk_edges, weight in zip(walks_edges, weights)
+            ):
+                utils.logger.error(f"{__name__}: The subset constraint {constraint} is not covered by a solution walk of weight at least {min_weight}.")
+                return False
+
+        return True
 
     def _apply_safety_optimizations(self):
 

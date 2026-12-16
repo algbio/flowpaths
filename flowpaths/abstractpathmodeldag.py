@@ -66,6 +66,9 @@ class AbstractPathModelDAG(ABC):
     # Off by default: in a DAG, these constraints are implied by the linear relaxation,
     # so they cannot improve its bound (see _apply_lp_tightening_constraints).
     optimize_with_lp_tightening_constraints = False
+    # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
+    # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
+    subpath_constraints_min_weight_tolerance_factor = 100
 
     def __init__(
         self,
@@ -74,6 +77,7 @@ class AbstractPathModelDAG(ABC):
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1,
         subpath_constraints_coverage_length: float = None,
+        subpath_constraints_min_weight: float = None,
         encode_edge_position: bool = False,
         encode_path_length: bool = False,
         length_attr: str = None,
@@ -111,6 +115,13 @@ class AbstractPathModelDAG(ABC):
             Coverage fraction of the subpath constraints that must be covered by some solution paths, in terms of length of the subpath. Defaults to `None`, meaning that this is not imposed. 
             - If you set this constraint, you cannot set `subpath_constraints_coverage` (and its default value of 1 will be ignored).
             - If you set this constraint, you also need to set `length_attr`. If an edge has missing edge length, it gets length 1.
+
+        - `subpath_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution path covering a subpath constraint, so that zero-weight paths cannot cover subpath constraints. 
+            Defaults to `None`, meaning 1 for integer path weights, and `subpath_constraints_min_weight_tolerance_factor` (100) times the 
+            solver tolerance (that is, 1e-4 with the default tolerance) for float path weights. A smaller value would not be enforced by the solvers.
+            The child classes with path weights enforce it via `_encode_subpath_constraints_min_weight()`.
 
         - `encode_edge_position: bool`, optional
         
@@ -191,6 +202,9 @@ class AbstractPathModelDAG(ABC):
         self.subpath_constraints = copy.deepcopy(subpath_constraints)
         if self.subpath_constraints is not None:
             self._check_valid_subpath_constraints()
+        # The number of subpath constraints given as input (safe lists can be appended to self.subpath_constraints,
+        # see optimize_with_safety_as_subpath_constraints)
+        self.num_input_subpath_constraints = len(self.subpath_constraints)
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -209,6 +223,11 @@ class AbstractPathModelDAG(ABC):
                 if self.subpath_constraints_coverage < 1:
                     utils.logger.error(f"{__name__}: If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
                     raise ValueError("If subpath_constraints_coverage_length is set, you cannot set also subpath_constraints_coverage.")
+
+        self.subpath_constraints_min_weight = subpath_constraints_min_weight
+        if self.subpath_constraints_min_weight is not None and self.subpath_constraints_min_weight < 0:
+            utils.logger.error(f"{__name__}: subpath_constraints_min_weight must be non-negative, not {self.subpath_constraints_min_weight}")
+            raise ValueError(f"subpath_constraints_min_weight must be non-negative, not {self.subpath_constraints_min_weight}")
 
         self.solve_statistics = solve_statistics
         self.solve_statistics["optimizations_applied"] = set()
@@ -455,6 +474,79 @@ class AbstractPathModelDAG(ABC):
                     self.solver.quicksum(self.subpaths_vars[(i, j)] for i in range(self.k)) >= 1,
                     name=f"7b_j={j}",
                 )
+
+    def _get_subpath_constraints_min_weight(self, weight_type: type) -> float:
+        """
+        Returns the minimum weight of a solution path covering a subpath constraint: `subpath_constraints_min_weight`, if set, 
+        otherwise 1 if `weight_type` is `int`, and `subpath_constraints_min_weight_tolerance_factor` times the solver tolerance 
+        if `weight_type` is `float`.
+        """
+        if self.subpath_constraints_min_weight is not None:
+            return self.subpath_constraints_min_weight
+        if weight_type == int:
+            return 1
+        return AbstractPathModelDAG.subpath_constraints_min_weight_tolerance_factor * self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+
+    def _encode_subpath_constraints_min_weight(self, weight_type: type, path_weights_vars: dict = None, given_weights: list = None):
+        """
+        Encodes that a solution path covering a subpath constraint has weight at least 
+        `_get_subpath_constraints_min_weight(weight_type)`, so that zero-weight paths cannot cover subpath constraints. 
+        For every path `i` and every subpath constraint `j` given as input, it adds
+
+            path_weights_vars[i] >= min_weight * subpaths_vars[(i, j)]
+
+        If instead the path weights are given (`given_weights`, a list of `k` numbers), then it forbids the paths 
+        with weight smaller than the minimum weight to cover the subpath constraints.
+
+        Child classes with path weights must call this method after creating their path weight variables.
+        """
+        if self.is_solved() or len(self.subpaths_vars) == 0:
+            return
+
+        min_weight = self._get_subpath_constraints_min_weight(weight_type)
+        for i in range(self.k):
+            for j in range(self.num_input_subpath_constraints):
+                if given_weights is not None:
+                    if given_weights[i] < min_weight:
+                        self.solver.add_constraint(
+                            self.subpaths_vars[(i, j)] == 0,
+                            name=f"7c_min_weight_i={i}_j={j}",
+                        )
+                else:
+                    self.solver.add_constraint(
+                        path_weights_vars[i] >= min_weight * self.subpaths_vars[(i, j)],
+                        name=f"7c_min_weight_i={i}_j={j}",
+                    )
+
+    def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
+        """
+        Checks that every subpath constraint given as input is covered (with the required coverage) by some solution path
+        of weight at least `_get_subpath_constraints_min_weight(weight_type)`, up to a relative `tolerance` and the solver tolerance.
+
+        `paths` are lists of nodes of `self.G` (without the global source and sink), and `weights` are their weights.
+        """
+        min_weight = self._get_subpath_constraints_min_weight(weight_type)
+        solver_tolerance = self.solver_options.get("tolerance", sw.SolverWrapper.tolerance)
+        paths_edges = [set(zip(path[:-1], path[1:])) for path in paths]
+
+        for constraint in self.subpath_constraints[:self.num_input_subpath_constraints]:
+            if self.subpath_constraints_coverage_length is None:
+                edge_length = {e: 1 for e in constraint}
+                coverage_fraction = self.subpath_constraints_coverage
+            else:
+                edge_length = {(u, v): self.G[u][v].get(self.length_attr, 1) for (u, v) in constraint}
+                coverage_fraction = self.subpath_constraints_coverage_length
+            required_length = sum(edge_length[e] for e in constraint) * coverage_fraction
+
+            if not any(
+                weight >= min_weight * (1 - tolerance) - solver_tolerance
+                and sum(edge_length[e] for e in constraint if e in path_edges) >= required_length - tolerance
+                for path_edges, weight in zip(paths_edges, weights)
+            ):
+                utils.logger.error(f"{__name__}: The subpath constraint {constraint} is not covered by a solution path of weight at least {min_weight}.")
+                return False
+
+        return True
 
     def _encode_edge_position_variables(self):
 

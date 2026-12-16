@@ -19,6 +19,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = float,
         discordance_tolerance: float = 0.1,
         subsequence_constraints: list = [],
+        subsequence_constraints_min_weight: float = None,
         additional_starts: list = [],
         additional_ends: list = [],
         optimization_options: dict = None,
@@ -56,6 +57,11 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             List of subsequence constraints. Default is an empty list.
             Each constraint is a list of node names that must all be covered by some solution walk.
             Internally, each node is mapped to its expanded edge ``(node.0, node.1)`` via ``NodeExpandedDiGraph``.
+
+        - `subsequence_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subsequence constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `additional_starts: list`, optional
 
@@ -146,6 +152,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=1.0,
+            subset_constraints_min_weight=subsequence_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
@@ -177,6 +184,9 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             ub=self.w_max,
             var_type="integer" if self.weight_type == int else "continuous",
         )
+
+        # A walk covering a subsequence constraint must have weight at least subsequence_constraints_min_weight
+        self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         # Expanded-graph edges (originating from the nodes of the original graph) that carry observed node-flow and are evaluated for discordance;
         # Excludes helper source-sink edges, and the edges of the original graph that are ignored for discordance evaluation (e.g. because this model does not use their flow values).
@@ -413,6 +423,10 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                         f"[{interval_lb}, {interval_ub}]"
                     )
                     return False
+
+        # Every subsequence constraint must be covered by a walk of weight at least subsequence_constraints_min_weight
+        if not self._verify_subset_constraints_min_weight(solution_walks, solution_weights, self.weight_type, tolerance):
+            return False
 
         if abs(self.get_objective_value() - self.solver.get_objective_value()) > tolerance * self.original_k:
             utils.logger.debug(
