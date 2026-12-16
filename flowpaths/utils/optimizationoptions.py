@@ -51,6 +51,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # SparseFlowDecomp
+    "early_stopping",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
