@@ -368,3 +368,37 @@ class TestOptimizationTracking:
         
         # Verify all entries are strings
         assert all(isinstance(opt, str) for opt in stats["optimizations_applied"])
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            lambda G, opts: fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={"optimize_with_greedy": False, **opts}),
+            lambda G, opts: fp.kFlowDecomp(G, flow_attr="flow", k=4, weight_type=int, optimization_options={"optimize_with_greedy": False, **opts}),
+            lambda G, opts: fp.kMinPathError(G, flow_attr="flow", k=4, weight_type=int, optimization_options=opts),
+            lambda G, opts: fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options=opts),
+        ],
+        ids=["MinFlowDecomp", "kFlowDecomp", "kMinPathError", "kLeastAbsErrors"],
+    )
+    def test_symmetry_breaking_and_lp_tightening_are_off_by_default(self, test_graph, build):
+        """Lexicographic symmetry breaking and LP-tightening constraints are applied only when enabled, and do not change the optimum."""
+        assert fp.AbstractPathModelDAG.optimize_with_symmetry_breaking_lexicographic_paths is False
+        assert fp.AbstractPathModelDAG.optimize_with_lp_tightening_constraints is False
+
+        default_model = build(test_graph, {})
+        default_model.solve()
+        assert default_model.is_solved()
+        optimizations = default_model.solve_statistics["optimizations_applied"]
+        assert "optimize_with_symmetry_breaking_lexicographic_paths" not in optimizations
+        assert "optimize_with_lp_tightening_constraints" not in optimizations
+
+        enabled_model = build(test_graph, {
+            "optimize_with_symmetry_breaking_lexicographic_paths": True,
+            "optimize_with_lp_tightening_constraints": True,
+        })
+        enabled_model.solve()
+        assert enabled_model.is_solved()
+        optimizations = enabled_model.solve_statistics["optimizations_applied"]
+        assert "optimize_with_symmetry_breaking_lexicographic_paths" in optimizations
+        assert "optimize_with_lp_tightening_constraints" in optimizations
+
+        assert enabled_model.get_objective_value() == pytest.approx(default_model.get_objective_value())
