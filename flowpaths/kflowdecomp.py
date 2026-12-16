@@ -212,7 +212,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
         
-        if self.optimize_with_flow_safe_paths and satisfies_flow_conservation:
+        # The flow-safe paths are computed from the flow values of all edges, so they are safe only if no edge is ignored
+        # (the explained flow of an ignored edge is free). Before, they were also computed with ignored edges whenever
+        # the flow was conserved, which could cut off every solution (E28).
+        if self.optimize_with_flow_safe_paths and satisfies_flow_conservation and len(edges_to_ignore_internal) == 0:
             start_time = time.perf_counter()
             # We add the flow-safe paths to the external safe paths (possibly) passed by the user, instead of overwriting them
             external_safe_paths = list(self.optimization_options.get("external_safe_paths", None) or [])
