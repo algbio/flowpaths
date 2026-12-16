@@ -5,6 +5,7 @@ import flowpaths.utils.graphutils as gu
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
+import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
@@ -208,6 +209,15 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # - the graph satisfies flow conservation, and
         # - the path weights are not given (the greedy weights are not necessarily in solution_weights_superset)
         if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation and solution_weights_superset is None:
+            # The minimum weight of a path covering a subpath constraint (as AbstractPathModelDAG._get_subpath_constraints_min_weight,
+            # which is not available before the parent constructor runs)
+            if subpath_constraints_min_weight is not None:
+                self._greedy_constraint_min_weight = subpath_constraints_min_weight
+            elif self.weight_type == int:
+                self._greedy_constraint_min_weight = 1
+            else:
+                self._greedy_constraint_min_weight = pathmodel.AbstractPathModelDAG.subpath_constraints_min_weight_tolerance_factor * \
+                    (solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
             if self._get_solution_with_greedy():
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
@@ -401,19 +411,25 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         start_time = time.perf_counter()
         (paths, weights) = self.G.decompose_using_max_bottleneck(self.flow_attr)
 
-        # Check if the greedy decomposition satisfies the subpath constraints
+        # Check if the greedy decomposition satisfies the subpath constraints, with paths of weight at least the
+        # minimum weight of a path covering a subpath constraint (E6)
         if self.subpath_constraints:
+            covering_paths = [path for path, weight in zip(paths, weights) if weight >= self._greedy_constraint_min_weight]
             for subpath in self.subpath_constraints:
                 if self.subpath_constraints_coverage_length is None:
                     # By default, the length of the constraints is its number of edges 
                     constraint_length = len(subpath)
                     # And the fraction of edges that we need to cover is self.subpath_constraints_coverage
                     coverage_fraction = self.subpath_constraints_coverage
+                    # The covered part is then also counted in number of edges (E62: before, the edges were counted by
+                    # their lengths whenever length_attr was set)
+                    edge_lengths = {}
                 else:
                     constraint_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath)
                     coverage_fraction = self.subpath_constraints_coverage_length
+                    edge_lengths = {(u,v): self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath}
                 # If the subpath is not covered enough by the greedy decomposition, we return False
-                if gu.max_occurrence(subpath, paths, edge_lengths={(u,v): self.G[u][v].get(self.length_attr, 1) for (u,v) in subpath}) < constraint_length * coverage_fraction:
+                if gu.max_occurrence(subpath, covering_paths, edge_lengths=edge_lengths) < constraint_length * coverage_fraction:
                     return False
         
         # If all flow values are zero, the greedy finds no path to repeat below, so we leave this case to the ILP.
