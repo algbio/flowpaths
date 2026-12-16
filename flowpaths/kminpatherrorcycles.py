@@ -720,6 +720,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
             subset_constraints_coverage=self.subset_constraints_coverage,
             solver_options=getattr(self, "solver_options", None),
+            # A lower bound suffices here: if the constrained minimum cover is not found (e.g. time limit), use a lower
+            # bound on it instead of raising an error (E57)
+            on_failure="lower_bound",
         )
 
         return self._lowerbound_k

@@ -956,6 +956,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             length_attr=self.length_attr,
             solver_options=getattr(self, "solver_options", None),
+            # A lower bound suffices here: if the constrained minimum cover is not found (e.g. time limit), use a lower
+            # bound on it instead of raising an error (E57)
+            on_failure="lower_bound",
         )
 
         return self._lowerbound_k

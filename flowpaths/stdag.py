@@ -107,6 +107,7 @@ class stDAG(AbstractSourceSinkGraph):
         subpath_constraints_coverage_length: float = None,
         length_attr: str = None,
         solver_options: dict = None,
+        on_failure: str = "raise",
     ) -> int:
         """
         Calculate and return the width of the graph.
@@ -116,10 +117,20 @@ class stDAG(AbstractSourceSinkGraph):
         If the width has already been computed and `edges_to_ignore` is empty,
         the stored value is returned.
 
+        Parameters
+        ----------
+        - `on_failure`: what to do with subpath constraints when MinPathCover does not find the constrained width (e.g.
+            time limit reached): `"raise"` (default) raises a `ValueError`; `"lower_bound"` returns a lower bound on it,
+            the larger of the width without the constraints and the last k tried by MinPathCover (every smaller k was
+            proven infeasible), with a warning. Use `"lower_bound"` only where a lower bound is enough (E57).
+
         Returns
         ----------
         - int: The width of the graph.
         """
+
+        if on_failure not in ("raise", "lower_bound"):
+            raise ValueError(f"on_failure must be \"raise\" or \"lower_bound\", not {on_failure}")
 
         if subpath_constraints is not None:
             # When constraints are provided, width is the constrained minimum path cover size.
@@ -144,6 +155,14 @@ class stDAG(AbstractSourceSinkGraph):
                 solver_options=solver_options or {},
             )
             mpc_model.solve()
+            if not mpc_model.is_solved() and on_failure == "lower_bound":
+                width = self.get_width(edges_to_ignore=edges_to_ignore)
+                proven = mpc_model.get_proven_lowerbound_k()
+                value = max(width, proven if proven is not None else 0)
+                utils.logger.warning(
+                    f"{__name__}: MinPathCover did not find the constrained width (time limit reached?); using the lower "
+                    f"bound {value} (width without the constraints {width}, last k tried by MinPathCover {proven}).")
+                return value
             if not mpc_model.is_solved():
                 utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCover.")
                 raise ValueError("Could not compute constrained width with MinPathCover.")

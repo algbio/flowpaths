@@ -148,10 +148,13 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
     def solve(self) -> bool:
 
         self.solve_time_start = time.perf_counter()
+        self._proven_lowerbound_k = self.get_lowerbound_k()
         
         # A minimum path cover has at most as many walks as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+            # Every smaller k was proven infeasible (or is below the lower bound)
+            self._proven_lowerbound_k = i
             utils.logger.info(f"{__name__}: iteration with k = {i}")
 
             i_solver_options = copy.deepcopy(self.solver_options)
@@ -222,6 +225,14 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
     def is_valid_solution(self) -> bool:
         return self.model.is_valid_solution()
     
+    def get_proven_lowerbound_k(self) -> int:
+        """
+        Returns a lower bound on the optimal number of paths proven by `solve()`, also when it stopped without a solution
+        (time limit): the k of its last iteration, since every smaller k was proven infeasible (or is below the lower
+        bound of `get_lowerbound_k()`). Returns `None` if `solve()` was not called.
+        """
+        return getattr(self, "_proven_lowerbound_k", None)
+
     def get_lowerbound_k(self):
 
         if self._lowerbound_k is None:

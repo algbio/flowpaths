@@ -291,6 +291,7 @@ class stDiGraph(AbstractSourceSinkGraph):
         subset_constraints: list = None,
         subset_constraints_coverage: float = 1.0,
         solver_options: dict = None,
+        on_failure: str = "raise",
     ) -> int:
         """
         Returns the width of the graph, which we define as the minimum number of $s$-$t$ walks needed to cover all edges.
@@ -314,7 +315,15 @@ class stDiGraph(AbstractSourceSinkGraph):
                 then we remove the edge `(u,v)` from (a copy of) the member edges of the SCC in the condensation. 
                 If an SCC `v` has no more member edges left, we can also add the condensation edge `(v, v_expanded)` to
                 the list of edges to ignore when computing the width of the condensation.
+
+        - `on_failure`: what to do with subset constraints when MinPathCoverCycles does not find the constrained width
+            (e.g. time limit reached): `"raise"` (default) raises a `ValueError`; `"lower_bound"` returns a lower bound on
+            it, the larger of the width without the constraints and the last k tried by MinPathCoverCycles (every smaller
+            k was proven infeasible), with a warning. Use `"lower_bound"` only where a lower bound is enough (E57).
         """
+
+        if on_failure not in ("raise", "lower_bound"):
+            raise ValueError(f"on_failure must be \"raise\" or \"lower_bound\", not {on_failure}")
 
         if subset_constraints is not None:
             # When constraints are provided, width is the constrained minimum walk cover size.
@@ -337,6 +346,14 @@ class stDiGraph(AbstractSourceSinkGraph):
                 solver_options=solver_options or {},
             )
             mpc_cycles_model.solve()
+            if not mpc_cycles_model.is_solved() and on_failure == "lower_bound":
+                width = self.get_width(edges_to_ignore=edges_to_ignore)
+                proven = mpc_cycles_model.get_proven_lowerbound_k()
+                value = max(width, proven if proven is not None else 0)
+                utils.logger.warning(
+                    f"{__name__}: MinPathCoverCycles did not find the constrained width (time limit reached?); using the "
+                    f"lower bound {value} (width without the constraints {width}, last k tried by MinPathCoverCycles {proven}).")
+                return value
             if not mpc_cycles_model.is_solved():
                 utils.logger.error(f"{__name__}: Could not compute constrained width with MinPathCoverCycles.")
                 raise ValueError("Could not compute constrained width with MinPathCoverCycles.")
