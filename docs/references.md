@@ -8,9 +8,9 @@ RECOMB 2022 - 26th Annual International Conference on Research in Computational 
 
 2. Fernando H.C. Dias, Lucia Williams, Brendan Mumey, Alexandru I. Tomescu,
 [**Efficient Minimum Flow Decomposition via Integer Linear Programming**](https://doi.org/10.1089/cmb.2022.0257),
-Journal of Computational Biology 29(11), 1--16, 2022
+Journal of Computational Biology 29(11), 1252--1267, 2022
 
-3. Fernando H. C. Dias, Lucia Williams, Brendan Mumey, Alexandru I. Tomescu [**Minimum Flow Decomposition in Graphs with Cycles using Integer Linear Programming**](https://doi.org/10.1007/s10898-025-01556-8), Journal of Global Optimization, 2025
+3. Fernando H. C. Dias, Lucia Williams, Brendan Mumey, Alexandru I. Tomescu [**Minimum Flow Decomposition in Graphs with Cycles using Integer Linear Programming**](https://doi.org/10.1007/s10898-025-01556-8), Journal of Global Optimization 93, 1145--1176, 2025
 
 4. Fernando H. C. Dias, Alexandru I. Tomescu
 [**Accurate Flow Decomposition via Robust Integer Linear Programming**](https://doi.org/10.1109/TCBB.2024.3433523)
@@ -33,8 +33,7 @@ The safety optimizations applied to all the path-/walk-finding models appeared i
 [**Accelerating ILP solvers for Minimum Flow Decompositions through search space and dimensionality reductions**](https://doi.org/10.4230/LIPIcs.SEA.2024.14)
 SEA 2024 - 22nd International Symposium on Experimental Algorithms, Leibniz International Proceedings in Informatics (LIPIcs) 301, 14:1--14:19, 2024
 
-2. Francisco Sena, Alexandru I. Tomescu
-Francisco Sena, Romeo Rizzi, Alexandru I. Tomescu
+2. Francisco Sena, Romeo Rizzi, Alexandru I. Tomescu
 [**Safe Sequences via Dominators in DAGs for Path-Covering Problems**](https://doi.org/10.4230/LIPIcs.ESA.2025.55), ESA 2025 - 33rd Annual European Symposium on Algorithms (Track B), 55:1--55:17, 2025
 
 3. Francisco Sena, Alexandru I. Tomescu
@@ -45,5 +44,11 @@ The Sparse Least-Squares Error model and its Frank-Wolfe solution method appeare
 1. Mathieu Besançon
 [**Efficient Sparse Flow Decomposition Methods for RNA Multi-Assembly**](https://arxiv.org/abs/2501.14662),
 ECAI 2025 - 28th European Conference on Artificial Intelligence, 2025
+
+The lower bounds on the number of paths used by [Minimum Flow Decomposition](minimum-flow-decomposition.md), namely the edge width (Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values (Proposition 16), appeared in:
+
+1. Bénédicte Vatinlen, Fabrice Chauvet, Philippe Chrétienne, Philippe Mahey
+[**Simple bounds and greedy algorithms for decomposing a flow into a minimal set of paths**](https://doi.org/10.1016/j.ejor.2006.05.043),
+European Journal of Operational Research 185(3), 1390--1401, 2008
 
 See the page of each decomposition model for some references to papers introducing them.

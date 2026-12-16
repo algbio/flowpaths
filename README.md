@@ -21,7 +21,7 @@ The documentation is available at [algbio.github.io/flowpaths/](https://algbio.g
 
 ### Requirements
 
-- Python >= 3.8
+- Python >= 3.10
 - Dependencies installed automatically: networkx, highspy, graphviz, numpy
 - Optional: gurobipy (to use Gurobi instead of the default HiGHS)
 
