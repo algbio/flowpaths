@@ -49,6 +49,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safe_sequences_fix_zero_edges",
     "optimize_with_safety_as_subset_constraints",
     "optimize_with_max_safe_antichain_as_subset_constraints",
+    # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
+    "walk_multiplicity_min_weight",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).

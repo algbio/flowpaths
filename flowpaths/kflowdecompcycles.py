@@ -179,12 +179,19 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)
 
         # Call the constructor of the parent class AbstractPathModelDAG
-        # Build per-edge repetition upper bounds: use the edge flow when available,
-        # otherwise fall back to self.w_max (e.g., for source/sink helper edges).
-        self.edge_upper_bounds_dict = {
-            (u, v): (data[self.flow_attr] if self.flow_attr in data else self.w_max)
-            for u, v, data in self.G.edges(data=True)
-        }
+        # Build per-edge repetition upper bounds: use the edge flow when the decomposition must explain it,
+        # otherwise fall back to self.w_max (e.g., for source/sink helper edges, and for ignored edges,
+        # whose flow values do not constrain the walks). With float weights, these are scaled by the smallest walk weight considered.
+        self.edge_upper_bounds_dict = self.get_walk_multiplicity_bounds(
+            {
+                (u, v): (data[self.flow_attr] if self.flow_attr in data and (u, v) not in self.edges_to_ignore else self.w_max)
+                for u, v, data in self.G.edges(data=True)
+            },
+            weight_type=self.weight_type,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+            ),
+        )
         super().__init__(
             G=self.G,
             k=self.k,
@@ -258,6 +265,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,

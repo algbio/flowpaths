@@ -149,7 +149,13 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         super().__init__(
             G=self.G,
             k=self.k,
-            max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
+                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                weight_type=self.weight_type,
+                min_weight=self.get_walk_multiplicity_min_weight(
+                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+                ),
+            ),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=1.0,
             subset_constraints_min_weight=subsequence_constraints_min_weight,
@@ -233,6 +239,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                 else:
                     self.solver.add_integer_continuous_product_constraint(
                         integer_var=self.edge_vars[(u, v, i)],
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                         continuous_var=self.path_weights_vars[(i)],
                         product_var=self.pi_vars[(u, v, i)],
                         lb=0,
