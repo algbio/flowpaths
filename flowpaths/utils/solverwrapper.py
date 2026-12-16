@@ -57,6 +57,8 @@ class SolverWrapper:
         - ``use_also_custom_timeout`` (bool): If ``True`` activate an *extra*
             signal based timeout equal to ``time_limit`` (default ``False``).
         - ``presolve`` (str): HiGHS presolve strategy (default ``"choose"``).
+        - ``highs_run_rens`` (bool): Whether HiGHS runs its RENS heuristic
+            (default ``False``: in HiGHS 1.15.1 it can ignore the time limit).
         - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
             ``"false"``) - normalized to solver specific flags.
         - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
@@ -99,6 +101,11 @@ class SolverWrapper:
     optimization_sense = "minimize"
     infeasible_status = "kInfeasible"
     use_also_custom_timeout = False
+    # E63: whether HiGHS runs its RENS heuristic (HiGHS option mip_heuristic_run_rens). With an incumbent (for example one
+    # found by HiGHS itself after a restart), the RENS sub-MIP of HiGHS 1.15.1 can run forever, ignoring the time limit
+    # (kLeastAbsErrors with NumPathsOptimization on IsoQuant graphs: > 8 h with time_limit 20). So it is off by default;
+    # the solver option `highs_run_rens=True` turns it back on.
+    highs_run_rens = False
 
     # HiGHS runs MIPs on a process-wide scheduler that is created with the thread count of the first
     # run; a later run requesting a different thread count fails silently (model status kNotset).
@@ -150,6 +157,7 @@ class SolverWrapper:
             self.solver.setOptionValue("mip_abs_gap", self.tolerance)
             self.solver.setOptionValue("mip_rel_gap", self.tolerance)
             self.solver.setOptionValue("primal_feasibility_tolerance", max(self.tolerance, 1e-7))
+            self.solver.setOptionValue("mip_heuristic_run_rens", bool(kwargs.get("highs_run_rens", SolverWrapper.highs_run_rens)))  # E63
         elif self.external_solver == "gurobi":
             import gurobipy
 

@@ -9,6 +9,7 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"threads"` (int): Number of threads to use. Defaults to 4.
 - `"time_limit"` (int): Time limit for solving in seconds. Defaults to Infinity.
 - `"presolve"` (str): Presolve option. Defaults to `"choose"`.
+- `"highs_run_rens"` (bool): Whether HiGHS runs its RENS primal heuristic. Defaults to `False`, because with HiGHS 1.15.1 this heuristic can run forever on some models, ignoring `"time_limit"`.
 - `"log_to_console"` (str): Log to console option. Defaults to `"false"`.
 - `"external_solver"` (str): External solver to use. Defaults to `"highs"`.
 - `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`.
