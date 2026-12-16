@@ -177,6 +177,8 @@ class MinErrorFlow():
 
         self._solution = None
         self._is_solved = None
+        # Whether the solution is that of the second model (few_flow_values_epsilon), see get_solution
+        self._few_flow_values_solved = False
         self.solve_statistics = dict()
 
         self.edge_vars = {}
@@ -396,19 +398,23 @@ class MinErrorFlow():
                     utils.logger.info(f"{__name__}: model solved with objective value = {objective_value}. We could not find change the flow values because the objective function was 0.")
                     return True
 
-                self._is_solved = True # START hack to get the corrected graph                
-                corrected_graph = self.get_corrected_graph()
-                self._is_solved = False # END hack to get the corrected graph
+                self._is_solved = True # START hack to get the corrected flow values
+                self.get_solution()
+                first_edge_sol = dict(self.edge_sol)
+                # The solution of the first model must not be returned by get_solution after the second model is solved
+                # (E38: before, the cached first solution was returned, so few_flow_values_epsilon had no effect)
+                self._solution = None
+                self.edge_sol = {}
+                self._is_solved = False # END hack to get the corrected flow values
 
-                # Pick 30 random edges of G.edges()
-                edge_subset = [e for e in self.original_graph_copy.edges()]
-                # edge_subset = edge_subset[:30]        
+                # The edges whose flow values are counted: those with a flow value in the corrected graph (for
+                # node-weighted graphs, the edges of the nodes, and not the edges connecting them)
+                edge_subset = [(u, v) for (u, v, data) in self.original_graph_copy.edges(data=True) if self.flow_attr in data]
 
-                # Getting all the different 'flow_attr' values in the corrected graph
-                ub_different_flow_values = len(set(
-                    corrected_graph[u][v].get(self.flow_attr, 0)
-                    for (u, v) in edge_subset
-                ))
+                # Getting all the different flow values of the first solution (it is feasible for the second model with
+                # this many values). (E38: before, they were read from the corrected graph, which for node-weighted
+                # graphs is the condensed graph, raising a KeyError.)
+                ub_different_flow_values = max(1, len(set(first_edge_sol[(u, v)] for (u, v) in edge_subset)))
 
                 utils.logger.info(f"{__name__}: re-solving now by minimizing the number of different flow values within 1 + epsilon tolerance to the objective value, i.e. <=(1+{self.different_flow_values_epsilon})*{objective_value}")
                 self._create_solver()
@@ -424,6 +430,8 @@ class MinErrorFlow():
                 
                 if self.solver.get_model_status() == "kOptimal":
                     self._is_solved = True
+                    self._few_flow_values_solved = True
+                    self.solve_statistics["few_flow_values_number"] = round(self.solver.get_objective_value())
                     utils.logger.info(f"{__name__}: model solved with objective value = {objective_value}")
                     return True
                 else:
@@ -451,7 +459,9 @@ class MinErrorFlow():
 
         - `graph`: the corrected graph, as a networkx DiGraph.
         - `error`: the error of the solution, i.e. the sum of the absolute differences between the original weights and the corrected weights.
-        - `objective_value`: the value of the objective function.
+        - `objective_value`: the value of the objective function. With `few_flow_values_epsilon`, it is the value of this
+          objective for the returned flow values (at most $(1+\varepsilon)$ times the optimum), and the number of distinct
+          flow values is in `solve_statistics["few_flow_values_number"]`.
         
         !!! warning "Warning"
             Call the `solve` method first.
@@ -469,8 +479,19 @@ class MinErrorFlow():
                 else float(edge_sol_dict[edge])
             )
 
-        edge_error_sol_dict = self.solver.get_values(self.edge_error_vars)
-        error = sum(edge_error_sol_dict.values())
+        if self._few_flow_values_solved:
+            # The objective of the second model is the number of flow values, and its error variables are only upper
+            # bounds on the errors, so the error and the objective value are computed from the flow values (E38)
+            edge_errors = {(u, v): abs(self.edge_sol[(u, v)] - data[self.flow_attr])
+                           for (u, v, data) in self.G.edges(data=True) if (u, v) not in self.edges_to_ignore}
+            error = sum(edge_errors.values())
+            objective_value = sum(self.edge_error_scaling.get(edge, 1) * value for edge, value in edge_errors.items())
+            if self.sparsity_lambda > 0:
+                objective_value += self.sparsity_lambda * sum(self.edge_sol[edge] for edge in self.G.out_edges(self.G.source))
+        else:
+            edge_error_sol_dict = self.solver.get_values(self.edge_error_vars)
+            error = sum(edge_error_sol_dict.values())
+            objective_value = self.solver.get_objective_value()
 
         corrected_graph = deepcopy(self.original_graph_copy)
         for u, v in corrected_graph.edges():
@@ -481,13 +502,13 @@ class MinErrorFlow():
             self._solution = {
                 "graph": corrected_graph,
                 "error": error,
-                "objective_value": self.solver.get_objective_value(),
+                "objective_value": objective_value,
             }
         elif self.flow_attr_origin == "node":
             self._solution = {
                 "graph": corrected_graph.get_condensed_graph(),
                 "error": error,
-                "objective_value": self.solver.get_objective_value(),
+                "objective_value": objective_value,
             }
         
         return self._solution  
