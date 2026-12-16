@@ -311,7 +311,10 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             G=ne_graph,
             cover_type="edge",
             subpath_constraints=expanded_subpath_constraints,
-            elements_to_ignore=ne_graph.edges_to_ignore,
+            # E30: kMinDiscordantNodes covers every node and every edge (the edges (u.1, v.0) too), so the
+            # paths must cover all edges of the node-expanded graph; ignoring the edges (u.1, v.0) gave a lower bound that could
+            # be infeasible for the model (a cover of the nodes and the constraints needing fewer paths)
+            elements_to_ignore=[],
             # the path cover is on the node-expanded graph, so the additional starts (ends) are the nodes v.0 (v.1)
             additional_starts=ne_graph.get_expanded_additional_starts(additional_starts or []),
             additional_ends=ne_graph.get_expanded_additional_ends(additional_ends or []),
