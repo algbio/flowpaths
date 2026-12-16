@@ -199,8 +199,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
         # We can apply the greedy algorithm only if 
         # - there are no edges to ignore (in the original input graph), and 
-        # - the graph satisfies flow conservation
-        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation:
+        # - the graph satisfies flow conservation, and
+        # - the path weights are not given (the greedy weights are not necessarily in solution_weights_superset)
+        if self.optimize_with_greedy and len(edges_to_ignore_internal) == 0 and satisfies_flow_conservation and solution_weights_superset is None:
             if self._get_solution_with_greedy():
                 greedy_solution_paths = self._solution["paths"]
                 self.optimization_options["external_solution_paths"] = greedy_solution_paths
@@ -232,6 +233,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             subpath_constraints_coverage=self.subpath_constraints_coverage, 
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             length_attr=self.length_attr, 
+            given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
