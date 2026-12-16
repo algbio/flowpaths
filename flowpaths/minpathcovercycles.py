@@ -130,7 +130,7 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self.model = None
         
         self.solve_statistics = {}
-        self.optimization_options = optimization_options
+        self.optimization_options = dict(optimization_options or {})
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
