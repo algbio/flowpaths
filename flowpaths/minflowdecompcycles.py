@@ -228,6 +228,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             if fd_model is None:
                 fd_solver_options = copy.deepcopy(self.solver_options)
                 fd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+                if fd_solver_options["time_limit"] <= 0:
+                    utils.logger.info(f"{__name__}: time limit reached before solving with k = {i}")
+                    return False
                 fd_model = kflowdecompcycles.kFlowDecompCycles(
                     G=self.G,
                     flow_attr=self.flow_attr,
@@ -316,6 +320,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         mingenset_solver_options = copy.deepcopy(self.solver_options)
         if "time_limit" in mingenset_solver_options:
             mingenset_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+            if mingenset_solver_options["time_limit"] <= 0:
+                utils.logger.info(f"{__name__}: time limit reached, not computing the min gen set lower bound")
+                return None
 
         self._mingenset_model = mgs.MinGenSet(
             numbers = all_weights, 
@@ -367,6 +374,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         given_weights_kfd_solver_options = copy.deepcopy(self.solver_options)
         if "time_limit" in given_weights_kfd_solver_options:
             given_weights_kfd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+            if given_weights_kfd_solver_options["time_limit"] <= 0:
+                utils.logger.info(f"{__name__}: time limit reached, not solving with given weights")
+                return
 
         given_weights_kfd_solver = kflowdecompcycles.kFlowDecompCycles(
             G=self.G,

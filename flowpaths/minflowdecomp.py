@@ -251,6 +251,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 fd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
 
             if fd_model is None:
+                # We never pass a non-positive time limit to the solver; if the time budget is exhausted, we stop.
+                if fd_solver_options.get("time_limit", float("inf")) <= 0:
+                    utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
+                    return False
                 fd_model = kflowdecomp.kFlowDecomp(
                     G=self.G,
                     flow_attr=self.flow_attr,
@@ -315,6 +319,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         given_weights_kfd_solver_options = copy.deepcopy(self.solver_options)
         if "time_limit" in given_weights_kfd_solver_options:
             given_weights_kfd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+            if given_weights_kfd_solver_options["time_limit"] <= 0:
+                utils.logger.info(f"{__name__}: time limit reached, not solving with given weights")
+                return
         given_weights_kfd_solver = kflowdecomp.kFlowDecomp(
             G=self.G,
             k = len(all_weights_list),
@@ -449,6 +456,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         mingenset_solver_options = copy.deepcopy(self.solver_options)
         if "time_limit" in mingenset_solver_options:
             mingenset_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+            if mingenset_solver_options["time_limit"] <= 0:
+                utils.logger.info(f"{__name__}: time limit reached, not computing the min gen set lower bound")
+                return None
 
         mingenset_model = mgs.MinGenSet(
             numbers = all_weights, 
@@ -467,8 +477,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             min_gen_set_lowerbound = len(self._generating_set)
             utils.logger.info(f"{__name__}: found a min gen set solution with {min_gen_set_lowerbound} elements ({self._generating_set})")
         else:
+            # E.g., the time limit was reached; then we have no lower bound from the min gen set
             utils.logger.info(f"{__name__}: did NOT find a min gen set solution")
-            exit(0)
         
         self.solve_statistics["min_gen_set_solve_time"] = time.perf_counter() - min_gen_set_start_time
         
@@ -505,6 +515,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subgraph_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in subgraph_solver_options:
                 subgraph_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                if subgraph_solver_options["time_limit"] <= 0:
+                    # The lower bound from the subgraphs solved so far is still valid
+                    utils.logger.info(f"{__name__}: time limit reached, stopping the subgraph scanning")
+                    break
 
             subgraph_mfd_solver = MinFlowDecomp(
                     G=subgraph,
