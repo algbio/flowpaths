@@ -618,8 +618,13 @@ def min_cost_flow(G: nx.DiGraph, s, t, demands_attr = 'l', capacities_attr = 'u'
 
     flowNetwork = nx.DiGraph()
 
-    flowNetwork.add_node(s, demand=-bigNumber)
-    flowNetwork.add_node(t, demand=bigNumber)
+    # The supply of s (and demand of t) must be at least the value of a minimum flow; the excess goes through the
+    # edge (s, t) of cost 0. A minimum flow satisfying the lower bounds has value at most the sum of the lower bounds
+    # (every unit s-t path meets at least one unit of them), so the fixed bigNumber is not enough when the lower
+    # bounds are large (e.g. the weights of a weighted antichain): use their sum when it is larger (E47).
+    supply = max(bigNumber, sum(G[x][y][demands_attr] for x, y in G.edges()) + 1)
+    flowNetwork.add_node(s, demand=-supply)
+    flowNetwork.add_node(t, demand=supply)
 
     for v in G.nodes():
         if v != s and v != t:
@@ -640,9 +645,12 @@ def min_cost_flow(G: nx.DiGraph, s, t, demands_attr = 'l', capacities_attr = 'u'
         c = G[x][y][costs_attr]
         flowNetwork.add_node(z1, demand=l)
         flowNetwork.add_node(z2, demand=-l)
-        flowNetwork.add_edge(x, z1, weight=c, capacity=u)
-        flowNetwork.add_edge(z1, z2, weight=0, capacity=u)
-        flowNetwork.add_edge(z2, y, weight=0, capacity=u)
+        # The callers use bigNumber as "no capacity": with large lower bounds (weighted antichains) a capacity of
+        # bigNumber would be below the lower bound, so such edges get no capacity attribute (infinite capacity, E47)
+        capacity = {} if u is None or u >= bigNumber else {"capacity": u}
+        flowNetwork.add_edge(x, z1, weight=c, **capacity)
+        flowNetwork.add_edge(z1, z2, weight=0, **capacity)
+        flowNetwork.add_edge(z2, y, weight=0, **capacity)
 
     
     try:
