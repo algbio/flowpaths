@@ -17,7 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "networkx",
-    "highspy>=1.15.0",
+    "highspy>=1.16.1",
     "graphviz",
     "numpy",
     "plotly>=6.5.2",
