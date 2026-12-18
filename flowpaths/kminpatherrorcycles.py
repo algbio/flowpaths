@@ -1,3 +1,4 @@
+import math
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
@@ -280,7 +281,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.max_flow_value = max(0, self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
@@ -363,10 +365,17 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
         # (some optimal solution satisfies it, see AbstractWalkModelDiGraph._get_walk_weights_ub), otherwise self.w_max.
-        # The slacks keep the upper bound self.w_max.
         self.path_weights_ub = self._get_walk_weights_ub(
             max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
         )
+
+        # Upper bound on the slacks: for fixed walk supports, weights at their required minimum and slack
+        # max(F, required weight) on every walk give a feasible slack allocation (every edge with positive flow
+        # is used, and |f - sum(w*x)| <= max(F, W) * sum(x)). Thus some optimum on these supports has total slack
+        # <= k * max(F, W), independently of traversal counts. (k * F excluded constraint minimum weights above F.)
+        self.w_max = self.k * max(0, self.max_flow_value, self.path_weights_ub)
+        if self.weight_type == int:
+            self.w_max = math.ceil(self.w_max)
 
         # walk weights 
         self.path_weights_vars = self.solver.add_variables(

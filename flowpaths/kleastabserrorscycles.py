@@ -1,3 +1,4 @@
+import math
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
@@ -274,7 +275,8 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.max_flow_value = max(0, self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value)
 
         self.pi_vars = {}
         self.path_weights_vars = {}
