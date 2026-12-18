@@ -35,6 +35,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_flow_safe_paths",
     # MinFlowDecomp
     "optimize_with_component_split",
+    "use_flow_width_lowerbound",
+    "use_weighted_cut_lowerbound",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

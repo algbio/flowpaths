@@ -9,6 +9,7 @@ import flowpaths.mingenset as mgs
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import mfdbounds
 import copy
 import math
 
@@ -29,6 +30,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     use_subgraph_scanning_lowerbound = False
     use_subgraph_scanning_weights_in_given_weights_optimization = True
     optimize_with_component_split = True
+    use_flow_width_lowerbound = True
+    use_weighted_cut_lowerbound = True
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -219,6 +222,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._given_weights_model = None
         self._source_flow = None
         self._component_models = None
+        self._bounds_statistics = {}
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -291,6 +295,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
                 self.set_solved()
                 self.solve_statistics = fd_model.solve_statistics
+                self.solve_statistics.update(self._bounds_statistics)
                 self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
                 self.fd_model = fd_model
                 return True
@@ -712,6 +717,24 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._lowerbound_k = max(self._lowerbound_k, math.ceil(math.log2(num_distinct_flow_values + 1)))
 
         self._lowerbound_k = max(self._lowerbound_k, stG.get_width(edges_to_ignore=edges_to_ignore))
+
+        # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow
+        # (see flowpaths.utils.mfdbounds for why they are lower bounds, also with ignored edges and subpath constraints)
+        use_flow_width = self.optimization_options.get("use_flow_width_lowerbound", MinFlowDecomp.use_flow_width_lowerbound)
+        use_weighted_cut = self.optimization_options.get("use_weighted_cut_lowerbound", MinFlowDecomp.use_weighted_cut_lowerbound)
+        if use_flow_width or use_weighted_cut:
+            min_flow_lowerbound = mfdbounds.compute_min_flow_lowerbound(
+                stG,
+                flow_attr=self.flow_attr,
+                edges_to_ignore=self.edges_to_ignore,
+                weight_type=self.weight_type,
+                use_flow_width=use_flow_width,
+                use_weighted_cut=use_weighted_cut,
+                tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance),
+                statistics=self._bounds_statistics,
+            )
+            if min_flow_lowerbound is not None:
+                self._lowerbound_k = max(self._lowerbound_k, min_flow_lowerbound)
 
         if self.optimization_options.get("use_min_gen_set_lowerbound", MinFlowDecomp.use_min_gen_set_lowerbound):  
             mingenset_lowerbound = self._get_lowerbound_with_min_gen_set()
