@@ -16,7 +16,7 @@ class MinGenSet():
             remove_sums_of_two: bool = False,
             solver_options: dict = {}
             ):
-        """
+        r"""
         This class solves the minimum generating set problem. Given a list of numbers `a` and a total value `total`, 
         the goal is to find the smallest list of numbers `generating_set` such that:
         

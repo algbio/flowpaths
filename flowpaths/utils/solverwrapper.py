@@ -431,7 +431,7 @@ class SolverWrapper:
             )
 
     def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str):
-        """
+        r"""
         Description
         -----------
         This function adds constraints to model the equality: `binary_var` * `continuous_var` = `product_var`.
