@@ -1,3 +1,4 @@
+import math
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
@@ -317,11 +318,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.max_flow_value = self.G.get_max_flow_value_and_check_non_negative_flow(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
         )
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        self.max_flow_value = max(0, self.max_flow_value)
+        self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
 
         self.path_length_ranges = path_length_ranges
         self.path_length_factors = path_length_factors
+        if any(not math.isfinite(factor) or factor < 0 for factor in path_length_factors):
+            raise ValueError("path_length_factors must be finite and non-negative")
         if len(self.path_length_ranges) != len(self.path_length_factors):
             utils.logger.error(f"{__name__}: The number of path length ranges must be equal to the number of error scale factors.")
             raise ValueError("The number of path length ranges must be equal to the number of error scale factors.")
@@ -383,10 +387,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         # Upper bound on the path weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
         # (some optimal solution satisfies it, see AbstractPathModelDAG._get_path_weights_ub), otherwise self.w_max.
-        # The slacks keep the upper bound self.w_max.
         self.path_weights_ub = self._get_path_weights_ub(
             max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max
         )
+
+        # The bounds of the slacks (self.w_max) and of their (scaled) products, see _sound_slack_bounds
+        self.w_max, self._slack_product_ub = self._sound_slack_bounds(self.path_weights_ub)
 
         # path weights 
         self.path_weights_vars = self.solver.add_variables(
@@ -427,7 +433,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub=self.w_max,
+            ub=self._slack_product_ub,
             var_type="continuous",
         )
 
@@ -527,7 +533,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                         continuous_var=slack_var,
                         product_var=self.gamma_vars[(u, v, i)],
                         lb=0,
-                        ub=self.w_max,
+                        ub=self._slack_product_ub,
                         name=f"12_u={u}_v={v}_i={i}",
                     )
 
@@ -548,7 +554,32 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 name=f"9ab_u={u}_v={v}_i={i}",
             )
 
+    def _sound_slack_bounds(self, weight_ub: float) -> tuple:
+        """
+        Returns the upper bound of the slacks and the upper bound of their products with the path length factors
+        (and with the edge variables).
+
+        With fixed paths and path weights at most `weight_ub` = W, every scaled edge error is at most
+        E = max_e c_e max(f_e, kW - f_e) (c_e the edge error scaling). Capping each slack at E / a_min (a_min the smallest
+        positive path length factor) cannot violate an edge constraint: if a slack with a positive factor a on the edge
+        is lowered to the cap, its contribution a * E / a_min is still at least E. A slack with factor zero contributes
+        nothing, and can be set to zero. (The old cap k * F made instances infeasible with factors below 1, or with
+        constraint minimum weights above F.) Without factors and with W = F, E / a_min <= k * F (never looser).
+        """
+        error_ub = max((self.edge_error_scaling.get(e, 1) * max(
+            self.G.edges[e][self.flow_attr], self.k * weight_ub - self.G.edges[e][self.flow_attr])
+            for e in self.G.edges if e not in self.edges_to_ignore and e not in self.additional_edges), default=0)
+        factors = self.path_length_factors or [1]
+        positive = [factor for factor in factors if factor > 0]
+        slack_ub = error_ub / min(positive) if positive else 0
+        if self.weight_type == int:
+            slack_ub = math.ceil(slack_ub)
+        return slack_ub, slack_ub * max(factors)
+
     def _encode_minpatherror_decomposition_with_given_weights(self):
+
+        # The bounds of the slacks (self.w_max) and of their (scaled) products, see _sound_slack_bounds
+        self.w_max, self._slack_product_ub = self._sound_slack_bounds(max(self.solution_weights_superset or [0]))
 
         # Some checks        
         if len(self.solution_weights_superset) != self.k:
@@ -578,7 +609,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub=self.w_max,
+            ub=self._slack_product_ub,
             var_type="continuous",
         )
 
@@ -646,7 +677,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     continuous_var=slack_var,
                     product_var=self.gamma_vars[(u, v, i)],
                     lb=0,
-                    ub=self.w_max,
+                    ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                 )
 

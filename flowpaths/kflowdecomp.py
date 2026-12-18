@@ -174,11 +174,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         # Check that the flow is positive and get max flow value
         self.flow_attr = flow_attr
-        self.w_max = self.weight_type(
+        self.w_max = self.weight_type(max(0,
             self.G.get_max_flow_value_and_check_non_negative_flow(
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
             )
-        )
+        ))
 
         if k <= 0 or not isinstance(k, int):
             utils.logger.error(f"{__name__}: k must be a positive integer, not {k}")
@@ -288,6 +288,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
         # The products below then encode pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)], which is stronger in the linear 
         # relaxation than pi_vars[(u,v,i)] <= self.w_max * edge_vars[(u,v,i)].
+        # The path weights are at most the maximum flow value, raised to the constraint minimum weight (a path covering a
+        # subpath constraint through ignored edges only may need it)
+        self.w_max = self._get_path_weights_ub(self.w_max, self.weight_type, self.w_max)
         self.pi_ubs = {
             (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
             for (u, v, i) in self.edge_indexes

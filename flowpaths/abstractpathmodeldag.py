@@ -527,8 +527,9 @@ class AbstractPathModelDAG(ABC):
         Returns the upper bound on the path weights (and on the products of an edge variable and a path weight) used by the
         child classes with path weights.
 
-        If `optimize_with_tight_weight_bounds` is `False`, this is `default_ub` (the child class' own bound, e.g. k times the 
-        maximum edge flow). Otherwise, it is `max(max_flow_value, m) + margin`, rounded up for int weights, where `max_flow_value` 
+        If `optimize_with_tight_weight_bounds` is `False`, this is `max(default_ub, m)` (`default_ub` is the child class' own
+        bound, e.g. k times the maximum edge flow; `m` as below), rounded up for int weights. Otherwise, it is
+        `max(max_flow_value, m) + margin`, rounded up for int weights, where `max_flow_value`
         is the maximum flow value of an edge that is not ignored, and `m` is the minimum weight of a path covering a subpath 
         constraint (see `_get_subpath_constraints_min_weight`), if there are subpath constraints.
 
@@ -541,7 +542,9 @@ class AbstractPathModelDAG(ABC):
         `margin` is for models that need to lower the weights to a value in a slightly larger interval.
         """
         if not self.optimize_with_tight_weight_bounds:
-            return default_ub
+            required = self._get_subpath_constraints_min_weight(weight_type) if self.num_input_subpath_constraints else 0
+            bound = max(default_ub, required)
+            return math.ceil(bound) if weight_type is int else bound
 
         # max_flow_value is -inf if all edges are ignored
         weights_ub = max(0, max_flow_value)
