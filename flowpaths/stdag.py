@@ -181,6 +181,49 @@ class stDAG(AbstractSourceSinkGraph):
 
         return width
 
+    def get_min_edge_cover_paths(self, edges_to_ignore: list = None) -> Optional[list]:
+        """
+        Return a minimum set of source-to-sink paths covering every edge not in `edges_to_ignore` (the edges from
+        the global source and to the global sink need not be covered), computed by one minimum flow, without an ILP.
+
+        The minimum flow with lower bound 1 on the edges to cover has value equal to the width of these edges
+        (Dilworth / the min-flow max-cut theorem, see `compute_max_edge_antichain`). The flow is integral, so walking
+        from the global source along the edges with positive remaining flow, and decreasing the flow by one along the
+        walk, splits it into exactly that many paths; since the graph is acyclic and the flow is conserved, every
+        walk ends at the global sink.
+
+        Returns
+        ----------
+        - The paths, as lists of nodes without the global source and the global sink, or `None` if no flow exists.
+        """
+
+        edges_to_ignore_set = set(edges_to_ignore or [])
+        G_nx = nx.DiGraph()
+        G_nx.add_nodes_from(self.nodes())
+        for u, v in self.edges():
+            demand = int(u != self.source and v != self.sink and (u, v) not in edges_to_ignore_set)
+            G_nx.add_edge(u, v, l=demand, u=graphutils.bigNumber, c=int(u == self.source))
+
+        _, flow = graphutils.min_cost_flow(G_nx, self.source, self.sink)
+        if flow is None:
+            return None
+        remaining = {(u, v): int(round(flow[u][v])) for u, v in self.edges()}
+
+        paths = []
+        while True:
+            start = next((v for v in self.successors(self.source) if remaining[(self.source, v)] > 0), None)
+            if start is None:
+                break
+            path, u = [], self.source
+            while u != self.sink:
+                v = next(v for v in self.successors(u) if remaining[(u, v)] > 0)
+                remaining[(u, v)] -= 1
+                path.append(v)
+                u = v
+            paths.append(path[:-1])
+
+        return paths
+
     def get_flow_width(self, flow_attr: str, edges_to_ignore: list = None) -> int:
         """
         Calculate, store, and return the [flow-width](https://arxiv.org/abs/2409.20278) of the graph.

@@ -114,6 +114,14 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"optimize_with_given_weights"` | `False` | Before the search over k, solves one `kFlowDecomp` model with given path weights (`solution_weights_superset`): the distinct flow values, plus the weights of the generating set and of the window decompositions (if computed by the options above), each weight used by at most one path, minimizing the number of used paths. This model is linear (no products of variables). |
 | `"use_subgraph_scanning_weights_in_given_weights_optimization"` | `True` | Adds the path weights of the window decompositions (computed with `"use_subgraph_scanning_lowerbound"`) to the given weights. |
 
+### 2.2b Path covers on DAGs
+
+`MinPathCover` solves `kPathCover` models for k = width, width + 1, ...; so the options of Section 2.1 apply.
+
+| Key | Default | What it does |
+|---|---|---|
+| `"optimize_with_min_flow_cover"` | `True` | In `kPathCover` without subpath constraints: computes a minimum set of paths covering the edges (or nodes) that are not ignored by one minimum flow, with lower bound 1 on these edges, split into paths (`stDAG.get_min_edge_cover_paths`); it has width many paths. If k &ge; width, these paths (padded to k by repeating one of them) are the solution, and no ILP is built or solved. Otherwise, and with subpath constraints, the ILP is used. |
+
 ### 2.3 Models on graphs with cycles
 
 These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so they apply to all models on graphs with cycles: `kFlowDecompCycles`, `MinFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kMinPathErrorCycles`, `kMinDiscordantNodesCycles`, `MinPathsMinDiscordantNodesCycles`, `kPathCoverCycles` and `MinPathCoverCycles`. Independently of these options, an edge not inside a strongly connected component can be used at most once by a walk.

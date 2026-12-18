@@ -28,6 +28,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
+    # kPathCover (and thus MinPathCover)
+    "optimize_with_min_flow_cover",
     # kFlowDecomp (and thus MinFlowDecomp)
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",

@@ -1,3 +1,4 @@
+import time
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.utils.graphutils as gu
@@ -8,6 +9,10 @@ import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
 
 class kPathCover(pathmodel.AbstractPathModelDAG):
+
+    # Default of the optimization option "optimize_with_min_flow_cover" (see __init__)
+    optimize_with_min_flow_cover = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -151,6 +156,19 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.optimization_options = optimization_options.copy() if optimization_options else {}
         self.optimization_options["trusted_edges_for_safety"] = set(e for e in self.G.edges() if e not in self.edges_to_ignore)
 
+        # Without subpath constraints, a minimum path cover is one minimum flow (see stDAG.get_min_edge_cover_paths):
+        # if it has at most k paths, it is a solution (padded to k paths by repeating a path), and no ILP is needed.
+        self.optimize_with_min_flow_cover = self.optimization_options.get(
+            "optimize_with_min_flow_cover", kPathCover.optimize_with_min_flow_cover)
+        if self.optimize_with_min_flow_cover and len(self.subpath_constraints) == 0 \
+                and self.optimization_options.get("external_solution_paths") is None:
+            start_time = time.perf_counter()
+            cover = self.G.get_min_edge_cover_paths(edges_to_ignore=self.edges_to_ignore)
+            self.solve_statistics["min_flow_cover_time"] = time.perf_counter() - start_time
+            if cover is not None and 0 < len(cover) <= self.k:
+                self.solve_statistics["min_flow_cover_size"] = len(cover)
+                self.optimization_options["external_solution_paths"] = cover + [cover[0]] * (self.k - len(cover))
+
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(
             G=self.G, 
@@ -168,7 +186,8 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.create_solver_and_paths()
 
         # This method is called from the current class to encode the path cover
-        self._encode_path_cover()
+        if self.external_solution_paths is None:
+            self._encode_path_cover()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
