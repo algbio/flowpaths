@@ -33,6 +33,8 @@ OPTIMIZATION_OPTIONS = {
     # kFlowDecomp (and thus MinFlowDecomp)
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
+    # MinFlowDecomp
+    "optimize_with_component_split",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

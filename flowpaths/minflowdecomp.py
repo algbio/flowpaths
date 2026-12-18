@@ -28,6 +28,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_given_weights = False
     use_subgraph_scanning_lowerbound = False
     use_subgraph_scanning_weights_in_given_weights_optimization = True
+    optimize_with_component_split = True
+
+    # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
+    _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
 
     def __init__(
         self,
@@ -188,6 +192,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
 
+        self._has_additional_starts_ends = len(additional_starts) + len(additional_ends) > 0
         self.G = self.G_internal
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = edges_to_ignore_internal
@@ -213,6 +218,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._all_subgraph_weights = None
         self._given_weights_model = None
         self._source_flow = None
+        self._component_models = None
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -231,6 +237,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             This overloads the `solve()` method from `AbstractPathModelDAG` class.
         """
         self.solve_time_start = time.perf_counter()
+
+        # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
+        if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
+            components = self._get_components_to_split()
+            if components is not None:
+                return self._solve_with_component_split(components)
 
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
@@ -290,6 +302,90 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _get_components_to_split(self):
+        """
+        Returns the weakly connected components of the internal graph that need paths, as a list of
+        `(graph, edges_to_ignore)`, if the graph is split into components (`optimize_with_component_split`), else `None`.
+
+        Every source-to-sink path lies in one weakly connected component, so a minimum flow decomposition of the graph
+        is the union of minimum flow decompositions of its components, and its number of paths is their sum. A component
+        needs paths if it has an edge that is not ignored and has a non-zero (or missing) flow value; the others need
+        none (a path of positive weight would over-explain their edges), and are dropped.
+
+        The graph is not split if it has one component; if there are subpath constraints; if a node-weighted graph has
+        additional start or end nodes (their global source and sink connect the components); if `optimization_options`
+        has a key referring to the whole graph (`_keys_preventing_component_split`); or if a component without ignored
+        edges does not satisfy flow conservation (`kFlowDecomp` checks it only when no edge is ignored, so the model of
+        the component would raise an error that the model of the whole graph does not raise).
+        """
+        if len(self.subpath_constraints) > 0 or (self.flow_attr_origin == "node" and self._has_additional_starts_ends):
+            return None
+        if any(self.optimization_options.get(key) is not None for key in MinFlowDecomp._keys_preventing_component_split):
+            return None
+        node_sets = list(nx.weakly_connected_components(self.G))
+        if len(node_sets) < 2:
+            return None
+
+        edges_to_ignore = set(self.edges_to_ignore)
+        components = []
+        for nodes in node_sets:
+            H = nx.DiGraph()
+            H.add_nodes_from((v, self.G.nodes[v]) for v in nodes)
+            H.add_edges_from(self.G.edges(nodes, data=True))
+            ignored = [e for e in H.edges() if e in edges_to_ignore]
+            needs_paths = any((u, v) not in edges_to_ignore and data.get(self.flow_attr, 1) != 0
+                              for u, v, data in H.edges(data=True))
+            if not needs_paths:
+                continue
+            if len(ignored) == 0 and not gu.check_flow_conservation(H, self.flow_attr):
+                return None
+            components.append((H, ignored))
+        if len(components) == 0:
+            return None
+        return components
+
+    def _solve_with_component_split(self, components: list) -> bool:
+        """
+        Solves a `MinFlowDecomp` model on every component returned by `_get_components_to_split`, within the remaining
+        time budget, and merges their solutions.
+        """
+        options = dict(self.optimization_options)
+        options["optimize_with_component_split"] = False
+        self._component_models = []
+        paths, weights = [], []
+        for H, ignored in components:
+            component_solver_options = copy.deepcopy(self.solver_options)
+            if "time_limit" in component_solver_options:
+                component_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
+                if component_solver_options["time_limit"] <= 0:
+                    utils.logger.info(f"{__name__}: time limit reached before solving all components")
+                    return False
+            model = MinFlowDecomp(
+                G=H,
+                flow_attr=self.flow_attr,
+                flow_attr_origin="edge",
+                weight_type=self.weight_type,
+                elements_to_ignore=ignored,
+                optimization_options=options,
+                solver_options=component_solver_options,
+            )
+            if not model.solve():
+                return False
+            self._component_models.append(model)
+            paths += model.get_solution()["paths"]
+            weights += model.get_solution()["weights"]
+
+        self._solution = {"paths": paths, "weights": weights}
+        if self.flow_attr_origin == "node":
+            self._solution["_paths_internal"] = self._solution["paths"]
+            self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
+        self.set_solved()
+        self.solve_statistics = {
+            "component_split_num_components": len(components),
+            "mfd_solve_time": time.perf_counter() - self.solve_time_start,
+        }
+        return True
 
     def _solve_with_given_weights(self) -> bool:
 
@@ -589,6 +685,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         return len(self._solution["paths"])
 
     def is_valid_solution(self) -> bool:
+        if self._component_models is not None:
+            return all(model.is_valid_solution() for model in self._component_models)
         return self.fd_model.is_valid_solution()
     
     def get_lowerbound_k(self):
