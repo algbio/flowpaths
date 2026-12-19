@@ -425,3 +425,57 @@ def test_validate_rejects_invalid_decompositions():
                             optimization_options=dict(OFF))
     assert exactflow._validate(m7, good[0] + [["a", "e", "d"]], good[1] + [3]) is not None
     assert exactflow._validate(m7, good[0] + [["a", "e", "d"]], good[1] + [100]) is None
+
+
+# ------------------------------------------------------------------ product flow conservation gate (exact_flow_pfc_gate)
+GATE_ON = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": True}
+GATE_OFF = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": False}
+
+
+@pytest.mark.parametrize("solver", solvers())
+@pytest.mark.parametrize("model", ["klae", "kls"])
+@pytest.mark.parametrize("seed", range(8))
+def test_pfc_gate_same_optimum_random(model, solver, seed):
+    weight_type = int if seed % 2 else float
+    G, truth = random_dag_with_paths(seed + 200, weight_type=weight_type)
+    if seed % 4 == 3:
+        G = add_noise(G, seed, 1 if weight_type == int else 0.25)
+    constraints = constraint_of(truth, seed) if seed % 3 == 0 else []
+    for k in (1, 2, 3):
+        kwargs = dict(weight_type=weight_type, subpath_constraints=constraints)
+        a = solve(model, G, k, GATE_OFF, solver, **kwargs)
+        b = solve(model, G, k, GATE_ON, solver, **kwargs)
+        same_optimum(model, solver, a, b)
+        assert a.optimize_with_product_flow_conservation
+        stats = b.solve_statistics.get("exact_flow") or {}
+        gated = seed % 4 != 3 and not constraints
+        assert stats.get("pfc_gate", False) == gated
+        assert b.optimize_with_product_flow_conservation == (not gated)
+
+
+def test_pfc_gate_only_when_the_option_is_not_given():
+    G, truth = random_dag_with_paths(6)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, optimization_options=dict(GATE_ON))
+    m.solve()
+    assert m.solve_statistics["exact_flow"]["pfc_gate"] is True
+    assert not m.optimize_with_product_flow_conservation
+    assert "exact_flow_pfc_gate" in m.solve_statistics["product_flow_conservation"]
+    # given: respected
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int,
+                           optimization_options={**GATE_ON, "optimize_with_product_flow_conservation": True})
+    m.solve()
+    assert m.optimize_with_product_flow_conservation
+    # default on: the gate is the default
+    m = fp.kLeastSquares(G, flow_attr="flow", k=1, weight_type=int, optimization_options={"optimize_with_exact_flow_certificate": False})
+    m.solve()
+    assert not m.optimize_with_product_flow_conservation
+    # not a flow: kept
+    H = add_noise(G, 6)
+    from flowpaths.utils import graphutils
+    if not graphutils.check_flow_conservation(H, "flow"):
+        m = fp.kLeastAbsErrors(H, flow_attr="flow", k=1, weight_type=int, optimization_options=dict(GATE_ON))
+        m.solve()
+        assert m.solve_statistics["exact_flow"]["pfc_gate"] is False
+        assert m.optimize_with_product_flow_conservation
+    with pytest.raises(ValueError):
+        fp.kLeastAbsErrors(G, flow_attr="flow", k=1, optimization_options={"exact_flow_pfc_gate": "yes"})

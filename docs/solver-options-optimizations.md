@@ -317,7 +317,15 @@ without building the (M)ILP. This is exact: the decomposition is checked exactly
 - `"exact_flow_mfd_time_limit"` (default `2`, seconds; `0` = off): if no heuristic decomposition fits, one
   `kFlowDecomp` with exactly k paths, within this time (at most a quarter of the solver time limit).
 
-Not applied with given weights, `path_length_factors`, an external solution or external safe paths. A certified model
+- `"exact_flow_pfc_gate"` (default `True`; `kLeastAbsErrors`, `kLeastSquares`): when
+  `"optimize_with_product_flow_conservation"` is not given (these models turn it on by default, Section 2.5), it is
+  turned off if there are no subpath constraints, no given weights, and the flow values are a flow: the LP bound of
+  these rows is the distance to the nearest flow, 0 here. The decision is in `solve_statistics["exact_flow"]["pfc_gate"]`
+  and `solve_statistics["product_flow_conservation"]`. In a research version (Bedaux's artificial graphs without
+  contigs, k below the number of haplotypes), `kLeastAbsErrors` with HiGHS solved 75 instead of 50 of 84 instances
+  (1.37&times;), with Gurobi 1.12&times; faster; with subpath constraints the effect was mixed, so it is not applied there.
+
+The certificate is not applied with given weights, `path_length_factors`, an external solution or external safe paths. A certified model
 has the interface of a solved model (`solver.get_model_status()` is `"kOptimal"`). The flow check, the heuristic and
 `kFlowDecomp` times, and the certificate (`"greedy"`, `"catfish"`, `"fdsc_greedy"`, `"fdsc_catfish"`, `"kfd"`, or
 `None`) are in `solve_statistics["exact_flow"]`. In a research version of the library (1 thread, 60 s), on exact-flow

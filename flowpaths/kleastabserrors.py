@@ -817,6 +817,14 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             ))
         return self._lowerbound_k
 
+    def _product_flow_conservation_default(self) -> tuple:
+        # The exact-flow gate (see utils/exactflow.py): on a flow, without subpath constraints, the LP bound of the
+        # product flow conservation is 0, so it is off
+        on, reason = super()._product_flow_conservation_default()
+        if on and exactflow.pfc_gate_turns_off(self):
+            return False, f"{type(self).__name__}: off by exact_flow_pfc_gate (the flow values are a flow, no subpath constraints)"
+        return on, reason
+
     # Hooks of the zero-error certificate (see utils/exactflow.py)
     def _exact_flow_weight_ub(self) -> float:
         return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)

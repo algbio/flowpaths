@@ -20,7 +20,12 @@ The model is then solved, with the same interface as a model solved by the solve
 `get_objective_value()`, `is_valid_solution()`, `solve_statistics`, `solver.get_model_status() == "kOptimal"`).
 Otherwise the model is the usual one. The statistics are in `solve_statistics["exact_flow"]`.
 
-Not applied with given weights, with `path_length_factors` (kMinPathError), with an external solution, with external safe
+**Product flow conservation gate** (option `exact_flow_pfc_gate`, default `True`; kLeastAbsErrors and kLeastSquares
+on DAGs): when `optimize_with_product_flow_conservation` is not given and the model would turn it on by default, it is
+turned off if there are no subpath constraints and `f` is a flow: the LP bound of these rows is the distance from `f` to
+the nearest flow, 0 here, so they only cost. Exact (the rows are valid inequalities, not needed by the model).
+
+The certificate is not applied with given weights, with `path_length_factors` (kMinPathError), with an external solution, with external safe
 paths, or with a `coverage_decay` attribute (a model in which a decomposition of `f` with zero plain error need not have objective 0).
 """
 
@@ -37,6 +42,7 @@ from flowpaths.utils.logging import logger
 FLOW_TOLERANCE = 1e-9
 
 DEFAULT_CERTIFICATE = True
+DEFAULT_PFC_GATE = True
 # One kFlowDecomp with exactly k paths (weight-0 paths allowed) within this many seconds
 DEFAULT_MFD_TIME_LIMIT = 2.0
 # The kFlowDecomp step uses at most this share of the time limit of the solver
@@ -99,6 +105,35 @@ def init_options(model, optimization_options: dict):
         logger.error(f"{__name__}: exact_flow_mfd_time_limit must be a non-negative number, not {t!r}")
         raise ValueError(f"exact_flow_mfd_time_limit must be a non-negative number, not {t!r}")
     model.exact_flow_mfd_time_limit = t
+    gate = optimization_options.get("exact_flow_pfc_gate", DEFAULT_PFC_GATE)
+    if not isinstance(gate, bool):
+        logger.error(f"{__name__}: exact_flow_pfc_gate must be True or False, not {gate!r}")
+        raise ValueError(f"exact_flow_pfc_gate must be True or False, not {gate!r}")
+    model.exact_flow_pfc_gate = gate
+
+
+def pfc_gate_turns_off(model) -> bool:
+    """
+    Option `exact_flow_pfc_gate` (see the module documentation): whether the product flow conservation, on by default
+    in `model`, is turned off because the flow values are a flow (no given weights, no subpath constraints). Called by
+    `_product_flow_conservation_default()` of kLeastAbsErrors and kLeastSquares, only when the option
+    `optimize_with_product_flow_conservation` is not given.
+    """
+    if not getattr(model, "exact_flow_pfc_gate", False):
+        return False
+    if getattr(model, "solution_weights_superset", None) is not None:
+        return False
+    if len([c for c in _input_constraints(model) if len(c) > 0]) > 0:
+        return False
+    status = flow_status(model)
+    stats = _stats(model)
+    stats["is_flow"] = status["is_flow"]
+    stats["flow_check"] = status["method"]
+    stats["flow_check_time"] = status["time"]
+    stats["pfc_gate"] = bool(status["is_flow"])
+    if status["is_flow"]:
+        logger.info(f"{__name__}: the flow values are a flow: product flow conservation off (its LP bound is 0)")
+    return bool(status["is_flow"])
 
 
 def _stats(model) -> dict:

@@ -111,6 +111,8 @@ OPTIMIZATION_OPTIONS = {
     # kLeastAbsErrors, kLeastSquares, kMinPathError on DAGs: zero-error certificate on exact flows (utils/exactflow.py)
     "optimize_with_exact_flow_certificate",
     "exact_flow_mfd_time_limit",
+    # kLeastAbsErrors, kLeastSquares on DAGs: product flow conservation off on exact flows (utils/exactflow.py)
+    "exact_flow_pfc_gate",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
