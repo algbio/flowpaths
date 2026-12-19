@@ -23,6 +23,10 @@ k_0 = \max\left(\text{min\_num\_paths},\ \text{lowerbound}(k)\right)
 $$
 and increases $k$ until one of the stopping conditions in `NumPathsOptimization` is met.
 
+Subsequence constraints implied by other constraints are removed, and the others are replaced by their *closure* (the
+nodes that every path containing them must contain); this is exact, see the option `"optimize_with_constraint_closure"`
+in [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
+
 ## 2. Solving the problem
 
 ``` python

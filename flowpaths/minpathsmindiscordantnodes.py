@@ -95,6 +95,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         self._logged_cross_component_constraints = set()
         self._constraint_reachability_infeasible = False
         self._path_cover_seed_info = {}
+        self._constraint_closure_statistics = None
         self.weight_type = weight_type
         self._round_flow_values_to_int = round_flow_values_to_int
         self._flow_values_divisor = self._validate_flow_values_divisor(flow_values_divisor)
@@ -129,6 +130,15 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         ):
             self._constraint_reachability_infeasible = True
             return
+
+        # The closure of the subsequence constraints, and the removal of the implied ones (exact; see
+        # flowpaths/utils/constraintclosure.py)
+        subsequence_constraints = self._apply_constraint_closure(
+            G=G,
+            subsequence_constraints=self._model_init_kwargs["subsequence_constraints"],
+            optimization_options=optimization_options,
+        )
+        self._model_init_kwargs["subsequence_constraints"] = subsequence_constraints
 
         weak_components = list(nx.weakly_connected_components(G))
         if len(weak_components) > 1:
@@ -202,6 +212,53 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             optimization_options=merged_optimization_options,
             solver_options=solver_options or {},
         )
+
+    # The closure of the subsequence constraints (option "optimize_with_constraint_closure"): "close" (remove the
+    # implied constraints, replace the others by their closures), "reduce" (only remove the implied constraints), or
+    # False. True means "close". Applied only with subsequence constraints, on a DAG, without additional starts or ends.
+    optimize_with_constraint_closure = "close"
+
+    def _apply_constraint_closure(self, G: nx.DiGraph, subsequence_constraints: list, optimization_options: dict):
+        """Return the subsequence constraints after the constraint closure (if applied); record the decision."""
+        optimization_options = optimization_options or {}
+        given = optimization_options.get("optimize_with_constraint_closure", None)
+        mode = MinPathsMinDiscordantNodes.optimize_with_constraint_closure if given is None else given
+        if mode is True:
+            mode = "close"
+        prefix = "default" if given is None else "given"
+        if not mode:
+            reason = "off"
+        elif mode not in ("close", "reduce"):
+            raise ValueError(f"optimize_with_constraint_closure must be 'close', 'reduce', True or False, not {mode!r}")
+        elif not subsequence_constraints:
+            reason = "off (no subsequence constraints)"
+        elif self._model_init_kwargs["additional_starts"] or self._model_init_kwargs["additional_ends"]:
+            reason = "off (additional starts or ends: the closure assumes sources and sinks as terminals)"
+        elif not nx.is_directed_acyclic_graph(G):
+            reason = "off (the graph is not acyclic)"
+        else:
+            reason = mode
+        self._constraint_closure_statistics = {"decision": f"{prefix}: {reason}"}
+        if reason not in ("close", "reduce"):
+            return subsequence_constraints
+        from flowpaths.utils import constraintclosure
+        start = time.perf_counter()
+        new_constraints, stats = constraintclosure.close_and_reduce_constraints(G, subsequence_constraints, mode=mode)
+        stats["time"] = time.perf_counter() - start
+        self._constraint_closure_statistics.update(stats)
+        utils.logger.info(
+            f"{__name__}: Constraint closure ({mode}): {stats['constraints_in']} -> {stats['constraints_out']} "
+            f"subsequence constraints, {stats['closure_nodes_added']} closure nodes added, {stats['time']:.3f}s.",
+        )
+        return new_constraints
+
+    def _merge_constraint_closure_statistics(self):
+        """Record the decision and the statistics of the constraint closure in solve_statistics."""
+        if self._constraint_closure_statistics is None:
+            return
+        if self.solve_statistics is None:
+            self.solve_statistics = {}
+        self.solve_statistics["constraint_closure"] = dict(self._constraint_closure_statistics)
 
     def _validate_flow_values_divisor(self, flow_values_divisor: float) -> float:
         """Validate and normalize the flow scaling divisor."""
@@ -564,6 +621,20 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
     def solve(self) -> bool:
         """
         Solve the model.
+
+        For a single-component graph, delegates to ``NumPathsOptimization``.
+        For multiple weakly connected components, solves components one by one,
+        consuming a shared global time budget and summing objective values.
+        The decision and statistics of the constraint closure are in
+        ``solve_statistics["constraint_closure"]``.
+        """
+        solved = self._solve_components_or_single()
+        self._merge_constraint_closure_statistics()
+        return solved
+
+    def _solve_components_or_single(self) -> bool:
+        """
+        Solve the model (see ``solve()``).
 
         For a single-component graph, delegates to ``NumPathsOptimization``.
         For multiple weakly connected components, solves components one by one,

@@ -62,6 +62,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
+    "optimize_with_constraint_closure",
     # SparseFlowDecomp
     "early_stopping",
 }

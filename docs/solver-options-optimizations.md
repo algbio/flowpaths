@@ -206,6 +206,24 @@ $c_i \cdot x(e, i)$ is declared by passing `product_family="<kind>"` to it. Decl
 $c_i \cdot x(e, i)$ in every feasible solution, with the same $c_i$ on all edges of the layer. A model sets its default
 with the class attribute `product_flow_conservation_default`, or by overriding `_product_flow_conservation_default()`.
 
+### 2.5b Constraint closure (Minimum-Paths Minimum Discordant Nodes on DAGs)
+
+`MinPathsMinDiscordantNodes` reads the key `"optimize_with_constraint_closure"` (default `"close"`; also `"reduce"`,
+`True` = `"close"`, `False`). Every source-to-sink path containing a subsequence constraint $C = (c_1, \dots, c_r)$ also
+contains its *closure*: the dominators of $c_1$ (the nodes on every path from a source to $c_1$), for every $i$ the nodes
+on every $c_i$-$c_{i+1}$ path, and the post-dominators of $c_r$. A constraint whose closure is contained in the closure
+of another constraint is *implied* (the path covering the other one, with its weight, covers it), and is removed. With
+`"close"` the remaining constraints are replaced by their closures (longer subsequences, so more variables are fixed);
+with `"reduce"` they are kept as given. Both are exact: they change no feasible solution. The closure is applied only
+when there are subsequence constraints and no additional starts or ends (it assumes the sources and sinks of the graph
+as the only terminals). The decision and its statistics (constraints before and after, closure nodes added, time) are
+in `solve_statistics["constraint_closure"]`.
+
+Read-pair constraints (pairs of nodes) are often implied. On splicing graphs of MultiTrans (TransLiG assemblies,
+104 instances; HiGHS, 2 threads, 300 s; measured on the development branch) 82% of the 6,081 pair constraints were
+implied, and the closure solved 98 instead of 95 instances, 1.26&times; faster (geometric mean), with at most 0.11 s of
+preprocessing.
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
