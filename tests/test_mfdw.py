@@ -37,6 +37,7 @@ def without_catfish(monkeypatch):
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_split_weights", False)
     monkeypatch.setattr(fp.MinFlowDecomp, "use_mandatory_free_lowerbound", False)
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_anchored_split", False)
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)
 
 
 def solver_options(solver):

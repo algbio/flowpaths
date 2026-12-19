@@ -64,6 +64,11 @@ OPTIMIZATION_OPTIONS = {
     "split_weights_mfdw_time_limit",
     "use_mandatory_free_lowerbound",
     "optimize_with_anchored_split",
+    "optimize_with_affine_decomposition",
+    "affine_max_paths",
+    "affine_time_limit",
+    "affine_max_edges",
+    "affine_max_dimension",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

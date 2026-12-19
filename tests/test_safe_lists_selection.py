@@ -507,3 +507,10 @@ def test_lower_bound_is_sound(seed):
     value_off, _ = mfd_value(G, {"optimize_with_greedy": False, "use_safe_lists_lowerbound": False}, HIGHS,
                              subpath_constraints=constraints)
     assert value == value_off
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

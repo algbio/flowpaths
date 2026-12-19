@@ -278,3 +278,10 @@ def test_mfd_isoquant_zero_flow_graphs(graph, optimize_with_greedy):
         solver_options=solver_options,
     )
     assert_mfd(model, isoquant_optimum[graph.graph["id"]])
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

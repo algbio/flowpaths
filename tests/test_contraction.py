@@ -811,3 +811,10 @@ def test_unsupported_models_ignore_the_option():
         assert model.contraction.is_identity and model.G_model is model.G
         assert "unitig_contraction" not in model.solve_statistics
         assert "optimize_with_unitig_contraction" not in model.solve_statistics["optimizations_applied"]
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

@@ -190,3 +190,10 @@ def test_min_path_cover_tiny_time_limit(monkeypatch, model_type):
     model = model_type(graph, cover_type="edge", solver_options={"time_limit": 1e-4})
     model.solve()
     assert all(limit > 0 for limit in time_limits), f"non-positive time limit passed to the solver: {time_limits}"
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

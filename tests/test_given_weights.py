@@ -225,3 +225,10 @@ def test_kflowdecomp_cycles_given_weights(weights):
     # The safe walks are subset constraints, and no edge is fixed to zero
     assert len(model.subset_constraints) == 3
     assert len(model.edges_set_to_zero) == 0
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

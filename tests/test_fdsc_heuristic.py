@@ -276,3 +276,10 @@ def test_gates_and_options():
         decision(subpath_constraints=CONS, optimization_options={"optimize_with_fdsc_heuristic": "yes"})
     for key in ("optimize_with_fdsc_heuristic", "fdsc_heuristic_time_limit"):
         assert key in optimizationoptions.OPTIMIZATION_OPTIONS
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

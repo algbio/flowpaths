@@ -277,3 +277,10 @@ def test_register_optimization_options(dag, caplog):
         assert option_warnings(caplog) == []
     finally:
         optimizationoptions.OPTIMIZATION_OPTIONS.discard(key)
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

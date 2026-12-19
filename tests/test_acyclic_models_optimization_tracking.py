@@ -402,3 +402,10 @@ class TestOptimizationTracking:
         assert "optimize_with_lp_tightening_constraints" in optimizations
 
         assert enabled_model.get_objective_value() == pytest.approx(default_model.get_objective_value())
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

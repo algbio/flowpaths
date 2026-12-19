@@ -471,3 +471,10 @@ def test_options_are_registered():
     for key in ["use_split_weights_lowerbound", "optimize_with_split_weights", "split_weights_max_extra",
                 "split_weights_time_limit", "split_weights_mfdw_time_limit"]:
         assert key in optimizationoptions.OPTIMIZATION_OPTIONS
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

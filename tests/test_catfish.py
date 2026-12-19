@@ -249,3 +249,10 @@ def test_float_weights_same_optimum(seed, so):
         assert m.solve() and m.is_valid_solution()
         values.append(m.get_objective_value())
     assert len(set(values)) == 1
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

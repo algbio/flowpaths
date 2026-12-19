@@ -15,6 +15,7 @@ from flowpaths.utils import restrictedweights
 from flowpaths.utils import splitweights
 from flowpaths.utils import splitfreecover
 from flowpaths.utils import fdscheuristic
+from flowpaths.utils import affinemfd
 import copy
 import math
 
@@ -91,6 +92,19 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # no ignored edges; True: the same; False: never. fdsc_heuristic_time_limit: seconds (within the time limit).
     optimize_with_fdsc_heuristic = None
     fdsc_heuristic_time_limit = 5
+    # The route-exchange decomposition (flowpaths/utils/affinemfd.py): with integer weights, every decomposition is the
+    # flow's route weights plus an integer combination of route exchanges; blocks of at most two exchanges are solved
+    # arithmetically, giving a minimum flow decomposition before (and instead of) the loop over k; otherwise nothing is
+    # concluded. None: applied with integer weights, edge flows, no ignored edges, at most affine_max_edges edges, and a
+    # positive support with at most affine_max_paths routes and exchange dimension at most affine_max_dimension (no
+    # subpath constraints, or contiguous ones of full coverage with subpath_constraints_min_weight None or <= 1); True:
+    # also above these sizes; False: never. Within affine_time_limit seconds and half of the remaining time.
+    optimize_with_affine_decomposition = None
+    affine_max_paths = 128
+    affine_time_limit = 2.0
+    affine_max_edges = 256
+    affine_max_dimension = 8
+    _affine_time_fraction = 0.5
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
@@ -318,6 +332,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             This overloads the `solve()` method from `AbstractPathModelDAG` class.
         """
         self.solve_time_start = time.perf_counter()
+
+        # The route-exchange decomposition (low-dimensional route ambiguity): a minimum flow decomposition, or nothing
+        certificate = self._solve_with_affine_decomposition()
+        if certificate is not None:
+            self._lowerbound_k = len(certificate.get_solution()["paths"])
+            return self._accept_decomposition(certificate)
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
@@ -592,6 +612,75 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             return
         utils.logger.info(f"{__name__}: the FDSC bridge heuristic found a decomposition with {len(model.get_solution()['paths'])} paths satisfying the subpath constraints")
         self._add_incumbent("fdsc_heuristic", model)
+
+    def _affine_decomposition_gate(self, option):
+        """The gate of `optimize_with_affine_decomposition` (value `option`): `None` if it applies, else the reason."""
+        if option not in (None, True, False):
+            raise ValueError(f"optimize_with_affine_decomposition must be None, True or False, not {option!r}")
+        if option is False:
+            return "off: optimize_with_affine_decomposition = False"
+        if self.weight_type is not int:
+            return "off: weight_type is not int"
+        if self.flow_attr_origin != "edge":
+            return "off: node flows"
+        if len(self.edges_to_ignore) > 0:
+            return "off: ignored edges"
+        if len(self.subpath_constraints) > 0:
+            min_weight = self.subpath_constraints_min_weight
+            if (self.subpath_constraints_coverage != 1 or self.subpath_constraints_coverage_length is not None
+                    or (min_weight is not None and not 0 < min_weight <= 1)):
+                return "off: partial coverage or minimum weight > 1"
+            if any(len(c) == 0 or any(a[1] != b[0] for a, b in zip(c, c[1:])) for c in self.subpath_constraints):
+                return "off: non-contiguous subpath constraints"
+        if option is None and self.G.number_of_edges() > self.optimization_options.get(
+                "affine_max_edges", MinFlowDecomp.affine_max_edges):
+            return "off: too many edges"
+        stG = self._st_graph()
+        flows = {(u, v): stG.edges[u, v].get(self.flow_attr, 0) for u, v in stG.edges()
+                 if u != stG.source and v != stG.sink}
+        dimension, largest_local = affinemfd.route_dimensions(
+            stG, flows,
+            max_routes=self.optimization_options.get("affine_max_paths", MinFlowDecomp.affine_max_paths),
+            max_dimension=self.optimization_options.get("affine_max_dimension", MinFlowDecomp.affine_max_dimension))
+        self._bounds_statistics["affine_largest_local_dimension"] = largest_local
+        # All exchanges at one vertex share one route row: more than two of them form a block beyond the arithmetic
+        if largest_local > 2:
+            return "off: a local exchange block of dimension > 2"
+        if option is None and dimension is None:
+            return "off: too many routes or exchanges"
+        return None
+
+    def _solve_with_affine_decomposition(self):
+        """
+        `optimize_with_affine_decomposition` (see `flowpaths/utils/affinemfd.py`): a minimum flow decomposition by route
+        exchanges (an `AffineDecomposition`, checked independently), or `None` (the gate does not apply, a block is
+        unresolved, the time limit; nothing is concluded then). Within `affine_time_limit` seconds and half of the
+        remaining time. The decision is in `solve_statistics["affine_decomposition"]`, the statistics in `affine_*`.
+        """
+        option = self.optimization_options.get("optimize_with_affine_decomposition",
+                                               MinFlowDecomp.optimize_with_affine_decomposition)
+        reason = self._affine_decomposition_gate(option)
+        self._bounds_statistics["affine_decomposition"] = "on" if reason is None else reason
+        if reason is not None:
+            return None
+        start = time.perf_counter()
+        remaining = self.time_limit - self.solve_time_elapsed
+        limit = self.optimization_options.get("affine_time_limit", MinFlowDecomp.affine_time_limit)
+        deadline = start + min(limit if limit is not None else float("inf"), self._affine_time_fraction * remaining)
+        solution = affinemfd.decompose(
+            self.G, self.flow_attr, self.subpath_constraints,
+            self.optimization_options.get("affine_max_paths", MinFlowDecomp.affine_max_paths),
+            deadline, self._bounds_statistics)
+        self._bounds_statistics["affine_time"] = time.perf_counter() - start
+        if solution is None:
+            return None
+        certificate = affinemfd.AffineDecomposition(self.G, self.flow_attr, solution, self.subpath_constraints)
+        if not certificate.is_solved():
+            utils.logger.warning(f"{__name__}: the route-exchange decomposition failed its check, for graph id = {utils.fpid(self.G)}")
+            self._bounds_statistics["affine_status"] = "invalid decomposition"
+            return None
+        utils.logger.info(f"{__name__}: the route-exchange decomposition is minimum, with {len(solution['paths'])} paths")
+        return certificate
 
     def _restricted_weights_probe_applies(self) -> bool:
         """The gate of `optimize_with_restricted_weights_probe` (that of `_heuristic_upper_bound_gate`, and integer

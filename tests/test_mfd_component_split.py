@@ -101,3 +101,10 @@ def test_not_split_when_a_component_without_ignored_edges_breaks_conservation():
     m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, elements_to_ignore=[("a", "b")])
     m.solve()
     assert "component_split_num_components" not in m.solve_statistics
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)

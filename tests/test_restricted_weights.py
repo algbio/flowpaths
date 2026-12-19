@@ -230,3 +230,10 @@ def test_set_time_limit():
         assert solver.time_limit == 3.5
         with pytest.raises(ValueError):
             solver.set_time_limit(0)
+
+
+@pytest.fixture(autouse=True)
+def _without_affine_decomposition(monkeypatch):
+    # These tests inspect the loop over k of MinFlowDecomp, which the route-exchange decomposition (default on for
+    # small integer instances, solved before the loop) would bypass; it is tested in test_affine_decomposition.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_affine_decomposition", False)
