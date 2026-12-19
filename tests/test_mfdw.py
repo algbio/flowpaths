@@ -28,9 +28,11 @@ PLAIN_DAG = {
 
 @pytest.fixture(autouse=True)
 def without_catfish(monkeypatch):
-    # These tests isolate MFDW: the catfish heuristic (an upper bound found before MFDW, default on with the same
-    # gate) is off here; MFDW together with catfish is tested in test_catfish.py
+    # These tests isolate MFDW: the catfish heuristic (an upper bound found before MFDW) and the restricted-weight
+    # probe (MFDW with k paths in the loop), default on with the same gate, are off here; they are tested with MFDW in
+    # test_catfish.py and test_restricted_weights.py
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_catfish", False)
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_restricted_weights_probe", False)
 
 
 def solver_options(solver):

@@ -11,6 +11,7 @@ from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import mfdbounds
 from flowpaths.utils import catfishheuristic
+from flowpaths.utils import restrictedweights
 import copy
 import math
 
@@ -50,6 +51,16 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # values); False: never. catfish_time_limit: seconds for the heuristic (within the time limit).
     optimize_with_catfish = None
     catfish_time_limit = 5
+    # The restricted-weight probe (flowpaths/utils/restrictedweights.py): at every k of the loop, before the kFlowDecomp
+    # model, MFDW with exactly k paths and the weights of restricted_weights_set (the edge flows, then also their
+    # differences at a node); a decomposition found is optimal. None: with the gate of catfish / MFDW (integer weights,
+    # no subpath constraints, greedy above the lower bound) and integer flow values; True: also with float weights
+    # (integer flow values); False: never. Within restricted_weights_time_fraction of the remaining time, at most
+    # restricted_weights_time_limit seconds, per k.
+    optimize_with_restricted_weights_probe = None
+    restricted_weights_set = "flows,flows_diffs"
+    restricted_weights_time_fraction = 0.25
+    restricted_weights_time_limit = 10
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
@@ -250,6 +261,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._incumbents = {}
         self._mfdw_model = None
         self._catfish_model = None
+        # The MFDW run before the loop: its weights and the largest number of paths searched (see _mfdw_decides)
+        self._mfdw_run = None
+        self._restricted_weights = None
+        self._st_graph_value = None
         self._greedy_num_paths_value = False  # not computed yet
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
@@ -287,6 +302,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
+        use_probe = self._restricted_weights_probe_applies()
         safe_lists_lowerbound = 0
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             if i < safe_lists_lowerbound:
@@ -332,7 +348,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     safe_lists_lowerbound = max(safe_lists_lowerbound, self._safe_lists_lowerbound(fd_model, i))
                     if safe_lists_lowerbound > i:
                         continue
-                fd_model.solve()
+                if use_probe and not fd_model.is_solved() and getattr(fd_model, "external_solution_paths", None) is None:
+                    # The restricted-weight probe at k = i: an MFDW solution with i paths is optimal
+                    fd_model = restrictedweights.run_probe(self, fd_model, i)
+                if not fd_model.is_solved():
+                    fd_model.solve()
 
             if fd_model.is_solved():
                 return self._accept_decomposition(fd_model)
@@ -372,6 +392,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if best[1] is None or len(model.get_solution()["paths"]) < len(best[1].get_solution()["paths"]):
                 best = (name, model)
         return best
+
+    def _st_graph(self):
+        """The stDAG of `self.G` (computed once)."""
+        if self._st_graph_value is None:
+            self._st_graph_value = stdag.stDAG(self.G)
+        return self._st_graph_value
 
     def _greedy_num_paths(self):
         """
@@ -464,6 +490,33 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._catfish_model = model
         self._add_incumbent("catfish", model)
 
+    def _restricted_weights_probe_applies(self) -> bool:
+        """The gate of `optimize_with_restricted_weights_probe` (that of `_heuristic_upper_bound_gate`, and integer
+        flow values, which MFDW needs); the decision is in `solve_statistics["restricted_weights_probe"]`."""
+        option = self.optimization_options.get("optimize_with_restricted_weights_probe",
+                                               MinFlowDecomp.optimize_with_restricted_weights_probe)
+        reason = self._heuristic_upper_bound_gate(option, "optimize_with_restricted_weights_probe")
+        if reason is None:
+            flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+            if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
+                reason = "off: non-integer flow values"
+        self._bounds_statistics["restricted_weights_probe"] = "on" if reason is None else reason
+        return reason is None
+
+    def _mfdw_decides(self, k: int, weights: list) -> bool:
+        """Whether the MFDW run before the loop already decided, for the weights `weights` (a subset of its weights),
+        that no decomposition into k paths exists: it was solved to optimality (the loop accepts its decomposition at
+        its number of paths, so k is below it) or proved that no decomposition has at most its upper bound >= k paths."""
+        if self._mfdw_run is None:
+            return False
+        mfdw_weights, upperbound = self._mfdw_run
+        if not set(weights) <= mfdw_weights:
+            return False
+        if self._bounds_statistics.get("mfdw_optimal"):
+            return True
+        return (self._bounds_statistics.get("mfdw_status") == sw.SolverWrapper.infeasible_status
+                and (upperbound is None or k <= upperbound))
+
     def _solve_with_mfdw(self):
         """
         The upper-bound provider of `optimize_with_mfdw`: the MFDW model (`mfdbounds.MFDWModel`, SEA 2024) with the
@@ -522,6 +575,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         )
         model.solve()
         self._bounds_statistics.update(model.solve_statistics)
+        self._mfdw_run = (set(model.weights), upperbound)
         if model.is_solved():
             num_paths = len(model.get_solution()["paths"])
             utils.logger.info(f"{__name__}: MFDW found a flow decomposition with {num_paths} paths (lower bound {lowerbound})")

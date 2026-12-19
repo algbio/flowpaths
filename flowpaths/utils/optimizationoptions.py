@@ -51,6 +51,10 @@ OPTIMIZATION_OPTIONS = {
     "mfdw_time_limit",
     "optimize_with_catfish",
     "catfish_time_limit",
+    "optimize_with_restricted_weights_probe",
+    "restricted_weights_set",
+    "restricted_weights_time_fraction",
+    "restricted_weights_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

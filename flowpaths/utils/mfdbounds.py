@@ -401,14 +401,6 @@ class MFDWModel:
             raise _BuildTimeLimitError("MFDW time budget exhausted while building")
         return remaining
 
-    def _set_solver_time_limit(self, seconds: float):
-        # The time left after the construction, for the optimization
-        self.solver.time_limit = seconds
-        if self.solver.external_solver == "highs":
-            self.solver.solver.setOptionValue("time_limit", seconds)
-        elif self.solver.external_solver == "gurobi":
-            self.solver.solver.setParam("TimeLimit", seconds)
-
     def _solve_within_budget(self) -> bool:
         start_time = time.perf_counter()
         self._remaining_time()
@@ -475,7 +467,8 @@ class MFDWModel:
 
         self.solve_statistics["mfdw_num_weights"] = len(weights)
         self.solve_statistics["mfdw_num_variables"] = len(indexes)
-        self._set_solver_time_limit(self._remaining_time())
+        # The time left after the construction, for the optimization
+        self.solver.set_time_limit(self._remaining_time())
         self.solve_statistics["mfdw_build_time"] = time.perf_counter() - self._budget_started
         optimize_start = time.perf_counter()
         self.solver.optimize()

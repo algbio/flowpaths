@@ -438,6 +438,23 @@ class SolverWrapper:
                 f"{__name__}: Ignoring MIP-start request because HiGHS warm starts are not exposed by SolverWrapper.",
             )
 
+    def set_time_limit(self, time_limit: float):
+        """Change the time limit (in seconds) of the next ``optimize()`` call.
+
+        Parameters
+        ----------
+        time_limit : float
+            Must be positive (use ``float('inf')`` for no limit).
+        """
+        if not time_limit > 0:
+            utils.logger.error(f"{__name__}: The time limit must be positive, not {time_limit}.")
+            raise ValueError(f"The time limit must be positive, not {time_limit}.")
+        self.time_limit = time_limit
+        if self.external_solver == "highs":
+            self.solver.setOptionValue("time_limit", float(time_limit))
+        elif self.external_solver == "gurobi":
+            self.solver.setParam("TimeLimit", float(time_limit))
+
     def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str, product_ub=None):
         r"""
         Description
