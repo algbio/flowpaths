@@ -60,6 +60,8 @@ OPTIMIZATION_OPTIONS = {
     "split_weights_max_extra",
     "split_weights_time_limit",
     "split_weights_mfdw_time_limit",
+    "use_mandatory_free_lowerbound",
+    "optimize_with_anchored_split",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

@@ -471,7 +471,8 @@ FLOW_SAFE_PATHS_EXAMPLE = {(0, 1): 24, (0, 2): 19, (0, 5): 8, (1, 2): 24, (2, 5)
 def test_lower_bound_flow_safe_paths(so):
     G = graph_from(FLOW_SAFE_PATHS_EXAMPLE)
     assert fp.stDAG(G).get_width() == 3
-    no_split = {"use_split_weights_lowerbound": False, "optimize_with_split_weights": False}
+    no_split = {"use_split_weights_lowerbound": False, "optimize_with_split_weights": False,
+                "use_mandatory_free_lowerbound": False, "optimize_with_anchored_split": False}
     off, m_off = mfd_value(G, {"optimize_with_greedy": False, "use_safe_lists_lowerbound": False, **no_split}, so)
     assert off == 4 and "safe_lists_lowerbound" not in m_off.solve_statistics
     value, m = mfd_value(G, {"optimize_with_greedy": False, **no_split}, so)

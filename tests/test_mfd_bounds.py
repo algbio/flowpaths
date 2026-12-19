@@ -287,5 +287,6 @@ def test_bounds_statistics():
                              solver_options=SOLVER_OPTIONS)
     assert 4 < model.get_lowerbound_k() <= 7
     model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
-                             optimization_options={**NEW_BOUNDS_OFF, "use_split_weights_lowerbound": False})
+                             optimization_options={**NEW_BOUNDS_OFF, "use_split_weights_lowerbound": False,
+                                                   "use_mandatory_free_lowerbound": False})
     assert model.get_lowerbound_k() == 4

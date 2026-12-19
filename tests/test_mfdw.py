@@ -29,12 +29,14 @@ PLAIN_DAG = {
 @pytest.fixture(autouse=True)
 def without_catfish(monkeypatch):
     # These tests isolate MFDW: the catfish heuristic (an upper bound found before MFDW), the restricted-weight probe
-    # (MFDW with k paths in the loop) and the split weights, default on with the same gate, are off here; they are
+    # (MFDW with k paths in the loop), the split weights and the anchored split, default on with the same gate, are off here; they are
     # tested with MFDW in test_catfish.py, test_restricted_weights.py and test_split_weights.py
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_catfish", False)
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_restricted_weights_probe", False)
     monkeypatch.setattr(fp.MinFlowDecomp, "use_split_weights_lowerbound", False)
     monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_split_weights", False)
+    monkeypatch.setattr(fp.MinFlowDecomp, "use_mandatory_free_lowerbound", False)
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_anchored_split", False)
 
 
 def solver_options(solver):

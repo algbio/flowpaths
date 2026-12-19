@@ -151,7 +151,8 @@ def test_catfish_weights_join_mfdw_weights():
     for seed in range(200):
         rnd = random.Random(seed)
         G, _, _ = random_flow(seed, n=rnd.randint(6, 12), num_paths=rnd.randint(4, 7), max_weight=30)
-        m = mfd(G, {**CF, "optimize_with_mfdw": True, "use_split_weights_lowerbound": False})
+        m = mfd(G, {**CF, "optimize_with_mfdw": True, "use_split_weights_lowerbound": False,
+                         "use_mandatory_free_lowerbound": False})
         if m._catfish_model is None or "mfdw_num_weights" not in m.solve_statistics:
             continue
         flows = {e: G.edges[e]["flow"] for e in G.edges()}

@@ -31,10 +31,13 @@ GUROBI = {"external_solver": "gurobi", "threads": 1, "time_limit": 60}
 SOLVERS = [HIGHS] + ([GUROBI] if gurobi_available() else [])
 SPLIT = {"use_split_weights_lowerbound": True, "optimize_with_split_weights": True}
 # Only the split weights (no upper bound before the loop, no greedy, no probe)
+# (the anchored split, tested in test_anchored_split.py, is off in both)
+NO_ANCHORED = {"use_mandatory_free_lowerbound": False, "optimize_with_anchored_split": False}
 ALONE = {**SPLIT, "optimize_with_greedy": False, "optimize_with_mfdw": False, "optimize_with_catfish": False,
-         "optimize_with_restricted_weights_probe": False}
+         "optimize_with_restricted_weights_probe": False, **NO_ANCHORED}
 OFF = {"use_split_weights_lowerbound": False, "optimize_with_split_weights": False, "optimize_with_greedy": False,
-       "optimize_with_mfdw": False, "optimize_with_catfish": False, "optimize_with_restricted_weights_probe": False}
+       "optimize_with_mfdw": False, "optimize_with_catfish": False, "optimize_with_restricted_weights_probe": False,
+       **NO_ANCHORED}
 
 
 # ------------------------------------------------------------------------------------------ brute force
@@ -370,7 +373,8 @@ def test_statistics_and_decisions():
     on = mfd(G, ALONE)
     assert on.get_objective_value() == optimum
     stats = on.solve_statistics
-    assert stats["split_weights"] == {"use_split_weights_lowerbound": "on", "optimize_with_split_weights": "on"}
+    assert {key: stats["split_weights"][key] for key in SPLIT} == {"use_split_weights_lowerbound": "on",
+                                                                   "optimize_with_split_weights": "on"}
     assert stats["split_weights_cuts"] >= 1
     assert "split_weights_lowerbound" in stats
     # every decision is at k = w .. w + 2, and the loop never decides above the optimum
@@ -413,9 +417,9 @@ def test_split_decisions_happen():
 
 def test_gates():
     G, paths, _ = random_graph(3, n=10, num_paths=5, max_weight=20)
-    model = mfd(G, {"optimize_with_greedy": False})
-    assert model.solve_statistics["split_weights"] == {"use_split_weights_lowerbound": "on",
-                                                        "optimize_with_split_weights": "on"}
+    model = mfd(G, {"optimize_with_greedy": False, **NO_ANCHORED})
+    assert {key: model.solve_statistics["split_weights"][key] for key in SPLIT} == {
+        "use_split_weights_lowerbound": "on", "optimize_with_split_weights": "on"}
     # float weights: off, even when forced (the candidates are integer multisets)
     for options in ({}, SPLIT):
         model = mfd(G, {**options, "optimize_with_greedy": False}, weight_type=float)
@@ -426,7 +430,7 @@ def test_gates():
     assert set(model.solve_statistics["split_weights"].values()) == {"off: subpath constraints"}
     assert "split_weights_decisions" not in model.solve_statistics
     model = mfd(G, {"use_split_weights_lowerbound": False, "optimize_with_split_weights": False})
-    assert model.solve_statistics["split_weights"] == {
+    assert {key: model.solve_statistics["split_weights"][key] for key in SPLIT} == {
         "use_split_weights_lowerbound": "off: use_split_weights_lowerbound = False",
         "optimize_with_split_weights": "off: optimize_with_split_weights = False"}
     P = nx.DiGraph()

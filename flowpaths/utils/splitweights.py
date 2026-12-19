@@ -577,12 +577,49 @@ class SplitMFDWModel:
     Every decomposition into exactly $k$ positive paths is a solution (put the paths of the non-singleton groups in
     the free layers), and every solution is a decomposition into $k$ paths: in the loop of `MinFlowDecomp`, it is
     feasible iff $k$ is. Integer flow values only; no subpath constraints (as MFDW). Interface of `MFDWModel`.
-    `solver_options["time_limit"]` covers the construction and the solve.
+    `solver_options["time_limit"]` covers the construction (and the static pairs) and the solve.
+
+    Optional strengthenings (off by default; all on in the cut-anchored decision of MinFlowDecomp,
+    `flowpaths/utils/splitfreecover.py`):
+    `anchor_cut` is an explicit positive one-crossing cut with value multiset V.
+    Singleton class flows can cross only cut edges of their own weight, at most
+    once per edge; remaining cut edges carry between two and j+1 free paths.
+    This keeps the canonical grouping in the completeness proof, including
+    repeated weights. The one-crossing property is checked independently.
+    `singleton_subset_covers` covers every edge whose flow is not a subset sum
+    of compatible singleton anchor weights with a free layer. If these edges
+    have width W, the first W sorted free layers are forced active. This option
+    requires an explicit anchor_cut; it is disabled by default.
+    `label_mandatory_free` additionally assigns the first W free layers to the
+    mandatory-free antichain edges, removing their incompatible weight-order
+    rows. Only the remaining unlabeled free layers are weight sorted.
+    `decision_only` uses a constant objective, stopping at the first feasible
+    decomposition instead of minimizing the auxiliary split-group count.
+    `static_pair_time_limit` optionally spends at most that many seconds on
+    guarded singleton-pair cuts (`flowpaths/utils/splitpair.py`) before native
+    solving (default zero/off).
+    It requires a validated anchor and complete conserved exact-flow input,
+    without ignored edges. Its time is deducted from the model's shared
+    build+solve budget. A partial oracle adds only already proved valid rows.
     """
 
     def __init__(self, G: nx.DiGraph, flow_attr: str, V: Counter, k: int, edges_to_ignore: list = None,
-                 solver_options: dict = None, stG=None, products: str = "both"):
+                 solver_options: dict = None, stG=None, products: str = "both", anchor_cut=None,
+                 decision_only: bool = False,
+                 singleton_subset_covers: bool = False, label_mandatory_free: bool = False,
+                 static_pair_time_limit: float = 0.0):
         import flowpaths.stdag as stdag
+        import math
+        import numbers
+
+        if (isinstance(static_pair_time_limit, bool)
+                or not isinstance(static_pair_time_limit, numbers.Real)
+                or not math.isfinite(static_pair_time_limit) or static_pair_time_limit < 0):
+            raise ValueError("static_pair_time_limit must be a finite nonnegative number")
+        if static_pair_time_limit and (anchor_cut is None or edges_to_ignore):
+            raise ValueError("static pairing requires an anchor_cut and no ignored edges")
+        if static_pair_time_limit and (G.is_multigraph() or not nx.is_directed_acyclic_graph(G)):
+            raise ValueError("static pairing requires a simple DAG")
 
         self.stG = stG if stG is not None else stdag.stDAG(G)
         self.flow_attr = flow_attr
@@ -591,6 +628,14 @@ class SplitMFDWModel:
         if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
             raise ValueError("the split-weights model needs non-negative integer flow values")
         self.flows = {e: int(round(f)) for e, f in flows.items()}
+        self.static_pair_time_limit = float(static_pair_time_limit)
+        if self.static_pair_time_limit:
+            if any(e not in self.flows for e in G.edges()):
+                raise ValueError("static pairing requires every original edge to have an exact flow")
+            if any(G.in_degree(v) and G.out_degree(v)
+                   and sum(self.flows[e] for e in G.in_edges(v)) != sum(self.flows[e] for e in G.out_edges(v))
+                   for v in G):
+                raise ValueError("static pairing requires conserved exact flows")
         self.V = Counter({int(v): c for v, c in V.items()})
         self.k = k
         self.j = k - _size(self.V)
@@ -603,6 +648,41 @@ class SplitMFDWModel:
         if products not in ("flow", "mccormick", "both"):
             raise ValueError("products must be 'flow', 'mccormick' or 'both'")
         self.products = products
+        self.decision_only = decision_only
+        self.singleton_subset_covers = singleton_subset_covers
+        self.label_mandatory_free = label_mandatory_free
+        if label_mandatory_free and not singleton_subset_covers:
+            raise ValueError("label_mandatory_free requires singleton_subset_covers")
+        if singleton_subset_covers and anchor_cut is None:
+            raise ValueError("singleton_subset_covers requires an explicit anchor_cut")
+        # Optional stronger representation: singleton classes must cross their own
+        # cut edge alone; every other cut edge has at least two free paths. This
+        # retains the canonical representation used in the completeness proof.
+        self.anchor_cut = None
+        if anchor_cut is not None:
+            cut = tuple(dict.fromkeys(tuple(e) for e in anchor_cut))
+            if not cut or any(e not in self.flows or self.flows[e] <= 0 for e in cut):
+                raise ValueError("anchor_cut must contain positive constrained edges")
+            if Counter(self.flows[e] for e in cut) != self.V:
+                raise ValueError("anchor_cut must have value multiset V")
+            # Independently check the one-crossing property on positive-live paths.
+            live = nx.DiGraph(self.stG)
+            live.remove_edges_from(e for e, f in self.flows.items() if f == 0)
+            reachable = nx.descendants(live, self.stG.source) | {self.stG.source}
+            co_reachable = nx.ancestors(live, self.stG.sink) | {self.stG.sink}
+            live = live.subgraph(reachable & co_reachable)
+            dist_lo, dist_hi = {self.stG.source: 0}, {self.stG.source: 0}
+            cut_set = set(cut)
+            for node in nx.topological_sort(live):
+                if node == self.stG.source:
+                    continue
+                vals_lo = [dist_lo[u] + ((u, node) in cut_set) for u in live.predecessors(node)]
+                vals_hi = [dist_hi[u] + ((u, node) in cut_set) for u in live.predecessors(node)]
+                if vals_lo:
+                    dist_lo[node], dist_hi[node] = min(vals_lo), max(vals_hi)
+            if (dist_lo.get(self.stG.sink), dist_hi.get(self.stG.sink)) != (1, 1):
+                raise ValueError("anchor_cut is not crossed exactly once by every positive-live path")
+            self.anchor_cut = cut
         self.solve_statistics = {}
         self.solver = None
         self._solution = None
@@ -622,16 +702,38 @@ class SplitMFDWModel:
         stats = self.solve_statistics
         stats["split_model_values"] = len(values)
         stats["split_model_free_layers"] = r
+        stats["split_model_anchor_cut"] = self.anchor_cut is not None
         if j > 0 and part_ub < 1:
             stats["split_model_status"] = "kInfeasible"
             return False
+        mandatory_free, required_free_width, free_antichain = [], 0, []
+        if self.singleton_subset_covers:
+            from .splitfreecover import _anchor_free_cover
+            mandatory_free, required_free_width, free_antichain = _anchor_free_cover(
+                stG, flows, self.anchor_cut,
+                deadline=start_time + self.solver_options.get("time_limit", float("inf")),
+                with_antichain=self.label_mandatory_free)
+            stats["split_model_mandatory_free_edges"] = len(mandatory_free)
+            stats["split_model_required_free_width"] = required_free_width
+            stats["split_model_labeled_free_layers"] = len(free_antichain)
+            if required_free_width > r:
+                stats["split_model_status"] = "kInfeasible"
+                stats["split_model_infeasibility_source"] = "mandatory_free_antichain"
+                stats["split_model_time"] = time.perf_counter() - start_time
+                return False
         solver = sw.SolverWrapper(**self.solver_options)
         self.solver = solver
         # the singleton paths: integer flows g[., t] of weight values[t]
         g_index, g_ub = [], []
+        anchor_set = set(self.anchor_cut or [])
         for (u, v) in stG.edges():
             f = flows.get((u, v))
             for t, w in enumerate(values):
+                if (u, v) in anchor_set:
+                    if f == w:
+                        g_index.append((u, v, t))
+                        g_ub.append(1)
+                    continue
                 if f is None:
                     g_index.append((u, v, t))
                     g_ub.append(counts[t])
@@ -653,6 +755,23 @@ class SplitMFDWModel:
             pi_index = [(u, v, i) for (u, v) in pi_edges for i in range(r)]
             pi_ub = [min(flows[(u, v)], part_ub) if (u, v) in flows else part_ub for (u, v) in pi_edges for i in range(r)]
             pi = solver.add_variables(pi_index, name_prefix="spl_pi", lb=0, ub=pi_ub, var_type="integer")
+        if mandatory_free:
+            for u, v in mandatory_free:
+                solver.add_constraint(solver.quicksum(x[(u, v, i)] for i in range(r)) >= 1,
+                                      name=f"spl_free_cover_u={u}_v={v}")
+            # Activities are sorted as a prefix. Every integer representation
+            # needs W free paths, hence its first W activities are one. Fixing
+            # the W-th activity is stronger than a fractional sum(a)>=W row.
+            solver.add_constraint(a[required_free_width - 1] == 1, name="spl_free_active_prefix")
+            for i, (u, v) in enumerate(free_antichain):
+                solver.add_constraint(x[(u, v, i)] == 1, name=f"spl_free_label_i={i}")
+        if self.anchor_cut is not None:
+            for u, v in self.anchor_cut:
+                t = values.index(flows[(u, v)])
+                singleton = g[(u, v, t)]
+                parts = solver.quicksum(x[(u, v, i)] for i in range(r))
+                solver.add_constraint(parts >= 2 * (1 - singleton), name=f"spl_cut_min_u={u}_v={v}")
+                solver.add_constraint(parts <= (j + 1) * (1 - singleton), name=f"spl_cut_max_u={u}_v={v}")
         for node in stG.nodes():
             if node == stG.source or node == stG.sink:
                 continue
@@ -686,7 +805,10 @@ class SplitMFDWModel:
             if i + 1 < r:
                 # active layers first, sorted by weight
                 solver.add_constraint(a[i] >= a[i + 1], name=f"spl_sa_i={i}")
-                solver.add_constraint(wv[i] - wv[i + 1] <= part_ub * (1 - a[i + 1]), name=f"spl_sw_i={i}")
+                # Antichain-labeled free paths have arbitrary relative weights;
+                # only unlabeled layers can be sorted by weight without loss.
+                if i >= len(free_antichain):
+                    solver.add_constraint(wv[i] - wv[i + 1] <= part_ub * (1 - a[i + 1]), name=f"spl_sw_i={i}")
         # the flow values
         for (u, v), f in flows.items():
             terms = [values[t] * g[(u, v, t)] for t in range(len(values)) if (u, v, t) in g_set]
@@ -710,7 +832,30 @@ class SplitMFDWModel:
         else:
             for t in range(len(values)):
                 solver.add_constraint(delta[t] == 0, name=f"spl_d0_t={t}")
-        solver.set_objective(solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
+        # With k fixed, every feasible solution already answers the decision
+        # question; minimizing the auxiliary split count is optional.
+        solver.set_objective(solver.quicksum([]) if self.decision_only else
+                             solver.quicksum(delta[t] for t in range(len(values))), sense="minimize")
+        if self.static_pair_time_limit:
+            from .splitpair import static_pair_conflicts
+            pair_start = time.perf_counter()
+            model_deadline = start_time + self.solver_options.get("time_limit", float("inf"))
+            pair_deadline = min(model_deadline, pair_start + self.static_pair_time_limit)
+            paired = static_pair_conflicts(stG, flows, self.anchor_cut, self.k, pair_deadline)
+            stats.update(split_model_pair_calls=paired["calls"], split_model_pair_cuts=paired["cuts"],
+                         split_model_pair_status=paired["status"],
+                         split_model_pair_certificates=paired["certificates"])
+            if paired["infeasible"]:
+                stats.update(split_model_pair_time=time.perf_counter()-pair_start,
+                             split_model_status="kInfeasible", split_model_infeasibility_source="static_pair_empty_guard",
+                             split_model_build_time=time.perf_counter()-start_time,
+                             split_model_time=time.perf_counter()-start_time)
+                return False
+            for number, proof in enumerate(paired["certificates"]):
+                terms = [g[(*self.anchor_cut[a], values.index(flows[self.anchor_cut[a]]))]
+                         for a in proof["excluded"]]
+                solver.add_constraint(solver.quicksum(terms) >= 1, name=f"spl_pair_guard_{number}")
+            stats["split_model_pair_time"] = time.perf_counter()-pair_start
         stats["split_model_build_time"] = time.perf_counter() - start_time
         # The time limit covers the construction and the solve
         remaining = self.solver_options.get("time_limit", float("inf")) - stats["split_model_build_time"]
