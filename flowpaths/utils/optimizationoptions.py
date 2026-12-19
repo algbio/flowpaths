@@ -26,6 +26,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_safety_from_largest_antichain",
     "optimize_with_symmetry_breaking_lexicographic_paths",
     "optimize_with_lp_tightening_constraints",
+    "optimize_with_constraint_gap_filling",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (flowpaths/utils/productflowconservation.py)

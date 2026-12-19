@@ -5,6 +5,7 @@ from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightproducts
 from flowpaths.utils import productflowconservation
+from flowpaths.utils import constraintgaps
 import flowpaths.utils as utils
 import time
 import copy
@@ -71,6 +72,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     optimize_with_lp_tightening_constraints = False
     # The child classes with path weights bound them by the maximum edge flow, instead of a looser bound (see _get_path_weights_ub)
     optimize_with_tight_weight_bounds = True
+    # Exact (see _fill_constraint_gaps and flowpaths/utils/constraintgaps.py): the gaps of the subpath constraints that
+    # have a unique bridge in the DAG are filled with the bridge's edges (only with full coverage)
+    optimize_with_constraint_gap_filling = True
     # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
     subpath_constraints_min_weight_tolerance_factor = 100
@@ -271,6 +275,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         # optimize_with_product_flow_conservation (None: the default rule of the model) and product_flow_conservation_families
         # (see flowpaths/utils/productflowconservation.py)
         self._init_product_flow_conservation_options(optimization_options)
+        self.optimize_with_constraint_gap_filling = optimization_options.get("optimize_with_constraint_gap_filling", AbstractPathModelDAG.optimize_with_constraint_gap_filling)
+        self._fill_constraint_gaps(given="optimize_with_constraint_gap_filling" in optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -278,6 +284,53 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self._incumbent_edge_vars_sol = None
         if self.external_solution_paths is not None:
             self._is_solved = True
+
+    def _full_coverage_of_constraints(self) -> bool:
+        """
+        Whether every edge of every subpath constraint must be on the covering path: coverage 1 and no coverage by
+        length, or coverage by length 1 and every constraint edge of positive length (a zero-length edge need not be
+        covered).
+        """
+        if self.subpath_constraints_coverage_length is None:
+            return self.subpath_constraints_coverage == 1
+        if self.subpath_constraints_coverage_length != 1:
+            return False
+        return all(self.G[u][v].get(self.length_attr, 1) > 0 for constraint in self.subpath_constraints for (u, v) in constraint)
+
+    def _fill_constraint_gaps(self, given: bool = False):
+        """
+        The option `optimize_with_constraint_gap_filling` (default True; exact): every gap of a subpath constraint
+        (consecutive edges (a, x), (y, b) with x != y) such that the DAG has exactly one x-y path is filled with the
+        edges of that path, which every path containing the constraint uses (see flowpaths/utils/constraintgaps.py).
+        Applied only with full coverage of the constraints (with partial coverage, more edges would change the
+        fraction to cover), when some constraint has a gap, and when no external solution is given. The decision and
+        the statistics are in `solve_statistics["constraint_gap_filling"]`.
+        """
+        prefix = "given" if given else "default"
+        if not self.optimize_with_constraint_gap_filling:
+            reason = "off"
+        elif self.external_solution_paths is not None:
+            reason = "off (external solution)"
+        elif len(self.subpath_constraints) == 0:
+            reason = "off (no subpath constraints)"
+        elif not constraintgaps.has_gaps(self.subpath_constraints):
+            reason = "off (no gaps in the subpath constraints)"
+        elif not self._full_coverage_of_constraints():
+            reason = "off (partial coverage of the subpath constraints)"
+        else:
+            reason = "on"
+        statistics = {"decision": f"{prefix}: {reason}"}
+        if reason == "on":
+            self.subpath_constraints, gap_stats = constraintgaps.fill_unique_gaps(self.G, self.subpath_constraints)
+            statistics.update(gap_stats)
+            if gap_stats["gaps_filled"] > 0:
+                self.solve_statistics["optimizations_applied"].add("optimize_with_constraint_gap_filling")
+            utils.logger.debug(
+                f"{__name__}: constraint gap filling: {gap_stats['gaps_filled']} of {gap_stats['gaps']} gaps filled, "
+                f"{gap_stats['constraints_contiguous']} of {len(self.subpath_constraints)} constraints contiguous, "
+                f"{gap_stats['time']:.3f}s")
+        if len(self.subpath_constraints) > 0:
+            self.solve_statistics["constraint_gap_filling"] = statistics
 
     def create_solver_and_paths(self):
         """
