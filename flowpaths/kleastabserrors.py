@@ -11,6 +11,8 @@ import copy
 
 
 class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
+    # A linear objective to minimize: the optimization option "objective_cutoff" applies (see NumPathsOptimization)
+    supports_objective_cutoff = True
     # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
     # safe_lists_selection is given (see flowpaths/utils/safeselection.py)
     safe_lists_selection_default = "incompatible_lex"

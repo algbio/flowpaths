@@ -113,6 +113,8 @@ OPTIMIZATION_OPTIONS = {
     "exact_flow_mfd_time_limit",
     # kLeastAbsErrors, kLeastSquares on DAGs: product flow conservation off on exact flows (utils/exactflow.py)
     "exact_flow_pfc_gate",
+    # NumPathsOptimization (read from the optimization options of the models): the delta rule decided with bounds
+    "optimize_with_delta_bounds",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
@@ -132,6 +134,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "path_cover_mip_start_paths",
     # the source of `objective_upper_bound` (set by NumPathsOptimization, see flowpaths/utils/objectivebound.py)
     "objective_upper_bound_source",
+    # the objective cutoff of the model for k + 1 (set by NumPathsOptimization, see its optimize_with_delta_bounds)
+    "objective_cutoff",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

@@ -10,6 +10,26 @@ import flowpaths.utils as utils
 import numpy as np
 import warnings
 
+
+def objective_cutoff_solver_options(model) -> dict:
+    """
+    The solver options of the main (M)ILP of `model`: its `solver_options`, plus the solver option `objective_cutoff`
+    if the optimization option `"objective_cutoff"` is set and the model supports it (class attribute
+    `supports_objective_cutoff`: a linear objective to minimize). Set by
+    [NumPathsOptimization](numpathsoptimization.md) when it decides its delta stopping rule with bounds: the model with
+    k + 1 paths only needs to tell whether a solution within the threshold of the rule exists (infeasible: the rule
+    holds), and, if so, its optimum. The cutoff is passed only to the main solver, never to the small (M)ILPs of the
+    heuristics.
+    """
+    options = dict(getattr(model, "solver_options", None) or {})
+    optimization_options = getattr(model, "optimization_options", None) or {}
+    cutoff = optimization_options.get("objective_cutoff", None)
+    if cutoff is not None and getattr(model, "supports_objective_cutoff", False):
+        options["objective_cutoff"] = cutoff
+        if isinstance(getattr(model, "solve_statistics", None), dict):
+            model.solve_statistics["objective_cutoff"] = cutoff
+    return options
+
 class SolverWrapper:
     """Unified MILP/LP modelling convenience layer for HiGHS and Gurobi.
 
@@ -73,6 +93,17 @@ class SolverWrapper:
             (default ``"minimize"``).
         - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
             through via ``Env.setParam`` before model creation.
+        - ``objective_cutoff`` (float): for minimization, discard every solution
+            whose objective value is larger than this value (with HiGHS, the
+            constraint objective <= cutoff is added to the model before solving,
+            for a linear objective; with Gurobi, the parameter ``Cutoff``). If no
+            solution is within the cutoff, the model status is ``kInfeasible``
+            (Gurobi's ``CUTOFF`` status is mapped to it). HiGHS' own option
+            ``objective_bound`` is not used (with highspy 1.15.1 its MIP solver
+            returned solutions above it as optimal). Default ``None`` (no
+            cutoff). The models set it on their main solver only, from the
+            optimization option ``"objective_cutoff"`` (see
+            ``objective_cutoff_solver_options`` in ``abstractpathmodeldag``).
 
     Attributes
     ----------
@@ -125,6 +156,8 @@ class SolverWrapper:
         4: "kUnboundedOrInfeasible",
         5: "kUnbounded",
         7: "kIterationLimit",
+        # CUTOFF: no solution within the objective cutoff (see `objective_cutoff`), as HiGHS' kInfeasible
+        6: "kInfeasible",
         9: "kTimeLimit",
         10: "kSolutionLimit",
         17: "kMemoryLimit",
@@ -147,6 +180,20 @@ class SolverWrapper:
         if self.optimization_sense not in ["minimize", "maximize"]:
             utils.logger.error(f"{__name__}: The optimization sense must be either `minimize` or `maximize`.")
             raise ValueError(f"Optimization sense {self.optimization_sense} is not supported. Only [\"minimize\", \"maximize\"] are supported.")
+
+        self.objective_cutoff = kwargs.get("objective_cutoff", None)
+        if self.objective_cutoff is not None:
+            if isinstance(self.objective_cutoff, bool) or not isinstance(self.objective_cutoff, (int, float)) \
+                    or self.objective_cutoff != self.objective_cutoff:
+                utils.logger.error(f"{__name__}: objective_cutoff must be a number, not {self.objective_cutoff!r}")
+                raise ValueError(f"objective_cutoff must be a number, not {self.objective_cutoff!r}")
+            if self.optimization_sense != "minimize":
+                utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
+                raise ValueError("objective_cutoff is supported only for minimization")
+            self.objective_cutoff = float(self.objective_cutoff)
+        # The linear objective of HiGHS (for objective_cutoff), and the objective to which the cutoff row was added
+        self._highs_linear_objective = None
+        self._highs_cutoff_applied_to = None
 
         self.did_timeout = False
         # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
@@ -178,6 +225,8 @@ class SolverWrapper:
             self.env.setParam("MIPGap", self.tolerance)
             self.env.setParam("IntFeasTol", self.tolerance)
             self.env.setParam("FeasibilityTol", self.tolerance)
+            if self.objective_cutoff is not None:
+                self.env.setParam("Cutoff", self.objective_cutoff)
 
             gurobi_params = kwargs.get("gurobi_params", {})
             if gurobi_params is None:
@@ -656,6 +705,7 @@ class SolverWrapper:
 
         if self.external_solver == "highs":
             self.solver.set_objective_without_solving(expr, sense=sense)
+            self._highs_linear_objective = None if is_quadratic else expr
         elif self.external_solver == "gurobi":
             import gurobipy
 
@@ -688,6 +738,7 @@ class SolverWrapper:
         self._apply_pending_bound_updates()
 
         if self.external_solver == "highs":
+            self._apply_highs_objective_cutoff()
             self._prepare_highs_scheduler()
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
@@ -696,6 +747,18 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
     
+    def _apply_highs_objective_cutoff(self):
+        # objective_cutoff with HiGHS: the row objective <= cutoff, added once per objective expression
+        if self.objective_cutoff is None or self._highs_linear_objective is None:
+            return
+        if self.optimization_sense not in ("minimize", "min"):
+            utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
+            raise ValueError("objective_cutoff is supported only for minimization")
+        if self._highs_cutoff_applied_to is self._highs_linear_objective:
+            return
+        self.solver.addConstr(self._highs_linear_objective <= self.objective_cutoff, name="objective_cutoff")
+        self._highs_cutoff_applied_to = self._highs_linear_objective
+
     def _prepare_highs_scheduler(self):
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 

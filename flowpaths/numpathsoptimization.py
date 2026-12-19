@@ -1,5 +1,6 @@
 import time
 import copy
+import inspect
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
@@ -14,6 +15,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
     timeout_status_name = "timeout"
     unbounded_status_name = "unbounded"
     infeasible_status_name = "infeasible"
+    # The delta stopping rule decided with bounds (see the documentation of __init__), for the models with an objective
+    # cutoff (the optimization option "optimize_with_delta_bounds" of the models)
+    optimize_with_delta_bounds = True
+    # The relative precision of the objective values of the solvers (their default tolerance, bug E1), with which the
+    # delta rule decides exact ties when it is decided with bounds
+    delta_tie_tolerance = 1e-6
 
     def __init__(
         self,
@@ -92,6 +99,30 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 
                 Do not pass the parameter `k` here, as it will be handled by the internal optimization process.
 
+            !!! tip "Objective upper bounds"
+
+                If the model has a parameter `objective_upper_bound` and a method `get_objective_upper_bound_for_more_paths()`
+                (for example [k-Least Absolute Errors](k-least-absolute-errors.md)), then the objective value of the solution
+                for k paths/walks is passed as `objective_upper_bound` to the model for k + 1 paths/walks (adding a path/walk
+                of weight 0 to it gives a solution with k + 1 paths/walks of the same objective value), unless a smaller one
+                is passed in `**kwargs`.
+
+            !!! tip "Deciding the delta stopping rule with bounds"
+
+                With `stop_on_delta_abs` or `stop_on_delta_rel`, the rule at k + 1 compares the optimum OPT(k + 1) with the
+                optimum OPT(k): it stops (and returns the solution for k) iff OPT(k + 1) >= tau, where tau = OPT(k) -
+                `stop_on_delta_abs`, or (1 - `stop_on_delta_rel`) OPT(k) (the smaller of the two if both are set), since
+                OPT(k + 1) <= OPT(k) for the models above. For the models with an objective cutoff (class attribute
+                `supports_objective_cutoff`: `kLeastAbsErrors`, `kLeastAbsErrorsCycles`), if their optimization option
+                `"optimize_with_delta_bounds"` is true (the default), this is decided with bounds, with the same outcome:
+                (1) if a lower bound valid for every k (the model's `get_objective_lowerbound_for_any_k()`, the distance
+                from the flow values to the nearest flow) is at least tau, the rule holds without building the model for
+                k + 1; (2) otherwise the model for k + 1 is solved with the objective cutoff tau (the optimization option
+                `"objective_cutoff"`): if no solution of objective at most tau exists, the solver stops as soon as its
+                bound proves it, and the rule holds; otherwise the solver returns the optimum OPT(k + 1), and the rule is
+                applied to it as before. Exact ties are decided with the relative tolerance 1e-6 of the solvers'
+                objective values. The decisions are in `solve_statistics["delta_bounds"]`.
+
         Raises
         ------
 
@@ -121,6 +152,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         if 'k' in self.kwargs:
             raise ValueError("Do not pass the parameter `k` in the keyword arguments of NumPathsOptimization. This will be iterated over internally to find the best number of paths/walks according to the stopping criteria.")
         
+        # Whether the objective value of the solution for k paths/walks can be passed as an upper bound to the model for k + 1
+        self._pass_objective_upper_bound = self._model_accepts_objective_upper_bound()
+
         self.lowerbound_k = None
         self._solution = None
         self._incumbent_solution = None
@@ -129,6 +163,49 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self._is_solved = False
 
         utils.logger.info(f"{__name__}: created NumPathsOptimization with model_type = {model_type}")
+
+    def _model_accepts_objective_upper_bound(self) -> bool:
+        if not hasattr(self.model_type, "get_objective_upper_bound_for_more_paths"):
+            return False
+        try:
+            parameters = inspect.signature(self.model_type.__init__).parameters
+        except (TypeError, ValueError):
+            return False
+        return "objective_upper_bound" in parameters
+
+    def _use_delta_bounds(self) -> bool:
+        """Whether the delta stopping rule is decided with bounds (see the documentation of __init__): a delta rule is set,
+        the models have the property OPT(k + 1) <= OPT(k) (an objective upper bound for more paths) and an objective
+        cutoff, and their option `"optimize_with_delta_bounds"` is true (the default)."""
+        if self.stop_on_delta_abs is None and self.stop_on_delta_rel is None:
+            return False
+        if not self._pass_objective_upper_bound or not getattr(self.model_type, "supports_objective_cutoff", False):
+            return False
+        if self.kwargs.get("solution_weights_superset") is not None:
+            return False
+        optimization_options = self.kwargs.get("optimization_options", None) or {}
+        value = optimization_options.get("optimize_with_delta_bounds", NumPathsOptimization.optimize_with_delta_bounds)
+        if not isinstance(value, bool):
+            utils.logger.error(f"{__name__}: optimize_with_delta_bounds must be True or False, not {value!r}")
+            raise ValueError(f"optimize_with_delta_bounds must be True or False, not {value!r}")
+        return value
+
+    def _delta_tie_tolerance(self, previous_value: float) -> float:
+        return NumPathsOptimization.delta_tie_tolerance * max(1.0, abs(previous_value))
+
+    def _delta_threshold(self, previous_value: float) -> float:
+        """The threshold tau of the delta stopping rule: with OPT(k + 1) <= OPT(k) = `previous_value`, the rule stops at
+        k + 1 iff OPT(k + 1) >= tau. For stop_on_delta_abs: |OPT(k) - OPT(k + 1)| <= delta iff OPT(k + 1) >= OPT(k) - delta;
+        for stop_on_delta_rel: iff OPT(k + 1) >= OPT(k) - delta |OPT(k)| (with OPT(k) = 0: iff OPT(k + 1) = 0, i.e. >= 0,
+        as the objectives are non-negative). Both set: the rule stops if either holds, i.e. the smaller threshold. Minus
+        the tie tolerance."""
+        tie = self._delta_tie_tolerance(previous_value)
+        thresholds = []
+        if self.stop_on_delta_abs is not None:
+            thresholds.append(previous_value - self.stop_on_delta_abs - tie)
+        if self.stop_on_delta_rel is not None:
+            thresholds.append(previous_value - self.stop_on_delta_rel * abs(previous_value) - tie)
+        return min(thresholds)
 
     def _get_unfiltered_solution_from_model(self, model):
         """
@@ -195,6 +272,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         selected_model = None
         self._incumbent_solution = None
         self._incumbent_objective_value = None
+        # Upper bound on the optimum for the next k (see _model_accepts_objective_upper_bound)
+        objective_upper_bound_for_next_k = None
+        # The delta stopping rule decided with bounds (see the documentation of __init__)
+        use_delta_bounds = self._use_delta_bounds()
+        delta_bounds_statistics = {"enabled": use_delta_bounds, "lowerbound_for_any_k": None, "decisions": []}
+        lowerbound_for_any_k = None
 
         for k in range(max(self.min_num_paths,self.get_lowerbound_k()), self.max_num_paths+1):
             remaining_time = self.time_limit - self.solve_time_elapsed
@@ -216,6 +299,37 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                     model_time_limit = model_kwargs.get("time_limit", float("inf"))
                     model_kwargs["time_limit"] = min(model_time_limit, remaining_time)
 
+            if self._pass_objective_upper_bound and objective_upper_bound_for_next_k is not None:
+                given_upper_bound = model_kwargs.get("objective_upper_bound")
+                if given_upper_bound is None or objective_upper_bound_for_next_k < given_upper_bound:
+                    model_kwargs["objective_upper_bound"] = objective_upper_bound_for_next_k
+                    options = dict(model_kwargs.get("optimization_options") or {})
+                    options["objective_upper_bound_source"] = "previous_k"
+                    model_kwargs["optimization_options"] = options
+
+            # The delta stopping rule decided with bounds: by a lower bound valid for every k, or with the threshold of
+            # the rule as objective cutoff of the model for k
+            cutoff = None
+            if use_delta_bounds and previous_solution_objective_value is not None:
+                threshold = self._delta_threshold(previous_solution_objective_value)
+                if lowerbound_for_any_k is None and hasattr(previous_feasible_model, "get_objective_lowerbound_for_any_k"):
+                    start = time.perf_counter()
+                    lowerbound_for_any_k = previous_feasible_model.get_objective_lowerbound_for_any_k()
+                    delta_bounds_statistics["lowerbound_for_any_k"] = lowerbound_for_any_k
+                    delta_bounds_statistics["lowerbound_time"] = time.perf_counter() - start
+                if lowerbound_for_any_k is not None and lowerbound_for_any_k >= threshold:
+                    # OPT(k) >= lower bound >= threshold: the rule holds, the solution for k - 1 is selected
+                    delta_bounds_statistics["decisions"].append({"k": k, "decision": "lower bound", "threshold": threshold})
+                    utils.logger.info(f"{__name__}: model id = {id(self)}, k = {k}: the lower bound {lowerbound_for_any_k} "
+                                      f">= {threshold}, the delta rule holds without solving")
+                    solve_status = NumPathsOptimization.solved_status_name
+                    selected_model = previous_feasible_model
+                    break
+                cutoff = threshold
+                options = dict(model_kwargs.get("optimization_options") or {})
+                options["objective_cutoff"] = cutoff
+                model_kwargs["optimization_options"] = options
+
             # Create the model
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
             model = self.model_type(**model_kwargs, k=k)
@@ -227,34 +341,58 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             elif hasattr(model, "solve_statistics") and isinstance(model.solve_statistics, dict):
                 model_status = model.solve_statistics.get("model_status")
 
+            if cutoff is not None and not model.is_solved() and model_status == sw.SolverWrapper.infeasible_status \
+                    and (model.solve_statistics or {}).get("objective_cutoff") is not None:
+                # No solution of objective at most the threshold: OPT(k) > threshold, the rule holds (the models with an
+                # objective upper bound for more paths are feasible for k if they are for k - 1)
+                delta_bounds_statistics["decisions"].append({"k": k, "decision": "cutoff", "threshold": cutoff})
+                solve_status = NumPathsOptimization.solved_status_name
+                selected_model = previous_feasible_model
+                break
+            if cutoff is not None:
+                delta_bounds_statistics["decisions"].append({"k": k, "decision": "solved" if model.is_solved() else str(model_status),
+                                                             "threshold": cutoff})
+
             if model.is_solved():
                 found_feasible = True
                 current_solution_objective_value = model.get_objective_value()
+                if cutoff is not None and hasattr(model, "get_objective_upper_bound_for_more_paths"):
+                    # With the cutoff row (HiGHS), a solution near the cutoff can have its error variables below the
+                    # errors by the feasibility tolerance: the rule uses the objective computed from its paths and weights
+                    evaluated = model.get_objective_upper_bound_for_more_paths()
+                    if evaluated is not None:
+                        current_solution_objective_value = evaluated
                 utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}, current_solution_objective_value = {current_solution_objective_value}")
                 if self.stop_on_first_feasible:
                     solve_status = NumPathsOptimization.solved_status_name
                     selected_model = model
                     break
                 if previous_solution_objective_value is not None:
+                    # Decided with bounds, exact ties are decided with the tolerance of the objective values (as the
+                    # threshold, see _delta_threshold); otherwise exactly
+                    tie = self._delta_tie_tolerance(previous_solution_objective_value) if use_delta_bounds else 0
+                    abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
                     if self.stop_on_delta_abs is not None:
-                        if abs(previous_solution_objective_value - current_solution_objective_value) <= self.stop_on_delta_abs:
+                        if abs_delta <= self.stop_on_delta_abs + tie:
                             solve_status = NumPathsOptimization.solved_status_name
                             selected_model = previous_feasible_model
                             break
                     if self.stop_on_delta_rel is not None:
-                        abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
                         if previous_solution_objective_value == 0:
-                            if abs_delta == 0:
+                            if abs_delta <= tie:
                                 solve_status = NumPathsOptimization.solved_status_name
                                 selected_model = previous_feasible_model
                                 break
-                        elif abs_delta / abs(previous_solution_objective_value) <= self.stop_on_delta_rel:
+                        elif (abs_delta <= self.stop_on_delta_rel * abs(previous_solution_objective_value) + tie) if use_delta_bounds \
+                                else (abs_delta / abs(previous_solution_objective_value) <= self.stop_on_delta_rel):
                             solve_status = NumPathsOptimization.solved_status_name
                             selected_model = previous_feasible_model
                             break
 
                 previous_feasible_model = model
                 previous_solution_objective_value = current_solution_objective_value
+                if self._pass_objective_upper_bound:
+                    objective_upper_bound_for_next_k = model.get_objective_upper_bound_for_more_paths()
 
                 # Preserve paper-like timeout semantics: when current k hits the
                 # time limit but has an incumbent, return best-so-far.
@@ -308,6 +446,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         self.solve_statistics = {
                 "solve_status": solve_status,
                 "solve_time": self.solve_time_elapsed,
+                "delta_bounds": delta_bounds_statistics,
             }
 
         if solve_status == NumPathsOptimization.solved_status_name:

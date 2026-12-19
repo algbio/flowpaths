@@ -11,6 +11,8 @@ import numpy as np
 import time
 
 class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
+    # A linear objective to minimize: the optimization option "objective_cutoff" applies (see NumPathsOptimization)
+    supports_objective_cutoff = True
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True

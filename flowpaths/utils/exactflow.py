@@ -26,7 +26,9 @@ turned off if there are no subpath constraints and `f` is a flow: the LP bound o
 the nearest flow, 0 here, so they only cost. Exact (the rows are valid inequalities, not needed by the model).
 
 The certificate is not applied with given weights, with `path_length_factors` (kMinPathError), with an external solution, with external safe
-paths, or with a `coverage_decay` attribute (a model in which a decomposition of `f` with zero plain error need not have objective 0).
+paths, with a `coverage_decay` attribute, with an objective cutoff that is not a number >= 0 (see NumPathsOptimization:
+the solver would report no solution), or with solver options other than the common valid ones (so that their
+validation by the solver is not bypassed) (a model in which a decomposition of `f` with zero plain error need not have objective 0).
 """
 
 import math
@@ -562,6 +564,47 @@ def certificate_applies(model) -> str:
         # a model explaining w_i * (decay) at each element: a decomposition of f with zero plain error is not one with
         # zero error there
         return "coverage_decay"
+    return _solver_options_reason(model)
+
+
+# The solver options with which a certificate (no solver is built) has the same outcome as the solver
+_ORDINARY_SOLVER_OPTIONS = {"external_solver", "time_limit", "threads", "tolerance", "log_to_console", "presolve",
+                            "highs_run_rens", "objective_cutoff"}
+
+
+def _solver_options_reason(model) -> str:
+    """
+    A solver-free optimum must not bypass the semantics or the validation of the solver: the objective cutoff (of
+    NumPathsOptimization; a certificate has objective 0, so it applies only if the cutoff is a number >= 0), and the
+    errors that the solver would raise on its options. Only the common, valid configurations are accepted; otherwise
+    the model is built and solved as usual. Returns `""` or why not.
+    """
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    options = getattr(model, "solver_options", None) or {}
+    cutoffs = [options.get("objective_cutoff", None)]
+    if getattr(model, "supports_objective_cutoff", False):
+        cutoffs.append((getattr(model, "optimization_options", None) or {}).get("objective_cutoff", None))
+    for cutoff in cutoffs:
+        if cutoff is None:
+            continue
+        if isinstance(cutoff, bool) or not isinstance(cutoff, (int, float)) or not cutoff >= 0:
+            # (negative: no solution of objective 0 is within it; invalid: the solver raises)
+            return "objective cutoff"
+    if set(options) - _ORDINARY_SOLVER_OPTIONS:
+        return "custom solver options"
+    if options.get("external_solver", SolverWrapper.external_solver) not in ("highs", "gurobi"):
+        return "unsupported solver"
+    tolerance = options.get("tolerance", SolverWrapper.tolerance)
+    if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not tolerance >= 1e-9:
+        return "invalid solver tolerance"
+    threads = options.get("threads", SolverWrapper.threads)
+    if isinstance(threads, bool) or not isinstance(threads, int) or threads < 1:
+        return "invalid solver threads"
+    limit = options.get("time_limit", SolverWrapper.time_limit)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)) or not limit > 0:
+        return "invalid solver time limit"
+    if options.get("log_to_console", SolverWrapper.log_to_console) not in ("true", "false"):
+        return "nonstandard solver logging"
     return ""
 
 

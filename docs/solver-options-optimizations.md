@@ -332,9 +332,24 @@ has the interface of a solved model (`solver.get_model_status()` is `"kOptimal"`
 instances, this raised e.g. the `kLeastSquares` instances solved by HiGHS from 32 to 48 (Huizenga perfect haplotype
 graphs) and the `kMinPathError` ones from 47 to 55, with no loss beyond noise on noisy sets.
 
+### 2.5f NumPathsOptimization: the delta rule decided with bounds
+
+[NumPathsOptimization](numpathsoptimization.md) passes the objective value of its solution for k paths (walks) as
+`objective_upper_bound` to the model for k + 1 (when the model has this parameter; it is used by Section 2.5d). With
+`stop_on_delta_abs` / `stop_on_delta_rel` and the models with an objective cutoff (`kLeastAbsErrors`,
+`kLeastAbsErrorsCycles`), the key `"optimize_with_delta_bounds"` (default `True`) of their optimization options decides
+the rule at k + 1, which only asks whether OPT(k + 1) &ge; &tau; (e.g. &tau; = (1 &minus; `stop_on_delta_rel`) OPT(k)),
+with bounds: if the distance from the flow values to the nearest flow (one LP, a lower bound for every k) is at least
+&tau;, the solution for k is returned without building the model for k + 1; otherwise that model is solved with the
+objective cutoff &tau; (infeasible: the rule holds; otherwise its optimum, and the rule as usual). Exact (exact ties
+within the relative tolerance 10<sup>-6</sup> of the objective values). The decisions are in
+`solve_statistics["delta_bounds"]`. In a research version (kLeastAbsErrors, 60 s), this raised the solved instances
+of the Huizenga-thesis graphs (46) from 4 to 11 (Gurobi) and 0 to 10 (HiGHS), and was 1.7&ndash;2.1&times; faster on
+SIRV intron graphs.
+
 ### 2.6 Internal keys
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"` and `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. Walks with float weights (graphs with cycles)
 

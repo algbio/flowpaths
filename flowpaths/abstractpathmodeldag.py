@@ -377,7 +377,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         if self.external_solution_paths is not None:
             return
 
-        self.solver = sw.SolverWrapper(**self.solver_options)
+        # (with the objective cutoff of NumPathsOptimization, for the models that support it)
+        self.solver = sw.SolverWrapper(**sw.objective_cutoff_solver_options(self))
 
         # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
         self._contract_graph()
