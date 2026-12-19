@@ -98,6 +98,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     # _given_weights_safety_instance(). optimize_with_given_weights_safety = None (default): the rule of the model
     # (_given_weights_safety_default); True / False force it. Its time budget is at most a quarter of the time limit.
     given_weights_safety_time_limit = 30.0
+    # R_agg is skipped on the models whose (model graph edges) x k is below this size (0: never skipped)
+    given_weights_safety_min_size_default = 0
 
     def __init__(
         self,
@@ -911,7 +913,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             utils.logger.error(f"{__name__}: optimize_with_given_weights_safety must be None, True or False, not {self.optimize_with_given_weights_safety!r}")
             raise ValueError(f"optimize_with_given_weights_safety must be None, True or False, not {self.optimize_with_given_weights_safety!r}")
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", cls.given_weights_safety_time_limit)
-        for key in ("given_weights_safety_time_limit",):
+        self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", cls.given_weights_safety_min_size_default)
+        for key in ("given_weights_safety_time_limit", "given_weights_safety_min_size"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
                 utils.logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
@@ -967,6 +970,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             return skip("off: requires integer weights (weight_type=int)")
         if self.optimize_with_safety_as_subpath_constraints:
             return skip("off: not combined with optimize_with_safety_as_subpath_constraints")
+        if self.G_model.number_of_edges() * self.k < self.given_weights_safety_min_size:
+            return skip(f"off: small model ({self.G_model.number_of_edges()} edges x k = {self.k} < "
+                        f"given_weights_safety_min_size = {self.given_weights_safety_min_size})")
         instance = self._given_weights_safety_instance()
         if isinstance(instance, str):
             return skip("off: " + instance)

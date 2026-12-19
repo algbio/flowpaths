@@ -377,13 +377,16 @@ partial coverage, which R<sub>agg</sub> drops), and the trusted edges of the imp
   `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
 - `"given_weights_safety_time_limit"` (default `30`, seconds): its budget, at most a quarter of the solver time limit;
   its time is subtracted from the time limit of the solver.
+- `"given_weights_safety_min_size"` (default `100` for `kLeastAbsErrors`, `0` otherwise): skipped when the model graph
+  has fewer than this many edges times k (such models are solved in milliseconds).
 
 The decision is in `solve_statistics["given_weights_safety"]`, the outcome in `"given_weights_safety_status"`,
 `"given_weights_safety_num_safe_paths"`, `"given_weights_safety_certified"`, `"given_weights_safety_upper_bound"`,
 `"given_weights_safety_lower_bound"` and `"given_weights_safety_time"`; the safe paths (edges of the input graph) in the
 attribute `given_weights_safety_paths` of the model. In a research version (1 thread, 60 s), kLeastAbsErrors on 40 DAGs
 solved 29 instead of 21 instances with HiGHS (1.20&times;) and 36 instead of 32 with Gurobi; kLeastSquares 238 instead
-of 229 (HiGHS) and 244 instead of 238 (Gurobi) of 348 DAGs, at a geometric-mean cost of 0.78&times; on easy graphs. It is not applied to
+of 229 (HiGHS) and 244 instead of 238 (Gurobi) of 348 DAGs, at a geometric-mean cost of 0.78&times; on easy graphs. The
+size gate gave 1.34&times; / 1.17&times; on 146 kLeastAbsErrors graphs. It is not applied to
 kMinPathError (2.5&ndash;3.6&times; slower there).
 
 ### 2.6 Internal keys

@@ -22,6 +22,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     product_flow_conservation_default = True
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # The given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py) is skipped on the models with
+    # (model graph edges) x k < 100, which the plain ILP solves in milliseconds
+    given_weights_safety_min_size_default = 100
 
     def __init__(
         self,

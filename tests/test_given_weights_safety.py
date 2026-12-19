@@ -3,7 +3,7 @@ The given-weights safety R_agg of kLeastAbsErrors and kLeastSquares (option opti
 flowpaths/utils/givenweightssafety.py): brute force on tiny instances (every safe path lies in a positive-weight path of
 every solution of objective at most U, a certificate is optimal); the same optimum with the option on, off and default,
 both solvers, with subpath constraints (full and partial coverage, minimum weight 0), additional edges and contraction;
-the model check of the restricted-master solutions (E60); and the default rule.
+the model check of the restricted-master solutions (E60); the default rule and the size gate (r15).
 """
 import itertools
 import math
@@ -16,7 +16,7 @@ from flowpaths.utils import givenweightssafety as gws
 
 from test_npo_delta_bounds import random_noisy_dag, constraints_from, solvers
 
-ON = {"optimize_with_given_weights_safety": True}
+ON = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0}
 OFF = {"optimize_with_given_weights_safety": False}
 
 
@@ -278,12 +278,12 @@ def test_min_weight_zero_has_no_constraint_rows():
 # ---------------------------------------------------------------------------------------------- options and gates
 def test_default_rule():
     G, _ = random_noisy_dag(5, n_range=(7, 9), noise=2, max_weight=10)
-    m = make("lae", G, 3, {})
+    m = make("lae", G, 3, {"given_weights_safety_min_size": 0})
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
     m = make("ls", G, 3, {})
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
     # float weights (the default of the models)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, optimization_options={"given_weights_safety_min_size": 0})
     assert m.solve_statistics["given_weights_safety"] == "off: requires integer weights (weight_type=int)"
     # kMinPathError: not supported
     m = fp.kMinPathError(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"optimize_with_given_weights_safety": True})
@@ -295,7 +295,7 @@ def test_default_rule_off_when_most_edges_trusted():
     G = nx.DiGraph()
     for u, v, f in [("a", "b", 50), ("b", "c", 50), ("c", "d", 50), ("d", "e", 50), ("b", "x", 1), ("x", "d", 0)]:
         G.add_edge(u, v, flow=f)
-    m = make("lae", G, 1, {"optimize_with_exact_flow_certificate": False})
+    m = make("lae", G, 1, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False})
     assert m.solve_statistics["given_weights_safety"].startswith("off: |T(U)|/m")
 
 
@@ -303,13 +303,24 @@ def test_default_rule_off_without_gap():
     G = nx.DiGraph()
     for u, v, f in [("a", "b", 3), ("b", "c", 3), ("a", "c", 2)]:
         G.add_edge(u, v, flow=f)
-    m = make("lae", G, 2, {"optimize_with_exact_flow_certificate": False})
+    m = make("lae", G, 2, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False})
     assert m.solve_statistics["given_weights_safety"].startswith("off: plain greedy U = 0")
+
+
+def test_size_gate():
+    G, _ = tiny(1)
+    m = make("lae", G, 2, {"optimize_with_given_weights_safety": True})
+    assert m.given_weights_safety_min_size == 100
+    assert m.solve_statistics["given_weights_safety"].startswith("off: small model")
+    m = make("ls", G, 2, {"optimize_with_given_weights_safety": True})
+    assert m.given_weights_safety_min_size == 0
+    assert "given_weights_safety_status" in m.solve_statistics
 
 
 def test_invalid_options():
     G, _ = tiny(1)
-    for options in ({"optimize_with_given_weights_safety": 1}, {"given_weights_safety_time_limit": "x"}):
+    for options in ({"optimize_with_given_weights_safety": 1}, {"given_weights_safety_min_size": -1},
+                    {"given_weights_safety_time_limit": "x"}):
         with pytest.raises(ValueError):
             make("lae", G, 2, options)
 
