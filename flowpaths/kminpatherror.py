@@ -512,6 +512,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     weight_ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                     is_path_weight=False,
+                    # gamma = slack_i * x(e, i) exactly: the slacks of path i are a flow of value slack_i (see
+                    # flowpaths/utils/productflowconservation.py)
+                    product_family="slacks",
                 )
 
             # We encode that 
@@ -657,6 +660,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                 )
+                # (the slacks of path i are a flow of value slack_i, see flowpaths/utils/productflowconservation.py)
+                self._record_product_family_member("slacks", u, v, i, self.gamma_vars[(u, v, i)], slack_var, self._slack_product_ub)
 
             # We encode that 
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
@@ -958,6 +963,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         return objective_value
     
+    def _product_flow_conservation_default(self) -> tuple:
+        # The default of optimize_with_product_flow_conservation (see flowpaths/utils/productflowconservation.py): on
+        # only if k > width, the width of the edges that the paths must cover (not ignored, non-zero flow; without the
+        # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off.
+        width = self.G.get_width(edges_to_ignore=list(self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr)))
+        on = self.original_k > width
+        return on, f"kMinPathError: k = {self.original_k} {'>' if on else '<='} width = {width}"
+
     def get_lowerbound_k(self):
 
         if self._lowerbound_k != None:

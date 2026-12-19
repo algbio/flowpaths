@@ -28,6 +28,9 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_lp_tightening_constraints",
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (the models with path/walk weights)
     "optimize_with_tight_weight_bounds",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph (flowpaths/utils/productflowconservation.py)
+    "optimize_with_product_flow_conservation",
+    "product_flow_conservation_families",
     # kPathCover (and thus MinPathCover)
     "optimize_with_min_flow_cover",
     # kFlowDecomp (and thus MinFlowDecomp)

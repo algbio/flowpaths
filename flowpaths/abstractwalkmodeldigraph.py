@@ -3,6 +3,7 @@ from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightproducts
+from flowpaths.utils import productflowconservation
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -11,7 +12,7 @@ import math
 from abc import ABC, abstractmethod
 from collections import Counter
 
-class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, ABC):
+class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowconservation.ProductFlowConservationMixin, ABC):
     # storing some defaults
     optimize_with_safe_sequences = True
     optimize_with_safe_sequences_allow_geq_constraints = True
@@ -238,6 +239,9 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, ABC):
             AbstractWalkModelDiGraph.optimize_with_safe_sequences_fix_zero_edges,
         )
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractWalkModelDiGraph.optimize_with_tight_weight_bounds)
+        # optimize_with_product_flow_conservation (None: the default rule of the model) and product_flow_conservation_families
+        # (see flowpaths/utils/productflowconservation.py)
+        self._init_product_flow_conservation_options(optimization_options)
 
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -782,6 +786,11 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, ABC):
                     utils.logger.error(f"{__name__}: subset {subset} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subset {subset} contains the edge {e} which is not in the graph.")
 
+    def _product_multiplicity_ub(self, u, v) -> int:
+        # The products of the walks are at most the weight times the multiplicity bound of the edge
+        # (see flowpaths/utils/productflowconservation.py)
+        return self.edge_upper_bounds[(u, v)]
+
     def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
                                           product_ub=None, integer_ub=None):
         # edge_vars are multiplicities, at most integer_ub (by default, the bound of the edge): a bit-wise McCormick
@@ -811,6 +820,9 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, ABC):
         Otherwise, it sets the solved attribute to False and returns False.
         """
         utils.logger.info(f"{__name__}: solving...")
+
+        # The rows of the product flow conservation, if on (see flowpaths/utils/productflowconservation.py)
+        self._finalize_product_flow_conservation()
 
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()

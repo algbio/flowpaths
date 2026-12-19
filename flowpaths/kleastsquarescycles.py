@@ -11,6 +11,10 @@ import numpy as np
 import time
 
 class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
+    # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
+    # its rows make the explained flow of the LP relaxation a flow
+    product_flow_conservation_default = True
+
     def __init__(
         self,
         G: nx.DiGraph,

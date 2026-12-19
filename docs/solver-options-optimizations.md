@@ -152,7 +152,61 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 | `"optimize_with_given_weights_num_free_walks"` | `0` | Number of additional walks, with free weights, in the model with given weights. |
 | `"add_min_gen_set_to_given_weights"` | `False` | Adds the elements of the generating set (computed with `"use_min_gen_set_lowerbound"`) to the given weights. |
 
-### 2.5 Internal keys
+### 2.5 Product flow conservation (DAGs and graphs with cycles)
+
+Read by [AbstractPathModelDAG](abstract-path-model.md) and [AbstractWalkModelDiGraph](abstract-walk-model.md), so it
+applies to all models with path (walk) weights; implemented once in `flowpaths/utils/productflowconservation.py`, where
+the argument is.
+
+A *product family* is a set of products $\pi(e, i) = c_i \cdot x(e, i)$ of the edge variables $x(e, i)$ of path (walk)
+$i$ with a per-layer value $c_i \geq 0$: the path weights $w_i$ (all models with weights; family `"weights"`), and the
+path slacks $\rho_i$ of `kMinPathError` and `kMinPathErrorCycles` (family `"slacks"`). For every family and layer $i$,
+the option adds the rows
+
+$$\sum_{(u,v) \in E} \pi(u,v,i) = \sum_{(v,w) \in E} \pi(v,w,i) \quad \text{for every node } v \neq s, t, \qquad \sum_{(s,v) \in E} \pi(s,v,i) = c_i$$
+
+($\leq c_i$ if empty paths/walks are allowed), that is, $k \cdot (|V| - 1)$ rows per family; on the edges without a
+product in the family (the edges from the global source and to the global sink, the ignored edges, the edges without
+error terms) it first adds an auxiliary product $c_i \cdot x(e, i)$ (bounded, for walks, by the bound of $c_i$ times the
+multiplicity bound of the edge).
+
+*Why they are valid.* In every integer solution, $\pi(\cdot, i) = c_i \cdot x(\cdot, i)$ is a flow of value $c_i$ along
+path (walk) $i$: the edges of path $i$ (counted with their multiplicities, for walks) enter every node $v \neq s, t$ as
+many times as they leave it, so the products entering $v$ sum to $c_i$ times the in-multiplicity, which equals $c_i$
+times the out-multiplicity; and the path leaves the source exactly once (the source cannot be re-entered). So the rows
+hold in every feasible solution, and the optimum does not change. They are not implied by the linear relaxation: the
+McCormick (or bit-wise McCormick) products of a fractional path need not be conserved, so a fractional path split over
+a bubble can count its value twice. With the rows, the explained flow $\sum_i w_i x(\cdot, i)$ of the LP relaxation is a
+flow; e.g. the LP bound of `kLeastAbsErrors` is at least the distance from $f$ to the nearest flow.
+
+| Key | Default | What it does | Exact |
+|---|---|---|---|
+| `"optimize_with_product_flow_conservation"` | `None`: the default rule of the model (below) | `True` adds the rows above for every declared product family, `False` does not. `solve_statistics["product_flow_conservation"]` records the decision (`"given: on"`, or `"default: <reason>"`), and `solve_statistics["product_flow_conservation_families"]` the families. | yes |
+| `"product_flow_conservation_families"` | `None` (all) | The kinds of families to conserve, e.g. `["weights"]` or `["weights", "slacks"]`. | yes |
+
+*The default rule* (when the option is not given, or is `None`; a given `True` / `False` always overrides it):
+
+- **on** for `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSquares` and `kLeastSquaresCycles` (the class attribute
+  `product_flow_conservation_default = True`);
+- for `kMinPathError`: **on only if k > width**, where the width is that of the edges that the paths must cover (not
+  ignored, with non-zero flow; without the subpath constraints). With k = width the paths are nearly forced, and the
+  rows did not pay off; with more paths than the width, they tighten the LP relaxation of the weights and the slacks;
+- **off** for the other models (`kFlowDecomp`, `MinFlowDecomp`, `kFlowDecompCycles`, `MinFlowDecompCycles`,
+  `kMinPathErrorCycles`, `kMinDiscordantNodes(Cycles)`, `MinPathsMinDiscordantNodes(Cycles)`), where it was neutral or
+  slower in our experiments; the path covers have no weights.
+
+On development sets (IsoQuant, TCBB24 and RECOMB26 graphs; 60 s, 1 thread; measured on the development branch, together with other optimizations not in this release; first HiGHS, then Gurobi) it solved many more instances of `kLeastAbsErrors` (DAGs: 22 &rarr;
+37 and 31 &rarr; 43 solved; with cycles: 7 &rarr; 33 and 23 &rarr; 58), of `kLeastSquares` (DAGs: 200 &rarr; 238 and
+214 &rarr; 244; with cycles: 10 &rarr; 28 and 16 &rarr; 32), and of `kMinPathError` with k = width + 1 (67 &rarr; 86 and
+113 &rarr; 117) or width + 2 (55 &rarr; 90 and 100 &rarr; 114).
+
+A new model with path weights gets the family `"weights"` by encoding its products with
+`self._encode_weight_product(...)` (see [AbstractPathModelDAG](abstract-path-model.md)); another product
+$c_i \cdot x(e, i)$ is declared by passing `product_family="<kind>"` to it. Declare only products that are exactly
+$c_i \cdot x(e, i)$ in every feasible solution, with the same $c_i$ on all edges of the layer. A model sets its default
+with the class attribute `product_flow_conservation_default`, or by overriding `_product_flow_conservation_default()`.
+
+### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 

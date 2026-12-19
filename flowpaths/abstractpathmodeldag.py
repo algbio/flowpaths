@@ -4,13 +4,14 @@ from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightproducts
+from flowpaths.utils import productflowconservation
 import flowpaths.utils as utils
 import time
 import copy
 import math
 from abc import ABC, abstractmethod
 
-class AbstractPathModelDAG(weightproducts.WeightProductMixin, ABC):
+class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconservation.ProductFlowConservationMixin, ABC):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
     following principles:
@@ -267,6 +268,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, ABC):
         self.optimize_with_safety_as_subpath_constraints = optimization_options.get("optimize_with_safety_as_subpath_constraints", AbstractPathModelDAG.optimize_with_safety_as_subpath_constraints)
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
+        # optimize_with_product_flow_conservation (None: the default rule of the model) and product_flow_conservation_families
+        # (see flowpaths/utils/productflowconservation.py)
+        self._init_product_flow_conservation_options(optimization_options)
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -1059,6 +1063,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, ABC):
             utils.logger.info(f"{__name__}: no need to solve, we have an external solution.")
             self._is_solved = True
             return True
+
+        # The rows of the product flow conservation, if on (see flowpaths/utils/productflowconservation.py)
+        self._finalize_product_flow_conservation()
 
         # self.write_model(f"model-{self.id}.lp")
         start_time = time.perf_counter()
