@@ -11,6 +11,7 @@ nav:
     - Minimum Flow Decomposition: minimum-flow-decomposition.md
     - $k$-Flow Decomposition: k-flow-decomposition.md
     - $k$-Least Absolute Errors: k-least-absolute-errors.md
+    - $k$-Least Squares: k-least-squares.md
     - Sparse Least-Squares Error: sparse-least-squares.md
     - $k$-Minimum Path Error: k-min-path-error.md
     - $k$-Minimum Discordant Nodes: k-min-discordant-nodes.md
@@ -21,6 +22,7 @@ nav:
     - Minimum Flow Decomposition: minimum-flow-decomposition-cycles.md
     - $k$-Flow Decomposition: k-flow-decomposition-cycles.md
     - $k$-Least Absolute Errors: k-least-absolute-errors-cycles.md
+    - $k$-Least Squares: k-least-squares-cycles.md
     - $k$-Minimum Path Error: k-min-path-error-cycles.md
     - $k$-Minimum Discordant Nodes: k-min-discordant-nodes-cycles.md
     - Minimum-Paths Minimum Discordant Nodes: min-paths-min-discordant-nodes-cycles.md
