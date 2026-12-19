@@ -12,6 +12,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import mfdbounds
 from flowpaths.utils import catfishheuristic
 from flowpaths.utils import restrictedweights
+from flowpaths.utils import splitweights
 import copy
 import math
 
@@ -61,6 +62,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     restricted_weights_set = "flows,flows_diffs"
     restricted_weights_time_fraction = 0.25
     restricted_weights_time_limit = 10
+    # The split weights (flowpaths/utils/splitweights.py): with k = w + j paths (w the width), the path weights refine
+    # the flow values of every one-crossing cut (level cuts, maximum antichains) with k - t extra parts. If no multiset
+    # of k weights does, k is excluded: use_split_weights_lowerbound raises the lower bound over k = w .. w +
+    # split_weights_max_extra (no ILP); optimize_with_split_weights decides these k in the loop, before the kFlowDecomp
+    # model, by MFDW over the complete candidate values or by the split model (within split_weights_mfdw_time_limit
+    # seconds). None: with the gate of catfish / MFDW (integer weights, no subpath constraints, greedy above the lower
+    # bound); True: also when the greedy meets the lower bound; False: never. Integer weights only.
+    use_split_weights_lowerbound = None
+    optimize_with_split_weights = None
+    split_weights_max_extra = 2
+    split_weights_time_limit = 2.0
+    split_weights_mfdw_time_limit = 10.0
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
@@ -264,6 +277,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # The MFDW run before the loop: its weights and the largest number of paths searched (see _mfdw_decides)
         self._mfdw_run = None
         self._restricted_weights = None
+        # The split weights: the one-crossing cuts, the candidates at every k, the lower bound before them
+        self._split_cuts = None
+        self._split_results = {}
+        self._lowerbound_before_new_bounds = None
         self._st_graph_value = None
         self._greedy_num_paths_value = False  # not computed yet
 
@@ -303,6 +320,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # so we try also k = number of edges.
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
         use_probe = self._restricted_weights_probe_applies()
+        use_split_weights = self._split_weights_apply("optimize_with_split_weights", self.optimization_options.get(
+            "optimize_with_split_weights", MinFlowDecomp.optimize_with_split_weights))
         safe_lists_lowerbound = 0
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             if i < safe_lists_lowerbound:
@@ -320,6 +339,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if incumbent is not None and len(incumbent.get_solution()["paths"]) <= i:
                     fd_model = incumbent
                     self._bounds_statistics["upper_bound_accepted"] = name
+
+            # The split weights at k = w + j: k decided exactly, without the kFlowDecomp model, by the candidates or a
+            # compact exact model
+            if fd_model is None and use_split_weights and self.time_limit - self.solve_time_elapsed > 0:
+                split_status, split_model = self._decide_split_k(i)
+                if split_status == "infeasible":
+                    continue
+                if split_status == "solved":
+                    fd_model = split_model
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -503,6 +531,26 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._bounds_statistics["restricted_weights_probe"] = "on" if reason is None else reason
         return reason is None
 
+    def _split_weights_apply(self, key: str, option) -> bool:
+        """The gate of `use_split_weights_lowerbound` / `optimize_with_split_weights` (`key`, with value `option`): that
+        of `_heuristic_upper_bound_gate`, except that True does not extend them to float weights (the candidates are
+        integer multisets). The decision is in `solve_statistics["split_weights"][key]`."""
+        reason = self._heuristic_upper_bound_gate(option, key)
+        if reason is None and self.weight_type is not int:
+            reason = "off: weight_type is not int"
+        self._bounds_statistics.setdefault("split_weights", {})[key] = "on" if reason is None else reason
+        return reason is None
+
+    def _decide_split_k(self, k: int):
+        """The exact split stage at k (`splitweights.mfd_decide_k`): ("infeasible", None), ("solved", model) or
+        (None, None). Not run when a known decomposition (the greedy, a registered one) has at most k paths: the loop
+        accepts it at k, and a split model would only find another optimum (statistic `split_decision_skipped_k`)."""
+        upper = self._incumbent_upper_bound()
+        if upper is not None and upper <= k:
+            self._bounds_statistics["split_decision_skipped_k"] = k
+            return None, None
+        return splitweights.mfd_decide_k(self, k)
+
     def _mfdw_decides(self, k: int, weights: list) -> bool:
         """Whether the MFDW run before the loop already decided, for the weights `weights` (a subset of its weights),
         that no decomposition into k paths exists: it was solved to optimality (the loop accepts its decomposition at
@@ -569,7 +617,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             flow_attr=self.flow_attr,
             edges_to_ignore=self.edges_to_ignore,
             weights=weights,
-            lowerbound=lowerbound,
+            # (the lower bound before the split weights, as dev/all: a higher constraint made MFDW slower)
+            lowerbound=min(lowerbound, self._lowerbound_before_new_bounds or lowerbound),
             upperbound=upperbound,
             solver_options=solver_options,
         )
@@ -1039,7 +1088,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             subgraph_scanning_lowerbound = self._get_lowerbound_with_subgraph_scanning()
             if subgraph_scanning_lowerbound is not None:
                 self._lowerbound_k = max(self._lowerbound_k, subgraph_scanning_lowerbound)
-        
+
+        self._lowerbound_before_new_bounds = self._lowerbound_k
+
+        # The split weights at k = w .. w + split_weights_max_extra: no candidate weight multiset, no decomposition
+        # into k paths (see flowpaths/utils/splitweights.py)
+        if self._split_weights_apply("use_split_weights_lowerbound", self.optimization_options.get(
+                "use_split_weights_lowerbound", MinFlowDecomp.use_split_weights_lowerbound)):
+            self._lowerbound_k = splitweights.mfd_lower_bound(self, self._lowerbound_k)
+
         return self._lowerbound_k
 
     @staticmethod

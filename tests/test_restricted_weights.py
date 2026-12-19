@@ -25,10 +25,12 @@ HIGHS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 GUROBI = {"external_solver": "gurobi", "threads": 1, "time_limit": 60}
 SOLVERS = [HIGHS] + ([GUROBI] if gurobi_available() else [])
 NO_GREEDY = {"optimize_with_greedy": False}
-# The probe alone (no upper bound before the loop), with all the time it needs
+# The probe alone (no upper bound before the loop, no split weights), with all the time it needs
+NO_SPLIT = {"use_split_weights_lowerbound": False, "optimize_with_split_weights": False}
 PROBE = {"optimize_with_restricted_weights_probe": True, "restricted_weights_time_fraction": 1.0,
-         "optimize_with_mfdw": False, "optimize_with_catfish": False}
-OFF = {"optimize_with_restricted_weights_probe": False, "optimize_with_mfdw": False, "optimize_with_catfish": False}
+         "optimize_with_mfdw": False, "optimize_with_catfish": False, **NO_SPLIT}
+OFF = {"optimize_with_restricted_weights_probe": False, "optimize_with_mfdw": False, "optimize_with_catfish": False,
+       **NO_SPLIT}
 
 
 def mfd(G, options, so=HIGHS, weight_type=int, **kwargs):
@@ -187,7 +189,7 @@ def test_skips():
         for _, _, reason in model.solve_statistics.get("restricted_weights_probe_skipped", []):
             assert reason == "no_time"
         # after MFDW (optimal or infeasible over a superset of W): skipped
-        model = mfd(G, {**NO_GREEDY, "optimize_with_restricted_weights_probe": True, "optimize_with_catfish": False})
+        model = mfd(G, {**NO_GREEDY, **NO_SPLIT, "optimize_with_restricted_weights_probe": True, "optimize_with_catfish": False})
         skipped = model.solve_statistics.get("restricted_weights_probe_skipped", [])
         if skipped:
             assert all(reason.startswith("mfdw_") for _, _, reason in skipped)

@@ -282,7 +282,10 @@ def test_bounds_statistics():
         assert model.get_lowerbound_k() == 7
         assert model.solve()
         assert model.solve_statistics[f"{name}_lowerbound"] == 7
-    # the width and the log2 bound give only 4
+    # the width and the log2 bound give only 4 (the split weights, flowpaths/utils/splitweights.py, give more)
     model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options=NEW_BOUNDS_OFF,
                              solver_options=SOLVER_OPTIONS)
+    assert 4 < model.get_lowerbound_k() <= 7
+    model = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, solver_options=SOLVER_OPTIONS,
+                             optimization_options={**NEW_BOUNDS_OFF, "use_split_weights_lowerbound": False})
     assert model.get_lowerbound_k() == 4

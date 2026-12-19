@@ -342,6 +342,9 @@ class MFDWModel:
     - `solver_options: dict`: the solver options. Its `time_limit` (seconds) covers the construction of the model too
       (from the constructor on): if it is reached while building, the model is not solved (status `"kTimeLimit"`,
       statistic `mfdw_build_timeout`), never reported infeasible.
+    - `weight_count_bounds: dict`: optional `{weight: (lo, hi)}`: the number of paths of that weight (before merging) is
+      between `lo` and `hi` (valid rows when every decomposition searched for has these multiplicities, e.g. the
+      complete candidate multisets of the split weights, `flowpaths/utils/splitweights.py`).
 
     Raises `ValueError` if the flow values of the constrained edges are not non-negative integers.
     """
@@ -355,6 +358,7 @@ class MFDWModel:
         lowerbound: int = 1,
         upperbound: int = None,
         solver_options: dict = None,
+        weight_count_bounds: dict = None,
     ):
         self._budget_started = time.perf_counter()
         self._budget_limit = (solver_options or {}).get("time_limit", float("inf"))
@@ -374,6 +378,7 @@ class MFDWModel:
             raise ValueError("MFDW weights must be positive integers.")
         self.lowerbound = lowerbound
         self.upperbound = upperbound
+        self.weight_count_bounds = dict(weight_count_bounds or {})
         self.solver_options = dict(solver_options or {})
         self.solve_statistics = {}
         self.solver = None
@@ -456,6 +461,20 @@ class MFDWModel:
                     return False
                 continue
             self.solver.add_constraint(self.solver.quicksum(terms) == f, name=f"mfdw_flow_u={u}_v={v}")
+
+        # the multiplicities of the weights (weight_count_bounds)
+        for i, w in enumerate(weights):
+            if w not in self.weight_count_bounds:
+                continue
+            lo, hi = self.weight_count_bounds[w]
+            terms = [x[(stG.source, v, i)] for v in stG.successors(stG.source) if (stG.source, v, i) in index_set]
+            if lo > 0:
+                if not terms:
+                    self.solve_statistics["mfdw_status"] = "kInfeasible"
+                    return False
+                self.solver.add_constraint(self.solver.quicksum(terms) >= lo, name=f"mfdw_count_lo_i={i}")
+            if hi is not None and terms:
+                self.solver.add_constraint(self.solver.quicksum(terms) <= hi, name=f"mfdw_count_hi_i={i}")
 
         source_vars = [x[(stG.source, v, i)] for v in stG.successors(stG.source) for i in range(len(weights))]
         if self.lowerbound is not None and self.lowerbound > 1:
