@@ -105,6 +105,9 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_max_safe_antichain_as_subset_constraints",
     # the smallest walk weight assumed by the multiplicity bounds with float weights (not an optimization)
     "walk_multiplicity_min_weight",
+    # kLeastAbsErrors, kLeastSquares and their versions with cycles (flowpaths/utils/objectivebound.py)
+    "optimize_with_objective_bound_trusted_edges",
+    "objective_bound_heuristics",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
@@ -122,6 +125,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "given_weights",
     "lowerbound_k",
     "path_cover_mip_start_paths",
+    # the source of `objective_upper_bound` (set by NumPathsOptimization, see flowpaths/utils/objectivebound.py)
+    "objective_upper_bound_source",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.
