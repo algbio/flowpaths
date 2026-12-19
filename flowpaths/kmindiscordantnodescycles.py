@@ -266,27 +266,16 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             # from which we get the big-M constants below
             max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub
 
+            # (core helper, flowpaths/utils/weightproducts.py: it handles the edges fixed by safety)
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
-                    self.solver.add_constraint(
-                        self.pi_vars[(u, v, i)] == 0,
-                        name=f"i={i}_u={u}_v={v}_10b",
-                    )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                        self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                        name=f"i={i}_u={u}_v={v}_10b",
-                    )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds[(u, v)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.path_weights_ub,
-                        name=f"10_u={u}_v={v}_i={i}",
-                    )
+                self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
+                    name=f"10_u={u}_v={v}_i={i}",
+                    integer_ub=self.edge_upper_bounds[(u, v)],
+                )
 
             self.solver.add_constraint(
                 self.discordant_low_vars[(u, v)] + self.discordant_high_vars[(u, v)] <= 1,

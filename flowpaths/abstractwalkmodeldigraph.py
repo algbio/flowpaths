@@ -2,6 +2,7 @@ import flowpaths.stdigraph as stdigraph
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import weightproducts
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -10,7 +11,7 @@ import math
 from abc import ABC, abstractmethod
 from collections import Counter
 
-class AbstractWalkModelDiGraph(ABC):
+class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, ABC):
     # storing some defaults
     optimize_with_safe_sequences = True
     optimize_with_safe_sequences_allow_geq_constraints = True
@@ -207,6 +208,8 @@ class AbstractWalkModelDiGraph(ABC):
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
+        # The products weight * edge_vars encoded with _encode_weight_product() (see flowpaths/utils/weightproducts.py)
+        self._init_weight_products()
         self.subset_vars = {}
 
         self.solver_options = solver_options
@@ -778,6 +781,17 @@ class AbstractWalkModelDiGraph(ABC):
                 if not self.G.has_edge(e[0], e[1]):
                     utils.logger.error(f"{__name__}: subset {subset} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subset {subset} contains the edge {e} which is not in the graph.")
+
+    def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                                          product_ub=None, integer_ub=None):
+        # edge_vars are multiplicities, at most integer_ub (by default, the bound of the edge): a bit-wise McCormick
+        # product (see flowpaths/utils/weightproducts.py)
+        if product_ub is not None:
+            raise ValueError("product_ub is not supported for the products of the walks")
+        self.solver.add_integer_continuous_product_constraint(
+            integer_var=self.edge_vars[(u, v, i)],
+            integer_ub=self.edge_upper_bounds[(u, v)] if integer_ub is None else integer_ub,
+            continuous_var=weight_var, product_var=product_var, lb=0, ub=weight_ub, name=name)
 
 
     def solve(self) -> bool:

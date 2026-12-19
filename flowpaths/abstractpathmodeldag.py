@@ -3,13 +3,14 @@ from flowpaths.utils import safetypathcovers
 from flowpaths.utils import safetypathcoverscycles
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import weightproducts
 import flowpaths.utils as utils
 import time
 import copy
 import math
 from abc import ABC, abstractmethod
 
-class AbstractPathModelDAG(ABC):
+class AbstractPathModelDAG(weightproducts.WeightProductMixin, ABC):
     """
     This is an abstract class modelling a path-finding (M)ILP in a DAG. The design of this package is based on the
     following principles:
@@ -236,6 +237,8 @@ class AbstractPathModelDAG(ABC):
         self.solve_statistics["optimizations_applied"] = set()
         self.edge_vars = {}
         self.edge_vars_sol = {}
+        # The products weight * edge_vars encoded with _encode_weight_product() (see flowpaths/utils/weightproducts.py)
+        self._init_weight_products()
         self.subpaths_vars = {}
         self.encode_edge_position = encode_edge_position
         self.encode_path_length = encode_path_length
@@ -1025,6 +1028,13 @@ class AbstractPathModelDAG(ABC):
                 if not self.G.has_edge(e[0], e[1]):
                     utils.logger.error(f"{__name__}: subpath {subpath} contains the edge {e} which is not in the graph.")
                     raise ValueError(f"Subpath {subpath} contains the edge {e} which is not in the graph.")
+
+    def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
+                                          product_ub=None, integer_ub=None):
+        # edge_vars are binary: a McCormick product (see flowpaths/utils/weightproducts.py)
+        self.solver.add_binary_continuous_product_constraint(
+            binary_var=self.edge_vars[(u, v, i)], continuous_var=weight_var, product_var=product_var,
+            lb=0, ub=weight_ub, name=name, product_ub=product_ub)
 
     def solve(self) -> bool:
         """

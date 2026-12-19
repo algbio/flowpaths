@@ -49,6 +49,7 @@ flowchart LR
     f(u,v) = \sum_{i=0}^{k-1} x_i \cdot w_i, ~~\forall (u,v) \in E.
     $$
     Note that in the above $f(u,v)$ is a constant. Moreover, $x_i \cdot w_i$ is not a linear term (as required by an Integer Linear Program), but it can be easily linearized via additional variables and constraints. However, our `SolverWrapper` class provides the method [`add_binary_continuous_product_constraint()`](solver-wrapper.md#flowpaths.utils.solverwrapper.SolverWrapper.add_binary_continuous_product_constraint) to directly encode such a non-linear constraint, without bothering to manually set up these additional variables and constraints.
+    Inside a child class, the helper `self._encode_weight_product(u, v, i, product_var, weight_var, weight_ub, name)` encodes this product (bit-wise, for the walk multiplicities), with the edges fixed by the safety optimizations, and records it; see `flowpaths/utils/weightproducts.py`.
 
 !!! info "The $x_{u,v,i}$ variables are implemented as `edge_vars[(u, v, i)]`, see the class documentation below."
 

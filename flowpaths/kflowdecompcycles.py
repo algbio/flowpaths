@@ -268,32 +268,21 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
-                if (u, v, i) in self.edges_set_to_zero:
+                encoded_product = self._encode_weight_product(
+                    u, v, i,
+                    product_var=self.pi_vars[(u, v, i)],
+                    weight_var=self.path_weights_vars[(i)],
+                    weight_ub=self.path_weights_ub,
+                    name=f"i={i}_u={u}_v={v}_10",
+                    integer_ub=self.edge_upper_bounds[(u, v)],
+                )
+                # (core helper, flowpaths/utils/weightproducts.py: it handles the edges fixed by safety)
+                if encoded_product and self.optimize_with_tight_weight_bounds:
+                    # pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)]: stronger in the linear relaxation than the product encoding
                     self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == 0,
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                elif (u, v, i) in self.edges_set_to_one:
-                    self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] == self.path_weights_vars[(i)],
-                            name=f"i={i}_u={u}_v={v}_10b",
-                        )
-                else:
-                    self.solver.add_integer_continuous_product_constraint(
-                        integer_var=self.edge_vars[(u, v, i)],
-                        integer_ub=self.edge_upper_bounds[(u, v)],
-                        continuous_var=self.path_weights_vars[(i)],
-                        product_var=self.pi_vars[(u, v, i)],
-                        lb=0,
-                        ub=self.path_weights_ub,
-                        name=f"i={i}_u={u}_v={v}_10",
+                        self.pi_vars[(u, v, i)] <= f_u_v * self.edge_vars[(u, v, i)],
+                        name=f"i={i}_u={u}_v={v}_10_pi_ub",
                     )
-                    if self.optimize_with_tight_weight_bounds:
-                        # pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)]: stronger in the linear relaxation than the product encoding
-                        self.solver.add_constraint(
-                            self.pi_vars[(u, v, i)] <= f_u_v * self.edge_vars[(u, v, i)],
-                            name=f"i={i}_u={u}_v={v}_10_pi_ub",
-                        )
 
             self.solver.add_constraint(
                 self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
