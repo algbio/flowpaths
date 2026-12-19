@@ -16,6 +16,7 @@ from flowpaths.utils import splitweights
 from flowpaths.utils import splitfreecover
 from flowpaths.utils import fdscheuristic
 from flowpaths.utils import affinemfd
+from flowpaths.utils import splitcutscan
 import copy
 import math
 
@@ -105,6 +106,19 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     affine_max_edges = 256
     affine_max_dimension = 8
     _affine_time_fraction = 0.5
+    # Hard integer instances (see _hard_mfd_gate): integer weights, no subpath constraints, no ignored edges, width at
+    # least hard_mfd_min_width, greedy decomposition at least hard_mfd_min_gap paths above the lower bound, at most
+    # hard_mfd_max_edges edges. On them (None), or always (True; False: never):
+    # - use_split_cut_scan_lowerbound (flowpaths/utils/splitcutscan.py): the mandatory-free antichain bound at every
+    #   one-crossing cut, with exact pairing exclusions at saturated cuts (no ILP);
+    # - optimize_with_split_weight_classes (flowpaths/utils/splitclasses.py): at a saturated cut, an exact decision of
+    #   k in the loop by routing the complete finite domains of the free path weights.
+    # Their numeric options (time limits, caps) are in splitcutscan.DEFAULTS.
+    use_split_cut_scan_lowerbound = None
+    optimize_with_split_weight_classes = None
+    hard_mfd_min_width = 10
+    hard_mfd_min_gap = 2
+    hard_mfd_max_edges = 1200
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
@@ -285,6 +299,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         self.length_attr = length_attr
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        splitcutscan.validate_options(self.optimization_options)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -312,6 +327,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._split_cuts = None
         self._split_results = {}
         self._lowerbound_before_new_bounds = None
+        self._positive_width = None
         self._st_graph_value = None
         self._greedy_num_paths_value = False  # not computed yet
 
@@ -361,6 +377,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             "optimize_with_split_weights", MinFlowDecomp.optimize_with_split_weights))
         use_anchored_split = self._split_weights_apply("optimize_with_anchored_split", self.optimization_options.get(
             "optimize_with_anchored_split", MinFlowDecomp.optimize_with_anchored_split))
+        use_weight_classes = self._hard_mfd_applies("optimize_with_split_weight_classes", self.optimization_options.get(
+            "optimize_with_split_weight_classes", MinFlowDecomp.optimize_with_split_weight_classes))
         safe_lists_lowerbound = 0
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             if i < safe_lists_lowerbound:
@@ -381,9 +399,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
             # The anchored split and the split weights at k = w + j: k decided exactly, without the kFlowDecomp model, by
             # the candidates or a compact exact model
-            if (fd_model is None and (use_split_weights or use_anchored_split)
+            if (fd_model is None and (use_split_weights or use_anchored_split or use_weight_classes)
                     and self.time_limit - self.solve_time_elapsed > 0):
-                split_status, split_model = self._decide_split_k(i, use_anchored_split, use_split_weights)
+                split_status, split_model = self._decide_split_k(i, use_anchored_split, use_split_weights,
+                                                                 use_weight_classes)
                 if split_status == "infeasible":
                     continue
                 if split_status == "solved":
@@ -615,7 +634,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
     def _affine_decomposition_gate(self, option):
         """The gate of `optimize_with_affine_decomposition` (value `option`): `None` if it applies, else the reason."""
-        if option not in (None, True, False):
+        if not (option is None or option is True or option is False):
             raise ValueError(f"optimize_with_affine_decomposition must be None, True or False, not {option!r}")
         if option is False:
             return "off: optimize_with_affine_decomposition = False"
@@ -706,9 +725,56 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._bounds_statistics.setdefault("split_weights", {})[key] = "on" if reason is None else reason
         return reason is None
 
-    def _decide_split_k(self, k: int, use_anchored_split: bool = False, use_split_weights: bool = True):
-        """The exact split stages at k: the cut-anchored decision (`splitfreecover.mfd_decide_k`, only in its own
-        gate), else the split weights (`splitweights.mfd_decide_k`). Returns ("infeasible", None), ("solved", model) or
+    def _hard_mfd_gate(self, key: str, option):
+        """
+        The gate of the stages for hard integer MFD instances (`key`: `use_split_cut_scan_lowerbound`,
+        `optimize_with_split_weight_classes`, `optimize_with_junction_refinement`, `optimize_with_junction_mfdw_rescue`,
+        with value `option`; = dev/all auto, Nov-22 policy): None applies them iff the weights are integers, there are no subpath
+        constraints and no ignored edges, the width of the positive edges is at least `hard_mfd_min_width` (10), the
+        greedy decomposition has at least `hard_mfd_min_gap` (2) paths more than the lower bound (before the split-weight
+        bounds), and the graph has at most `hard_mfd_max_edges` (1200) edges; True always (each stage checks its own
+        scope); False never. Returns `None` if they apply, else the reason. (On standard instances they cost about 3%
+        of the time without gains, hence the gate.)
+        """
+        if not (option is None or option is True or option is False):
+            raise ValueError(f"{key} must be None, True or False, not {option!r}")
+        if option is False:
+            return f"off: {key} = False"
+        if option is True:
+            return None
+        if self.weight_type is not int:
+            return "off: weight_type is not int"
+        if len(self.subpath_constraints) > 0:
+            return "off: subpath constraints"
+        if len(self.edges_to_ignore) > 0:
+            return "off: ignored edges"
+        max_edges = self.optimization_options.get("hard_mfd_max_edges", MinFlowDecomp.hard_mfd_max_edges)
+        if self.G.number_of_edges() > max_edges:
+            return f"off: more than {max_edges} edges"
+        if self._lowerbound_before_new_bounds is None:
+            self.get_lowerbound_k()
+        width = self._positive_width or 0
+        min_width = self.optimization_options.get("hard_mfd_min_width", MinFlowDecomp.hard_mfd_min_width)
+        if width < min_width:
+            return f"off: width {width} < {min_width}"
+        greedy = self._greedy_num_paths()
+        gap = None if greedy is None else greedy - self._lowerbound_before_new_bounds
+        min_gap = self.optimization_options.get("hard_mfd_min_gap", MinFlowDecomp.hard_mfd_min_gap)
+        if gap is None or gap < min_gap:
+            return f"off: greedy gap {gap} < {min_gap}"
+        return None
+
+    def _hard_mfd_applies(self, key: str, option) -> bool:
+        """Whether `_hard_mfd_gate(key, option)` applies; the decision is in `solve_statistics["hard_mfd"][key]`."""
+        reason = self._hard_mfd_gate(key, option)
+        self._bounds_statistics.setdefault("hard_mfd", {})[key] = "on" if reason is None else reason
+        return reason is None
+
+    def _decide_split_k(self, k: int, use_anchored_split: bool = False, use_split_weights: bool = True,
+                        use_weight_classes: bool = False):
+        """The exact split stages at k: the weight classes at a saturated cut (`splitcutscan.mfd_decide_k`), else the
+        cut-anchored decision (`splitfreecover.mfd_decide_k`, only in its own gate), else the split weights
+        (`splitweights.mfd_decide_k`). Returns ("infeasible", None), ("solved", model) or
         (None, None); a time-out of the anchored decision is (None, None) (never an infeasibility), and the split
         weights are then not tried. Not run when a known decomposition (the greedy, a registered one) has at most k
         paths: the loop accepts it at k, and a split model would only find another optimum (statistic
@@ -717,6 +783,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if upper is not None and upper <= k:
             self._bounds_statistics["split_decision_skipped_k"] = k
             return None, None
+        if use_weight_classes:
+            status, model = splitcutscan.mfd_decide_k(self, k)
+            if status is not None:
+                return status, model
+            if self.time_limit - self.solve_time_elapsed <= 0:
+                return None, None
         if use_anchored_split:
             status, model = splitfreecover.mfd_decide_k(self, k)
             if status == "unknown":
@@ -1237,7 +1309,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         )
         self._lowerbound_k = max(self._lowerbound_k, math.ceil(math.log2(num_distinct_flow_values + 1)))
 
-        self._lowerbound_k = max(self._lowerbound_k, stG.get_width(edges_to_ignore=edges_to_ignore))
+        self._positive_width = stG.get_width(edges_to_ignore=edges_to_ignore)
+        self._lowerbound_k = max(self._lowerbound_k, self._positive_width)
 
         # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow
         # (see flowpaths.utils.mfdbounds for why they are lower bounds, also with ignored edges and subpath constraints)
@@ -1280,6 +1353,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self._split_weights_apply("use_mandatory_free_lowerbound", self.optimization_options.get(
                 "use_mandatory_free_lowerbound", MinFlowDecomp.use_mandatory_free_lowerbound)):
             self._lowerbound_k = splitfreecover.mfd_lower_bound(self, self._lowerbound_k)
+
+        # The same bound at every one-crossing cut, with pairing exclusions at saturated cuts (hard instances, no ILP)
+        if self._hard_mfd_applies("use_split_cut_scan_lowerbound", self.optimization_options.get(
+                "use_split_cut_scan_lowerbound", MinFlowDecomp.use_split_cut_scan_lowerbound)):
+            self._lowerbound_k = splitcutscan.mfd_lower_bound(self, self._lowerbound_k)
 
         return self._lowerbound_k
 

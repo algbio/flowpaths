@@ -267,3 +267,9 @@ def test_small_instances_against_brute_force():
             assert model.get_objective_value() == brute_force(G, constraints), (seed, constraints)
             tested += 1
     assert tested >= 8
+
+
+def test_option_values_by_identity():
+    g = graph_of([(('s', 'a', 't'), 2)])
+    with pytest.raises(ValueError):
+        fp.MinFlowDecomp(g, 'flow', weight_type=int, optimization_options={"optimize_with_affine_decomposition": 1}).solve()
