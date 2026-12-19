@@ -17,6 +17,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     """
 
     # Default optimization parameters
+    # the selection of the safe walks of its kFlowDecompCycles models, unless safe_lists_selection is given
+    safe_lists_selection_default = "incompatible_lex"
     use_min_gen_set_lowerbound = False
     optimize_with_given_weights = False
     optimize_with_given_weights_num_free_walks = 0
@@ -164,6 +166,12 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        # Its kFlowDecompCycles models choose the safe walks to fix by the exact selection "incompatible_lex", unless
+        # a selection is given (see flowpaths/utils/safeselection.py)
+        if self.optimization_options.get("safe_lists_selection") is None and \
+                not self.optimization_options.get("optimize_with_safety_from_largest_antichain", False):
+            self.optimization_options = dict(self.optimization_options)
+            self.optimization_options["safe_lists_selection"] = MinFlowDecompCycles.safe_lists_selection_default
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None

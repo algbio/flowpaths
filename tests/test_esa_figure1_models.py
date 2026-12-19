@@ -91,6 +91,18 @@ def test_esa_figure1_min_flow_decomp(esa_figure1):
     assert len(solution["paths"]) == len(solution["weights"])
     assert sum(solution["weights"]) == 17
 
+    # the default selection of the safe lists ("incompatible_lex") fixes the most variables among the largest sets
+    # of pairwise-incompatible safe lists: here 34 + 82 = 116, one more than the antichain selection (37 + 78)
+    assert mfd.solve_statistics["edge_variables=1"] == 34
+    assert mfd.solve_statistics["edge_variables=0"] == 82
+
+    mfd = fp.MinFlowDecomp(
+        esa_figure1,
+        flow_attr="flow",
+        optimization_options={**optimization_options, "safe_lists_selection": "antichain"})
+    mfd.solve()
+    assert mfd.is_solved() and mfd.is_valid_solution()
+    assert sum(mfd.get_solution()["weights"]) == 17
     assert mfd.solve_statistics["edge_variables=1"] == 37
     assert mfd.solve_statistics["edge_variables=0"] == 78
 

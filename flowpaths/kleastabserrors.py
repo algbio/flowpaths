@@ -8,6 +8,9 @@ import copy
 
 
 class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
+    # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
+    # safe_lists_selection is given (see flowpaths/utils/safeselection.py)
+    safe_lists_selection_default = "incompatible_lex"
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True

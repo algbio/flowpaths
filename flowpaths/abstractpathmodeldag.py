@@ -6,6 +6,7 @@ from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightproducts
 from flowpaths.utils import productflowconservation
 from flowpaths.utils import constraintgaps
+from flowpaths.utils import safeselection
 import flowpaths.utils as utils
 import time
 import copy
@@ -64,6 +65,12 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     optimize_with_subpath_constraints_as_safe_sequences = True
     optimize_with_safety_as_subpath_constraints = False
     optimize_with_safety_from_largest_antichain = False
+    # How the safe lists fixed to distinct paths are chosen (option safe_lists_selection, see
+    # flowpaths/utils/safeselection.py): the default of the model, unless given. The models for which the exact
+    # selection "incompatible_lex" was measured to help override it (kFlowDecomp and thus MinFlowDecomp,
+    # kLeastAbsErrors, kMinPathError, kMinDiscordantNodes).
+    safe_lists_selection_default = safeselection.ANTICHAIN
+    safe_lists_selection_time_limit = safeselection.safe_lists_selection_time_limit
     # Off by default: in our experiments, the lexicographic ordering of the paths did not speed up the solvers,
     # and often slowed them down (e.g., with Gurobi on kLeastAbsErrors and MinFlowDecomp).
     optimize_with_symmetry_breaking_lexicographic_paths = False
@@ -271,6 +278,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self.allow_empty_paths = optimization_options.get("allow_empty_paths", False)
         self.optimize_with_safety_as_subpath_constraints = optimization_options.get("optimize_with_safety_as_subpath_constraints", AbstractPathModelDAG.optimize_with_safety_as_subpath_constraints)
         self.optimize_with_safety_from_largest_antichain = optimization_options.get("optimize_with_safety_from_largest_antichain", AbstractPathModelDAG.optimize_with_safety_from_largest_antichain)
+        # safe_lists_selection ("largest_antichain" is the same as optimize_with_safety_from_largest_antichain)
+        self.safe_lists_selection, self.solve_statistics["safe_lists_selection"] = safeselection.resolve_method(
+            optimization_options, type(self).safe_lists_selection_default, type(self).__name__)
+        self.optimize_with_safety_from_largest_antichain = self.safe_lists_selection == safeselection.LARGEST_ANTICHAIN
+        self.safe_lists_selection_time_limit = optimization_options.get("safe_lists_selection_time_limit", AbstractPathModelDAG.safe_lists_selection_time_limit)
         self.optimize_with_tight_weight_bounds = optimization_options.get("optimize_with_tight_weight_bounds", AbstractPathModelDAG.optimize_with_tight_weight_bounds)
         # optimize_with_product_flow_conservation (None: the default rule of the model) and product_flow_conservation_families
         # (see flowpaths/utils/productflowconservation.py)
@@ -890,50 +902,71 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         utils.logger.debug(f"{__name__}: Fixed {fixed_zero_count} edge variables to 0 via reachability pruning.")
 
     def _get_paths_to_fix_from_safe_lists(self) -> list:
-        
-        # Returns the paths to fix based on the safe lists.
-        # The method finds the longest safe list for each edge and returns the paths to fix based on the longest safe list.
+        """
+        The safe lists to fix to distinct paths, chosen from `self.safe_lists` with the method `safe_lists_selection`
+        (see flowpaths/utils/safeselection.py): the lists through a maximum-weight edge antichain ("antichain",
+        "largest_antichain"), or an exact choice of pairwise-incompatible lists ("incompatible_count",
+        "incompatible_weight", "incompatible_lex"), started from the antichain selection and never worse than it.
+        """
 
         # If we have no safe lists, we return an empty list
         if self.safe_lists is None or len(self.safe_lists) == 0:
             return []
 
-        large_constant = 0
-        if self.optimize_with_safety_from_largest_antichain:
-            large_constant = self.G.number_of_edges() * self.G.number_of_edges()
-
-        longest_safe_list = dict()
-        for i, safe_list in enumerate(self.safe_lists):
-            for edge in safe_list:
-                if edge not in longest_safe_list:
-                    longest_safe_list[edge] = i
-                elif len(self.safe_lists[longest_safe_list[edge]]) < len(safe_list):
-                    longest_safe_list[edge] = i
-
-        len_of_longest_safe_list = {
-            edge: large_constant + len(self.safe_lists[longest_safe_list[edge]])
-            for edge in longest_safe_list
-        }
-        # for edge, length in len_of_longest_safe_list.items():
-        #     utils.logger.debug(f"{__name__}: edge {edge} has longest safe list of length {length} at index {longest_safe_list[edge]}")
-
-        _, edge_antichain = self.G.compute_max_edge_antichain(
-            get_antichain=True, weight_function=len_of_longest_safe_list
-        )
         if self.optimize_with_safety_from_largest_antichain:
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_from_largest_antichain")
-        utils.logger.debug(f"{__name__}: edge_antichain from safe lists SIZE: {len(edge_antichain)}")
-        # utils.logger.debug(f"{__name__}: edge_antichain from safe lists: {len(edge_antichain)}")
 
-        paths_to_fix = []
-        for edge in edge_antichain:
-            # utils.logger.debug(f"{__name__}: edge {edge} in edge_antichain, longest safe list idx: {longest_safe_list[edge]}, safe list: {self.safe_lists[longest_safe_list[edge]]}")
-            paths_to_fix.append(self.safe_lists[longest_safe_list[edge]])
+        exact = self.safe_lists_selection in safeselection.EXACT_METHODS
+        # the exact selections maximizing the number of lists first start from the antichain with the most lists
+        largest = self.optimize_with_safety_from_largest_antichain or (
+            exact and self.safe_lists_selection != safeselection.INCOMPATIBLE_WEIGHT)
+        initial = self._select_safe_list_indices_by_antichain(self.safe_lists, largest=largest)
+        if not exact:
+            selected = initial
+        else:
+            start = time.perf_counter()
+            selected = safeselection.select_from_pool(
+                self.G, self.safe_lists, initial, self.safe_lists_selection, bool(self.optimize_with_safe_zero_edges),
+                time_limit=self.safe_lists_selection_time_limit, stats=self.solve_statistics)
+            self.solve_statistics["safe_lists_selection_time"] = time.perf_counter() - start
+            self.solve_statistics["optimizations_applied"].add("safe_lists_selection_" + self.safe_lists_selection)
+            utils.logger.debug(f"{__name__}: {self.safe_lists_selection}: {len(selected)} safe lists (antichain: {len(initial)}), status {self.solve_statistics.get('safe_lists_selection_status')}")
+
+        paths_to_fix = [self.safe_lists[i] for i in selected]
 
         utils.logger.debug(f"{__name__}: paths_to_fix from safe lists SIZE: {len(paths_to_fix)}")
         utils.logger.debug(f"{__name__}: paths_to_fix from safe lists: {paths_to_fix}")
 
         return paths_to_fix
+
+    def _select_safe_list_indices_by_antichain(self, safe_lists: list, largest: bool = False) -> list:
+        # The indices of the safe lists to fix to distinct paths: the longest safe list through each edge of a
+        # maximum-weight edge antichain, where every edge weighs the length of the longest safe list through it (with
+        # `largest`, of an edge antichain with the most edges, and then of maximum weight).
+
+        large_constant = 0
+        if largest:
+            large_constant = self.G.number_of_edges() * self.G.number_of_edges()
+
+        longest_safe_list = dict()
+        for i, safe_list in enumerate(safe_lists):
+            for edge in safe_list:
+                if edge not in longest_safe_list:
+                    longest_safe_list[edge] = i
+                elif len(safe_lists[longest_safe_list[edge]]) < len(safe_list):
+                    longest_safe_list[edge] = i
+
+        len_of_longest_safe_list = {
+            edge: large_constant + len(safe_lists[longest_safe_list[edge]])
+            for edge in longest_safe_list
+        }
+
+        _, edge_antichain = self.G.compute_max_edge_antichain(
+            get_antichain=True, weight_function=len_of_longest_safe_list
+        )
+        utils.logger.debug(f"{__name__}: edge_antichain from safe lists SIZE: {len(edge_antichain)}")
+
+        return [longest_safe_list[edge] for edge in edge_antichain if edge in longest_safe_list]
     
     def _apply_symmetry_breaking_lexicographic_paths(self):
         """

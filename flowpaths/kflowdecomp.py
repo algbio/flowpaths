@@ -9,6 +9,9 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
+    # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
+    # safe_lists_selection is given (see flowpaths/utils/safeselection.py)
+    safe_lists_selection_default = "incompatible_lex"
     # storing some defaults
     optimize_with_greedy = True
     optimize_with_flow_safe_paths = True
