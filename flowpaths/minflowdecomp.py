@@ -17,6 +17,7 @@ from flowpaths.utils import splitfreecover
 from flowpaths.utils import fdscheuristic
 from flowpaths.utils import affinemfd
 from flowpaths.utils import splitcutscan
+from flowpaths.utils import junctionrefinement
 import copy
 import math
 
@@ -119,11 +120,20 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     hard_mfd_min_width = 10
     hard_mfd_min_gap = 2
     hard_mfd_max_edges = 1200
+    # The junction refinement (flowpaths/utils/junctionrefinement.py): after MFDW (which keeps catfish's original
+    # decomposition as its bound and weights), the catfish decomposition is improved by reassigning path segments at
+    # one or two junctions; an upper bound only. None: on hard instances (see above); True: whenever catfish found a
+    # decomposition; False: never. Within junction_refinement_time_limit seconds and 10% of the remaining time.
+    optimize_with_junction_refinement = None
+    junction_refinement_time_limit = 0.4
+    _junction_time_fraction = 0.1
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
     # below the decompositions registered before it, and uses the weights of catfish.
-    _upper_bound_providers = ("_solve_with_catfish", "_solve_with_fdsc_heuristic", "_solve_with_mfdw")
+    # The junction refinement runs after MFDW, so that MFDW sees catfish's original decomposition.
+    _upper_bound_providers = ("_solve_with_catfish", "_solve_with_fdsc_heuristic", "_solve_with_mfdw",
+                              "_solve_with_junction_refinement")
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -328,6 +338,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._split_results = {}
         self._lowerbound_before_new_bounds = None
         self._positive_width = None
+        # The best known number of paths before the junction refinement (None: not run)
+        self._upper_before_refinement = None
         self._st_graph_value = None
         self._greedy_num_paths_value = False  # not computed yet
 
@@ -576,6 +588,45 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.warning(f"{__name__}: the catfish heuristic found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
         self._catfish_model = model
         self._add_incumbent("catfish", model)
+
+    def _solve_with_junction_refinement(self):
+        """
+        The upper-bound provider of `optimize_with_junction_refinement` (after MFDW): the catfish decomposition is
+        replaced by its junction refinement (`junctionrefinement.refine`, towards the lower bound) if that is valid and
+        has fewer paths. Skipped when a known decomposition meets the lower bound. Within
+        `junction_refinement_time_limit` seconds and 10% of the remaining time. Statistics: the decision in
+        `solve_statistics["hard_mfd"]["optimize_with_junction_refinement"]`, `junction_status`,
+        `junction_initial_paths`, `junction_final_paths`, `junction_time`.
+        """
+        if not self._hard_mfd_applies("optimize_with_junction_refinement", self.optimization_options.get(
+                "optimize_with_junction_refinement", MinFlowDecomp.optimize_with_junction_refinement)):
+            return
+        model = self._catfish_model
+        if model is None or not model.is_solved():
+            self._bounds_statistics["junction_status"] = "skipped: no catfish decomposition"
+            return
+        target = self.get_lowerbound_k()
+        upper = self._incumbent_upper_bound()
+        self._upper_before_refinement = upper
+        if upper is not None and upper <= target:
+            self._bounds_statistics["junction_status"] = "skipped: a known decomposition meets the lower bound"
+            return
+        start = time.perf_counter()
+        remaining = self.time_limit - self.solve_time_elapsed
+        limit = self.optimization_options.get("junction_refinement_time_limit", MinFlowDecomp.junction_refinement_time_limit)
+        budget = min(limit if limit is not None else float("inf"), self._junction_time_fraction * remaining)
+        solution = model.get_solution()
+        before = len(solution["paths"])
+        if budget <= 0:
+            self._bounds_statistics["junction_status"] = "skipped: time limit"
+            return
+        refined = junctionrefinement.refine(self.G, solution, target, start + budget)
+        accepted = model.accept_shorter_decomposition(refined)
+        after = len(model.get_solution()["paths"])
+        self._bounds_statistics.update(junction_status="improved" if accepted else "not improved",
+                                       junction_initial_paths=before, junction_final_paths=after,
+                                       junction_time=time.perf_counter() - start)
+        utils.logger.info(f"{__name__}: the junction refinement of the catfish decomposition: {before} -> {after} paths")
 
     def _subpath_constraints_full_coverage(self) -> bool:
         """Whether a solution must contain every subpath constraint whole: coverage 1, or length coverage 1 with

@@ -79,6 +79,8 @@ OPTIMIZATION_OPTIONS = {
     "hard_mfd_min_width",
     "hard_mfd_min_gap",
     "hard_mfd_max_edges",
+    "optimize_with_junction_refinement",
+    "junction_refinement_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
