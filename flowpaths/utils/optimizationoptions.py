@@ -49,6 +49,8 @@ OPTIMIZATION_OPTIONS = {
     "use_safe_lists_lowerbound",
     "optimize_with_mfdw",
     "mfdw_time_limit",
+    "optimize_with_catfish",
+    "catfish_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",

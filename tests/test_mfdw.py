@@ -26,6 +26,13 @@ PLAIN_DAG = {
 }
 
 
+@pytest.fixture(autouse=True)
+def without_catfish(monkeypatch):
+    # These tests isolate MFDW: the catfish heuristic (an upper bound found before MFDW, default on with the same
+    # gate) is off here; MFDW together with catfish is tested in test_catfish.py
+    monkeypatch.setattr(fp.MinFlowDecomp, "optimize_with_catfish", False)
+
+
 def solver_options(solver):
     return {**SOLVER_OPTIONS, "external_solver": solver}
 

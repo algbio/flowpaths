@@ -124,7 +124,7 @@ def test_mfd_removes_zero_weight_paths(caplog, optimize_with_greedy):
         single_path_with_unit_flow(),
         flow_attr="flow",
         weight_type=int,
-        optimization_options={"lowerbound_k": 3, "optimize_with_greedy": optimize_with_greedy},
+        optimization_options={"lowerbound_k": 3, "optimize_with_greedy": optimize_with_greedy, "optimize_with_catfish": False},
         solver_options=solver_options,
     )
     with caplog.at_level(logging.WARNING, logger=fp.utils.logger.name):

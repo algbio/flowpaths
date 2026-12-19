@@ -10,6 +10,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import mfdbounds
+from flowpaths.utils import catfishheuristic
 import copy
 import math
 
@@ -42,10 +43,18 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # (if the flow values are integers); False: never. mfdw_time_limit: seconds for MFDW (within the time limit).
     optimize_with_mfdw = None
     mfdw_time_limit = 10
+    # The catfish heuristic (Shao and Kingsford, TCBB 2019; our Python version, flowpaths/utils/catfishheuristic.py)
+    # before MFDW: its decomposition is an upper bound of the loop over k, and its path weights are added to the
+    # weights of MFDW (see _solve_with_catfish). None: applied with the gate of MFDW (integer weights, no subpath
+    # constraints, greedy above the lower bound) and no ignored edges; True: also with float weights (integer flow
+    # values); False: never. catfish_time_limit: seconds for the heuristic (within the time limit).
+    optimize_with_catfish = None
+    catfish_time_limit = 5
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
-    # reaches its number of paths (no decomposition with fewer paths exists then).
-    _upper_bound_providers = ("_solve_with_mfdw",)
+    # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
+    # below the decompositions registered before it, and uses the weights of catfish.
+    _upper_bound_providers = ("_solve_with_catfish", "_solve_with_mfdw")
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -240,6 +249,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         # The decompositions registered by the upper-bound providers (name -> solved model with get_solution())
         self._incumbents = {}
         self._mfdw_model = None
+        self._catfish_model = None
         self._greedy_num_paths_value = False  # not computed yet
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
@@ -388,10 +398,77 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             bounds.append(len(incumbent.get_solution()["paths"]))
         return min(bounds) if bounds else None
 
+    def _heuristic_upper_bound_gate(self, option, name: str):
+        """
+        The gate shared by the upper-bound providers and loop stages of integer MFD without subpath constraints
+        (catfish, the restricted-weight probe, the split weights; = MFDW's gate): `option` None applies them iff the
+        weights are integers, there are no subpath constraints, and the greedy decomposition does not already meet the
+        lower bound (or does not apply); True also with float weights; False never. Returns `None` if they apply, and
+        otherwise the reason. Raises ValueError if `option` (of the key `name`) is not None, True or False.
+        """
+        if option not in (None, True, False):
+            raise ValueError(f"{name} must be None, True or False, not {option!r}")
+        if option is False:
+            return f"off: {name} = False"
+        if len(self.subpath_constraints) > 0:
+            return "off: subpath constraints"
+        if option is None and self.weight_type is not int:
+            return "off: weight_type is not int"
+        greedy = self._greedy_num_paths()
+        lowerbound = self.get_lowerbound_k()
+        if greedy is not None and greedy <= lowerbound:
+            return f"off: the greedy decomposition ({greedy} paths) meets the lower bound {lowerbound}"
+        return None
+
+    def _solve_with_catfish(self):
+        """
+        The upper-bound provider of `optimize_with_catfish`: the catfish heuristic (Shao and Kingsford, TCBB 2019;
+        `flowpaths/utils/catfishheuristic.py`, the better of its two variants, within `catfish_time_limit` seconds and
+        the remaining time). Its decomposition is an upper bound: the loop over k accepts it when k reaches its number
+        of paths, MFDW searches only below it (and is skipped if it meets the lower bound), and its path weights are
+        added to the weights of MFDW. Gate: `_heuristic_upper_bound_gate`, and no ignored edges (the heuristic needs
+        all flow values); a flow that is not conserved or has non-integer values is skipped. The decision is in
+        `solve_statistics["catfish"]`, the heuristic's statistics in `catfish_*`.
+        """
+        option = self.optimization_options.get("optimize_with_catfish", MinFlowDecomp.optimize_with_catfish)
+
+        def decide(decision):
+            self._bounds_statistics["catfish"] = decision
+            utils.logger.info(f"{__name__}: catfish heuristic {decision}")
+
+        reason = self._heuristic_upper_bound_gate(option, "optimize_with_catfish")
+        if reason is not None:
+            return decide(reason)
+        if len(self.edges_to_ignore) > 0:
+            return decide("off: ignored edges")
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        time_limit = self.optimization_options.get("catfish_time_limit", MinFlowDecomp.catfish_time_limit)
+        time_limit = remaining_time if time_limit is None else min(time_limit, remaining_time)
+        if time_limit <= 0:
+            return decide("off: time limit reached")
+        try:
+            model = catfishheuristic.CatfishModel(self.G, self.flow_attr, time_limit=time_limit)
+        except ValueError as e:
+            return decide(f"off: {e}")
+        decide("on")
+        model.solve()
+        self._bounds_statistics.update(model.solve_statistics)
+        if not model.is_solved():
+            utils.logger.info(f"{__name__}: the catfish heuristic found no decomposition ({model.solve_statistics.get('catfish_status')})")
+            return
+        num_paths = len(model.get_solution()["paths"])
+        lowerbound = self.get_lowerbound_k()
+        utils.logger.info(f"{__name__}: the catfish heuristic found a flow decomposition with {num_paths} paths (lower bound {lowerbound})")
+        if num_paths < lowerbound:
+            utils.logger.warning(f"{__name__}: the catfish heuristic found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+        self._catfish_model = model
+        self._add_incumbent("catfish", model)
+
     def _solve_with_mfdw(self):
         """
         The upper-bound provider of `optimize_with_mfdw`: the MFDW model (`mfdbounds.MFDWModel`, SEA 2024) with the
-        default weights (powers of two and flow values) gives a decomposition with U paths, which the loop over k
+        default weights (powers of two and flow values; with `optimize_with_catfish`, also the weights of the catfish
+        decomposition) gives a decomposition with U paths, which the loop over k
         accepts at k = U. The loop also accepts the greedy decomposition at its number of paths, so MFDW is useful only
         if it finds fewer paths: it is skipped if the greedy meets the lower bound, and otherwise searches only below
         the greedy (and stops at the lower bound). Within `mfdw_time_limit` seconds and the remaining time; a
@@ -430,10 +507,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         solver_options = copy.deepcopy(self.solver_options)
         solver_options["time_limit"] = min(remaining_time, mfdw_time_limit if mfdw_time_limit is not None else float("inf"))
         decide(f"on: lower bound {lowerbound}, searching up to {upperbound if upperbound is not None else 'any number of'} paths")
+        # The weights of the catfish decomposition join the default weights (one MFDW over their union)
+        weights = None
+        if self._catfish_model is not None:
+            weights = sorted(set(mfdbounds.get_mfdw_default_weights(flows)) | set(self._catfish_model.get_weights()))
         model = mfdbounds.MFDWModel(
             G=self.G,
             flow_attr=self.flow_attr,
             edges_to_ignore=self.edges_to_ignore,
+            weights=weights,
             lowerbound=lowerbound,
             upperbound=upperbound,
             solver_options=solver_options,
