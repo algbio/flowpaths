@@ -127,13 +127,21 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     optimize_with_junction_refinement = None
     junction_refinement_time_limit = 0.4
     _junction_time_fraction = 0.1
+    # One MFDW retry after the junction refinement (optimize_with_junction_mfdw_rescue): only if the refinement strictly
+    # improved the best known decomposition to one path above the lower bound and its weights add a new weight to
+    # those of the first MFDW; MFDW over the enlarged weights searches a decomposition with one path less (an upper
+    # bound only: its infeasibility proves nothing). None: on hard instances; True: whenever these conditions hold;
+    # False: never. Within junction_mfdw_rescue_time_limit seconds and 20% of the remaining time.
+    optimize_with_junction_mfdw_rescue = None
+    junction_mfdw_rescue_time_limit = 10.0
+    _junction_rescue_time_fraction = 0.2
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
     # below the decompositions registered before it, and uses the weights of catfish.
     # The junction refinement runs after MFDW, so that MFDW sees catfish's original decomposition.
     _upper_bound_providers = ("_solve_with_catfish", "_solve_with_fdsc_heuristic", "_solve_with_mfdw",
-                              "_solve_with_junction_refinement")
+                              "_solve_with_junction_refinement", "_solve_with_junction_mfdw_rescue")
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -332,6 +340,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._catfish_model = None
         # The MFDW run before the loop: its weights and the largest number of paths searched (see _mfdw_decides)
         self._mfdw_run = None
+        self._mfdw_lowerbound = None
+        self._junction_rescue_used = False
         self._restricted_weights = None
         # The split weights: the one-crossing cuts, the candidates at every k, the lower bound before them
         self._split_cuts = None
@@ -628,6 +638,70 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                                        junction_time=time.perf_counter() - start)
         utils.logger.info(f"{__name__}: the junction refinement of the catfish decomposition: {before} -> {after} paths")
 
+    def _solve_with_junction_mfdw_rescue(self):
+        """
+        The upper-bound provider of `optimize_with_junction_mfdw_rescue` (after the junction refinement): once, if the
+        refinement strictly improved the best known decomposition to exactly one path above the lower bound L and the
+        weights of the refined catfish decomposition add a weight to those of the first MFDW, MFDW over the default
+        weights and catfish's (`mfdbounds.MFDWModel`, with at most L paths) is solved again; a valid decomposition is
+        registered as an incumbent. Its infeasibility never raises L (restricted weights). Within
+        `junction_mfdw_rescue_time_limit` seconds and 20% of the remaining time. Statistics: the decision in
+        `solve_statistics["hard_mfd"]["optimize_with_junction_mfdw_rescue"]`, `junction_rescue_status`,
+        `junction_rescue_*`.
+        """
+        if not self._hard_mfd_applies("optimize_with_junction_mfdw_rescue", self.optimization_options.get(
+                "optimize_with_junction_mfdw_rescue", MinFlowDecomp.optimize_with_junction_mfdw_rescue)):
+            return
+        start = time.perf_counter()
+        stats = self._bounds_statistics
+
+        def finish(status):
+            stats["junction_rescue_status"] = status
+            stats["junction_rescue_seconds"] = time.perf_counter() - start
+
+        if self._junction_rescue_used:
+            return finish("already tried")
+        previous = self._upper_before_refinement
+        if previous is None or self._mfdw_run is None or self._catfish_model is None:
+            return finish("skipped: no refinement or no MFDW")
+        if (self.weight_type is not int or self.flow_attr_origin != "edge" or len(self.subpath_constraints) > 0
+                or len(self.edges_to_ignore) > 0):
+            return finish("out of scope")
+        current, lower = self._incumbent_upper_bound(), self.get_lowerbound_k()
+        stats.update(junction_rescue_previous_upper=previous, junction_rescue_upper=current, junction_rescue_lower=lower)
+        if current is None or current >= previous or current - lower != 1:
+            return finish("no strict improvement at gap one")
+        cap = self.optimization_options.get("junction_mfdw_rescue_time_limit", MinFlowDecomp.junction_mfdw_rescue_time_limit)
+        budget = min(cap if cap is not None else float("inf"),
+                     self._junction_rescue_time_fraction * (self.time_limit - self.solve_time_elapsed))
+        if budget <= 0:
+            return finish("time limit")
+        flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
+        values = set(mfdbounds.get_mfdw_default_weights(flows)) | set(self._catfish_model.get_weights())
+        added = values - set(self._mfdw_run[0])
+        if not added:
+            return finish("no new weight")
+        self._junction_rescue_used = True
+        mfdw_lower = lower if self._mfdw_lowerbound is None else min(lower, self._mfdw_lowerbound)
+        stats.update(junction_rescue_new_weights=sorted(added), junction_rescue_budget=budget)
+        solver_options = copy.deepcopy(self.solver_options)
+        solver_options["time_limit"] = min(budget, self.time_limit - self.solve_time_elapsed)
+        if solver_options["time_limit"] <= 0:
+            return finish("time limit")
+        try:
+            model = mfdbounds.MFDWModel(G=self.G, flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore,
+                                        weights=sorted(values), lowerbound=mfdw_lower, upperbound=current - 1,
+                                        solver_options=solver_options)
+        except ValueError as e:
+            return finish(f"not solved: {e}")
+        model.solve()
+        stats.update({"junction_rescue_" + k: v for k, v in model.solve_statistics.items()})
+        if (model.is_solved() and model.is_valid_solution(tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
+                and len(model.get_solution()["paths"]) < current):
+            self._add_incumbent("junction_mfdw_rescue", model)
+            return finish("improved")
+        return finish("no improved primal")
+
     def _subpath_constraints_full_coverage(self) -> bool:
         """Whether a solution must contain every subpath constraint whole: coverage 1, or length coverage 1 with
         positive lengths (a zero-length edge of a constraint need not be covered)."""
@@ -913,13 +987,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         weights = None
         if self._catfish_model is not None:
             weights = sorted(set(mfdbounds.get_mfdw_default_weights(flows)) | set(self._catfish_model.get_weights()))
+        # (the lower bound before the split weights, as dev/all: a higher constraint made MFDW slower)
+        self._mfdw_lowerbound = min(lowerbound, self._lowerbound_before_new_bounds or lowerbound)
         model = mfdbounds.MFDWModel(
             G=self.G,
             flow_attr=self.flow_attr,
             edges_to_ignore=self.edges_to_ignore,
             weights=weights,
-            # (the lower bound before the split weights, as dev/all: a higher constraint made MFDW slower)
-            lowerbound=min(lowerbound, self._lowerbound_before_new_bounds or lowerbound),
+            lowerbound=self._mfdw_lowerbound,
             upperbound=upperbound,
             solver_options=solver_options,
         )
