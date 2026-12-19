@@ -115,6 +115,8 @@ OPTIMIZATION_OPTIONS = {
     "exact_flow_pfc_gate",
     # NumPathsOptimization (read from the optimization options of the models): the delta rule decided with bounds
     "optimize_with_delta_bounds",
+    # kLeastAbsErrors: MIP start of the best objective-bound heuristic solution (default: with subpath constraints)
+    "optimize_with_heuristic_mip_start",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp

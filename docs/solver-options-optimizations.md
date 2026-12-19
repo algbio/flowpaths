@@ -293,6 +293,13 @@ used by every optimal solution, so it is added to the trusted edges of the safet
 - `"objective_bound_heuristics"` (default `["greedy", "min_error_flow_greedy"]`): the heuristics run (at most 10 s in
   total): greedy widest paths (walks) on the input flow, and on the nearest flow (a linear program).
 
+- `"optimize_with_heuristic_mip_start"` (`kLeastAbsErrors`; default: `True` with subpath constraints, `False` without):
+  the best heuristic solution (completed to cover the constraints, weights refitted) is passed to the solver as a MIP
+  start (padded with paths of weight 0; HiGHS gets it with `setSolution`). It does not change the optimum. Outcome in
+  `solve_statistics["heuristic_mip_start"]`. In a research version (140 graphs with subpath constraints, 60 s, k =
+  width), HiGHS solved 33 instead of 31 (1.4&times;), Gurobi 52&ndash;53 instead of 47; without constraints HiGHS lost
+  2 instances, hence the default.
+
 Applied only without given weights, when some safety optimization uses the trusted edges, and not with
 `cover_every_edge` (every edge is then covered anyway). In `kLeastAbsErrors` on a DAG whose longest path has at least
 500 edges, the heuristics are skipped if the plain greedy solution trusts no edge (the user bound is still used). In

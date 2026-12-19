@@ -7,6 +7,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
+from flowpaths.utils import warmstart
 import copy
 
 
@@ -379,6 +380,16 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # The MIP start of the best objective-bound heuristic solution (see _set_heuristic_mip_start()): by default only
+        # with subpath constraints, with which the solvers find a first feasible solution late
+        self.optimize_with_heuristic_mip_start = self.optimization_options.get("optimize_with_heuristic_mip_start", None)
+        if self.optimize_with_heuristic_mip_start is not None and not isinstance(self.optimize_with_heuristic_mip_start, bool):
+            utils.logger.error(f"{__name__}: optimize_with_heuristic_mip_start must be None, True or False, not {self.optimize_with_heuristic_mip_start!r}")
+            raise ValueError(f"optimize_with_heuristic_mip_start must be None, True or False, not {self.optimize_with_heuristic_mip_start!r}")
+        if self.optimize_with_heuristic_mip_start is None:
+            self.optimize_with_heuristic_mip_start = self.num_input_subpath_constraints > 0
+        self._heuristic_mip_start_done = False
 
         # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
         exactflow.init_options(self, self.optimization_options)
@@ -826,6 +837,40 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         if on and exactflow.pfc_gate_turns_off(self):
             return False, f"{type(self).__name__}: off by exact_flow_pfc_gate (the flow values are a flow, no subpath constraints)"
         return on, reason
+
+    def solve(self) -> bool:
+        """
+        Solves the model (see [AbstractPathModelDAG.solve](abstract-path-model.md)). Before the first solve, if the
+        optimization option `"optimize_with_heuristic_mip_start"` is true (default: only with subpath constraints), the
+        best solution of the heuristics of the objective-bound trusted edges (see utils/objectivebound.py; greedy paths
+        repaired to cover the constraints, with re-fitted weights) is passed to the solver as a MIP start (padded with
+        paths of weight 0). This does not change the optimum. The outcome is in `solve_statistics["heuristic_mip_start"]`.
+        """
+        self._set_heuristic_mip_start()
+        return super().solve()
+
+    def _set_heuristic_mip_start(self):
+        if getattr(self, "_heuristic_mip_start_done", True):
+            return
+        self._heuristic_mip_start_done = True
+        if not self.optimize_with_heuristic_mip_start or self.is_solved() or self.solution_weights_superset is not None:
+            return
+        solution = getattr(self, "_objective_bound_heuristic_solution", None)
+        weights = getattr(self, "_objective_bound_heuristic_weights", None)
+        if solution is None or not weights:
+            self.solve_statistics["heuristic_mip_start"] = "no heuristic solution"
+            return
+        value, walks = solution
+        try:
+            ok = warmstart.set_mip_start_from_smaller_solution(self, [list(w) for w in walks], list(weights))
+        except Exception as e:  # a heuristic only
+            utils.logger.warning(f"{__name__}: the heuristic MIP start failed: {e}")
+            self.solve_statistics["heuristic_mip_start"] = f"error: {type(e).__name__}"
+            return
+        self.solve_statistics["heuristic_mip_start"] = "set" if ok else "not set (layer fixings, or more than k paths)"
+        self.solve_statistics["heuristic_mip_start_objective"] = value
+        if ok:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_heuristic_mip_start")
 
     # Hooks of the zero-error certificate (see utils/exactflow.py)
     def _exact_flow_weight_ub(self) -> float:
