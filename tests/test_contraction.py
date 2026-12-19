@@ -592,8 +592,8 @@ def test_mfd_component_split_and_unitig_contraction():
         {"optimize_with_component_split": True, "optimize_with_unitig_contraction": True},
         {"optimize_with_component_split": True},
     ]:
-        # Without the greedy, every component is solved with (M)ILPs
-        options = dict(options, optimize_with_greedy=False)
+        # Without the greedy and MFDW, every component is solved with kFlowDecomp (M)ILPs
+        options = dict(options, optimize_with_greedy=False, optimize_with_mfdw=False)
         model = fp.MinFlowDecomp(G, "flow", weight_type=int,
                                  optimization_options=options, solver_options=SOLVER_OPTIONS)
         model.solve()

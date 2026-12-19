@@ -35,6 +35,17 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # The safe lists fixed by a kFlowDecomp model are pairwise incompatible and each lies in some path of every
     # decomposition, so their number c proves k >= c (skips the values of k below it; see _safe_lists_lowerbound)
     use_safe_lists_lowerbound = True
+    # The MFDW upper bound (MFDWModel of flowpaths/utils/mfdbounds.py; SEA 2024): before the loop over k, the linear
+    # MFD-with-given-weights model gives a decomposition with U paths, which the loop accepts at k = U (see
+    # _solve_with_mfdw). None: applied iff the weights are integers, there are no subpath constraints, the flow values
+    # are integers, and the greedy decomposition does not already meet the lower bound; True: also with float weights
+    # (if the flow values are integers); False: never. mfdw_time_limit: seconds for MFDW (within the time limit).
+    optimize_with_mfdw = None
+    mfdw_time_limit = 10
+    # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
+    # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
+    # reaches its number of paths (no decomposition with fewer paths exists then).
+    _upper_bound_providers = ("_solve_with_mfdw",)
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -226,6 +237,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._source_flow = None
         self._component_models = None
         self._bounds_statistics = {}
+        # The decompositions registered by the upper-bound providers (name -> solved model with get_solution())
+        self._incumbents = {}
+        self._mfdw_model = None
+        self._greedy_num_paths_value = False  # not computed yet
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -254,6 +269,11 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
+        # The upper bounds (decompositions) known before the loop over k
+        self._incumbents = {}
+        for provider in self._upper_bound_providers:
+            getattr(self, provider)()
+
         # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
         # so we try also k = number of edges.
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
@@ -268,6 +288,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if self._given_weights_model is not None and self._given_weights_model.is_solved():
                 if len(self._given_weights_model.get_solution(remove_empty_paths=True)["paths"]) == i:
                     fd_model = self._given_weights_model
+            # No decomposition with fewer than i paths exists, so a known decomposition with at most i paths is optimal
+            if fd_model is None:
+                name, incumbent = self._best_incumbent()
+                if incumbent is not None and len(incumbent.get_solution()["paths"]) <= i:
+                    fd_model = incumbent
+                    self._bounds_statistics["upper_bound_accepted"] = name
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -299,17 +325,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 fd_model.solve()
 
             if fd_model.is_solved():
-                self._solution = self._remove_zero_weight_paths(fd_model.get_solution(remove_empty_paths=True))
-                if self.flow_attr_origin == "node":
-                    # If the flow_attr_origin is "node", we need to convert the solution paths from the expanded graph to paths in the original graph.
-                    self._solution["_paths_internal"] = self._solution["paths"]
-                    self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
-                self.set_solved()
-                self.solve_statistics = fd_model.solve_statistics
-                self.solve_statistics.update(self._bounds_statistics)
-                self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
-                self.fd_model = fd_model
-                return True
+                return self._accept_decomposition(fd_model)
             elif fd_model.solver.get_model_status() != sw.SolverWrapper.infeasible_status:
                 # If the model is not solved and the status is not infeasible,
                 # it means that the solver stopped because of an unexpected termination,
@@ -318,6 +334,119 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 return False
 
         return False
+
+    def _accept_decomposition(self, fd_model) -> bool:
+        """The solution of `fd_model` (a solved model with `get_solution()`) becomes the minimum flow decomposition."""
+        self._solution = self._remove_zero_weight_paths(fd_model.get_solution(remove_empty_paths=True))
+        if self.flow_attr_origin == "node":
+            # If the flow_attr_origin is "node", we need to convert the solution paths from the expanded graph to paths in the original graph.
+            self._solution["_paths_internal"] = self._solution["paths"]
+            self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
+        self.set_solved()
+        self.solve_statistics = dict(fd_model.solve_statistics)
+        self.solve_statistics.update(self._bounds_statistics)
+        self.solve_statistics["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+        self.fd_model = fd_model
+        return True
+
+    def _add_incumbent(self, name: str, model):
+        """Registers the decomposition of `model` (solved, with `get_solution()` and `is_valid_solution()`) as an upper
+        bound of the loop over k, under `name` (used in the statistic `upper_bound_accepted`)."""
+        if model is not None and model.is_solved():
+            self._incumbents[name] = model
+
+    def _best_incumbent(self):
+        """`(name, model)` of the registered decomposition with fewest paths, or `(None, None)`."""
+        best = (None, None)
+        for name, model in self._incumbents.items():
+            if best[1] is None or len(model.get_solution()["paths"]) < len(best[1].get_solution()["paths"]):
+                best = (name, model)
+        return best
+
+    def _greedy_num_paths(self):
+        """
+        The number of paths of the greedy (maximum-bottleneck) decomposition, which the kFlowDecomp models of the loop
+        accept as soon as k reaches it, or `None` if it does not apply here (`optimize_with_greedy` off, ignored edges,
+        flow not conserved, subpath constraints, or no path).
+        """
+        if self._greedy_num_paths_value is False:
+            self._greedy_num_paths_value = None
+            if (self.optimization_options.get("optimize_with_greedy", kflowdecomp.kFlowDecomp.optimize_with_greedy)
+                    and len(self.edges_to_ignore) == 0 and len(self.subpath_constraints) == 0
+                    and gu.check_flow_conservation(self.G, self.flow_attr)):
+                paths, _ = stdag.stDAG(self.G).decompose_using_max_bottleneck(self.flow_attr)
+                if len(paths) > 0:
+                    self._greedy_num_paths_value = len(paths)
+                    self._bounds_statistics["greedy_num_paths"] = len(paths)
+        return self._greedy_num_paths_value
+
+    def _incumbent_upper_bound(self):
+        """The fewest paths of a decomposition known before the loop over k (the greedy, the registered ones), or `None`."""
+        bounds = [b for b in [self._greedy_num_paths()] if b is not None]
+        _, incumbent = self._best_incumbent()
+        if incumbent is not None:
+            bounds.append(len(incumbent.get_solution()["paths"]))
+        return min(bounds) if bounds else None
+
+    def _solve_with_mfdw(self):
+        """
+        The upper-bound provider of `optimize_with_mfdw`: the MFDW model (`mfdbounds.MFDWModel`, SEA 2024) with the
+        default weights (powers of two and flow values) gives a decomposition with U paths, which the loop over k
+        accepts at k = U. The loop also accepts the greedy decomposition at its number of paths, so MFDW is useful only
+        if it finds fewer paths: it is skipped if the greedy meets the lower bound, and otherwise searches only below
+        the greedy (and stops at the lower bound). Within `mfdw_time_limit` seconds and the remaining time; a
+        non-optimal MFDW solution is still an upper bound. Not with subpath constraints (its paths need not satisfy
+        them, as in SEA 2024) or non-integer flow values. The decision is in `solve_statistics["mfdw"]`, the MFDW
+        statistics in `mfdw_*`.
+        """
+        option = self.optimization_options.get("optimize_with_mfdw", MinFlowDecomp.optimize_with_mfdw)
+        if option not in (None, True, False):
+            raise ValueError(f"optimize_with_mfdw must be None, True or False, not {option!r}")
+
+        def decide(decision):
+            self._bounds_statistics["mfdw"] = decision
+            utils.logger.info(f"{__name__}: MFDW {decision}")
+
+        if option is False:
+            return decide("off: optimize_with_mfdw = False")
+        if len(self.subpath_constraints) > 0:
+            return decide("off: subpath constraints")
+        if option is None and self.weight_type is not int:
+            return decide("off: weight_type is not int")
+        flows = mfdbounds.get_constrained_flows(stdag.stDAG(self.G), self.flow_attr, self.edges_to_ignore)
+        if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
+            return decide("off: non-integer flow values")
+        lowerbound = self.get_lowerbound_k()
+        upperbound = self._incumbent_upper_bound()
+        if upperbound is not None:
+            if upperbound <= lowerbound:
+                return decide(f"off: a known decomposition ({upperbound} paths) meets the lower bound {lowerbound}")
+            upperbound -= 1
+
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        if remaining_time <= 0:
+            return decide("off: time limit reached")
+        mfdw_time_limit = self.optimization_options.get("mfdw_time_limit", MinFlowDecomp.mfdw_time_limit)
+        solver_options = copy.deepcopy(self.solver_options)
+        solver_options["time_limit"] = min(remaining_time, mfdw_time_limit if mfdw_time_limit is not None else float("inf"))
+        decide(f"on: lower bound {lowerbound}, searching up to {upperbound if upperbound is not None else 'any number of'} paths")
+        model = mfdbounds.MFDWModel(
+            G=self.G,
+            flow_attr=self.flow_attr,
+            edges_to_ignore=self.edges_to_ignore,
+            lowerbound=lowerbound,
+            upperbound=upperbound,
+            solver_options=solver_options,
+        )
+        model.solve()
+        self._bounds_statistics.update(model.solve_statistics)
+        if model.is_solved():
+            num_paths = len(model.get_solution()["paths"])
+            utils.logger.info(f"{__name__}: MFDW found a flow decomposition with {num_paths} paths (lower bound {lowerbound})")
+            if num_paths < lowerbound:
+                utils.logger.warning(f"{__name__}: MFDW found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
+            self._mfdw_model = model
+            self._add_incumbent("mfdw", model)
 
     def _safe_lists_lowerbound(self, fd_model, k: int) -> int:
         """

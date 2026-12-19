@@ -47,6 +47,8 @@ OPTIMIZATION_OPTIONS = {
     "use_flow_width_lowerbound",
     "use_weighted_cut_lowerbound",
     "use_safe_lists_lowerbound",
+    "optimize_with_mfdw",
+    "mfdw_time_limit",
     # MinFlowDecomp, MinFlowDecompCycles
     "optimize_with_given_weights",
     "use_min_gen_set_lowerbound",
