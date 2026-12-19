@@ -354,6 +354,38 @@ within the relative tolerance 10<sup>-6</sup> of the objective values). The deci
 of the Huizenga-thesis graphs (46) from 4 to 11 (Gurobi) and 0 to 10 (HiGHS), and was 1.7&ndash;2.1&times; faster on
 SIRV intron graphs.
 
+### 2.5g Given-weights safety R_agg (kLeastAbsErrors, kLeastSquares on DAGs, integer weights)
+
+Read by `kLeastAbsErrors` and `kLeastSquares` with `weight_type=int` (`flowpaths/utils/givenweightssafety.py`). With the
+upper bound U of Section 2.5d, every solution of objective at most U (so every optimal solution), with its weights
+lowered to the largest flow value (which does not increase the objective), maps to a solution of a small relaxation
+R<sub>agg</sub>(U): one integer flow of value at most k for every bit of the weights (path i puts one unit into class j
+for every 1-bit j of its weight), whose explained flows &phi;<sub>e</sub> = &sum;<sub>j</sub> 2<sup>j</sup>
+y<sub>e,j</sub> have the objective of the model at most U (absolute errors; squares, or the tangents of the
+piecewise-linear approximation solved with HiGHS; the penalties of the additional edges; the subpath constraints that
+must be covered entirely). A path P lies in a positive-weight path of every such solution if no solution of
+R<sub>agg</sub>(U) has a class flow with a decomposition avoiding P (the excess of P in every class is at most 0);
+group tests (small ILPs) and the TopDown search of Grigorjew et al. (Bioinformatics 2024) find the maximal such paths
+among the subpaths of a heuristic solution, and they join the safe lists (fixed to distinct paths by the selection of
+Section 2.1). If the minimum objective of R<sub>agg</sub>(U) (a lower bound) reaches U, the heuristic solution of value
+U is optimal, and its k paths are fixed to the k paths of the model. A small restricted-master ILP over candidate paths
+may improve U; its solutions are used only if the model itself evaluates them as feasible (all constraints, e.g. with
+partial coverage, which R<sub>agg</sub> drops), and the trusted edges of the improved U give more safe sequences. Exact.
+
+- `"optimize_with_given_weights_safety"` (default `None`: on iff the plain greedy decomposition into the k heaviest
+  paths has a positive objective, and the edges it trusts as in Section 2.5d are at most half of the edges; `True` /
+  `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
+- `"given_weights_safety_time_limit"` (default `30`, seconds): its budget, at most a quarter of the solver time limit;
+  its time is subtracted from the time limit of the solver.
+
+The decision is in `solve_statistics["given_weights_safety"]`, the outcome in `"given_weights_safety_status"`,
+`"given_weights_safety_num_safe_paths"`, `"given_weights_safety_certified"`, `"given_weights_safety_upper_bound"`,
+`"given_weights_safety_lower_bound"` and `"given_weights_safety_time"`; the safe paths (edges of the input graph) in the
+attribute `given_weights_safety_paths` of the model. In a research version (1 thread, 60 s), kLeastAbsErrors on 40 DAGs
+solved 29 instead of 21 instances with HiGHS (1.20&times;) and 36 instead of 32 with Gurobi; kLeastSquares 238 instead
+of 229 (HiGHS) and 244 instead of 238 (Gurobi) of 348 DAGs, at a geometric-mean cost of 0.78&times; on easy graphs. It is not applied to
+kMinPathError (2.5&ndash;3.6&times; slower there).
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"` and `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

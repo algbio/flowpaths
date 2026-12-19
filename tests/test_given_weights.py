@@ -27,6 +27,8 @@ NO_OPTIMIZATIONS = {
     "optimize_with_safe_zero_edges": False,
     "optimize_with_subpath_constraints_as_safe_sequences": False,
     "optimize_with_symmetry_breaking_lexicographic_paths": False,
+    # (the given-weights safety fixes paths of the model without the weight constraints that this test adds)
+    "optimize_with_given_weights_safety": False,
 }
 
 

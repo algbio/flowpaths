@@ -94,6 +94,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     # Whether the child class supports the contraction, that is, whether it encodes its edge terms via
     # self.contraction.get_terms() on the edges of self.G_model (the other child classes are always built on self.G)
     supports_contraction = False
+    # Given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py), for the child classes implementing
+    # _given_weights_safety_instance(). optimize_with_given_weights_safety = None (default): the rule of the model
+    # (_given_weights_safety_default); True / False force it. Its time budget is at most a quarter of the time limit.
+    given_weights_safety_time_limit = 30.0
 
     def __init__(
         self,
@@ -300,6 +304,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self._fill_constraint_gaps(given="optimize_with_constraint_gap_filling" in optimization_options)
         self.optimize_with_unitig_contraction = optimization_options.get("optimize_with_unitig_contraction", type(self).optimize_with_unitig_contraction)
         self._unitig_contraction_given = "optimize_with_unitig_contraction" in optimization_options
+        self._init_given_weights_safety_options(optimization_options)
 
         # The graph on which the (M)ILP is built (the model graph): G itself, or its contraction,
         # which is computed in create_solver_and_paths(). See _contract_graph().
@@ -883,9 +888,132 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         self.safe_lists = self._get_safe_lists()
 
+        # The R_agg safe paths join the safe lists, before the selection of the lists fixed to layers. R_agg runs within
+        # the model's time limit: the time it takes is subtracted from the time limit of the solver (E35).
+        given_weights_safety_start = time.perf_counter()
+        self.safe_lists += self._compute_given_weights_safety(self.safe_lists)
+        if self.solve_statistics.get("given_weights_safety_time") is not None and self.solver is not None:
+            model_time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
+            if model_time_limit != float("inf"):
+                elapsed = time.perf_counter() - given_weights_safety_start
+                self.solver.set_time_limit(max(0.1, model_time_limit - elapsed))
+
         if self.optimize_with_safety_as_subpath_constraints:
             self.subpath_constraints += self.safe_lists
             self.solve_statistics["optimizations_applied"].add("optimize_with_safety_as_subpath_constraints")
+
+    # ------------------------------------------------------------------ given-weights safety (R_agg)
+    def _init_given_weights_safety_options(self, optimization_options: dict):
+        """Reads and checks the options of the given-weights safety (see `_compute_given_weights_safety`)."""
+        cls = type(self)
+        self.optimize_with_given_weights_safety = optimization_options.get("optimize_with_given_weights_safety", None)
+        if self.optimize_with_given_weights_safety is not None and not isinstance(self.optimize_with_given_weights_safety, bool):
+            utils.logger.error(f"{__name__}: optimize_with_given_weights_safety must be None, True or False, not {self.optimize_with_given_weights_safety!r}")
+            raise ValueError(f"optimize_with_given_weights_safety must be None, True or False, not {self.optimize_with_given_weights_safety!r}")
+        self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", cls.given_weights_safety_time_limit)
+        for key in ("given_weights_safety_time_limit",):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+                utils.logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
+                raise ValueError(f"{key} must be a non-negative number, not {value!r}")
+        # The R_agg safe paths (lists of edges of self.G) and the certified optimal paths (lists of edges of G_model)
+        self.given_weights_safety_paths = []
+        self._given_weights_safety_certificate = None
+
+    def _given_weights_safety_instance(self):
+        """
+        Child classes supporting the given-weights safety (see `flowpaths/utils/givenweightssafety.py`) return here the
+        keyword arguments of `ModelGivenWeightsSafety` describing their instance on the model graph (except `D`, `k`,
+        `known_safe_lists`, `solver_options` and `time_limit`), or a string with the reason why it does not apply.
+        """
+        return "not supported by this model"
+
+    def _given_weights_safety_default(self) -> tuple:
+        """The rule of the option `optimize_with_given_weights_safety = None`: `(on, reason)` (child classes override it)."""
+        return False, "off by default for this model"
+
+    def _given_weights_safety_budget(self) -> float:
+        """The time budget of R_agg: `given_weights_safety_time_limit`, but at most a quarter of the model's time limit."""
+        model_time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
+        if model_time_limit == float("inf"):
+            return self.given_weights_safety_time_limit
+        return min(self.given_weights_safety_time_limit, 0.25 * model_time_limit)
+
+    def _compute_given_weights_safety(self, known_safe_lists: list) -> list:
+        """
+        The option `optimize_with_given_weights_safety` (R_agg, see `flowpaths/utils/givenweightssafety.py`): computes
+        the paths contained in a positive-weight path of every solution of objective at most the upper bound U, records
+        them in `self.given_weights_safety_paths` (as lists of edges of `self.G`), and returns them (as lists of edges of
+        the model graph). If the lower bound OPT(R_agg) reaches U, the heuristic solution is optimal: its paths are then
+        fixed to the layers (see `_get_paths_to_fix_from_safe_lists`). If U is improved by its heuristic, the safe
+        sequences of the trusted edges T(U) of the new U are returned too. The decision is in
+        `solve_statistics["given_weights_safety"]`, the outcome in the keys `given_weights_safety_*`.
+        """
+        self._given_weights_safety_certificate = None
+        self.given_weights_safety_paths = []
+        stats = self.solve_statistics
+        option = self.optimize_with_given_weights_safety
+
+        def skip(reason):
+            stats["given_weights_safety"] = reason
+            utils.logger.debug(f"{__name__}: given-weights safety: {reason}")
+            return []
+
+        if option is False:
+            return skip("off: optimize_with_given_weights_safety = False")
+        if self.given_weights is not None:
+            return skip("off: the path weights are given")
+        if getattr(self, "weight_type", None) != int:
+            return skip("off: requires integer weights (weight_type=int)")
+        if self.optimize_with_safety_as_subpath_constraints:
+            return skip("off: not combined with optimize_with_safety_as_subpath_constraints")
+        instance = self._given_weights_safety_instance()
+        if isinstance(instance, str):
+            return skip("off: " + instance)
+        if option is None:
+            on, reason = self._given_weights_safety_default()
+            if not on:
+                return skip("off: " + reason)
+            decision = "on: " + reason
+        else:
+            decision = "on: optimize_with_given_weights_safety = True"
+        stats["given_weights_safety"] = decision
+
+        from flowpaths.utils import givenweightssafety as gws
+        start_time = time.perf_counter()
+        engine = gws.ModelGivenWeightsSafety(
+            D=self.G_model, k=self.k, known_safe_lists=known_safe_lists, solution_value=gws.model_solution_value(self),
+            solver_options=self.solver_options, time_limit=self._given_weights_safety_budget(), **instance)
+        safe_paths = engine.compute()
+        st = engine.stats
+        # If the restricted master improved the upper bound U of the objective-bound trusted edges (see
+        # utils/objectivebound.py), the edges trusted by the new U give more safe sequences
+        extra_lists = []
+        if st.get("U_source") in gws.HEURISTIC_U_SOURCES and hasattr(self, "_objective_bound_trusted_edges_for") \
+                and self.optimize_with_safe_sequences:
+            old = set(self.trusted_edges_for_safety or set())
+            trusted = old | self._objective_bound_trusted_edges_for(engine.U)
+            if trusted != old:
+                extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
+                    G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
+                stats["given_weights_safety_new_trusted_edges"] = len(trusted - old)
+        stats["given_weights_safety_status"] = st["status"]
+        stats["given_weights_safety_time"] = time.perf_counter() - start_time
+        stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)
+        stats["given_weights_safety_upper_bound"] = engine.U
+        stats["given_weights_safety_upper_bound_source"] = st.get("U_source")
+        stats["given_weights_safety_lower_bound"] = engine.lower_bound
+        stats["given_weights_safety_num_safe_paths"] = len(safe_paths)
+        stats["given_weights_safety_certified"] = engine.certificate is not None
+        if engine.certificate is not None:
+            self._given_weights_safety_certificate = [list(zip(path[:-1], path[1:])) for path in engine.certificate]
+        self.given_weights_safety_paths = [
+            [e for edge in path for e in self.contraction.get_expansion(edge)] for path in safe_paths]
+        if len(safe_paths) > 0 or engine.certificate is not None:
+            stats["optimizations_applied"].add("optimize_with_given_weights_safety")
+        utils.logger.info(f"{__name__}: given-weights safety: {st['status']}, {len(safe_paths)} safe paths, "
+                          f"U = {engine.U}, LB = {engine.lower_bound}")
+        return [list(path) for path in safe_paths] + [list(seq) for seq in extra_lists]
 
     def _apply_safety_optimizations(self):
 
@@ -1011,6 +1139,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         "largest_antichain"), or an exact choice of pairwise-incompatible lists ("incompatible_count",
         "incompatible_weight", "incompatible_lex"), started from the antichain selection and never worse than it.
         """
+
+        # If the given-weights safety proved a heuristic solution optimal, its k paths are fixed to the k layers
+        if getattr(self, "_given_weights_safety_certificate", None) is not None:
+            return [list(path) for path in self._given_weights_safety_certificate]
 
         # If we have no safe lists, we return an empty list
         if self.safe_lists is None or len(self.safe_lists) == 0:

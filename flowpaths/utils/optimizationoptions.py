@@ -117,6 +117,10 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_delta_bounds",
     # kLeastAbsErrors: MIP start of the best objective-bound heuristic solution (default: with subpath constraints)
     "optimize_with_heuristic_mip_start",
+    # kLeastAbsErrors, kLeastSquares on DAGs with integer weights: given-weights safety R_agg
+    # (flowpaths/utils/givenweightssafety.py) and its time budget
+    "optimize_with_given_weights_safety",
+    "given_weights_safety_time_limit",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp

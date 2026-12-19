@@ -1,0 +1,334 @@
+"""
+The given-weights safety R_agg of kLeastAbsErrors and kLeastSquares (option optimize_with_given_weights_safety, see
+flowpaths/utils/givenweightssafety.py): brute force on tiny instances (every safe path lies in a positive-weight path of
+every solution of objective at most U, a certificate is optimal); the same optimum with the option on, off and default,
+both solvers, with subpath constraints (full and partial coverage, minimum weight 0), additional edges and contraction;
+the model check of the restricted-master solutions (E60); and the default rule.
+"""
+import itertools
+import math
+
+import networkx as nx
+import pytest
+
+import flowpaths as fp
+from flowpaths.utils import givenweightssafety as gws
+
+from test_npo_delta_bounds import random_noisy_dag, constraints_from, solvers
+
+ON = {"optimize_with_given_weights_safety": True}
+OFF = {"optimize_with_given_weights_safety": False}
+
+
+def make(model, G, k, options, solver="highs", **kwargs):
+    cls = fp.kLeastAbsErrors if model == "lae" else fp.kLeastSquares
+    return cls(G, flow_attr="flow", k=k, weight_type=int, optimization_options=dict(options),
+               solver_options={"external_solver": solver, "threads": 1, "time_limit": 60}, **kwargs)
+
+
+def solve(model, G, k, options, solver="highs", **kwargs):
+    m = make(model, G, k, options, solver, **kwargs)
+    m.solve()
+    return m
+
+
+def milp_objective(m):
+    # (kLeastSquares with HiGHS: the piecewise-linear objective that is minimized; two of its optima can have different
+    # exact objectives)
+    assert m.is_solved()
+    if isinstance(m, fp.kLeastSquares) and not m.exact:
+        return round(m.solver.get_objective_value(), 5)
+    return round(m.get_objective_value(), 5)
+
+
+# ---------------------------------------------------------------------------------------------- brute force
+def x_objective(m, phi, used):
+    """The objective of the model for the explained flows `phi` (edges of m.G) and the set of used edges."""
+    value = 0.0
+    for e in m.G.edges():
+        if e in m.edges_to_ignore or e in m.additional_edges or e[0] == m.G.source or e[1] == m.G.sink:
+            continue
+        f, c = m.G.edges[e]["flow"], m.edge_error_scaling.get(e, 1)
+        r = f - phi.get(e, 0)
+        if isinstance(m, fp.kLeastAbsErrors):
+            value += c * math.ceil(abs(r) - 1e-9)
+        elif m.exact:
+            value += c * r * r
+        else:
+            a = m._get_residual_breakpoints(e[0], e[1], m._get_residual_range(e[0], e[1]))
+            value += c * max([0.0] + [2 * b * r - b * b for b in a])
+    if len(m.additional_edges) > 0:
+        value += m.additional_edges_lambda * sum(1 for e in m.additional_edges if e in used)
+    return value
+
+
+def covers(m, path_edges, constraint):
+    if m.subpath_constraints_coverage_length is None:
+        need = len(constraint) * m.subpath_constraints_coverage
+        have = sum(1 for e in constraint if e in path_edges)
+    else:
+        need = sum(m.G.edges[e].get(m.length_attr, 1) for e in constraint) * m.subpath_constraints_coverage_length
+        have = sum(m.G.edges[e].get(m.length_attr, 1) for e in constraint if e in path_edges)
+    return have >= need - 1e-9
+
+
+def brute_force_solutions(m):
+    """All solutions of the model (k source-to-sink paths, integer weights within the model's bound): (objective,
+    paths as edge lists, weights)."""
+    G = m.G
+    paths = [list(zip(p[:-1], p[1:])) for p in nx.all_simple_paths(G, G.source, G.sink)]
+    wub = int(math.floor(m._objective_bound_weight_ub() + 1e-9))
+    min_weight = m._get_subpath_constraints_min_weight(int)
+    constraints = m.subpath_constraints[:m.num_input_subpath_constraints]
+    for combo in itertools.combinations_with_replacement(range(len(paths)), m.k):
+        edge_sets = [set(paths[i]) for i in combo]
+        for weights in itertools.product(range(wub + 1), repeat=m.k):
+            if any(not any(w >= min_weight and covers(m, E, R) for E, w in zip(edge_sets, weights)) for R in constraints):
+                continue
+            phi = {}
+            for E, w in zip(edge_sets, weights):
+                for e in E:
+                    phi[e] = phi.get(e, 0) + w
+            used = set().union(*edge_sets)
+            yield x_objective(m, phi, used), [paths[i] for i in combo], list(weights)
+
+
+def check_brute_force(m):
+    st = m.solve_statistics
+    U = st["given_weights_safety_upper_bound"]
+    safe = m.given_weights_safety_paths
+    best = math.inf
+    for value, paths, weights in brute_force_solutions(m):
+        best = min(best, value)
+        if value > U + 1e-6 * max(1.0, abs(U)):
+            continue
+        for P in safe:
+            assert any(w > 0 and gws.is_subpath(P, path) for path, w in zip(paths, weights)), \
+                f"safe path {P} avoided by a solution of value {value} <= U = {U}: {paths} {weights}"
+    assert best <= U + 1e-6 * max(1.0, abs(U))
+    if st["given_weights_safety_certified"]:
+        assert best >= U - 1e-6 * max(1.0, abs(U))
+    return best
+
+
+def tiny(seed):
+    return random_noisy_dag(seed, n_range=(4, 6), paths_range=(2, 3), noise=1, max_weight=4)
+
+
+BRUTE_CASES = [(model, seed) for model in ("lae", "ls") for seed in range(14)]
+
+
+@pytest.mark.parametrize("model,seed", BRUTE_CASES)
+def test_brute_force_safe_paths(model, seed):
+    G, truth = tiny(seed)
+    checked = 0
+    for k in (2, 3):
+        if k == 3 and seed % 3 != 0:
+            continue
+        m = make(model, G, k, ON)
+        if m.solve_statistics.get("given_weights_safety_status") is None:
+            continue
+        best = check_brute_force(m)
+        m.solve()
+        assert milp_objective(m) == pytest.approx(best, abs=1e-5) or not isinstance(m, fp.kLeastAbsErrors)
+        checked += 1
+    assert checked > 0 or seed % 2 == 1
+
+
+@pytest.mark.parametrize("seed", range(10))
+@pytest.mark.parametrize("coverage", ["full", "partial", "min_weight_0"])
+def test_brute_force_with_subpath_constraints(seed, coverage):
+    G, truth = tiny(seed + 100)
+    constraints = constraints_from(truth, seed, count=2)
+    if not constraints:
+        pytest.skip("no constraint")
+    kwargs = {"subpath_constraints": constraints}
+    if coverage == "partial":
+        kwargs["subpath_constraints_coverage"] = 0.5
+    elif coverage == "min_weight_0":
+        kwargs["subpath_constraints_min_weight"] = 0
+    m = make("lae", G, 2, ON, **kwargs)
+    if m.solve_statistics.get("given_weights_safety_status") is None:
+        pytest.skip(m.solve_statistics.get("given_weights_safety"))
+    best = check_brute_force(m)
+    m.solve()
+    assert milp_objective(m) == pytest.approx(best, abs=1e-5)
+
+
+ENGINE_CASES = [(model, seed, slack) for model in ("lae", "ls") for seed in range(14) for slack in (0, 1, 3)]
+
+
+@pytest.mark.parametrize("model,seed,slack", ENGINE_CASES)
+def test_brute_force_engine_with_larger_upper_bounds(model, seed, slack):
+    # Every U >= OPT gives safe paths for the solutions of objective <= U; with U above the optimum the certificate
+    # does not apply, so the TopDown search runs
+    G, truth = tiny(seed)
+    m = make(model, G, 2, ON)
+    instance = m._given_weights_safety_instance()
+    if isinstance(instance, str):
+        pytest.skip(instance)
+    U = instance["U"] + slack
+    instance["U"] = U
+    engine = gws.ModelGivenWeightsSafety(D=m.G_model, k=m.k, known_safe_lists=[], solver_options={"threads": 1}, **instance)
+    safe = [[e for edge in P for e in m.contraction.get_expansion(edge)] for P in engine.compute()]
+    best = math.inf
+    for value, paths, weights in brute_force_solutions(m):
+        best = min(best, value)
+        if value > U + 1e-6 * max(1.0, abs(U)):
+            continue
+        for P in safe:
+            assert any(w > 0 and gws.is_subpath(P, path) for path, w in zip(paths, weights)), \
+                f"safe path {P} avoided by a solution of value {value} <= U = {U}"
+    if engine.certificate is not None:
+        assert best >= engine.U - 1e-6 * max(1.0, abs(engine.U))
+
+
+def test_engine_with_larger_upper_bounds_finds_safe_paths():
+    # the brute-force test above is not vacuous
+    found = 0
+    for seed in range(8):
+        G, _ = tiny(seed)
+        m = make("lae", G, 2, ON)
+        instance = m._given_weights_safety_instance()
+        instance["U"] += 1
+        found += len(gws.ModelGivenWeightsSafety(D=m.G_model, k=2, **instance).compute()) > 0
+    assert found >= 4
+
+
+def test_some_safe_paths_and_certificates():
+    # the brute-force tests are not vacuous
+    found = certified = 0
+    for seed in range(14):
+        G, _ = tiny(seed)
+        for model in ("lae", "ls"):
+            m = make(model, G, 2, ON)
+            found += len(m.given_weights_safety_paths) > 0
+            certified += bool(m.solve_statistics.get("given_weights_safety_certified"))
+    assert found >= 3
+    assert certified >= 1
+
+
+# ---------------------------------------------------------------------------------------------- same optimum
+SAME_CASES = [(model, seed, variant) for model in ("lae", "ls") for seed in range(8)
+              for variant in ("plain", "constraints", "partial", "no_contraction", "additional")
+              if not (model == "ls" and variant == "additional")]
+
+
+@pytest.mark.parametrize("solver", solvers())
+@pytest.mark.parametrize("model,seed,variant", SAME_CASES)
+def test_same_optimum_on_off_default(solver, model, seed, variant):
+    G, truth = random_noisy_dag(seed + 200, n_range=(6, 9), noise=2, max_weight=10)
+    kwargs, extra = {}, {}
+    if variant in ("constraints", "partial"):
+        kwargs["subpath_constraints"] = constraints_from(truth, seed)
+        if variant == "partial":
+            kwargs["subpath_constraints_coverage"] = 0.5
+    if variant == "no_contraction":
+        extra["optimize_with_unitig_contraction"] = False
+    if variant == "additional":
+        nodes = sorted(G.nodes, key=int)
+        kwargs["additional_edges"] = [(nodes[0], nodes[-1])] if not G.has_edge(nodes[0], nodes[-1]) else []
+        if not kwargs["additional_edges"]:
+            pytest.skip("no additional edge")
+    k = 3
+    values = {}
+    for name, options in (("off", OFF), ("on", ON), ("default", {})):
+        m = solve(model, G, k, {**options, **extra}, solver, **kwargs)
+        values[name] = milp_objective(m)
+    assert values["on"] == pytest.approx(values["off"], abs=1e-4)
+    assert values["default"] == pytest.approx(values["off"], abs=1e-4)
+
+
+# ---------------------------------------------------------------------------------------------- E60 and the model check
+def test_model_check_rejects_constraint_violations():
+    # partial coverage: R_agg gets no constraints, so the restricted master may violate them; the model evaluates them
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 9), ("a", "b", 9), ("b", "t", 9), ("s", "c", 1), ("c", "b", 1), ("a", "d", 1), ("d", "t", 1)]:
+        G.add_edge(u, v, flow=f)
+    constraint = [("s", "c"), ("c", "b"), ("b", "t")]
+    m = make("lae", G, 1, {**ON, "optimize_with_unitig_contraction": False}, subpath_constraints=[constraint],
+             subpath_constraints_coverage=0.6)
+    assert gws.model_subpath_constraints(m) == []
+    value = gws.model_solution_value(m)
+    D = m.G_model
+    heavy = [D.source, "s", "a", "b", "t", D.sink]
+    light = [D.source, "s", "c", "b", "t", D.sink]
+    assert value([heavy], [9]) is None           # covers 1 of the 3 constraint edges < 0.6
+    assert value([light], [3]) is not None
+    assert value([light], [0])[1] == [1]        # the model's repair: a covering path gets the minimum weight
+    m.solve()
+    off = solve("lae", G, 1, OFF, subpath_constraints=[constraint], subpath_constraints_coverage=0.6)
+    assert m.get_objective_value() == pytest.approx(off.get_objective_value())
+    assert m.solve_statistics["given_weights_safety_upper_bound"] >= off.get_objective_value() - 1e-6
+
+
+def test_min_weight_zero_has_no_constraint_rows():
+    G, truth = tiny(3)
+    constraints = constraints_from(truth, 3, count=2)
+    m = make("lae", G, 2, ON, subpath_constraints=constraints, subpath_constraints_min_weight=0)
+    instance = m._given_weights_safety_instance()
+    engine = gws.ModelGivenWeightsSafety(D=m.G_model, k=2, **instance)
+    assert engine.min_weight == 0 and len(engine.subpath_constraints) > 0
+    rows_without = gws._num_rows_cols(gws._Relaxation(engine).solver)
+    engine = gws.ModelGivenWeightsSafety(D=m.G_model, k=2, **{**instance, "min_weight": 1})
+    rows_with = gws._num_rows_cols(gws._Relaxation(engine).solver)
+    assert rows_without[0] < rows_with[0] and rows_without[1] < rows_with[1]
+
+
+# ---------------------------------------------------------------------------------------------- options and gates
+def test_default_rule():
+    G, _ = random_noisy_dag(5, n_range=(7, 9), noise=2, max_weight=10)
+    m = make("lae", G, 3, {})
+    assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
+    m = make("ls", G, 3, {})
+    assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
+    # float weights (the default of the models)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3)
+    assert m.solve_statistics["given_weights_safety"] == "off: requires integer weights (weight_type=int)"
+    # kMinPathError: not supported
+    m = fp.kMinPathError(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"optimize_with_given_weights_safety": True})
+    assert m.solve_statistics.get("given_weights_safety", "off: not supported by this model").startswith("off")
+
+
+def test_default_rule_off_when_most_edges_trusted():
+    # one heavy path explained exactly except one light edge: the plain greedy U is small, so T(U) is most edges
+    G = nx.DiGraph()
+    for u, v, f in [("a", "b", 50), ("b", "c", 50), ("c", "d", 50), ("d", "e", 50), ("b", "x", 1), ("x", "d", 0)]:
+        G.add_edge(u, v, flow=f)
+    m = make("lae", G, 1, {"optimize_with_exact_flow_certificate": False})
+    assert m.solve_statistics["given_weights_safety"].startswith("off: |T(U)|/m")
+
+
+def test_default_rule_off_without_gap():
+    G = nx.DiGraph()
+    for u, v, f in [("a", "b", 3), ("b", "c", 3), ("a", "c", 2)]:
+        G.add_edge(u, v, flow=f)
+    m = make("lae", G, 2, {"optimize_with_exact_flow_certificate": False})
+    assert m.solve_statistics["given_weights_safety"].startswith("off: plain greedy U = 0")
+
+
+def test_invalid_options():
+    G, _ = tiny(1)
+    for options in ({"optimize_with_given_weights_safety": 1}, {"given_weights_safety_time_limit": "x"}):
+        with pytest.raises(ValueError):
+            make("lae", G, 2, options)
+
+
+def test_time_is_subtracted_from_the_solver_time_limit():
+    G, _ = random_noisy_dag(7, n_range=(7, 9), noise=2, max_weight=10)
+    m = make("lae", G, 3, ON)
+    assert m.solve_statistics["given_weights_safety_time"] > 0
+    assert m.solver.time_limit < 60
+
+
+def test_certificate_fixes_the_layers():
+    for seed in range(14):
+        G, _ = tiny(seed)
+        m = make("lae", G, 2, ON)
+        if m.solve_statistics.get("given_weights_safety_certified"):
+            assert m.paths_to_fix == m._given_weights_safety_certificate
+            assert len(m.paths_to_fix) == 2
+            m.solve()
+            assert milp_objective(m) == pytest.approx(m.solve_statistics["given_weights_safety_upper_bound"])
+            return
+    pytest.fail("no certified instance")

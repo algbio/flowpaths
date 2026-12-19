@@ -686,16 +686,16 @@ class ObjectiveBoundTrustedEdgesMixin:
             if self._objective_bound_uncovered_edge_cost(e, self.G.edges[e][self.flow_attr]) > threshold
         }
 
-    def _objective_bound_greedy_trusts_none(self) -> bool:
+    def _objective_bound_plain_greedy_upper_bound(self):
         """
-        The depth gate: whether the plain greedy U (the k heaviest paths with their bottlenecks, not checked against the
-        constraints; as the gate of the development version) trusts no edge. Only a time-saving decision: skipping the
-        optimization is always exact.
+        The plain greedy U: the objective of the k heaviest paths (walks) with their bottlenecks as weights, not checked
+        against the constraints (as the gates of the development version). Not an upper bound in general: used only by
+        time-saving decisions (the depth gate, the default of the given-weights safety). `None` without counted edges.
         """
         counted = self._objective_bound_counted_edges()
         flows = {e: self.G.edges[e][self.flow_attr] for e in counted}
         if len(flows) == 0:
-            return True
+            return None
         max_flow_value = max(flows.values())
         capacity = {e: 0 if e in self.additional_edges else flows.get(e, max_flow_value)
                     for e in self.G.edges() if e[0] != self.G.source and e[1] != self.G.sink}
@@ -703,8 +703,15 @@ class ObjectiveBoundTrustedEdgesMixin:
         for walk, bottleneck in widest_walks_greedy(self.G, capacity, self.k):
             for e in zip(walk[:-1], walk[1:]):
                 explained[e] += bottleneck
-        upper_bound = sum(self._objective_bound_edge_cost(e, f, explained.get(e, 0)) for e, f in flows.items())
-        return len(self._objective_bound_trusted_edges_for(upper_bound)) == 0
+        return sum(self._objective_bound_edge_cost(e, f, explained.get(e, 0)) for e, f in flows.items())
+
+    def _objective_bound_greedy_trusts_none(self) -> bool:
+        """
+        The depth gate: whether the plain greedy U (see `_objective_bound_plain_greedy_upper_bound`) trusts no edge.
+        Only a time-saving decision: skipping the optimization is always exact.
+        """
+        upper_bound = self._objective_bound_plain_greedy_upper_bound()
+        return upper_bound is None or len(self._objective_bound_trusted_edges_for(upper_bound)) == 0
 
     def _apply_objective_bound_trusted_edges(self):
         """
@@ -1153,10 +1160,27 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         return self.solution_weights_superset is None
 
     def _objective_bound_trusted_edges_are_used(self) -> bool:
-        # The safe paths/sequences use the trusted edges (not with given weights); also a given-weights safety, if any
+        # The safe paths/sequences use the trusted edges (not with given weights); the given-weights safety (R_agg) uses
+        # U (its default None may turn it on, with integer weights)
         return self.given_weights is None and bool(
             self.optimize_with_safe_sequences or self.optimize_with_safe_paths
-            or getattr(self, "optimize_with_given_weights_safety", False))
+            or (getattr(self, "optimize_with_given_weights_safety", False) is not False and self.weight_type == int))
+
+    def _given_weights_safety_default(self) -> tuple:
+        """
+        The rule of `optimize_with_given_weights_safety = None` (as the auto mode of the development version): on iff
+        the plain greedy U (see `_objective_bound_plain_greedy_upper_bound`) is positive (a gap to the lower bound 0)
+        and the edges it trusts are at most half of the edges (otherwise the safe sequences of T(U) fix most of it).
+        """
+        from flowpaths.utils import givenweightssafety as gws
+        upper_bound = self._objective_bound_plain_greedy_upper_bound()
+        if upper_bound is None or not upper_bound > 0:
+            return False, f"plain greedy U = {upper_bound} (no gap)"
+        m = sum(1 for e in self.G.edges() if e[0] != self.G.source and e[1] != self.G.sink)
+        fraction = len(self._objective_bound_trusted_edges_for(upper_bound)) / max(1, m)
+        if fraction > gws.MAX_TRUSTED_FRACTION:
+            return False, f"|T(U)|/m = {fraction:.3g} > {gws.MAX_TRUSTED_FRACTION} (plain greedy U = {upper_bound})"
+        return True, f"plain greedy U = {upper_bound} > 0, |T(U)|/m = {fraction:.3g} <= {gws.MAX_TRUSTED_FRACTION}"
 
     def _objective_bound_cover_every_edge(self) -> bool:
         return self.cover_every_edge

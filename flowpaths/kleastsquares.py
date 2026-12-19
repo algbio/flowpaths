@@ -672,22 +672,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             ub=float("inf"),
             var_type="continuous",
         )
-        min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
-        integer_lattice = self.weight_type == int and all(float(weight).is_integer() for weight in (self.solution_weights_superset or []))
         num_tangents = 0
         for (u, v) in representatives:
-            spec = self.least_squares_breakpoints
-            if isinstance(spec, dict):
-                spec = spec.get((u, v), None)
-            breakpoints = lsutils.residual_breakpoints(
-                flow=self.G[u][v][self.flow_attr],
-                lo=residual_ranges[(u, v)][0],
-                hi=residual_ranges[(u, v)][1],
-                spec=spec,
-                min_step=min_step,
-                integer_lattice=integer_lattice,
-                caller=__name__,
-            )
+            breakpoints = self._get_residual_breakpoints(u, v, residual_ranges[(u, v)])
             num_tangents += self.solver.add_square_outer_approximation_constraints(
                 x=self.residual_vars[(u, v)],
                 t=self.squared_residual_vars[(u, v)],
@@ -696,6 +683,52 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             )
         self.solve_statistics["pwl_tangents"] = num_tangents
         utils.logger.debug(f"{__name__}: added {num_tangents} tangent constraints for the piecewise-linear approximation of {len(representatives)} squares")
+
+    def _get_residual_breakpoints(self, u, v, residual_range) -> list:
+        """The breakpoints of the piecewise-linear approximation of the square of the residual of edge (u, v)."""
+        spec = self.least_squares_breakpoints
+        if isinstance(spec, dict):
+            spec = spec.get((u, v), None)
+        return lsutils.residual_breakpoints(
+            flow=self.G[u][v][self.flow_attr],
+            lo=residual_range[0],
+            hi=residual_range[1],
+            spec=spec,
+            min_step=lsutils.geometric_min_step(self.weight_type, self.max_flow_value),
+            integer_lattice=self.weight_type == int and all(float(weight).is_integer() for weight in (self.solution_weights_superset or [])),
+            caller=__name__,
+        )
+
+    def _given_weights_safety_instance(self):
+        """
+        The instance of the given-weights safety (see `flowpaths/utils/givenweightssafety.py`, kind `"ls"`): the terms
+        $(f_e, c_e)$ of the edges, with the quadratic budget for the exact model, and with the tangents of this model's
+        piecewise-linear approximation otherwise (so that R_agg is a relaxation of the model that is solved). The upper
+        bound U is that of the objective-bound heuristics (shared with the trusted edges).
+        """
+        from flowpaths.utils import givenweightssafety as gws
+        U = self.solve_statistics.get("objective_upper_bound")
+        if U is None:
+            return "no objective upper bound (see optimize_with_objective_bound_trusted_edges)"
+        basic = set(self.edge_indexes_basic)
+
+        def term(e):
+            if e not in basic:
+                return None
+            f, c = self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)
+            if self.exact:
+                return (f, c, None)
+            return (f, c, self._get_residual_breakpoints(e[0], e[1], self._get_residual_range(e[0], e[1])))
+
+        terms = gws.model_terms(self, term)
+        constraints = gws.model_subpath_constraints(self)
+        return dict(
+            kind="ls", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
+            heuristic=gws.objective_bound_heuristic(self, U), penalties=gws.model_penalties(self),
+            subpath_constraints=constraints, min_weight=self._get_subpath_constraints_min_weight(int),
+            exact_quadratic=self.exact, weight_ub=self.w_max,
+            cover_edges={edge for edge, ts in terms.items() if any(term[0] > 0 for term in ts)},
+        )
 
     def _encode_objective(self):
         # Create binary variables to track if each additional edge is used by at least one path
