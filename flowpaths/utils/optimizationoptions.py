@@ -51,6 +51,8 @@ OPTIMIZATION_OPTIONS = {
     "mfdw_time_limit",
     "optimize_with_catfish",
     "catfish_time_limit",
+    "optimize_with_fdsc_heuristic",
+    "fdsc_heuristic_time_limit",
     "optimize_with_restricted_weights_probe",
     "restricted_weights_set",
     "restricted_weights_time_fraction",

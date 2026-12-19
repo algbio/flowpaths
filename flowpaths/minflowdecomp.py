@@ -14,6 +14,7 @@ from flowpaths.utils import catfishheuristic
 from flowpaths.utils import restrictedweights
 from flowpaths.utils import splitweights
 from flowpaths.utils import splitfreecover
+from flowpaths.utils import fdscheuristic
 import copy
 import math
 
@@ -82,11 +83,19 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # (optimize_with_anchored_split). Gate as the split weights (also no ignored edges, conserved integer flows).
     use_mandatory_free_lowerbound = None
     optimize_with_anchored_split = None
+    # With contiguous subpath constraints of full coverage and integer weights, the bridge reduction of Williams,
+    # Tomescu and Mumey (TCBB 2023; flowpaths/utils/fdscheuristic.py: the constraints merged into runs, replaced by
+    # bridges, reweighted, decomposed by the greedy and by catfish) gives a decomposition satisfying the constraints,
+    # an upper bound of the loop over k (optimize_with_fdsc_heuristic; catfish and MFDW do not apply there). None:
+    # applied with subpath constraints, integer weights, full coverage, subpath_constraints_min_weight None or <= 1 and
+    # no ignored edges; True: the same; False: never. fdsc_heuristic_time_limit: seconds (within the time limit).
+    optimize_with_fdsc_heuristic = None
+    fdsc_heuristic_time_limit = 5
     # The producers of upper bounds run before the loop over k, in this order (names of methods without arguments).
     # Each may register a decomposition with _add_incumbent; the loop accepts the one with fewest paths as soon as k
     # reaches its number of paths (no decomposition with fewer paths exists then). MFDW runs last: it searches only
     # below the decompositions registered before it, and uses the weights of catfish.
-    _upper_bound_providers = ("_solve_with_catfish", "_solve_with_mfdw")
+    _upper_bound_providers = ("_solve_with_catfish", "_solve_with_fdsc_heuristic", "_solve_with_mfdw")
 
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
@@ -528,6 +537,61 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             utils.logger.warning(f"{__name__}: the catfish heuristic found fewer paths than the lower bound {lowerbound}, for graph id = {utils.fpid(self.G)}")
         self._catfish_model = model
         self._add_incumbent("catfish", model)
+
+    def _subpath_constraints_full_coverage(self) -> bool:
+        """Whether a solution must contain every subpath constraint whole: coverage 1, or length coverage 1 with
+        positive lengths (a zero-length edge of a constraint need not be covered)."""
+        if self.subpath_constraints_coverage_length is None:
+            return self.subpath_constraints_coverage == 1
+        if self.subpath_constraints_coverage_length != 1:
+            return False
+        return all(float(self.G[u][v].get(self.length_attr, 1)) > 0 for c in self.subpath_constraints for u, v in c)
+
+    def _solve_with_fdsc_heuristic(self):
+        """
+        The upper-bound provider of `optimize_with_fdsc_heuristic`: with contiguous subpath constraints of full coverage,
+        integer weights (a constraint covered by a path of weight >= 1), no ignored edges and a conserved integer flow,
+        the better decomposition of the bridge reduction decomposed by the greedy and by catfish
+        (`fdscheuristic.FDSCHeuristicModel`), within `fdsc_heuristic_time_limit` seconds and the remaining time. It
+        satisfies the constraints, so the loop over k accepts it when k reaches its number of paths. The decision is
+        in `solve_statistics["fdsc_heuristic"]`, the heuristic's statistics in `fdsc_heuristic_*`.
+        """
+        option = self.optimization_options.get("optimize_with_fdsc_heuristic", MinFlowDecomp.optimize_with_fdsc_heuristic)
+
+        def decide(decision):
+            self._bounds_statistics["fdsc_heuristic"] = decision
+            utils.logger.info(f"{__name__}: FDSC bridge heuristic {decision}")
+
+        if option not in (None, True, False):
+            raise ValueError(f"optimize_with_fdsc_heuristic must be None, True or False, not {option!r}")
+        if option is False:
+            return decide("off: optimize_with_fdsc_heuristic = False")
+        if len(self.subpath_constraints) == 0:
+            return decide("off: no subpath constraints")
+        if self.weight_type is not int:
+            return decide("off: weight_type is not int")
+        min_weight = self.subpath_constraints_min_weight
+        if not self._subpath_constraints_full_coverage() or (min_weight is not None and not 0 < min_weight <= 1):
+            return decide("off: partial coverage or minimum weight > 1")
+        if len(self.edges_to_ignore) > 0:
+            return decide("off: ignored edges")
+        remaining_time = self.time_limit - self.solve_time_elapsed
+        time_limit = self.optimization_options.get("fdsc_heuristic_time_limit", MinFlowDecomp.fdsc_heuristic_time_limit)
+        time_limit = remaining_time if time_limit is None else min(time_limit, remaining_time)
+        if time_limit <= 0:
+            return decide("off: time limit reached")
+        try:
+            model = fdscheuristic.FDSCHeuristicModel(self.G, self.flow_attr, self.subpath_constraints,
+                                                     time_limit=time_limit)
+        except (ValueError, KeyError) as e:  # gapped constraints, flow not conserved or not integer, ...
+            return decide(f"off: {e}")
+        decide("on")
+        model.solve()
+        self._bounds_statistics.update(model.solve_statistics)
+        if not model.is_solved():
+            return
+        utils.logger.info(f"{__name__}: the FDSC bridge heuristic found a decomposition with {len(model.get_solution()['paths'])} paths satisfying the subpath constraints")
+        self._add_incumbent("fdsc_heuristic", model)
 
     def _restricted_weights_probe_applies(self) -> bool:
         """The gate of `optimize_with_restricted_weights_probe` (that of `_heuristic_upper_bound_gate`, and integer
