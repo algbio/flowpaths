@@ -35,7 +35,9 @@ def resolve_exact(exact, solver_options: dict, caller: str) -> bool:
     - `exact=True`: requires Gurobi, raises `ValueError` otherwise.
     - `exact=False`: always use the piecewise-linear approximation (also with Gurobi).
     """
-    external_solver = (solver_options or {}).get("external_solver", "highs")
+    # the default backend is the one SolverWrapper uses (its class attribute, which users can change)
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    external_solver = (solver_options or {}).get("external_solver", SolverWrapper.external_solver)
     if exact is None:
         return external_solver == "gurobi"
     if not isinstance(exact, bool):

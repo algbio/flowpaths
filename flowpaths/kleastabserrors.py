@@ -743,5 +743,23 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         return edge_errors_obj + additional_edges_obj
     
     def get_lowerbound_k(self):
-
-        return 1
+        """
+        A lower bound on the number of paths of a feasible solution, computed once and cached. With `cover_every_edge`,
+        every non-ignored, non-additional edge (zero-flow ones included) must be covered, so this is the width of these
+        edges (with the subpath constraints); otherwise 1. Used by [NumPathsOptimization](numpathsoptimization.md) to
+        start its loop over k at a feasible k.
+        """
+        if not getattr(self, "cover_every_edge", False):
+            return 1
+        if self._lowerbound_k is None:
+            self._lowerbound_k = max(1, self.G.get_width(
+                edges_to_ignore=list(set(self.edges_to_ignore) | set(self.additional_edges)),
+                subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
+                subpath_constraints_coverage=self.subpath_constraints_coverage,
+                subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
+                length_attr=self.length_attr,
+                solver_options=getattr(self, "solver_options", None),
+                # a lower bound is enough here (E57)
+                on_failure="lower_bound",
+            ))
+        return self._lowerbound_k

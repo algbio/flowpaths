@@ -760,3 +760,42 @@ def test_cycles_float_weight_below_one(gurobi):
     assert model.is_solved()
     assert model.get_objective_value() < TOL
     assert model.get_solution()["walks"] == [["s", "a", "b", "a", "b", "t"]]
+
+
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
+def test_cover_every_edge_lowerbound_k(request, solver, cls):
+    """With cover_every_edge, get_lowerbound_k() is the width of all the (non-ignored) edges, zero-flow ones included,
+    so NumPathsOptimization starts at a feasible k; the solution covers every edge (dev/all 7be9459)."""
+    if solver == "gurobi":
+        request.getfixturevalue("gurobi")
+    so = HIGHS if solver == "highs" else GUROBI
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 6), ("s", "b", 4), ("a", "t", 5), ("b", "t", 5), ("a", "b", 0), ("s", "t", 1)]:
+        G.add_edge(u, v, flow=f)
+    kw = dict(weight_type=int, cover_every_edge=True, solver_options=dict(so))
+    if cls is fp.kLeastSquares:
+        kw["exact"] = False
+    m = cls(G, "flow", k=4, **kw)
+    assert m.get_lowerbound_k() == 4
+    assert m.solve()
+    sol = m.get_solution(remove_empty_paths=False)
+    covered = {e for p in sol["paths"] for e in zip(p[:-1], p[1:])}
+    assert covered == set(G.edges())
+    m3 = cls(G, "flow", k=3, **kw)
+    m3.solve()
+    assert not m3.is_solved()
+    # without cover_every_edge the lower bound stays 1
+    assert cls(G, "flow", k=2, weight_type=int, solver_options=dict(so)).get_lowerbound_k() == 1
+    npo = fp.NumPathsOptimization(model_type=cls, stop_on_delta_rel=0.3, G=G, flow_attr="flow", **kw)
+    assert npo.solve()
+    assert len(npo.get_solution(remove_empty_paths=False)["paths"]) >= 4
+
+
+def test_resolve_exact_uses_the_default_backend(monkeypatch):
+    """exact=None without external_solver resolves against SolverWrapper's default backend, not a hard-coded "highs"
+    (dev/all f3bc4af)."""
+    assert lsutils.resolve_exact(None, {}, "test") is False
+    monkeypatch.setattr(sw.SolverWrapper, "external_solver", "gurobi")
+    assert lsutils.resolve_exact(None, {}, "test") is True
+    assert lsutils.resolve_exact(None, {"external_solver": "highs"}, "test") is False
