@@ -5,7 +5,8 @@ DAGs ([`AbstractPathModelDAG`](abstract-path-model.md)) and on graphs with cycle
 
 ## The rows
 
-Let $x(e, i)$ be the edge variables of path (walk) $i$ on the graph `self.G` of the model: binary for paths, integer
+Let $x(e, i)$ be the edge variables of path (walk) $i$ on the model graph `self.G_model` (`self.G`, or its unitig
+contraction): binary for paths, integer
 multiplicities in $\\{0, \\dots, M_e\\}$ for walks. A *product family* is a set of variables
 $\\pi(e, i) = c_i \\cdot x(e, i)$, one per edge $e$ and layer $i$, for a per-layer value $c_i \\geq 0$, e.g. the path
 weight $w_i$ (every model with weights), or the slack $\\rho_i$ of kMinPathError. In every integer solution,
@@ -172,7 +173,8 @@ class ProductFlowConservationMixin:
         self._product_flow_conservation_done = True
         if not self._resolve_product_flow_conservation():
             return
-        G = self.G
+        # the rows are on the model graph (the graph of the edge variables: self.G, or its unitig contraction)
+        G = getattr(self, "G_model", self.G)
         allows_empty = self._product_flow_conservation_allows_empty()
         applied = []
         for name, fam in self._product_flow_conservation_families().items():

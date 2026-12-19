@@ -234,7 +234,7 @@ def test_zeros_match_model(seed):
     k = fp.stDAG(G).get_width() + 1
     m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, solver_options=HIGHS,
                        optimization_options={"optimize_with_greedy": False})
-    cp = ss.ListCompatibility(m.G, m.paths_to_fix)
+    cp = ss.ListCompatibility(m.G_model, m.paths_to_fix)
     for i in range(min(k, len(m.paths_to_fix))):
         assert cp.zeros(i) == sum(1 for (u, v, j) in m.edges_set_to_zero if j == i)
 
@@ -244,7 +244,7 @@ def test_zeros_match_walk_model(seed):
     G, _ = random_cyclic_graph(seed)
     m = fp.kFlowDecompCycles(G, flow_attr="flow", k=4, weight_type=int, solver_options=HIGHS,
                              optimization_options={"safe_lists_selection": "incompatible_lex"})
-    cp = ss.ListCompatibility(m.G, m.walks_to_fix)
+    cp = ss.ListCompatibility(m.G_model, m.walks_to_fix)
     for i in range(min(4, len(m.walks_to_fix))):
         assert cp.zeros(i) == sum(1 for (u, v, j) in m.edges_set_to_zero if j == i)
 
@@ -259,7 +259,7 @@ def test_exact_at_least_antichain_on_models():
             m = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, solver_options=HIGHS,
                                optimization_options={"optimize_with_greedy": False, "safe_lists_selection": method})
             counts[method] = len(m.paths_to_fix)
-            cp = ss.ListCompatibility(m.G, m.paths_to_fix)
+            cp = ss.ListCompatibility(m.G_model, m.paths_to_fix)
             assert all(not cp.compatible(a, b) for a, b in itertools.combinations(range(len(m.paths_to_fix)), 2))
         assert counts["incompatible_count"] >= counts["largest_antichain"]
         assert counts["incompatible_count"] >= counts["antichain"]
@@ -433,7 +433,7 @@ def test_largest_antichain_alias():
     b = fp.kFlowDecomp(G, flow_attr="flow", k=k, weight_type=int, solver_options=HIGHS,
                        optimization_options={"optimize_with_greedy": False, "safe_lists_selection": "largest_antichain"})
     assert a.safe_lists_selection == b.safe_lists_selection == "largest_antichain"
-    strip = lambda m: [[e for e in p if e[0] != m.G.source and e[1] != m.G.sink] for p in m.paths_to_fix]
+    strip = lambda m: [[e for e in p if e[0] != m.G_model.source and e[1] != m.G_model.sink] for p in m.paths_to_fix]
     assert strip(a) == strip(b)
     assert "optimize_with_safety_from_largest_antichain" in b.solve_statistics["optimizations_applied"]
     # the explicit selection wins over the older option

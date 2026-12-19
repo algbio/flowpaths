@@ -161,7 +161,9 @@ def test_models_same_optimum(seed, so):
                     optimization_options=dict(opts), solver_options=so)
             m.solve()
             assert m.is_solved() and m.is_valid_solution()
-            objs.append(m.get_objective_value())
+            # with HiGHS, kLeastSquares minimizes a piecewise-linear approximation of the squares: its optimum is
+            # unique, but the exact objective of the returned solution may differ between optimal solutions
+            objs.append(m.solver.get_objective_value() if cls is fp.kLeastSquares else m.get_objective_value())
             stats = m.solve_statistics["constraint_gap_filling"]
             if opts is OFF:
                 assert stats["decision"] == "given: off"

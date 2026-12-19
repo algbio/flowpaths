@@ -390,8 +390,8 @@ def test_pfc_rows(solver):
         for fam in families:
             for i in range(m.k):
                 assert f"pfc_{fam}_src_i={i}" in names, (type(m).__name__, fam, i)
-                for v in m.G.nodes():
-                    if v not in (m.G.source, m.G.sink):
+                for v in m.G_model.nodes():
+                    if v not in (m.G_model.source, m.G_model.sink):
                         assert f"pfc_{fam}_v={v}_i={i}" in names, (type(m).__name__, fam, v, i)
         m = type(m)(G if not isinstance(m, fp.kMinPathErrorCycles) else C, flow_attr="flow", k=2, optimization_options=OFF,
                     solver_options=_so(solver))

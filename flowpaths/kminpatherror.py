@@ -4,6 +4,7 @@ import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import contraction
 import copy
 
 
@@ -11,6 +12,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
     # safe_lists_selection is given (see flowpaths/utils/safeselection.py)
     safe_lists_selection_default = "incompatible_lex"
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -483,13 +487,12 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     name=f"scaled_slack_i{i}",
                 )
                         
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        for u, v in self.G_model.edges():
+            # The (flow value, error scaling) pairs of the edges of self.G attached to the edge (u,v) of the model graph
+            # (see _contract_graph()) that have an error term; without contraction, only (u,v) itself
+            error_terms = self._get_error_terms_of_model_edge((u, v))
+            if len(error_terms) == 0:
                 continue
-            if (u, v) in self.additional_edges:
-                continue
-            f_u_v = data[self.flow_attr]
-            edge_error_scaling_u_v = self.edge_error_scaling.get((u, v), 1)
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
@@ -524,18 +527,40 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
             #   * edge_error_scale_u_v 
             #   <= sum(self.gamma_vars[(u, v, i)] for i in range(self.k))
+            # for every edge of self.G attached to (u, v). Since all these rows have the same right-hand side,
+            # we keep only the rows whose left-hand side is not dominated by another one (see undominated_error_lines);
+            # with error scaling 1, these are the rows of the largest and of the smallest flow value.
+            self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)))
+
+    def _add_error_rows(self, u, v, i, error_terms: list, explained_flow):
+        # The rows |f - explained flow| * c <= sum_i gamma(u, v, i), for the undominated (f, c) of error_terms
+        # (explained_flow() builds the expression of the explained flow of the model edge (u, v); i only names the rows)
+        decreasing_terms, increasing_terms = contraction.undominated_error_lines(error_terms)
+        for index, (f_u_v, edge_error_scaling_u_v) in enumerate(decreasing_terms):
             self.solver.add_constraint(
-                (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+                (f_u_v - explained_flow())
                 * edge_error_scaling_u_v
                 <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
-                name=f"9aa_u={u}_v={v}_i={i}",
+                name=f"9aa_u={u}_v={v}_i={i}" if index == 0 else f"9aa_u={u}_v={v}_i={i}_{index}",
             )
+        for index, (f_u_v, edge_error_scaling_u_v) in enumerate(increasing_terms):
             self.solver.add_constraint(
-                (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+                (f_u_v - explained_flow())
                 * edge_error_scaling_u_v
                 >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
-                name=f"9ab_u={u}_v={v}_i={i}",
+                name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
             )
+
+    def _get_error_terms_of_model_edge(self, edge) -> list:
+        """
+        The pairs (flow value, error scaling factor) of the edges of self.G attached to the edge of the model graph
+        (see `_contract_graph()`) that have an error term (they are not ignored, nor additional edges).
+        """
+        return [
+            (self.G.edges[original_edge][self.flow_attr], self.edge_error_scaling.get(original_edge, 1))
+            for original_edge in self.contraction.get_terms(edge)
+            if original_edge not in self.edges_to_ignore and original_edge not in self.additional_edges
+        ]
 
     def _sound_slack_bounds(self, weight_ub: float) -> tuple:
         """
@@ -639,14 +664,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                     name=f"scaled_slack_i{i}",
                 )
                         
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        for u, v in self.G_model.edges():
+            # The (flow value, error scaling) pairs of the edges attached to (u,v) (see _encode_minpatherror_decomposition())
+            error_terms = self._get_error_terms_of_model_edge((u, v))
+            if len(error_terms) == 0:
                 continue
-            if (u, v) in self.additional_edges:
-                continue
-
-            f_u_v = data[self.flow_attr]
-            edge_error_scaling_u_v = self.edge_error_scaling.get((u, v), 1)
 
             # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
@@ -670,25 +692,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
             #   * edge_error_scale_u_v 
             #   <= sum(self.gamma_vars[(u, v, i)] for i in range(self.k))
-            self.solver.add_constraint(
-                (f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k))) 
-                * edge_error_scaling_u_v
-                <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
-                name=f"9aa_u={u}_v={v}_i={i}",
-            )
-            self.solver.add_constraint(
-                (f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k))) 
-                * edge_error_scaling_u_v
-                >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
-                name=f"9ab_u={u}_v={v}_i={i}",
-            )
+            # (only the undominated rows, see _encode_minpatherror_decomposition())
+            self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(
+                self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)))
         
         # We state that at most self.original_k paths can be used
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
             name="max_paths_original_k_paths",
@@ -696,10 +709,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def _encode_objective(self):
 
+        # One variable "used" for all the additional edges attached to the same edge of the model graph (see
+        # contraction.get_additional_edge_groups(); without contraction, every additional edge is its own group)
+        self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
+            self.contraction, self.additional_edges)
         self.additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
             self.additional_edges_used_vars = self.solver.add_variables(
-                self.additional_edges,
+                [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
                 ub=1,
@@ -707,10 +724,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             )
 
             # Each additional edge is counted at most once in objective even if used by many paths.
-            for (u, v) in self.additional_edges:
+            for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[(u, v)] >= self.edge_vars[(u, v, i)],
+                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
@@ -718,7 +735,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.solver.quicksum(self.path_slacks_vars[(i)] for i in range(self.k))
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                self.additional_edges_used_vars[(u, v)] for (u, v) in self.additional_edges
+                self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
         )
@@ -960,7 +978,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
             additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
             objective_value += self.additional_edges_lambda * sum(
-                additional_edges_used_sol[(u, v)]
+                additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges
             )
 
@@ -974,6 +992,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         on = self.original_k > width
         return on, f"kMinPathError: k = {self.original_k} {'>' if on else '<='} width = {width}"
 
+    def _input_subpath_constraints(self) -> list:
+        return self.subpath_constraints[:getattr(self, "num_input_subpath_constraints", len(self.subpath_constraints))]
+
     def get_lowerbound_k(self):
 
         if self._lowerbound_k != None:
@@ -982,7 +1003,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # Only the edges that are not ignored and have non-zero flow must be covered by some path
         self._lowerbound_k = self.G.get_width(
             edges_to_ignore=self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr),
-            subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
+            # (the input subpath constraints: safe lists appended as constraints are on the model graph)
+            subpath_constraints=self._input_subpath_constraints() or None,
             subpath_constraints_coverage=self.subpath_constraints_coverage,
             subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
             length_attr=self.length_attr,

@@ -79,18 +79,21 @@ def resolve_method(optimization_options: dict, model_default: str, model_name: s
 
 
 def select_from_pool(G: nx.DiGraph, safe_lists: list, initial: list, method: str, with_zeros: bool,
-                     time_limit: float = None, stats: dict = None) -> list:
+                     time_limit: float = None, stats: dict = None, lengths: list = None) -> list:
     """
     The indices of the safe lists of `safe_lists` (lists of edges of `G`, the graph of the model, with its source and
     sink) to fix to distinct layers, chosen with the exact `method` (one of `EXACT_METHODS`, see `select`), started from
     the indices `initial` (the antichain selection; pairwise incompatible) and never worse than them. Empty lists fix
     nothing and are not chosen. `with_zeros`: whether the model fixes to 0 the edges outside the corridor of a list.
+    `lengths[i]`: the length of list i (default: its number of edges; with the unitig contraction, its number of edges
+    of the uncontracted graph), which breaks the ties.
     """
     nonempty = [i for i, safe_list in enumerate(safe_lists) if len(safe_list) > 0]
     local = {i: a for a, i in enumerate(nonempty)}
     lists = [safe_lists[i] for i in nonempty]
     cp = ListCompatibility(G, lists)
-    selected = select(cp, method, [len(safe_list) for safe_list in lists], with_zeros,
+    list_lengths = [len(safe_list) for safe_list in lists] if lengths is None else [lengths[i] for i in nonempty]
+    selected = select(cp, method, list_lengths, with_zeros,
                       [local[i] for i in initial if i in local], time_limit=time_limit, stats=stats)
     return [nonempty[a] for a in selected]
 

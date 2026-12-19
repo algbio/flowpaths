@@ -35,6 +35,8 @@ OPTIMIZATION_OPTIONS = {
     # AbstractPathModelDAG and AbstractWalkModelDiGraph (flowpaths/utils/productflowconservation.py)
     "optimize_with_product_flow_conservation",
     "product_flow_conservation_families",
+    # AbstractPathModelDAG and AbstractWalkModelDiGraph, for the models supporting it (flowpaths/utils/contraction.py)
+    "optimize_with_unitig_contraction",
     # kPathCover (and thus MinPathCover)
     "optimize_with_min_flow_cover",
     # kFlowDecomp (and thus MinFlowDecomp)

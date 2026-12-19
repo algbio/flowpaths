@@ -40,7 +40,7 @@ class WeightProductMixin:
                                product_ub=None, integer_ub=None, is_path_weight: bool = True,
                                fixed_name: str = None, product_family: str = None) -> bool:
         """
-        Encodes `product_var == weight_var * edge_vars[(u, v, i)]` on the edge `(u, v)` of `self.G`, for path/walk `i`:
+        Encodes `product_var == weight_var * edge_vars[(u, v, i)]` on the edge `(u, v)` of the model graph `self.G_model`, for path/walk `i`:
 
         - `product_var == 0` if `(u, v, i)` is in `self.edges_set_to_zero`, and `product_var == weight_var` if it is in
           `self.edges_set_to_one` (constraint name `fixed_name`, by default `i={i}_u={u}_v={v}_10b`);

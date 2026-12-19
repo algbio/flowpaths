@@ -7,6 +7,9 @@ import copy
 import time
 
 class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
+    supports_contraction = True
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -235,10 +238,12 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         # Upper bounds on the pi vars: with optimize_with_tight_weight_bounds, pi_vars[(u,v,i)] <= f(u,v) for the edges
         # (u,v) that are not ignored, since the pi vars of an edge are non-negative and sum up to its flow value.
-        self.pi_ubs = {
-            (u, v, i): (self.G[u][v][self.flow_attr] if self.optimize_with_tight_weight_bounds and (u, v) not in self.edges_to_ignore else self.w_max)
-            for (u, v, i) in self.edge_indexes
+        # (on the model graph, the smallest flow value of the edges attached to the model edge, see _contract_graph())
+        model_edge_pi_ubs = {
+            edge: (min(values) if self.optimize_with_tight_weight_bounds and len(values) > 0 else self.w_max)
+            for edge, values in ((edge, self._get_flow_values_of_model_edge(edge)) for edge in self.G_model.edges())
         }
+        self.pi_ubs = {(u, v, i): model_edge_pi_ubs[(u, v)] for (u, v, i) in self.edge_indexes}
 
         # pi vars 
         self.pi_vars = self.solver.add_variables(
@@ -260,10 +265,13 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
         # We encode that for each edge (u,v), the sum of the weights of the paths going through the edge is equal to the flow value of the edge.
-        for u, v, data in self.G.edges(data=True):
-            if (u, v) in self.edges_to_ignore:
+        # The model is built on the edges of the model graph self.G_model (see _contract_graph());
+        # each of them gets the equalities of the edges of self.G attached to it.
+        for u, v in self.G_model.edges():
+            flow_values = self._get_flow_values_of_model_edge((u, v))
+            if len(flow_values) == 0:
                 continue
-            f_u_v = data[self.flow_attr]
+            f_u_v = min(flow_values)
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
@@ -274,7 +282,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"i={i}_u={u}_v={v}_10",
-                    integer_ub=self.edge_upper_bounds[(u, v)],
+                    integer_ub=self.edge_upper_bounds_model[(u, v)],
                 )
                 # (core helper, flowpaths/utils/weightproducts.py: it handles the edges fixed by safety)
                 if encoded_product and self.optimize_with_tight_weight_bounds:
@@ -284,10 +292,27 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                         name=f"i={i}_u={u}_v={v}_10_pi_ub",
                     )
 
-            self.solver.add_constraint(
-                self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
-                name=f"i={i}_u={u}_v={v}_10d",
-            )
+            # With contraction, the edges attached to (u,v) could have different flow values (with ignored edges, the
+            # flow need not be conserved); then there is no solution, exactly as without contraction.
+            for index, f_u_v in enumerate(flow_values):
+                self.solver.add_constraint(
+                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    name=f"i={i}_u={u}_v={v}_10d" if index == 0 else f"i={i}_u={u}_v={v}_10d_{index}",
+                )
+
+    def _get_flow_values_of_model_edge(self, edge) -> list:
+        """
+        The distinct flow values of the edges of self.G (not ignored) attached to the edge of the model graph
+        (see `_contract_graph()`). Without contraction, this is the flow value of the edge itself, unless it is ignored.
+        """
+        flow_values = []
+        for original_edge in self.contraction.get_terms(edge):
+            if original_edge in self.edges_to_ignore:
+                continue
+            f = self.G.edges[original_edge][self.flow_attr]
+            if f not in flow_values:
+                flow_values.append(f)
+        return flow_values
 
     def _encode_given_weights(self):
 
@@ -312,8 +337,13 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 name=f"given_weight_{i}",
             )
 
+        # We minimize the total number of edges of the walks (an edge of the model graph stands for as many edges as its expansion)
+        expansion_lengths = {edge: len(self.contraction.get_expansion(edge)) for edge in self.G_model.edges()}
         self.solver.set_objective(
-            self.solver.quicksum(self.edge_vars[(u, v, i)] for u, v in self.G.edges() for i in range(self.k)),
+            self.solver.quicksum(
+                self.edge_vars[(u, v, i)] * expansion_lengths[(u, v)] if expansion_lengths[(u, v)] != 1 else self.edge_vars[(u, v, i)]
+                for u, v in self.G_model.edges() for i in range(self.k)
+            ),
             sense="minimize",
         )
 

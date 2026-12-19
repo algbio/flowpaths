@@ -229,6 +229,29 @@ Read-pair constraints (pairs of nodes) are often implied. On splicing graphs of 
 implied, and the closure solved 98 instead of 95 instances, 1.26&times; faster (geometric mean), with at most 0.11 s of
 preprocessing.
 
+### 2.5c Unitig contraction (DAGs and graphs with cycles)
+
+Read by [AbstractPathModelDAG](abstract-path-model.md) and [AbstractWalkModelDiGraph](abstract-walk-model.md), for the
+models that support it: `kFlowDecomp` (and thus `MinFlowDecomp`), `kLeastAbsErrors`, `kMinPathError`, `kLeastSquares`,
+`kFlowDecompCycles` (and thus `MinFlowDecompCycles`), `kLeastAbsErrorsCycles` and `kMinPathErrorCycles`. The other
+models ignore it.
+
+The key `"optimize_with_unitig_contraction"` (default `None`; also `True`, `False`) builds the (M)ILP on the *contracted*
+graph, in which every maximal chain of nodes with in-degree and out-degree 1 (a unitig) becomes a single edge: one
+variable per unitig and path (walk) instead of one per edge (`flowpaths/utils/contraction.py`). Every path (walk) of the
+original graph uses either all the edges of a unitig or none, so the contraction is **exact**: the terms of the edges of
+a unitig are kept on its model edge (one flow equality per distinct flow value; error variables shared by the edges with
+the same flow value and scaling, with the summed scaling factor; for `kMinPathError` only the undominated error lines),
+and the subpath (subset) constraints, the trusted edges, the safe paths and the edge lengths are mapped to the model
+edges. A chain parallel to another edge (or from the global source to the global sink) keeps its first internal node,
+so that no parallel edge is created. The solution paths (walks) are expanded back to the original graph.
+
+With `None` the contraction is applied only if it removes some edge and keeps at most 99% of the edges (60% for
+`kLeastSquares`); `True` applies it
+whenever it removes some edge; `False` never. The decision, the kept fraction, the numbers of nodes and edges before
+and after, and the time are in `solve_statistics["unitig_contraction"]`. With the contraction on, the attributes of the
+(M)ILP variables (for example `edge_vars`) are keyed by the edges of the model graph `G_model`, not of `G`.
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

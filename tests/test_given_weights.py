@@ -97,7 +97,7 @@ def reference_objective(cls, G, weights):
         if weight > model.w_max:
             # A path heavier than the upper bound of the weight variables (the maximum flow, for kFlowDecomp) must be empty
             model.solver.add_constraint(
-                model.solver.quicksum(model.edge_vars[(model.G.source, v, i)] for v in model.G.successors(model.G.source)) == 0,
+                model.solver.quicksum(model.edge_vars[(model.G_model.source, v, i)] for v in model.G_model.successors(model.G_model.source)) == 0,
                 name=f"empty_path_i={i}",
             )
         else:
@@ -105,7 +105,7 @@ def reference_objective(cls, G, weights):
     if cls is fp.kFlowDecomp:
         model.solver.set_objective(
             model.solver.quicksum(
-                model.edge_vars[(model.G.source, v, i)] for v in model.G.successors(model.G.source) for i in range(model.k)
+                model.edge_vars[(model.G_model.source, v, i)] for v in model.G_model.successors(model.G_model.source) for i in range(model.k)
             ),
             sense="minimize",
         )

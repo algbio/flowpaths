@@ -6,6 +6,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import contraction
 import copy
 
 
@@ -13,6 +14,12 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
+    # The model supports the unitig contraction (see flowpaths/utils/contraction.py): the path variables and the
+    # products live on the contracted graph, and every edge of G keeps its own residual (the edges of a contracted edge
+    # with the same flow value, error scaling factor and breakpoints share one). By default, it is applied only if it
+    # keeps at most 60% of the edges (above, it was measured not to pay off for this model)
+    supports_contraction = True
+    unitig_contraction_max_kept_fraction = 0.6
 
     def __init__(
         self,
@@ -500,11 +507,47 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
                 raise ValueError(f"objective_upper_bound = {self.objective_upper_bound} is smaller than the minimum possible error of edge ({u},{v}), so it is smaller than the optimum.")
         return lo, hi
 
+    def _compute_residual_groups(self):
+        """
+        Groups the edges of `self.edge_indexes_basic` (those with a term in the objective) by the edge of the model graph
+        to which they are attached (see `_contract_graph()`), by flow value, by error scaling factor and by breakpoints
+        specification: the edges of a group have the same residual in every solution, the same residual range and the
+        same breakpoints, so they share one residual variable (and one squared residual variable), keyed by the first
+        edge of the group (its *representative*), whose coefficient in the objective is the sum of their error scaling
+        factors. Without contraction, every edge is its own group, and the model is the same as without this grouping.
+
+        It sets `self._residual_groups` (a list of tuples `(model edge, representative, sum of the error scaling
+        factors)`), `self._residual_model_edges` (the model edges with at least one group) and
+        `self._residual_representative` (the representative of every edge of `self.edge_indexes_basic`).
+        """
+        basic = set(self.edge_indexes_basic)
+        spec = self.least_squares_breakpoints
+        self._residual_groups, self._residual_representative = [], {}
+        self._residual_model_edges = []
+        for model_edge in self.G_model.edges():
+            by_key = {}
+            for edge in self.contraction.get_terms(model_edge):
+                if edge not in basic:
+                    continue
+                factor = self.edge_error_scaling.get(edge, 1)
+                edge_spec = spec.get(edge, None) if isinstance(spec, dict) else None
+                key = (self.G.edges[edge][self.flow_attr], factor, repr(edge_spec))
+                if key not in by_key:
+                    by_key[key] = [edge, 0]
+                by_key[key][1] += factor
+                self._residual_representative[edge] = by_key[key][0]
+            if len(by_key) > 0:
+                self._residual_model_edges.append(model_edge)
+            for representative, factor in by_key.values():
+                self._residual_groups.append((model_edge, representative, factor))
+
     def _encode_leastsquares_decomposition(self):
 
-        # pi vars from https://arxiv.org/pdf/2201.10923 page 14
+        self._compute_residual_groups()
+
+        # pi vars from https://arxiv.org/pdf/2201.10923 page 14 (on the edges of the model graph with an objective term)
         self.pi_vars = self.solver.add_variables(
-            [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
+            [(u, v, i) for (u, v) in self._residual_model_edges for i in range(self.k)],
             name_prefix="pi",
             lb=0,
             ub=self.w_max,
@@ -521,7 +564,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
 
-        for (u, v) in self.edge_indexes_basic:
+        for (u, v) in self._residual_model_edges:
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
@@ -552,6 +595,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
         self._encode_subpath_constraints_min_weight(self.weight_type, given_weights=self.solution_weights_superset)
 
+        self._compute_residual_groups()
         # With fixed weights, the explained flow of (u,v) is linear in the edge variables
         self._encode_residuals(
             lambda u, v: self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k))
@@ -561,8 +605,8 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         self.solver.add_constraint(
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
             name="max_paths_original_k_paths",
@@ -570,25 +614,28 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
 
     def _encode_residuals(self, explained_flow):
         """
-        Encodes, for every non-ignored edge e = (u,v), the residual variable
-        residual_vars[e] = f_e - explained_flow(u, v), and, if the model is not exact,
+        Encodes, for every group of non-ignored edges (see `_compute_residual_groups()`; without contraction, every
+        non-ignored edge e = (u,v)), with representative e and model edge (a,b), the residual variable
+        residual_vars[e] = f_e - explained_flow(a, b), and, if the model is not exact,
         the variable squared_residual_vars[e], which is at least the tangent line of residual_vars[e]^2 at every breakpoint.
         """
-        residual_ranges = {(u, v): self._get_residual_range(u, v) for (u, v) in self.edge_indexes_basic}
+        representatives = [representative for (_, representative, _) in self._residual_groups]
+        residual_ranges = {(u, v): self._get_residual_range(u, v) for (u, v) in representatives}
 
         self.residual_vars = self.solver.add_variables(
-            self.edge_indexes_basic,
+            representatives,
             name_prefix="res",
-            lb={edge: residual_ranges[edge][0] for edge in self.edge_indexes_basic},
-            ub={edge: residual_ranges[edge][1] for edge in self.edge_indexes_basic},
+            lb={edge: residual_ranges[edge][0] for edge in representatives},
+            ub={edge: residual_ranges[edge][1] for edge in representatives},
             var_type="continuous",
         )
 
-        for (u, v) in self.edge_indexes_basic:
+        for (a, b), (u, v), _ in self._residual_groups:
             # Encoding the error (residual) on the edge (u, v) as the difference between
             # the flow value of the edge and the sum of the weights of the paths that go through it
+            # (through its model edge (a, b), which is (u, v) without contraction)
             self.solver.add_constraint(
-                self.residual_vars[(u, v)] + explained_flow(u, v) == self.G[u][v][self.flow_attr],
+                self.residual_vars[(u, v)] + explained_flow(a, b) == self.G[u][v][self.flow_attr],
                 name=f"res_u={u}_v={v}",
             )
 
@@ -603,7 +650,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         # the time limit, if presolve finds the variable implied integer: the bound overflows its 32-bit cast
         # (HighsRedcostFixing::addRootRedcost), and the loop over the lurking bounds never ends.
         self.squared_residual_vars = self.solver.add_variables(
-            self.edge_indexes_basic,
+            representatives,
             name_prefix="sqres",
             lb=0,
             ub=float("inf"),
@@ -612,7 +659,7 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
         integer_lattice = self.weight_type == int and all(float(weight).is_integer() for weight in (self.solution_weights_superset or []))
         num_tangents = 0
-        for (u, v) in self.edge_indexes_basic:
+        for (u, v) in representatives:
             spec = self.least_squares_breakpoints
             if isinstance(spec, dict):
                 spec = spec.get((u, v), None)
@@ -632,14 +679,18 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
                 name_prefix=f"pwl_u={u}_v={v}",
             )
         self.solve_statistics["pwl_tangents"] = num_tangents
-        utils.logger.debug(f"{__name__}: added {num_tangents} tangent constraints for the piecewise-linear approximation of {len(self.edge_indexes_basic)} squares")
+        utils.logger.debug(f"{__name__}: added {num_tangents} tangent constraints for the piecewise-linear approximation of {len(representatives)} squares")
 
     def _encode_objective(self):
         # Create binary variables to track if each additional edge is used by at least one path
+        # (one variable for all the additional edges attached to the same edge of the model graph, see
+        # contraction.get_additional_edge_groups(); without contraction, every additional edge is its own group)
+        self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
+            self.contraction, self.additional_edges)
         self.additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
             self.additional_edges_used_vars = self.solver.add_variables(
-                self.additional_edges,
+                [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
                 ub=1,
@@ -648,30 +699,30 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
 
             # Add constraints: edge_used[(u, v)] >= edge_vars[(u, v, i)] for all i
             # This ensures that if any path uses the edge, the binary variable is set to 1
-            for u, v in self.additional_edges:
+            for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[(u, v)] >= self.edge_vars[(u, v, i)],
+                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
         if self.exact:
             # Quadratic objective (MIQP), supported by Gurobi
             errors_objective = self.solver.quicksum(
-                self.edge_error_scaling.get((u, v), 1) * self.residual_vars[(u, v)] * self.residual_vars[(u, v)]
-                for (u, v) in self.edge_indexes_basic)
+                factor * self.residual_vars[(u, v)] * self.residual_vars[(u, v)]
+                for (_, (u, v), factor) in self._residual_groups)
         else:
             # Piecewise-linear outer approximation of the quadratic objective
             errors_objective = self.solver.quicksum(
-                self.squared_residual_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1) if self.edge_error_scaling.get((u, v), 1) != 1 else self.squared_residual_vars[(u, v)]
-                for (u, v) in self.edge_indexes_basic)
+                self.squared_residual_vars[(u, v)] * factor if factor != 1 else self.squared_residual_vars[(u, v)]
+                for (_, (u, v), factor) in self._residual_groups)
 
         self.solver.set_objective(
             errors_objective
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                    self.additional_edges_used_vars[(u, v)]
-                    for (u, v) in self.additional_edges
+                    self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                    for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
         )
@@ -680,10 +731,9 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         """
         Adds constraints to ensure that every edge (not in edges_to_ignore, and not in additional_edges) is covered by at least one path.
         """
-        for u, v in self.G.edges():
-            if (u, v) in self.edges_to_ignore:
-                continue
-            if (u, v) in self.additional_edges:
+        for u, v in self.G_model.edges():
+            # The edge of the model graph must be covered if some edge of self.G attached to it must be covered
+            if all(edge in self.edges_to_ignore or edge in self.additional_edges for edge in self.contraction.get_terms((u, v))):
                 continue
 
             # At least one path must cover this edge
@@ -894,11 +944,13 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
 
         for (u, v) in self.edge_indexes_basic:
             residual = self.G[u][v][self.flow_attr] - explained_flows[(u, v)]
-            if abs(residual - residuals_sol[(u, v)]) > tolerance * max(1, num_paths_on_edges[(u, v)]):
+            # (the residual variable of its group, see _compute_residual_groups())
+            residual_sol = residuals_sol[self._residual_representative[(u, v)]]
+            if abs(residual - residual_sol) > tolerance * max(1, num_paths_on_edges[(u, v)]):
                 utils.logger.debug(
                     f"{__name__}: Invalid solution for edge ({u}, {v}): "
                     f"flow value {self.G[u][v][self.flow_attr]} - weight from paths {explained_flows[(u, v)]} "
-                    f"!= residual {residuals_sol[(u, v)]} (tolerance: {tolerance * max(1, num_paths_on_edges[(u, v)])})"
+                    f"!= residual {residual_sol} (tolerance: {tolerance * max(1, num_paths_on_edges[(u, v)])})"
                 )
                 return False
 
@@ -953,7 +1005,8 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         if self._lowerbound_k is None:
             self._lowerbound_k = max(1, self.G.get_width(
                 edges_to_ignore=list(set(self.edges_to_ignore) | set(self.additional_edges)),
-                subpath_constraints=self.subpath_constraints if len(self.subpath_constraints) > 0 else None,
+                # (the input subpath constraints: safe lists appended as constraints are on the model graph)
+                subpath_constraints=self.subpath_constraints[:getattr(self, "num_input_subpath_constraints", len(self.subpath_constraints))] or None,
                 subpath_constraints_coverage=self.subpath_constraints_coverage,
                 subpath_constraints_coverage_length=self.subpath_constraints_coverage_length,
                 length_attr=self.length_attr,

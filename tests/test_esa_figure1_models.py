@@ -71,6 +71,8 @@ def test_esa_figure1_min_flow_decomp(esa_figure1):
         "optimize_with_flow_safe_paths": True,
         "optimize_with_safe_sequences": True,
         "optimize_with_safe_zero_edges": True,
+        # the variable counts below are those of the uncontracted graph
+        "optimize_with_unitig_contraction": False,
     }
     mfd = fp.MinFlowDecomp(
         esa_figure1, 

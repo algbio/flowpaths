@@ -53,6 +53,9 @@ flowchart LR
 
 !!! info "The $x_{u,v,i}$ variables are implemented as `edge_vars[(u, v, i)]`, see the class documentation below."
 
+!!! info "Unitig contraction"
+    The (M)ILP is built on the graph `self.G_model`, which is `self.G` unless the unitig contraction is applied (`optimize_with_unitig_contraction`, see [Solver options and optimizations](solver-options-optimizations.md)): then every edge of `G_model` stands for a chain of edges of `G` (`self.contraction`, see `flowpaths/utils/contraction.py`), and the edge variables are keyed by the edges of `G_model`. A child class supporting it sets `supports_contraction = True` and encodes on every model edge the terms `self.contraction.get_terms(edge)` of the edges of `G`; the subset constraints, the trusted edges and the solution walks are mapped by the parent class.
+
 ::: flowpaths.abstractwalkmodeldigraph
     options:
       filters: 

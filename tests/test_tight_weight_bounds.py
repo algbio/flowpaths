@@ -230,10 +230,12 @@ def test_kflowdecomp_product_bound():
     G.add_edge("a", "t", flow=5)
     G.add_edge("a", "b", flow=2)
     G.add_edge("b", "t", flow=2)
-    model = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"optimize_with_greedy": False})
+    # without unitig contraction, so that the model edges are the edges of G
+    nc = {"optimize_with_unitig_contraction": False}
+    model = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"optimize_with_greedy": False, **nc})
     assert model.pi_ubs[("a", "b", 0)] == 2
     assert model.pi_ubs[("s", "a", 1)] == 7
     assert model.solve()
     assert sorted(model.get_solution()["weights"]) == [2, 5]
-    model = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"optimize_with_greedy": False, **OFF})
+    model = fp.kFlowDecomp(G, flow_attr="flow", k=2, weight_type=int, optimization_options={"optimize_with_greedy": False, **OFF, **nc})
     assert model.pi_ubs[("a", "b", 0)] == 7

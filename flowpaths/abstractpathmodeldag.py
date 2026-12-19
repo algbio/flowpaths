@@ -7,6 +7,7 @@ from flowpaths.utils import weightproducts
 from flowpaths.utils import productflowconservation
 from flowpaths.utils import constraintgaps
 from flowpaths.utils import safeselection
+from flowpaths.utils import contraction
 import flowpaths.utils as utils
 import time
 import copy
@@ -85,6 +86,14 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     # For float path weights, the default minimum weight of a path covering a subpath constraint is this multiple of the
     # solver tolerance (a smaller minimum weight is not enforced by the solvers); for int path weights it is 1
     subpath_constraints_min_weight_tolerance_factor = 100
+    # Exact (see _contract_graph and flowpaths/utils/contraction.py): the (M)ILP is built on the unitig contraction of the
+    # graph, one variable per unitig (chain) instead of one per edge. None (default): only if the contraction keeps at
+    # most `unitig_contraction_max_kept_fraction` of the edges; True: whenever it removes some edge; False: never.
+    optimize_with_unitig_contraction = None
+    unitig_contraction_max_kept_fraction = 0.99
+    # Whether the child class supports the contraction, that is, whether it encodes its edge terms via
+    # self.contraction.get_terms() on the edges of self.G_model (the other child classes are always built on self.G)
+    supports_contraction = False
 
     def __init__(
         self,
@@ -289,6 +298,13 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self._init_product_flow_conservation_options(optimization_options)
         self.optimize_with_constraint_gap_filling = optimization_options.get("optimize_with_constraint_gap_filling", AbstractPathModelDAG.optimize_with_constraint_gap_filling)
         self._fill_constraint_gaps(given="optimize_with_constraint_gap_filling" in optimization_options)
+        self.optimize_with_unitig_contraction = optimization_options.get("optimize_with_unitig_contraction", type(self).optimize_with_unitig_contraction)
+        self._unitig_contraction_given = "optimize_with_unitig_contraction" in optimization_options
+
+        # The graph on which the (M)ILP is built (the model graph): G itself, or its contraction,
+        # which is computed in create_solver_and_paths(). See _contract_graph().
+        self.contraction = contraction.GraphContraction.identity(self.G)
+        self.G_model = self.G
         
         self._is_solved = False
         self._has_incumbent_solution = False
@@ -363,6 +379,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         self.solver = sw.SolverWrapper(**self.solver_options)
 
+        # The (M)ILP is built on the model graph self.G_model, which is G or its contraction
+        self._contract_graph()
+
         # The safe lists are computed before encoding the paths and the subpath constraints, because
         # with `optimize_with_safety_as_subpath_constraints` they are added to the subpath constraints.
         start_time = time.perf_counter()
@@ -384,6 +403,97 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self.solve_statistics["edge_number"] = self.G.number_of_edges()
         self.solve_statistics["node_number"] = self.G.number_of_nodes()
 
+    def _contract_graph(self):
+        """
+        The option `optimize_with_unitig_contraction` (exact): computes the contraction `self.contraction` of `self.G`
+        (see `flowpaths/utils/contraction.py`), and the model graph `self.G_model = self.contraction.graph`, on which
+        the (M)ILP is built. It then maps to the model graph the trusted edges, the external safe paths and the
+        subpath constraints.
+
+        This is the unitig contraction if the child class supports it (`supports_contraction`), the option is not
+        False, the contraction removes some edge and, with the default None, it keeps at most
+        `unitig_contraction_max_kept_fraction` of the edges; otherwise it is the identity, and the (M)ILP is the same
+        as without contraction. The decision is in `solve_statistics["unitig_contraction"]`.
+
+        Every edge of the model graph stands for a path of `self.G` (`self.contraction.get_expansion()`); the child
+        classes encode on each edge of the model graph the terms of the edges `self.contraction.get_terms()` of `self.G`.
+        """
+        start_time = time.perf_counter()
+        statistics = None
+        if self.supports_contraction:
+            self.contraction, statistics = contraction.contract_if_useful(
+                self.G, self.optimize_with_unitig_contraction, self._unitig_contraction_given,
+                type(self).unitig_contraction_max_kept_fraction)
+            if not self.contraction.is_identity:
+                self.solve_statistics["optimizations_applied"].add("optimize_with_unitig_contraction")
+        else:
+            self.contraction = contraction.GraphContraction.identity(self.G)
+        self.G_model = self.contraction.graph
+
+        # The trusted edges, the external safe paths and the subpath constraints, on the model graph
+        self._trusted_edges_for_safety_model = self.contraction.map_trusted_edges(self.trusted_edges_for_safety)
+        self._external_safe_paths_model = None
+        if self.external_safe_paths is not None:
+            self._external_safe_paths_model = [self.contraction.map_edge_sequence(path) for path in self.external_safe_paths]
+            self._external_safe_paths_model = [path for path in self._external_safe_paths_model if len(path) > 0]
+        # For every subpath constraint given as input, the list of triples (model edge, number of edges of the
+        # constraint in the model edge, total length of these edges); see _get_subpath_constraint_terms()
+        self._subpath_constraints_model = [
+            self.contraction.map_edge_multiset(constraint, self.length_attr) for constraint in self.subpath_constraints
+        ]
+
+        if statistics is not None:
+            statistics["time"] = time.perf_counter() - start_time
+            self.solve_statistics["unitig_contraction"] = statistics
+            if not self.contraction.is_identity:
+                utils.logger.debug(f"{__name__}: unitig contraction from {self.G.number_of_edges()} to {self.G_model.number_of_edges()} edges.")
+
+    def _get_model_edge_length(self, edge) -> float:
+        """The length of an edge of the model graph: the sum of the lengths (`length_attr`, or 1 if missing) of the edges of `self.G` for which it stands."""
+        return self.contraction.get_edge_length(edge, self.length_attr)
+
+    def _get_subpath_constraint_terms(self, j: int) -> tuple:
+        """
+        Returns the pair `(terms, required)` for the subpath constraint `j`, where `terms` is a list of pairs
+        `(model edge, coefficient)`, such that path `i` covers the subpath constraint (with the required coverage)
+        if and only if `sum(coefficient * edge_vars[(u, v, i)]) >= required`.
+
+        For the constraints given as input, the coefficient of a model edge is the number of edges of the constraint
+        that it contains (or their total length, with `subpath_constraints_coverage_length`). The safe lists added as
+        subpath constraints (with `optimize_with_safety_as_subpath_constraints`) are lists of edges of the model graph.
+        """
+        if j < self.num_input_subpath_constraints:
+            triples = self._subpath_constraints_model[j]
+        else:
+            triples = [(edge, 1, self._get_model_edge_length(edge)) for edge in self.subpath_constraints[j]]
+
+        if self.subpath_constraints_coverage_length is None:
+            # By default, the length of the constraints is its number of edges,
+            # and the fraction of edges that we need to cover is self.subpath_constraints_coverage
+            terms = [(edge, count) for (edge, count, _) in triples]
+            required = sum(count for (_, count, _) in triples) * self.subpath_constraints_coverage
+        else:
+            # If however we specified that the coverage fraction is in terms of edge lengths,
+            # then the constraint length is the sum of the lengths of the edges (each edge without a length gets length 1),
+            # and the fraction of this length that we need to cover is self.subpath_constraints_coverage_length
+            terms = [(edge, length) for (edge, _, length) in triples]
+            required = sum(length for (_, _, length) in triples) * self.subpath_constraints_coverage_length
+
+        return terms, required
+
+    def _get_input_subpath_constraints_model(self) -> list:
+        """The subpath constraints given as input, as lists of edges of the model graph (see `_contract_graph()`)."""
+        if self.contraction.is_identity:
+            return self.subpath_constraints[:self.num_input_subpath_constraints]
+        return [[edge for (edge, _, _) in triples] for triples in self._subpath_constraints_model]
+
+    def _safe_list_lengths(self, safe_lists: list) -> list:
+        # The length of a safe list is its number of edges of self.G: with contraction, an edge of the model graph
+        # stands for the edges of its expansion. So the safe lists are chosen as without contraction.
+        if self.contraction.is_identity:
+            return [len(safe_list) for safe_list in safe_lists]
+        return [sum(len(self.contraction.get_expansion(edge)) for edge in safe_list) for safe_list in safe_lists]
+
     def _encode_paths(self):
         
         # Encodes the paths in the graph by creating variables for edges and subpaths.
@@ -392,7 +502,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         # to ensure the paths are valid according to the given subpath constraints and safe lists.
         
         self.edge_indexes = [
-            (u, v, i) for i in range(self.k) for (u, v) in self.G.edges()
+            (u, v, i) for i in range(self.k) for (u, v) in self.G_model.edges()
         ]
         self.path_indexes = [(i) for i in range(self.k)]
         if len(self.subpath_constraints) > 0:
@@ -416,8 +526,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             if not self.allow_empty_paths:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                     )
                     == 1,
                     name=f"10a_i={i}",
@@ -425,8 +535,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             else:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G.source, v, i)]
-                        for v in self.G.successors(self.G.source)
+                        self.edge_vars[(self.G_model.source, v, i)]
+                        for v in self.G_model.successors(self.G_model.source)
                     )
                     <= 1,
                     name=f"10a_i={i}",
@@ -434,20 +544,20 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             # Not needed, follows from the others
             # self.solver.add_constraint(
             #     self.solver.quicksum(
-            #         self.edge_vars[(u, self.G.sink, i)]
-            #         for u in self.G.predecessors(self.G.sink)
+            #         self.edge_vars[(u, self.G_model.sink, i)]
+            #         for u in self.G_model.predecessors(self.G_model.sink)
             #     )
             #     == 1,
             #     name=f"10b_i={i}",
             # )
 
         for i in range(self.k):
-            for v in self.G.nodes:  # find all edges u->v->w for v in V\{s,t}
-                if v == self.G.source or v == self.G.sink:
+            for v in self.G_model.nodes:  # find all edges u->v->w for v in V\{s,t}
+                if v == self.G_model.source or v == self.G_model.sink:
                     continue
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G.predecessors(v))
-                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G.successors(v))
+                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
+                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v))
                     == 0,
                     f"10c_v={v}_i={i}",
                 )
@@ -477,28 +587,28 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         for i in range(self.k):
             source_out_i = self.solver.quicksum(
-                self.edge_vars[(self.G.source, v, i)]
-                for v in self.G.successors(self.G.source)
+                self.edge_vars[(self.G_model.source, v, i)]
+                for v in self.G_model.successors(self.G_model.source)
             )
             sink_in_i = self.solver.quicksum(
-                self.edge_vars[(u, self.G.sink, i)]
-                for u in self.G.predecessors(self.G.sink)
+                self.edge_vars[(u, self.G_model.sink, i)]
+                for u in self.G_model.predecessors(self.G_model.sink)
             )
             self.solver.add_constraint(
                 source_out_i == sink_in_i,
                 name=f"lp_tight_source_sink_balance_i={i}",
             )
 
-            for v in self.G.nodes:
-                if v == self.G.source or v == self.G.sink:
+            for v in self.G_model.nodes:
+                if v == self.G_model.source or v == self.G_model.sink:
                     continue
 
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G.predecessors(v)) <= 1,
+                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v)) <= 1,
                     name=f"lp_tight_in_deg_v={v}_i={i}",
                 )
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G.successors(v)) <= 1,
+                    self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v)) <= 1,
                     name=f"lp_tight_out_deg_v={v}_i={i}",
                 )
 
@@ -518,33 +628,17 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             self.subpaths_vars = self.solver.add_variables(
                 self.subpath_indexes, name_prefix="r", lb=0, ub=1, var_type="binary")
         
+            # For every constraint, its (model) edges with their coefficients, and the required coverage
+            # (the number of edges or the length of the constraint, times the coverage fraction)
+            constraints_terms = [self._get_subpath_constraint_terms(j) for j in range(len(self.subpath_constraints))]
             for i in range(self.k):
-                for j in range(len(self.subpath_constraints)):
-
-                    if self.subpath_constraints_coverage_length is None:
-                        # By default, the length of the constraints is its number of edges 
-                        constraint_length = len(self.subpath_constraints[j])
-                        # And the fraction of edges that we need to cover is self.subpath_constraints_coverage
-                        coverage_fraction = self.subpath_constraints_coverage
-                        self.solver.add_constraint(
-                            self.solver.quicksum(self.edge_vars[(e[0], e[1], i)] for e in self.subpath_constraints[j])
-                            >= constraint_length * coverage_fraction
-                            * self.subpaths_vars[(i, j)],
-                            name=f"7a_i={i}_j={j}",
-                        )
-                    else:
-                        # If however we specified that the coverage fraction is in terms of edge lengths
-                        # Then the constraints length is the sum of the lengths of the edges,
-                        # where each edge without a length gets length 1
-                        constraint_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.subpath_constraints[j])
-                        # And the fraction of edges that we need to cover is self.subpath_constraints_coverage_length
-                        coverage_fraction = self.subpath_constraints_coverage_length
-                        self.solver.add_constraint(
-                            self.solver.quicksum(self.edge_vars[(e[0], e[1], i)] * self.G[e[0]][e[1]].get(self.length_attr, 1) for e in self.subpath_constraints[j])
-                            >= constraint_length * coverage_fraction
-                            * self.subpaths_vars[(i, j)],
-                            name=f"7a_i={i}_j={j}",
-                        )
+                for j, (terms, required) in enumerate(constraints_terms):
+                    self.solver.add_constraint(
+                        self.solver.quicksum(self.edge_vars[(u, v, i)] * coefficient if coefficient != 1 else self.edge_vars[(u, v, i)] for ((u, v), coefficient) in terms)
+                        >= required
+                        * self.subpaths_vars[(i, j)],
+                        name=f"7a_i={i}_j={j}",
+                    )
             for j in range(len(self.subpath_constraints)):
                 self.solver.add_constraint(
                     self.solver.quicksum(self.subpaths_vars[(i, j)] for i in range(self.k)) >= 1,
@@ -668,30 +762,32 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         # edge_position_vars[(u, v, i)] = position (i.e., index) 
         # of the edge (u, v) in the path i, starting from position 0. 
-        if self.encode_edge_position:
+        # The variables are on the edges of the model graph, whose lengths are the total lengths of the edges of
+        # self.G for which they stand; the upper bounds are the same as for self.G.
+        if self.encode_edge_position or self.encode_path_length:
             max_length = self.G.number_of_nodes()
             if self.length_attr is not None:
                 max_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.G.edges())
+            edge_length = {edge: self._get_model_edge_length(edge) for edge in self.G_model.edges()}
+
+        if self.encode_edge_position:
             self.edge_position_vars = self.solver.add_variables(
                 self.edge_indexes, name_prefix="position", lb=0, ub=max_length, var_type="integer"
             )
             for i in range(self.k):
-                for (u,v) in self.G.edges():
+                for (u,v) in self.G_model.edges():
                     self.solver.add_constraint(
                         self.edge_position_vars[(u, v, i)] 
                             == self.solver.quicksum(
                                 self.edge_vars[(edge[0], edge[1], i)] 
-                                * self.G[edge[0]][edge[1]].get(self.length_attr, 1) 
-                                for edge in self.G.reachable_edges_rev_from[u]
+                                * edge_length[edge]
+                                for edge in self.G_model.reachable_edges_rev_from[u]
                                 ),
                         name=f"position_u={u}_v={v}_i={i}"
                     )
 
         # path_length_vars[(i)] = length of path i
         if self.encode_path_length:
-            max_length = self.G.number_of_nodes()
-            if self.length_attr is not None:
-                max_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.G.edges())
             self.path_length_vars = self.solver.add_variables(
                 self.path_indexes, name_prefix="path_length", lb=0, ub=max_length, var_type="integer"
             )
@@ -700,8 +796,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                     self.path_length_vars[(i)] 
                         == self.solver.quicksum(
                             self.edge_vars[(edge[0], edge[1], i)] 
-                            * self.G[edge[0]][edge[1]].get(self.length_attr, 1) 
-                            for edge in self.G.edges()
+                            * edge_length[edge]
+                            for edge in self.G_model.edges()
                             ),
                     name=f"path_length_constr_i={i}"
                 )
@@ -724,18 +820,20 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                     list: A concatenated list of safe path/sequence collections to be used by downstream optimization routines. If no safe paths or sequences are generated, returns an empty list.
         """
 
+        # The safe lists are computed on the model graph self.G_model (which is self.G, or its contraction),
+        # from the trusted edges, external safe paths and subpath constraints mapped to it (see _contract_graph())
         safe_lists = []
         
-        if self.external_safe_paths is not None:
-            safe_lists += self.external_safe_paths
+        if self._external_safe_paths_model is not None:
+            safe_lists += self._external_safe_paths_model
 
         if self.trusted_edges_for_safety is None:
             utils.logger.warning(f"{__name__}: No trusted edges provided for safety optimizations.")
 
         if self.optimize_with_safe_paths:
             safe_lists += safetypathcovers.safe_paths(
-                G=self.G,
-                edges_to_cover=self.trusted_edges_for_safety,
+                G=self.G_model,
+                edges_to_cover=self._trusted_edges_for_safety_model,
                 no_duplicates=False,
                 threads=self.threads,
             )
@@ -743,16 +841,16 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         if self.optimize_with_safe_sequences:
             safe_lists += safetypathcoverscycles.maximal_safe_sequences_via_dominators(
-                G=self.G,
-                X=self.trusted_edges_for_safety,
+                G=self.G_model,
+                X=self._trusted_edges_for_safety_model,
             )
             self.solve_statistics["optimizations_applied"].add("optimize_with_safe_sequences")
 
         if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0:
             if self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in [1, None]:
                 safe_lists += safetypathcovers.safe_sequences(
-                    G=self.G,
-                    edges_or_subpath_constraints_to_cover=self.subpath_constraints,
+                    G=self.G_model,
+                    edges_or_subpath_constraints_to_cover=self._get_input_subpath_constraints_model(),
                     no_duplicates=False,
                     threads=self.threads,
                 )
@@ -766,6 +864,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         If `optimize_with_safety_as_subpath_constraints` is set, the safe lists are also added to the subpath constraints.
         Thus, this method must be called before encoding the paths and the subpath constraints.
+
+        The safe lists are lists of edges of the model graph `self.G_model` (see `_contract_graph()`). Thus, the
+        subpath constraints `self.subpath_constraints[j]` with `j >= self.num_input_subpath_constraints` are also lists
+        of edges of the model graph, while those given as input are lists of edges of `self.G`.
         """
 
         if self.is_solved():
@@ -856,14 +958,14 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
             # Build the set of edges that should NOT be fixed to 0 for this layer i
             # Start by protecting all edges in the path itself
-            protected_edges = set((u, v) for (u, v) in path if self.G.has_edge(u, v))
+            protected_edges = set((u, v) for (u, v) in path if self.G_model.has_edge(u, v))
 
             # Also protect edges that are reachable from the last node of the path
             # or that can reach the first node of the path
             first_node = path[0][0]
             last_node = path[-1][1]
-            for (u, v) in self.G.edges:
-                if (u in self.G.reachable_nodes_from[last_node]) or (v in self.G.nodes_reaching[first_node]):
+            for (u, v) in self.G_model.edges:
+                if (u in self.G_model.reachable_nodes_from[last_node]) or (v in self.G_model.nodes_reaching[first_node]):
                     protected_edges.add((u, v))
 
             # Collect pairs of non-contiguous consecutive edges (gaps)
@@ -878,13 +980,13 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
             # For each gap, add edges that can lie on some path bridging the gap
             for (current_last, current_start) in gap_pairs:
-                for (u, v) in self.G.edges:
-                    if (u in self.G.reachable_nodes_from[current_last]) and (v in self.G.nodes_reaching[current_start]):
+                for (u, v) in self.G_model.edges:
+                    if (u in self.G_model.reachable_nodes_from[current_last]) and (v in self.G_model.nodes_reaching[current_start]):
                     # if (u in reachable_from_last) and (v in can_reach_start):
                         protected_edges.add((u, v))
 
             # Now fix every other edge to 0 for this layer i
-            for (u, v) in self.G.edges:
+            for (u, v) in self.G_model.edges:
                 if (u, v) in protected_edges:
                     continue
                 # Queue zero-fix for batch bounds update
@@ -926,8 +1028,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         else:
             start = time.perf_counter()
             selected = safeselection.select_from_pool(
-                self.G, self.safe_lists, initial, self.safe_lists_selection, bool(self.optimize_with_safe_zero_edges),
-                time_limit=self.safe_lists_selection_time_limit, stats=self.solve_statistics)
+                self.G_model, self.safe_lists, initial, self.safe_lists_selection, bool(self.optimize_with_safe_zero_edges),
+                time_limit=self.safe_lists_selection_time_limit, stats=self.solve_statistics,
+                lengths=self._safe_list_lengths(self.safe_lists))
             self.solve_statistics["safe_lists_selection_time"] = time.perf_counter() - start
             self.solve_statistics["optimizations_applied"].add("safe_lists_selection_" + self.safe_lists_selection)
             utils.logger.debug(f"{__name__}: {self.safe_lists_selection}: {len(selected)} safe lists (antichain: {len(initial)}), status {self.solve_statistics.get('safe_lists_selection_status')}")
@@ -944,6 +1047,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         # maximum-weight edge antichain, where every edge weighs the length of the longest safe list through it (with
         # `largest`, of an edge antichain with the most edges, and then of maximum weight).
 
+        # (the lengths are numbers of edges of self.G, see _safe_list_lengths)
+        safe_list_lengths = self._safe_list_lengths(safe_lists)
+
         large_constant = 0
         if largest:
             large_constant = self.G.number_of_edges() * self.G.number_of_edges()
@@ -953,15 +1059,15 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             for edge in safe_list:
                 if edge not in longest_safe_list:
                     longest_safe_list[edge] = i
-                elif len(safe_lists[longest_safe_list[edge]]) < len(safe_list):
+                elif safe_list_lengths[longest_safe_list[edge]] < safe_list_lengths[i]:
                     longest_safe_list[edge] = i
 
         len_of_longest_safe_list = {
-            edge: large_constant + len(safe_lists[longest_safe_list[edge]])
+            edge: large_constant + safe_list_lengths[longest_safe_list[edge]]
             for edge in longest_safe_list
         }
 
-        _, edge_antichain = self.G.compute_max_edge_antichain(
+        _, edge_antichain = self.G_model.compute_max_edge_antichain(
             get_antichain=True, weight_function=len_of_longest_safe_list
         )
         utils.logger.debug(f"{__name__}: edge_antichain from safe lists SIZE: {len(edge_antichain)}")
@@ -1001,7 +1107,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         utils.logger.info(f"{__name__}: Applying symmetry breaking (lex, tie-propagation). Solver size before: {len(self.solver.get_all_variable_names())}")
 
-        edge_list = list(self.G.edges())
+        edge_list = list(self.G_model.edges())
         m = len(edge_list)
 
         # We store the number of paths that have already been fixed (e.g. by the safety optimizations)
@@ -1258,14 +1364,18 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         return self._decode_solution_paths_from_values(self._incumbent_edge_vars_sol)
 
     def _decode_solution_paths_from_values(self, edge_values) -> list:
-        """Decode source-to-sink paths from edge binary values for all layers."""
+        """
+        Decode source-to-sink paths from edge binary values for all layers. The values are those of the edges of the
+        model graph, and the paths are expanded to paths of `self.G` (see `_contract_graph()`).
+        """
 
+        G = self.G_model
         paths = []
         for i in range(self.k):
-            vertex = self.G.source
+            vertex = G.source
             # checking if there is a path from source to sink
             found_path = False
-            for out_neighbor in self.G.successors(vertex):
+            for out_neighbor in G.successors(vertex):
                 if edge_values[(str(vertex), str(out_neighbor), i)] == 1:
                     found_path = True
                     break
@@ -1275,15 +1385,18 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 # print("Warning: No path found for path index", i)
             else:
                 path = [vertex]
-                while vertex != self.G.sink:
-                    for out_neighbor in self.G.successors(vertex):
+                while vertex != G.sink:
+                    for out_neighbor in G.successors(vertex):
                         if edge_values[(str(vertex), str(out_neighbor), i)] == 1:
                             vertex = out_neighbor
                             break
                     path.append(vertex)
                 if len(path) < 2:
-                    utils.logger.error(f"{__name__}: Something went wrong, solution path {path} has less than 2 vertices. This should not happen. Make sure the stDAG has no edge from global source {self.G.source} to global sink {self.G.sink}.")
-                    raise Exception(f"Something went wrong, solution path {path} has less than 2 vertices. This should not happen. Make sure the stDAG has no edge from global source {self.G.source} to global sink {self.G.sink}.")
+                    utils.logger.error(f"{__name__}: Something went wrong, solution path {path} has less than 2 vertices. This should not happen. Make sure the stDAG has no edge from global source {G.source} to global sink {G.sink}.")
+                    raise Exception(f"Something went wrong, solution path {path} has less than 2 vertices. This should not happen. Make sure the stDAG has no edge from global source {G.source} to global sink {G.sink}.")
+
+                # From the model graph to self.G
+                path = self.contraction.expand_path(path)
 
                 # We remove the first and the last vertex, because
                 # these are the global source and the global sink introduced by stDAG
@@ -1313,11 +1426,15 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         for path_index, path in enumerate(paths):
             current_edge_position = 0
-            path_temp = [self.G.source] + path
+            if self.contraction.is_identity:
+                path_temp = [self.G.source] + path
+            else:
+                # The position variables are on the edges of the model graph
+                path_temp = self.contraction.contract_path([self.G.source] + path + [self.G.sink]) if len(path) > 0 else []
             for (u,v) in zip(path_temp[:-1], path_temp[1:]):
                 if round(edge_position_sol[(str(u), str(v), path_index)]) != current_edge_position:
                     return False
-                current_edge_position += self.G[u][v].get(self.length_attr, 1)
+                current_edge_position += self._get_model_edge_length((u, v))
         return True
     
     def verify_path_length(self):
