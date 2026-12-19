@@ -379,6 +379,10 @@ partial coverage, which R<sub>agg</sub> drops), and the trusted edges of the imp
   its time is subtracted from the time limit of the solver.
 - `"given_weights_safety_min_size"` (default `100` for `kLeastAbsErrors`, `0` otherwise): skipped when the model graph
   has fewer than this many edges times k (such models are solved in milliseconds).
+- `"given_weights_safety_deferral_time"` (`kLeastAbsErrors`; default `2` seconds with Gurobi, `0` = off with HiGHS):
+  the model is first solved without R<sub>agg</sub> for at most this time (and at most 10% of the time limit); only if
+  that does not solve it, it is rebuilt with R<sub>agg</sub>, with the incumbent as U (if smaller), as heuristic solution
+  and as MIP start. The outcome is in `solve_statistics["given_weights_safety_deferral"]`.
 
 The decision is in `solve_statistics["given_weights_safety"]`, the outcome in `"given_weights_safety_status"`,
 `"given_weights_safety_num_safe_paths"`, `"given_weights_safety_certified"`, `"given_weights_safety_upper_bound"`,
@@ -386,12 +390,13 @@ The decision is in `solve_statistics["given_weights_safety"]`, the outcome in `"
 attribute `given_weights_safety_paths` of the model. In a research version (1 thread, 60 s), kLeastAbsErrors on 40 DAGs
 solved 29 instead of 21 instances with HiGHS (1.20&times;) and 36 instead of 32 with Gurobi; kLeastSquares 238 instead
 of 229 (HiGHS) and 244 instead of 238 (Gurobi) of 348 DAGs, at a geometric-mean cost of 0.78&times; on easy graphs. The
-size gate gave 1.34&times; / 1.17&times; on 146 kLeastAbsErrors graphs. It is not applied to
+size gate gave 1.34&times; / 1.17&times; on 146 kLeastAbsErrors graphs, and the deferral 8.5&times; with Gurobi on
+graphs solved in 0.1 s by the plain ILP (with HiGHS it lost an instance, hence off there). It is not applied to
 kMinPathError (2.5&ndash;3.6&times; slower there).
 
 ### 2.6 Internal keys
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"` and `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) and `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. Walks with float weights (graphs with cycles)
 

@@ -773,6 +773,14 @@ class ObjectiveBoundTrustedEdgesMixin:
             candidates[self._objective_upper_bound_source] = self.objective_upper_bound
         if len(heuristics) > 0:
             candidates.update(self._objective_bound_heuristic_upper_bounds(heuristics))
+        # Internal: a solution of the model (walks, weights) given by the caller, e.g. the incumbent of a first solve
+        # (see the deferral of the given-weights safety in kLeastAbsErrors); it becomes a heuristic solution
+        given_solution = self.optimization_options.get("objective_upper_bound_solution", None)
+        if given_solution is not None:
+            walks, weights = given_solution
+            value = self._objective_bound_evaluate([list(walk) for walk in walks], list(weights))
+            candidates["given_solution"] = value
+            self._objective_bound_record_heuristic_solution(value, [list(walk) for walk in walks])
         stats["objective_bound_time"] = time.perf_counter() - start_time
         stats["objective_upper_bound_candidates"] = dict(candidates)
 

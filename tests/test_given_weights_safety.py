@@ -3,7 +3,7 @@ The given-weights safety R_agg of kLeastAbsErrors and kLeastSquares (option opti
 flowpaths/utils/givenweightssafety.py): brute force on tiny instances (every safe path lies in a positive-weight path of
 every solution of objective at most U, a certificate is optimal); the same optimum with the option on, off and default,
 both solvers, with subpath constraints (full and partial coverage, minimum weight 0), additional edges and contraction;
-the model check of the restricted-master solutions (E60); the default rule and the size gate (r15).
+the model check of the restricted-master solutions (E60); the default rule, the size gate (r15) and the deferral (r23).
 """
 import itertools
 import math
@@ -16,7 +16,8 @@ from flowpaths.utils import givenweightssafety as gws
 
 from test_npo_delta_bounds import random_noisy_dag, constraints_from, solvers
 
-ON = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0}
+ON = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0,
+      "given_weights_safety_deferral_time": 0}
 OFF = {"optimize_with_given_weights_safety": False}
 
 
@@ -320,7 +321,7 @@ def test_size_gate():
 def test_invalid_options():
     G, _ = tiny(1)
     for options in ({"optimize_with_given_weights_safety": 1}, {"given_weights_safety_min_size": -1},
-                    {"given_weights_safety_time_limit": "x"}):
+                    {"given_weights_safety_deferral_time": True}, {"given_weights_safety_time_limit": "x"}):
         with pytest.raises(ValueError):
             make("lae", G, 2, options)
 
@@ -343,3 +344,77 @@ def test_certificate_fixes_the_layers():
             assert milp_objective(m) == pytest.approx(m.solve_statistics["given_weights_safety_upper_bound"])
             return
     pytest.fail("no certified instance")
+
+
+# ---------------------------------------------------------------------------------------------- deferral (r23)
+def test_deferral_defaults():
+    G, _ = tiny(1)
+    assert make("lae", G, 2, {}, "highs").given_weights_safety_deferral_time == 0
+    assert make("ls", G, 2, {}, "highs").given_weights_safety_deferral_time == 0
+    if "gurobi" in solvers():
+        assert make("lae", G, 2, {}, "gurobi").given_weights_safety_deferral_time == 2.0
+        assert make("ls", G, 2, {}, "gurobi").given_weights_safety_deferral_time == 0
+
+
+@pytest.mark.parametrize("solver", solvers())
+def test_deferral_solved_in_the_first_phase(solver):
+    G, _ = random_noisy_dag(7, n_range=(7, 9), noise=2, max_weight=10)
+    options = {**ON, "given_weights_safety_deferral_time": 5}
+    m = solve("lae", G, 3, options, solver)
+    phase = m.solve_statistics["given_weights_safety_deferral"]
+    assert phase["rebuilt"] is False
+    assert "given_weights_safety_status" not in m.solve_statistics
+    assert milp_objective(m) == milp_objective(solve("lae", G, 3, OFF, solver))
+
+
+@pytest.mark.parametrize("solver", solvers())
+@pytest.mark.parametrize("seed", range(4))
+def test_deferral_rebuild(solver, seed, monkeypatch):
+    # the first phase is forced to stop at its time limit (after finding an incumbent, if any)
+    import flowpaths.abstractpathmodeldag as pathmodel
+    original = pathmodel.AbstractPathModelDAG.solve
+    calls = []
+
+    def first_phase_times_out(self):
+        calls.append(self)
+        if len(calls) == 1:
+            self.solver.set_time_limit(1e-3)
+            original(self)
+            if self.solver.get_model_status() == "kTimeLimit":
+                return False
+            # (solved within the tiny limit: pretend it timed out, keeping the incumbent)
+            self.solver.get_model_status = lambda raw=False: "kTimeLimit"
+            self._store_incumbent_solution()
+            self._is_solved = False
+            return False
+        return original(self)
+
+    monkeypatch.setattr(pathmodel.AbstractPathModelDAG, "solve", first_phase_times_out)
+    G, truth = random_noisy_dag(seed + 300, n_range=(7, 9), noise=2, max_weight=10)
+    kwargs = {"subpath_constraints": constraints_from(truth, seed)} if seed % 2 else {}
+    m = make("lae", G, 3, {**ON, "given_weights_safety_deferral_time": 1}, solver, **kwargs)
+    first = m
+    assert m.solve()
+    assert m is first
+    phase = m.solve_statistics["given_weights_safety_deferral"]
+    assert phase["rebuilt"] is True
+    assert m.solve_statistics.get("given_weights_safety_status") is not None
+    monkeypatch.setattr(pathmodel.AbstractPathModelDAG, "solve", original)
+    assert milp_objective(m) == milp_objective(solve("lae", G, 3, OFF, solver, **kwargs))
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_given_solution_becomes_the_heuristic_solution(seed):
+    # the internal option used by the deferral: the incumbent becomes U and the heuristic solution of R_agg
+    G, _ = random_noisy_dag(seed + 400, n_range=(7, 9), noise=2, max_weight=10)
+    off = solve("lae", G, 3, OFF)
+    walks, weights = off._objective_bound_solution_walks_and_weights()
+    m = make("lae", G, 3, {**ON, "objective_bound_heuristics": [],
+                           "objective_upper_bound_solution": ([list(w) for w in walks], list(weights))})
+    st = m.solve_statistics
+    assert st["objective_upper_bound_source"] == "given_solution"
+    assert st["objective_upper_bound"] == pytest.approx(off.get_objective_value())
+    assert st["given_weights_safety_upper_bound"] == pytest.approx(off.get_objective_value())
+    assert gws.objective_bound_heuristic(m, st["objective_upper_bound"]) is not None
+    m.solve()
+    assert milp_objective(m) == milp_objective(off)

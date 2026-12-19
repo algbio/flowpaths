@@ -100,6 +100,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     given_weights_safety_time_limit = 30.0
     # R_agg is skipped on the models whose (model graph edges) x k is below this size (0: never skipped)
     given_weights_safety_min_size_default = 0
+    # If > 0, the model is first solved without R_agg for at most this many seconds (and at most 10% of its time limit),
+    # and rebuilt with R_agg only if that does not solve it (child classes with `_solve_given_weights_safety_deferred`)
+    given_weights_safety_deferral_time_default = 0
 
     def __init__(
         self,
@@ -914,14 +917,22 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             raise ValueError(f"optimize_with_given_weights_safety must be None, True or False, not {self.optimize_with_given_weights_safety!r}")
         self.given_weights_safety_time_limit = optimization_options.get("given_weights_safety_time_limit", cls.given_weights_safety_time_limit)
         self.given_weights_safety_min_size = optimization_options.get("given_weights_safety_min_size", cls.given_weights_safety_min_size_default)
-        for key in ("given_weights_safety_time_limit", "given_weights_safety_min_size"):
+        self.given_weights_safety_deferral_time = optimization_options.get(
+            "given_weights_safety_deferral_time", self._given_weights_safety_deferral_default())
+        for key in ("given_weights_safety_time_limit", "given_weights_safety_min_size", "given_weights_safety_deferral_time"):
             value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
                 utils.logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
                 raise ValueError(f"{key} must be a non-negative number, not {value!r}")
+        # Set by _compute_given_weights_safety when R_agg is deferred to after a first solve without it
+        self._given_weights_safety_deferred = False
         # The R_agg safe paths (lists of edges of self.G) and the certified optimal paths (lists of edges of G_model)
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
+
+    def _given_weights_safety_deferral_default(self) -> float:
+        """The default of `given_weights_safety_deferral_time` (child classes override it)."""
+        return type(self).given_weights_safety_deferral_time_default
 
     def _given_weights_safety_instance(self):
         """
@@ -983,6 +994,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             decision = "on: " + reason
         else:
             decision = "on: optimize_with_given_weights_safety = True"
+        if self.given_weights_safety_deferral_time > 0 and hasattr(self, "_solve_given_weights_safety_deferred"):
+            # R_agg costs many small ILPs: the model is first solved without it (see given_weights_safety_deferral_time)
+            self._given_weights_safety_deferred = True
+            return skip(decision + "; deferred to after a first solve of at most "
+                                   f"{self.given_weights_safety_deferral_time} s without it")
         stats["given_weights_safety"] = decision
 
         from flowpaths.utils import givenweightssafety as gws

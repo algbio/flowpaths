@@ -118,10 +118,11 @@ OPTIMIZATION_OPTIONS = {
     # kLeastAbsErrors: MIP start of the best objective-bound heuristic solution (default: with subpath constraints)
     "optimize_with_heuristic_mip_start",
     # kLeastAbsErrors, kLeastSquares on DAGs with integer weights: given-weights safety R_agg
-    # (flowpaths/utils/givenweightssafety.py); its time budget and size gate
+    # (flowpaths/utils/givenweightssafety.py); its time budget, size gate and deferral (kLeastAbsErrors)
     "optimize_with_given_weights_safety",
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
+    "given_weights_safety_deferral_time",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
@@ -143,6 +144,9 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "objective_upper_bound_source",
     # the objective cutoff of the model for k + 1 (set by NumPathsOptimization, see its optimize_with_delta_bounds)
     "objective_cutoff",
+    # a solution (walks, weights) installed as heuristic solution of the objective bound (set by the deferral of the
+    # given-weights safety of kLeastAbsErrors: the incumbent of its first solve)
+    "objective_upper_bound_solution",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

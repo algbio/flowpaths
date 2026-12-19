@@ -9,6 +9,8 @@ from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
 from flowpaths.utils import warmstart
 import copy
+import time
+from flowpaths.utils import solverwrapper as sw
 
 
 class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
@@ -25,6 +27,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # The given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py) is skipped on the models with
     # (model graph edges) x k < 100, which the plain ILP solves in milliseconds
     given_weights_safety_min_size_default = 100
+    # With Gurobi, R_agg is deferred to after a first solve of at most this many seconds without it
+    given_weights_safety_deferral_time_gurobi = 2.0
 
     def __init__(
         self,
@@ -197,6 +201,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             - If `objective_upper_bound` is not a non-negative number.
         """
     
+        # The arguments, to rebuild the model after the deferral of the given-weights safety (see solve())
+        self._init_kwargs = {key: value for key, value in locals().items() if key not in ("self", "__class__")}
+
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
 
         # Validates objective_upper_bound (see utils/objectivebound.py)
@@ -849,8 +856,103 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         repaired to cover the constraints, with re-fitted weights) is passed to the solver as a MIP start (padded with
         paths of weight 0). This does not change the optimum. The outcome is in `solve_statistics["heuristic_mip_start"]`.
         """
+        if getattr(self, "_given_weights_safety_deferred", False):
+            return self._solve_given_weights_safety_deferred()
         self._set_heuristic_mip_start()
         return super().solve()
+
+    def _given_weights_safety_deferral_default(self) -> float:
+        # With Gurobi only (with HiGHS the deferral lost an instance in the development benchmarks)
+        if self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi":
+            return kLeastAbsErrors.given_weights_safety_deferral_time_gurobi
+        return 0
+
+    def _incumbent_walks_and_weights(self):
+        """The paths (lists of nodes of self.G, without source and sink) and the weights of the incumbent of the solver."""
+        edge_vars = self._incumbent_edge_vars_sol
+        weights = self.solver.get_values(self.path_weights_vars)
+        D = self.G_model
+        walks = []
+        for i in range(self.k):
+            nodes = [D.source]
+            while nodes[-1] != D.sink:
+                successors = [v for v in D.successors(nodes[-1]) if edge_vars.get((nodes[-1], v, i), 0) > 0.5]
+                if len(successors) != 1:
+                    return None
+                nodes.append(successors[0])
+            nodes = self.contraction.expand_path(nodes)
+            walks.append(nodes[1:-1])
+        return walks, [weights[i] for i in range(self.k)]
+
+    def _solve_given_weights_safety_deferred(self) -> bool:
+        """
+        The deferral of the given-weights safety (`given_weights_safety_deferral_time` > 0; by default 2 s with Gurobi):
+        the model was built without R_agg, and is first solved for at most `given_weights_safety_deferral_time` seconds
+        (and at most 10% of its time limit). If that proves optimality (or infeasibility), the result is returned.
+        Otherwise the model is rebuilt with R_agg within the remaining time, with the incumbent of the solver (if it
+        improves U) as the upper bound U, as the heuristic solution of R_agg and as a MIP start, and the rebuilt model is
+        solved; this model then becomes the rebuilt one. Exact: both models have the same optimum. The outcome is in
+        `solve_statistics["given_weights_safety_deferral"]`.
+        """
+        self._given_weights_safety_deferred = False
+        start_time = time.perf_counter()
+        time_limit = float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit))
+        first = float(self.given_weights_safety_deferral_time)
+        if time_limit != float("inf"):
+            first = min(first, 0.1 * time_limit)
+        phase = {"time_limit": first}
+        self.solve_statistics["given_weights_safety_deferral"] = phase
+        current_limit = self.solver.time_limit
+        self.solver.set_time_limit(max(first, 0.01))
+        solved = self.solve()
+        status = self.solver.get_model_status()
+        phase.update(time=time.perf_counter() - start_time, status=status)
+        if solved or status != "kTimeLimit":
+            self.solver.set_time_limit(current_limit)
+            phase["rebuilt"] = False
+            return solved
+        remaining = (time_limit - (time.perf_counter() - start_time)) if time_limit != float("inf") else time_limit
+        if remaining <= 0.1:
+            phase["rebuilt"] = False
+            return False
+        incumbent = None
+        if self.has_incumbent_solution():
+            try:
+                walks_weights = self._incumbent_walks_and_weights()
+                if walks_weights is not None:
+                    value = self._objective_bound_evaluate(*walks_weights)
+                    if value is not None:
+                        incumbent = (value, walks_weights[0], list(self._objective_bound_last_evaluated_weights))
+                        phase["incumbent_objective"] = value
+            except Exception as e:  # the incumbent is only a start
+                utils.logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
+        kwargs = dict(self._init_kwargs)
+        kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        options["given_weights_safety_deferral_time"] = 0
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound):
+            # (the heuristics give larger upper bounds)
+            options["objective_bound_heuristics"] = []
+            options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
+        kwargs["optimization_options"] = options
+        kwargs["solver_options"] = {**(kwargs.get("solver_options") or {}), "time_limit": remaining}
+        rebuilt = type(self)(**kwargs)
+        phase["rebuilt"] = True
+        phase["rebuild_time"] = time.perf_counter() - start_time - phase["time"]
+        if incumbent is not None:
+            try:
+                phase["start_set"] = warmstart.set_mip_start_from_smaller_solution(rebuilt, incumbent[1], incumbent[2])
+                rebuilt._heuristic_mip_start_done = True
+            except Exception as e:  # a start only
+                utils.logger.debug(f"{__name__}: the MIP start of the incumbent failed: {e}")
+        solved = rebuilt.solve()
+        phase["total_time"] = time.perf_counter() - start_time
+        rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
+        # This model becomes the rebuilt one
+        self.__dict__.clear()
+        self.__dict__.update(rebuilt.__dict__)
+        return solved
 
     def _given_weights_safety_instance(self):
         """
