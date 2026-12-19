@@ -19,6 +19,7 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
         weight_type: type = float,
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
+        subset_constraints_min_weight: float = None,
         elements_to_ignore: list = [],
         error_scaling: dict = {},
         additional_starts: list = [],
@@ -87,6 +88,11 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
             the constraint need to be covered by some solution walk).
             See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
+
+        - `subset_constraints_min_weight: float`, optional
+
+            The minimum weight of a solution walk covering a subset constraint (so that a walk of weight 0 cannot cover it).
+            Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.
 
         - `elements_to_ignore: list`, optional
 
@@ -300,13 +306,14 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
         self.k = k
         # If k is not specified, we set k to the edge width of the graph
         if self.k is None:
-            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional edges")
-            self.k = self.G.get_width(
-                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges)),
+            # (zero-flow edges, such as the additional edges, need not be covered by any walk)
+            utils.logger.debug(f"{__name__}: k is None; computing k as graph width with current constraints and ignored/additional/zero-flow edges")
+            self.k = max(1, self.G.get_width(
+                edges_to_ignore=list(set(self.edges_to_ignore).union(self.additional_edges).union(self.G.get_zero_flow_edges(self.flow_attr))),
                 subset_constraints=self.subset_constraints if len(self.subset_constraints) > 0 else None,
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
-            )
+            ))
         # We copy the dict, since we add entries to it below
         self.optimization_options = dict(optimization_options or {})
 
@@ -360,9 +367,16 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
+                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                weight_type=self.weight_type,
+                min_weight=self.get_walk_multiplicity_min_weight(
+                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
+                ),
+            ),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
+            subset_constraints_min_weight=subset_constraints_min_weight,
             optimization_options=self.optimization_options,
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
@@ -432,6 +446,9 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             var_type="integer" if self.weight_type == int else "continuous",
         )
 
+        # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
+        self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+
         for (u, v) in self.edge_indexes_basic:
 
             # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
@@ -455,6 +472,7 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
                         lb=0,
                         ub=self.w_max,
                         name=f"u={u}_v={v}_i={i}_10",
+                        integer_ub=self.edge_upper_bounds[(u, v)],
                     )
 
         # Encoding the residual on the edge (u, v) as the difference between
@@ -574,25 +592,45 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
                 utils.logger.info(f"{__name__}: piecewise-linear objective value {pwl_objective_value}, true objective value {true_objective_value}")
         elif self.has_incumbent_solution():
             try:
-                self.solve_statistics["incumbent_true_objective_value"] = self._get_objective_value_from_solver_values()
+                self.solve_statistics["incumbent_true_objective_value"] = self._get_least_squares_objective(
+                    self.get_incumbent_solution_walks(), self._get_rounded_walk_weights()
+                )
             except Exception as e:
                 utils.logger.warning(f"{__name__}: could not compute the objective value of the incumbent: {e}")
         return solved
 
-    def _get_objective_value_from_solver_values(self):
+    def _get_rounded_walk_weights(self) -> list:
+        """Returns the walk weights of the current solver values (rounded, for integer weights)."""
+        weights_sol_dict = self.solver.get_values(self.path_weights_vars)
+        return [
+            (
+                round(weights_sol_dict[i])
+                if self.weight_type == int
+                else float(weights_sol_dict[i])
+            )
+            for i in range(self.k)
+        ]
+
+    def _get_least_squares_objective(self, walks, weights):
         """
-        Returns the least-squares objective value of the current solver values (e.g. of an incumbent at the time limit),
-        computed exactly from the values of the residual variables.
+        Returns the least-squares objective value of the given (internal) walks and weights, computed exactly:
+        the sum over the non-ignored edges of the error scaling factor times the squared error, plus `additional_edges_lambda`
+        times the number of additional edges used by some walk.
         """
-        residuals_sol = self.solver.get_values(self.residual_vars)
-        objective_value = sum(
-            self.edge_error_scaling.get((u, v), 1) * residuals_sol[(u, v)] ** 2
+        explained_flows = self._get_explained_flows(walks, weights)
+
+        # Sum of scaled squared edge errors
+        edge_errors_obj = sum(
+            self.edge_error_scaling.get((u, v), 1) * (self.G[u][v][self.flow_attr] - explained_flows[(u, v)]) ** 2
             for (u, v) in self.edge_indexes_basic
         )
+
+        additional_edges_obj = 0
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
-            objective_value += self.additional_edges_lambda * sum(round(value) for value in additional_edges_used_sol.values())
-        return objective_value
+            used_edges = {edge for walk in walks for edge in zip(walk[:-1], walk[1:])}
+            additional_edges_obj = self.additional_edges_lambda * len(used_edges & set(self.additional_edges))
+
+        return edge_errors_obj + additional_edges_obj
 
     def _remove_empty_walks(self, solution):
         """
@@ -661,18 +699,9 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.check_is_solved()
 
-        weights_sol_dict = self.solver.get_values(self.path_weights_vars)
+        self.path_weights_sol = self._get_rounded_walk_weights()
 
-        utils.logger.debug(f"{__name__}: weights_sol_dict = {weights_sol_dict}")
-
-        self.path_weights_sol = [
-            (
-                round(weights_sol_dict[i])
-                if self.weight_type == int
-                else float(weights_sol_dict[i])
-            )
-            for i in range(self.k)
-        ]
+        utils.logger.debug(f"{__name__}: path_weights_sol = {self.path_weights_sol}")
 
         # The errors are computed exactly from the solution walks and weights
         walks_internal = self.get_solution_walks()
@@ -740,6 +769,10 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
                 )
                 return False
 
+        # Every subset constraint must be covered by a walk of weight at least subset_constraints_min_weight
+        if not self._verify_subset_constraints_min_weight(solution_walks, solution_weights, self.weight_type, tolerance):
+            return False
+
         objective_value = self.get_objective_value()
         solver_objective_value = self.solver.get_objective_value()
         obj_tolerance = tolerance * max(1.0, abs(objective_value))
@@ -772,21 +805,7 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
         self.check_is_solved()
 
         solution = self.get_solution(remove_empty_walks=False)
-        solution_walks = solution.get("_walks_internal", solution["walks"])
-        explained_flows = self._get_explained_flows(solution_walks, solution["weights"])
-
-        # Sum of scaled squared edge errors
-        edge_errors_obj = sum(
-            self.edge_error_scaling.get((u, v), 1) * (self.G[u][v][self.flow_attr] - explained_flows[(u, v)]) ** 2
-            for (u, v) in self.edge_indexes_basic
-        )
-
-        additional_edges_obj = 0
-        if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            used_edges = {edge for walk in solution_walks for edge in zip(walk[:-1], walk[1:])}
-            additional_edges_obj = self.additional_edges_lambda * len(used_edges & set(self.additional_edges))
-
-        return edge_errors_obj + additional_edges_obj
+        return self._get_least_squares_objective(solution.get("_walks_internal", solution["walks"]), solution["weights"])
 
     def get_lowerbound_k(self):
 

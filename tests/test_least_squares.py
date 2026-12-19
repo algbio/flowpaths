@@ -686,3 +686,77 @@ def test_cycles_highs_small_graphs(filename):
                                    trusted_edges_for_safety=graph.edges)
     model.solve()
     assert_valid_and_consistent(model, approximate=True)
+
+
+def test_incumbent_objective_is_exact():
+    # The objective of an incumbent (used at the time limit) is computed from its decoded paths/walks and rounded weights;
+    # we emulate an incumbent by storing the optimal solver values as incumbent
+    model = fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS)
+    model.solve()
+    model._store_incumbent_solution()
+    incumbent_obj = model._get_least_squares_objective(model.get_incumbent_solution_paths(), model._get_rounded_path_weights())
+    assert incumbent_obj == model.get_objective_value()
+    assert isinstance(incumbent_obj, int)  # integer flows and weights: no floating point noise
+
+    cyclic = fp.kLeastSquaresCycles(tiny_cyclic_graph(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS)
+    cyclic.solve()
+    cyclic._store_incumbent_solution()
+    incumbent_obj = cyclic._get_least_squares_objective(cyclic.get_incumbent_solution_walks(), cyclic._get_rounded_walk_weights())
+    assert incumbent_obj == cyclic.get_objective_value()
+
+
+# --------------------------------------------------------------------------------------
+# Bug fixes of dev/fixes, ported to the least-squares models
+# --------------------------------------------------------------------------------------
+
+def zero_flow_branch_dag():
+    G = nx.DiGraph()
+    G.add_edge("s", "a", flow=5)
+    G.add_edge("a", "t", flow=5)
+    G.add_edge("s", "b", flow=0)
+    G.add_edge("b", "t", flow=0)
+    return G
+
+
+def test_subpath_constraint_needs_a_path_of_positive_weight():
+    # E6: a path of weight 0 used to cover the constraint on the zero-flow branch at no cost (objective 0).
+    # Now the covering path has weight >= 1, so the residuals on (s, b) and (b, t) are at least 1 each.
+    model = fp.kLeastSquares(
+        zero_flow_branch_dag(),
+        flow_attr="flow",
+        k=2,
+        weight_type=int,
+        subpath_constraints=[[("s", "b"), ("b", "t")]],
+        least_squares_breakpoints="integer",
+        solver_options=HIGHS,
+    )
+    model.solve()
+    assert model.is_solved()
+    assert model.is_valid_solution()
+    assert abs(model.get_objective_value() - 2) < TOL
+    solution = model.get_solution()
+    covering = [w for p, w in zip(solution["paths"], solution["weights"]) if p == ["s", "b", "t"]]
+    assert covering and max(covering) >= 1
+
+
+def test_k_none_ignores_zero_flow_edges():
+    # E8: the width used for k=None counted the zero-flow edges (k = 2 here instead of 1).
+    model = fp.kLeastSquares(zero_flow_branch_dag(), flow_attr="flow", k=None, weight_type=int, solver_options=HIGHS)
+    assert model.k == 1
+    model = fp.kLeastSquares(zero_flow_branch_dag(), flow_attr="flow", k=None, weight_type=int, cover_every_edge=True, solver_options=HIGHS)
+    assert model.k == 2
+
+
+def test_cycles_float_weight_below_one(gurobi):
+    # E16: with float weights, the multiplicity of an edge in a walk was bounded as if walks had weight >= 1, so the
+    # walk s, a, b, a, b, t of weight 0.5, which explains all flows exactly, was excluded.
+    G = nx.DiGraph()
+    G.add_edge("s", "a", flow=0.5)
+    G.add_edge("a", "b", flow=1.0)
+    G.add_edge("b", "a", flow=0.5)
+    G.add_edge("b", "t", flow=0.5)
+    model = fp.kLeastSquaresCycles(G, flow_attr="flow", k=1, weight_type=float, exact=True, solver_options=GUROBI)
+    model.solve()
+    assert model.is_solved()
+    assert model.get_objective_value() < TOL
+    assert model.get_solution()["walks"] == [["s", "a", "b", "a", "b", "t"]]
