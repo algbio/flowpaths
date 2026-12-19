@@ -5,6 +5,7 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import solverwrapper as sw
 import copy
 import numpy as np
 import time
@@ -325,8 +326,21 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
                 flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore
             )
         ))
-        # As in kLeastAbsErrorsCycles, this bounds the walk weights and the products (walk weight) x (edge multiplicity)
-        self.w_max = self.k * self.weight_type(self.max_flow_value)
+        # Upper bound on the walk weights (as in kLeastSquares, the max flow value W suffices, not k * W): if a walk has
+        # weight w > W, then every non-ignored edge e that it traverses m >= 1 times has explained flow >= m * w > W >= f_e,
+        # i.e. a negative residual. Lowering w to W (ceil(W) for integer weights; at least the required weight below) keeps
+        # the explained flow of these edges >= m * W >= f_e, so it does not increase the absolute value of any residual,
+        # and changes neither the walks (multiplicities, subset constraints, additional edges) nor the other terms: some
+        # optimal solution has all weights <= w_max. This bounds weights only: the products (walk weight) x (edge
+        # multiplicity) are bounded by edge_upper_bounds[e] * w_max (see _encode_leastsquares_decomposition).
+        self.w_max = math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value
+        # A walk covering a subset constraint has weight at least subset_constraints_min_weight (C4)
+        if self.subset_constraints:
+            required_weight = subset_constraints_min_weight
+            if required_weight is None:
+                required_weight = 1 if self.weight_type is int else self.subset_constraints_min_weight_tolerance_factor * (
+                    solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+            self.w_max = max(self.w_max, math.ceil(required_weight) if self.weight_type is int else required_weight)
         # Upper bound on the explained flow phi_e (sum of the products above, over all walks)
         self.phi_max = self.k * self.w_max
 
@@ -419,7 +433,8 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
         If `objective_upper_bound` = U is set, then additionally |d| <= sqrt(U / c_e) in every optimal solution.
         """
         f_u_v = self.G[u][v][self.flow_attr]
-        lo, hi = f_u_v - self.phi_max, f_u_v
+        # the explained flow of e is a sum of k products, each at most edge_upper_bounds[e] * w_max (C6)
+        lo, hi = f_u_v - self.k * self.edge_upper_bounds[(u, v)] * self.w_max, f_u_v
         if self.objective_upper_bound is not None:
             radius = math.sqrt(lsutils.objective_upper_bound_with_slack(self.objective_upper_bound) / self.edge_error_scaling.get((u, v), 1))
             lo, hi = max(lo, -radius), min(hi, radius)
@@ -430,12 +445,15 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _encode_leastsquares_decomposition(self):
 
-        # pi vars
+        # Upper bound on the explained flow phi_e: k products, each (walk weight) x (multiplicity of e) (C6)
+        self.phi_max = self.k * max(self.edge_upper_bounds.values(), default=0) * self.w_max
+        # pi vars: (walk weight) x (multiplicity of e), at most edge_upper_bounds[e] * w_max (C6)
         self.pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
-            ub=self.w_max,
+            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max
+                for (u, v) in self.edge_indexes_basic for i in range(self.k)},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -495,12 +513,14 @@ class kLeastSquaresCycles(walkmodel.AbstractWalkModelDiGraph):
             self.solve_statistics["pwl_tangents"] = 0
             return
 
-        # Piecewise-linear outer approximation of the squares
+        # Piecewise-linear outer approximation of the squares. No upper bound on the squared residuals (see
+        # kLeastSquares._encode_residuals): it is redundant, and the square of a large residual range
+        # can exceed 2^31, where HiGHS 1.15.1 never returns from its root reduced-cost fixing
         self.squared_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="sqres",
             lb=0,
-            ub={edge: max(residual_ranges[edge][0] ** 2, residual_ranges[edge][1] ** 2) for edge in self.edge_indexes_basic},
+            ub=float("inf"),
             var_type="continuous",
         )
         min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)

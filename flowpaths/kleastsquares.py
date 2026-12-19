@@ -5,6 +5,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import solverwrapper as sw
 import copy
 
 
@@ -382,6 +383,13 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         # Replacing w with W (with ceil(W) for integer weights) thus does not increase the absolute value of any residual,
         # and does not change the other terms of the objective (and the constraints), so some optimal solution has all weights <= W.
         self.w_max = math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value
+        # A path covering a subpath constraint has weight at least subpath_constraints_min_weight (C4)
+        if self.subpath_constraints:
+            required_weight = subpath_constraints_min_weight
+            if required_weight is None:
+                required_weight = 1 if self.weight_type is int else self.subpath_constraints_min_weight_tolerance_factor * (
+                    solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance)
+            self.w_max = max(self.w_max, math.ceil(required_weight) if self.weight_type is int else required_weight)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
         # Upper bound on the explained flow phi_e (sum of the weights of the paths through an edge e)
         if self.solution_weights_superset is None:
@@ -596,12 +604,17 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             self.solve_statistics["pwl_tangents"] = 0
             return
 
-        # Piecewise-linear outer approximation of the squares
+        # Piecewise-linear outer approximation of the squares. The squared-residual variables have no upper bound: each
+        # one has a positive coefficient in the objective (which is minimized) and only lower bounds (its tangents), so a
+        # bound (such as the square of an end of the residual range) is redundant. Such a bound can also exceed 2^31 (a
+        # residual range beyond 46341), and HiGHS 1.15.1 then never returns from its root reduced-cost fixing, ignoring
+        # the time limit, if presolve finds the variable implied integer: the bound overflows its 32-bit cast
+        # (HighsRedcostFixing::addRootRedcost), and the loop over the lurking bounds never ends.
         self.squared_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="sqres",
             lb=0,
-            ub={edge: max(residual_ranges[edge][0] ** 2, residual_ranges[edge][1] ** 2) for edge in self.edge_indexes_basic},
+            ub=float("inf"),
             var_type="continuous",
         )
         min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
