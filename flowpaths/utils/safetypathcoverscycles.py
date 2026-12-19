@@ -39,6 +39,10 @@ def find_idom(adj_dict, s, t) -> list:
     
     # find arbitrary s-t path p
     p = find_path(adj_dict, s, t)
+    # t not reachable from s (an edge on no source-to-sink walk, e.g. in a cycle unreachable from the source): no
+    # dominator (before, the scan below ran past the end of p, an IndexError)
+    if p[-1] != t:
+        return None
 
     # add reversed path to G
     # and remove the original edges of the path

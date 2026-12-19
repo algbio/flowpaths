@@ -718,7 +718,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             "objective_bound_heuristics", ObjectiveBoundTrustedEdgesMixin.objective_bound_heuristics)
         # Set by NumPathsOptimization (the optimum with one path fewer)
         self._objective_upper_bound_source = self.optimization_options.get("objective_upper_bound_source", "user")
-        if self.optimize_with_objective_bound_trusted_edges not in (True, False):
+        if not isinstance(self.optimize_with_objective_bound_trusted_edges, bool):
             logger.error(f"{__name__}: optimize_with_objective_bound_trusted_edges must be True or False, not {self.optimize_with_objective_bound_trusted_edges!r}")
             raise ValueError(f"optimize_with_objective_bound_trusted_edges must be True or False, not {self.optimize_with_objective_bound_trusted_edges!r}")
         if isinstance(self.objective_bound_heuristics, str) or not all(h in HEURISTICS for h in self.objective_bound_heuristics):
@@ -730,8 +730,8 @@ class ObjectiveBoundTrustedEdgesMixin:
         stats["objective_upper_bound_source"] = None
         stats["objective_bound_trusted_edges"] = 0
 
-        if self.trusted_edges_for_safety is None:
-            self.trusted_edges_for_safety = set()
+        if not isinstance(self.trusted_edges_for_safety, set):
+            self.trusted_edges_for_safety = set(self.trusted_edges_for_safety or [])
 
         def decide(reason):
             stats["objective_bound_trust"] = reason
@@ -744,7 +744,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         if not self._objective_bound_trusted_edges_are_used():
             return decide("off: the enabled safety optimizations do not use trusted edges")
         if self._objective_bound_cover_every_edge():
-            return decide("off: cover_every_edge (all edges are already trusted)")
+            return decide("off: cover_every_edge (every edge is covered anyway)")
 
         start_time = time.perf_counter()
         heuristics = list(self.objective_bound_heuristics)

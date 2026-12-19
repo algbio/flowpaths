@@ -278,6 +278,29 @@ whenever it removes some edge; `False` never. The decision, the kept fraction, t
 and after, and the time are in `solve_statistics["unitig_contraction"]`. With the contraction on, the attributes of the
 (M)ILP variables (for example `edge_vars`) are keyed by the edges of the model graph `G_model`, not of `G`.
 
+### 2.5d Objective-bound trusted edges (error models)
+
+Read by `kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles` and `kLeastSquaresCycles`
+(`flowpaths/utils/objectivebound.py`). If U is at least the optimum (the objective of any feasible solution), then
+every edge e whose error alone would exceed U if no path used it (c<sub>e</sub>&middot;f(e) &gt; U, and
+c<sub>e</sub>&middot;f(e)<sup>2</sup> &gt; U in the least-squares models, c<sub>e</sub> being the edge scaling) is
+used by every optimal solution, so it is added to the trusted edges of the safety optimizations. This is exact.
+
+- `"optimize_with_objective_bound_trusted_edges"` (default `True`): computes U as the smallest objective (evaluated
+  exactly as the model does, e.g. with the integer error variables of int weights) of a few heuristic solutions
+  (greedy widest paths or walks, completed to cover the subpath / subset constraints, with weights refitted to the
+  model objective), and of the bound passed by the user with the constructor parameter `objective_upper_bound`.
+- `"objective_bound_heuristics"` (default `["greedy", "min_error_flow_greedy"]`): the heuristics run (at most 10 s in
+  total): greedy widest paths (walks) on the input flow, and on the nearest flow (a linear program).
+
+Applied only without given weights, when some safety optimization uses the trusted edges, and not with
+`cover_every_edge` (every edge is then covered anyway). In `kLeastAbsErrors` on a DAG whose longest path has at least
+500 edges, the heuristics are skipped if the plain greedy solution trusts no edge (the user bound is still used). In
+`kLeastSquares` the bound is also passed to the exact (Gurobi) model as an objective upper bound; with the
+piecewise-linear model only the edges are trusted. The decision, U, its source, the number of new trusted edges and
+the time are in `solve_statistics["objective_bound_trust"]`, `"objective_upper_bound"`, `"objective_upper_bound_source"`,
+`"objective_bound_trusted_edges"` and `"objective_bound_time"`.
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

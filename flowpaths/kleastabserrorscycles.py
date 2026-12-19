@@ -5,11 +5,12 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import objectivebound
 import copy
 import numpy as np
 import time
 
-class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
+class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.AbstractWalkModelDiGraph):
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
@@ -36,6 +37,7 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
         solver_options: dict = {},
         trusted_edges_for_safety: list = None,
         trusted_edges_for_safety_percentile: float = None,
+        objective_upper_bound: float = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted general directed graph, possibly with cycles, into 
@@ -141,6 +143,14 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
             If set to a value different than `None`, this will be used to select edges to trust for safety (i.e. they are guaranteed to appear in any optimal solution). 
             Edges whose weight (`flow_attr`) is greater than or equal to the percentile value will be trusted for safety. Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
 
+        - `objective_upper_bound: float`, optional
+
+            An upper bound $U$ on the optimal objective value (for example, the objective value of any feasible solution).
+            Every edge $e$ with $c_e f_e > U$ is then covered by every optimal solution, so it is trusted for safety. The
+            model also computes such bounds itself, with heuristics (option `optimize_with_objective_bound_trusted_edges`,
+            see the [optimizations documentation](solver-options-optimizations.md#2-optimizations)), and uses the smallest
+            one. Default is `None`.
+
         Raises
         ------
         - `ValueError`
@@ -150,7 +160,11 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
             - ValueError: If `flow_attr_origin` is not "node" or "edge".
+            - If `objective_upper_bound` is not a non-negative number.
         """
+
+        # Validates objective_upper_bound (see utils/objectivebound.py)
+        self._init_objective_bound(objective_upper_bound)
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -326,6 +340,10 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Adds to the trusted edges those forced by an upper bound on the objective value (see utils/objectivebound.py),
+        # before the safety optimizations are applied in create_solver_and_walks()
+        self._apply_objective_bound_trusted_edges()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -638,3 +656,26 @@ class kLeastAbsErrorsCycles(walkmodel.AbstractWalkModelDiGraph):
     def get_lowerbound_k(self):
 
         return 1
+
+    # Hooks of ObjectiveBoundWalksMixin (see utils/objectivebound.py): the bounds of the variables, as in
+    # _encode_leastabserrors_decomposition()
+    def _objective_bound_weight_ub(self) -> float:
+        return self._get_walk_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
+
+    def _objective_bound_product_ub(self, edge) -> float:
+        return self.edge_upper_bounds[edge] * self._objective_bound_weight_ub()
+
+    def _objective_bound_error_ub(self, edge) -> float:
+        flow_value = self.G.edges[edge][self.flow_attr]
+        return max(flow_value, self.k * self.edge_upper_bounds[edge] * self._objective_bound_weight_ub() - flow_value)
+
+    def _objective_bound_edge_error(self, edge, flow_value: float, explained_flow: float) -> float:
+        # With integer weights the error variables are integer: the error of the model is the absolute error rounded up
+        error = abs(flow_value - explained_flow)
+        if self.weight_type == int:
+            return math.ceil(error - 1e-9)
+        return error
+
+    def _objective_bound_solution_walks_and_weights(self):
+        self.get_solution(remove_empty_walks=False)
+        return self.get_solution_walks(), list(self.path_weights_sol)

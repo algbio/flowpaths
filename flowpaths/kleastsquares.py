@@ -7,10 +7,11 @@ import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import contraction
+from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastSquares(pathmodel.AbstractPathModelDAG):
+class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
@@ -212,6 +213,10 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             - the residual of every edge is bounded by $|d_e| \\leq \\sqrt{U / c_e}$.
 
             If $U < OPT$, the model can become infeasible or return a non-optimal solution.
+            The model also computes such bounds itself, with heuristics (option `optimize_with_objective_bound_trusted_edges`,
+            see the [optimizations documentation](solver-options-optimizations.md#2-optimizations)): the smallest one trusts the
+            edges, and, for the exact model only, also bounds the residuals (the piecewise-linear approximation keeps its
+            breakpoints).
 
         Raises
         ------
@@ -233,7 +238,8 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
         lsutils.check_breakpoints_spec(least_squares_breakpoints, __name__)
         if least_squares_breakpoints is not None and self.exact:
             utils.logger.warning(f"{__name__}: least_squares_breakpoints is ignored, because the model is exact (exact={exact}, solver = gurobi)")
-        self.objective_upper_bound = lsutils.check_objective_upper_bound(objective_upper_bound, __name__)
+        # Validates objective_upper_bound (see utils/objectivebound.py)
+        self._init_objective_bound(objective_upper_bound)
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -453,6 +459,10 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Adds to the trusted edges those forced by the objective upper bounds of the heuristics; for the exact model it also
+        # bounds the residuals (see utils/objectivebound.py). Before the safety optimizations and the residuals are encoded
+        self._apply_least_squares_objective_bound()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -1015,3 +1025,8 @@ class kLeastSquares(pathmodel.AbstractPathModelDAG):
                 on_failure="lower_bound",
             ))
         return self._lowerbound_k
+
+    # Hooks of ObjectiveBoundPathsMixin (see utils/objectivebound.py); the bounds of the weights and products are w_max
+    def _objective_bound_solution_walks_and_weights(self):
+        solution = self.get_solution(remove_empty_paths=False)
+        return solution.get("_paths_internal", solution["paths"]), list(solution["weights"])

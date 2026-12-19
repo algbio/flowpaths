@@ -5,10 +5,11 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import objectivebound
 import copy
 
 
-class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
+class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.AbstractPathModelDAG):
     # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
     # safe_lists_selection is given (see flowpaths/utils/safeselection.py)
     safe_lists_selection_default = "incompatible_lex"
@@ -41,6 +42,7 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
         solver_options: dict = {},
         trusted_edges_for_safety: list = None,
         cover_every_edge: bool = False,
+        objective_upper_bound: float = None,
     ):
         """
         This class implements the k-LeastAbsoluteErrors problem, namely it looks for a decomposition of a weighted DAG into 
@@ -167,6 +169,15 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
 
             If set to `True`, every edge must be covered by at least one path in the solution. Default is `False`.
 
+        - `objective_upper_bound: float`, optional
+
+            An upper bound $U$ on the optimal objective value (for example, the objective value of any feasible solution).
+            Every edge $e$ with error scaling $c_e$ and flow value $f_e$ such that $c_e f_e > U$ is then covered by every
+            optimal solution, so it is trusted for safety. The model also computes such bounds itself, with heuristics
+            (option `optimize_with_objective_bound_trusted_edges`, see the
+            [optimizations documentation](solver-options-optimizations.md#2-optimizations)), and uses the smallest one.
+            [NumPathsOptimization](numpathsoptimization.md) passes the optimum with one path fewer. Default is `None`.
+
         Raises
         ------
         - `ValueError`
@@ -176,9 +187,13 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
             - ValueError: If `flow_attr_origin` is not "node" or "edge".
+            - If `objective_upper_bound` is not a non-negative number.
         """
     
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
+
+        # Validates objective_upper_bound (see utils/objectivebound.py)
+        self._init_objective_bound(objective_upper_bound)
 
         # Validate additional_edges_lambda early; if None, compute graph-dependent default later.
         if additional_edges_lambda is not None:
@@ -361,6 +376,10 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Adds to the trusted edges those forced by an upper bound on the objective value (see utils/objectivebound.py),
+        # before the safety optimizations are applied in create_solver_and_paths()
+        self._apply_objective_bound_trusted_edges()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -791,3 +810,32 @@ class kLeastAbsErrors(pathmodel.AbstractPathModelDAG):
                 on_failure="lower_bound",
             ))
         return self._lowerbound_k
+
+    # Hooks of ObjectiveBoundPathsMixin (see utils/objectivebound.py): the bounds of the variables, as in
+    # _encode_leastabserrors_decomposition()
+    def _objective_bound_weight_ub(self) -> float:
+        return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
+
+    def _objective_bound_product_ub(self, edge) -> float:
+        return self._objective_bound_weight_ub()
+
+    def _objective_bound_error_ub(self, edge) -> float:
+        if not self.optimize_with_tight_weight_bounds:
+            return self.w_max
+        flow_value = self.G.edges[edge][self.flow_attr]
+        return max(flow_value, self.k * self._objective_bound_weight_ub() - flow_value)
+
+    def _objective_bound_edge_error(self, edge, flow_value: float, explained_flow: float) -> float:
+        # With integer weights the error variables are integer (see _encode_leastabserrors_decomposition()): with a
+        # fractional flow value, the error of the model is the absolute error rounded up
+        error = abs(flow_value - explained_flow)
+        if self.weight_type == int:
+            return math.ceil(error - 1e-9)
+        return error
+
+    def _objective_bound_solution_walks_and_weights(self):
+        self.get_solution(remove_empty_paths=False)
+        return self.get_solution_paths(), list(self.path_weights_sol)
+
+    def _objective_bound_depth_gate_applies(self) -> bool:
+        return True
