@@ -8,6 +8,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
+from flowpaths.utils import exactflow
 import copy
 
 
@@ -459,6 +460,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
+        exactflow.init_options(self, self.optimization_options)
+        if exactflow.try_certificate(self):
+            return
 
         # Adds to the trusted edges those forced by the objective upper bounds of the heuristics; for the exact model it also
         # bounds the residuals (see utils/objectivebound.py). Before the safety optimizations and the residuals are encoded
@@ -1025,6 +1031,22 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                 on_failure="lower_bound",
             ))
         return self._lowerbound_k
+
+    # Hooks of the zero-error certificate (see utils/exactflow.py)
+    def _exact_flow_weight_ub(self) -> float:
+        return self.w_max
+
+    def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        """
+        The solution `paths` (k paths of `self.G`) with `weights` becomes the solution of the model, without an (M)ILP.
+        The variables are dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
+        """
+        self.external_solution_paths = [list(p) for p in paths]
+        self.path_weights_vars = {i: w for i, w in enumerate(weights)}
+        explained = self._get_explained_flows(self.external_solution_paths, weights)
+        self.residual_vars = {e: self.G.edges[e][self.flow_attr] - explained[e] for e in self.edge_indexes_basic}
+        self._residual_representative = {e: e for e in self.edge_indexes_basic}
+        exactflow.install_solver(self, self._get_least_squares_objective(self.external_solution_paths, weights))
 
     # Hooks of ObjectiveBoundPathsMixin (see utils/objectivebound.py); the bounds of the weights and products are w_max
     def _objective_bound_solution_walks_and_weights(self):

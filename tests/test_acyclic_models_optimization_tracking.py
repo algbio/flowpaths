@@ -374,8 +374,8 @@ class TestOptimizationTracking:
         [
             lambda G, opts: fp.MinFlowDecomp(G, flow_attr="flow", weight_type=int, optimization_options={"optimize_with_greedy": False, "optimize_with_mfdw": False, "optimize_with_catfish": False, "optimize_with_restricted_weights_probe": False, "use_split_weights_lowerbound": False, "optimize_with_split_weights": False, **opts}),
             lambda G, opts: fp.kFlowDecomp(G, flow_attr="flow", k=4, weight_type=int, optimization_options={"optimize_with_greedy": False, **opts}),
-            lambda G, opts: fp.kMinPathError(G, flow_attr="flow", k=4, weight_type=int, optimization_options=opts),
-            lambda G, opts: fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options=opts),
+            lambda G, opts: fp.kMinPathError(G, flow_attr="flow", k=4, weight_type=int, optimization_options={"optimize_with_exact_flow_certificate": False, **opts}),
+            lambda G, opts: fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"optimize_with_exact_flow_certificate": False, **opts}),
         ],
         ids=["MinFlowDecomp", "kFlowDecomp", "kMinPathError", "kLeastAbsErrors"],
     )

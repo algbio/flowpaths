@@ -6,6 +6,7 @@ import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
+from flowpaths.utils import exactflow
 import copy
 
 
@@ -376,6 +377,11 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             solver_options=solver_options,
             solve_statistics=self.solve_statistics
         )
+
+        # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
+        exactflow.init_options(self, self.optimization_options)
+        if exactflow.try_certificate(self):
+            return
 
         # Adds to the trusted edges those forced by an upper bound on the objective value (see utils/objectivebound.py),
         # before the safety optimizations are applied in create_solver_and_paths()
@@ -810,6 +816,25 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                 on_failure="lower_bound",
             ))
         return self._lowerbound_k
+
+    # Hooks of the zero-error certificate (see utils/exactflow.py)
+    def _exact_flow_weight_ub(self) -> float:
+        return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
+
+    def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        """
+        The solution `paths` (k paths of `self.G`) with `weights` and the edge `errors` becomes the solution of the
+        model, without an (M)ILP. The variables are dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
+        """
+        self.external_solution_paths = [list(p) for p in paths]
+        self.path_weights_vars = {i: w for i, w in enumerate(weights)}
+        self.edge_indexes_basic = [(u, v) for (u, v) in self.G.edges() if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges]
+        self._compute_edge_error_groups()
+        self.edge_errors_vars = {representative: errors.get(representative, 0) for (_, _, _, representative) in self._edge_error_groups}
+        self._compute_additional_edge_groups()
+        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        objective = sum(self.edge_error_scaling.get(e, 1) * errors.get(e, 0) for e in self.edge_indexes_basic)
+        exactflow.install_solver(self, objective)
 
     # Hooks of ObjectiveBoundPathsMixin (see utils/objectivebound.py): the bounds of the variables, as in
     # _encode_leastabserrors_decomposition()

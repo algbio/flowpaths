@@ -61,7 +61,7 @@ def test_safety_as_subpath_constraints_are_encoded():
         ),
         fp.kMinPathError(
             G, flow_attr="flow", k=4, weight_type=int,
-            optimization_options={"optimize_with_safety_as_subpath_constraints": True},
+            optimization_options={"optimize_with_safety_as_subpath_constraints": True, "optimize_with_exact_flow_certificate": False},
             solver_options=SOLVER_OPTIONS,
         ),
     ]:

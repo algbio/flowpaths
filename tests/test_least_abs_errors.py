@@ -284,6 +284,8 @@ def test_additional_edges_counted_once():
         flow_attr="flow",
         additional_edges=additional_edges,
         additional_edges_lambda=5.0,
+        # (an exact flow: without the zero-error certificate, to inspect the ILP)
+        optimization_options={"optimize_with_exact_flow_certificate": False},
         solver_options={"external_solver": "highs"},
     )
     model.solve()

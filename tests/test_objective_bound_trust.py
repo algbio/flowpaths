@@ -103,6 +103,9 @@ def solve_on_off(cls, G, **kwargs):
     objectives = []
     models = []
     extra = dict(kwargs.pop("optimization_options", None) or {})
+    if cls in (fp.kLeastAbsErrors, fp.kLeastSquares):
+        # (on exact flows the zero-error certificate would solve the model before the bound is computed)
+        extra = {**NO_CERTIFICATE, **extra}
     for options in [dict(OFF), {}]:
         model = cls(G, flow_attr="flow", optimization_options={**extra, **options}, solver_options=SOLVER_OPTIONS, **kwargs)
         model.solve()
@@ -446,29 +449,36 @@ def long_path_graph(length, k_paths=2):
     return G
 
 
+NO_CERTIFICATE = {"optimize_with_exact_flow_certificate": False}
+
+
 def test_depth_gate():
     # Deep, but the greedy U trusts edges: the heuristics run
-    model = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=2, weight_type=int, solver_options=SOLVER_OPTIONS)
+    model = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=2, weight_type=int, solver_options=SOLVER_OPTIONS,
+                               optimization_options=NO_CERTIFICATE)
     assert model.solve_statistics["objective_bound_depth"] >= objectivebound.OBJECTIVE_BOUND_TRUST_MAX_DEPTH
     assert model.solve_statistics["objective_bound_trust"].startswith("on")
     # Deep, and with k = 1 the greedy U (the second path's flow over 599 edges = 2396) exceeds every edge error: skipped
-    model = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS)
+    model = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS,
+                               optimization_options=NO_CERTIFICATE)
     assert model.solve_statistics["objective_bound_trust"].startswith("off: depth gate")
     assert model.solve_statistics["objective_upper_bound"] is None
     model.solve()
     reference = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS,
-                                   optimization_options=OFF)
+                                   optimization_options={**OFF, **NO_CERTIFICATE})
     reference.solve()
     assert model.get_objective_value() == reference.get_objective_value()
     # Shallow: no gate
-    model = fp.kLeastAbsErrors(long_path_graph(50), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS)
+    model = fp.kLeastAbsErrors(long_path_graph(50), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS,
+                               optimization_options=NO_CERTIFICATE)
     assert "objective_bound_depth_gate" not in model.solve_statistics
     # A user-given bound is still used below the gate
     model = fp.kLeastAbsErrors(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS,
                                objective_upper_bound=1000)
     assert model.solve_statistics["objective_upper_bound"] == 1000
     # Not for the models with cycles or kLeastSquares
-    model = fp.kLeastSquares(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS)
+    model = fp.kLeastSquares(long_path_graph(600), flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS,
+                               optimization_options=NO_CERTIFICATE)
     assert "objective_bound_depth" not in model.solve_statistics
 
 

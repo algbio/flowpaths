@@ -108,6 +108,9 @@ OPTIMIZATION_OPTIONS = {
     # kLeastAbsErrors, kLeastSquares and their versions with cycles (flowpaths/utils/objectivebound.py)
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_heuristics",
+    # kLeastAbsErrors, kLeastSquares, kMinPathError on DAGs: zero-error certificate on exact flows (utils/exactflow.py)
+    "optimize_with_exact_flow_certificate",
+    "exact_flow_mfd_time_limit",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp

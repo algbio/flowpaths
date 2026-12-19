@@ -301,6 +301,29 @@ piecewise-linear model only the edges are trusted. The decision, U, its source, 
 the time are in `solve_statistics["objective_bound_trust"]`, `"objective_upper_bound"`, `"objective_upper_bound_source"`,
 `"objective_bound_trusted_edges"` and `"objective_bound_time"`.
 
+### 2.5e Zero-error certificate on exact flows (error models on DAGs)
+
+Read by `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` (`flowpaths/utils/exactflow.py`). If the flow values of
+the edges that are not ignored are already a flow (conserved at every node; the ignored edges are free), the optimum is
+0 if and only if some decomposition of them into at most k paths satisfies every requirement of the model (subpath
+constraints with their coverage and minimum weight, no additional edge, the weight type and bounds, `cover_every_edge`,
+the trusted edges). Such a decomposition, padded with paths of weight 0, is an optimal solution, so it is returned
+without building the (M)ILP. This is exact: the decomposition is checked exactly, otherwise the model is the usual one.
+
+- `"optimize_with_exact_flow_certificate"` (default `True`): checks whether the flow values are a flow (in O(m) time;
+  with inner ignored edges by a greedy decomposition or one minimum flow / LP), then tries heuristic decompositions
+  (greedy widest paths; with integer flow values also the catfish heuristic, and with contiguous subpath constraints
+  of full coverage the bridge heuristic of Williams et al.).
+- `"exact_flow_mfd_time_limit"` (default `2`, seconds; `0` = off): if no heuristic decomposition fits, one
+  `kFlowDecomp` with exactly k paths, within this time (at most a quarter of the solver time limit).
+
+Not applied with given weights, `path_length_factors`, an external solution or external safe paths. A certified model
+has the interface of a solved model (`solver.get_model_status()` is `"kOptimal"`). The flow check, the heuristic and
+`kFlowDecomp` times, and the certificate (`"greedy"`, `"catfish"`, `"fdsc_greedy"`, `"fdsc_catfish"`, `"kfd"`, or
+`None`) are in `solve_statistics["exact_flow"]`. In a research version of the library (1 thread, 60 s), on exact-flow
+instances, this raised e.g. the `kLeastSquares` instances solved by HiGHS from 32 to 48 (Huizenga perfect haplotype
+graphs) and the `kMinPathError` ones from 47 to 55, with no loss beyond noise on noisy sets.
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"` and `"path_cover_mip_start_paths"`. You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

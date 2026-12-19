@@ -18,6 +18,8 @@ MODELS = [fp.kFlowDecomp, fp.kLeastAbsErrors, fp.kMinPathError]
 
 # The reference models fix the path weights, so their paths are not interchangeable: no safety, no symmetry breaking
 NO_OPTIMIZATIONS = {
+    # (the zero-error certificate would solve the model without an ILP, which this test modifies)
+    "optimize_with_exact_flow_certificate": False,
     "optimize_with_greedy": False,
     "optimize_with_flow_safe_paths": False,
     "optimize_with_safe_paths": False,

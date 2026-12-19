@@ -394,11 +394,12 @@ def test_defaults_per_model():
     G, _ = random_graph(5, n=10)
     k = fp.stDAG(G).get_width()
     no_greedy = {"optimize_with_greedy": False}
+    no_certificate = {"optimize_with_exact_flow_certificate": False}
     lex = "default of {}: incompatible_lex"
     for model, name in [
         (fp.kFlowDecomp(G, flow_attr="flow", k=k, optimization_options=no_greedy), "kFlowDecomp"),
-        (fp.kLeastAbsErrors(G, flow_attr="flow", k=k), "kLeastAbsErrors"),
-        (fp.kMinPathError(G, flow_attr="flow", k=k), "kMinPathError"),
+        (fp.kLeastAbsErrors(G, flow_attr="flow", k=k, optimization_options=no_certificate), "kLeastAbsErrors"),
+        (fp.kMinPathError(G, flow_attr="flow", k=k, optimization_options=no_certificate), "kMinPathError"),
         (fp.kMinDiscordantNodes(G, flow_attr="flow", k=k), "kMinDiscordantNodes"),
     ]:
         assert model.safe_lists_selection == "incompatible_lex"

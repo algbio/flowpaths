@@ -5,6 +5,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import exactflow
 import copy
 
 
@@ -374,6 +375,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             solver_options=solver_options,
             solve_statistics=self.solve_statistics,
         )
+
+        # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
+        exactflow.init_options(self, self.optimization_options)
+        if exactflow.try_certificate(self):
+            return
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -984,6 +990,29 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         return objective_value
     
+    # Hooks of the zero-error certificate (see utils/exactflow.py)
+    def _exact_flow_weight_ub(self) -> float:
+        return self._get_path_weights_ub(max_flow_value=self.max_flow_value, weight_type=self.weight_type, default_ub=self.w_max)
+
+    def _install_exact_flow_certificate(self, paths: list, weights: list, errors: dict):
+        """
+        The solution `paths` (k paths of `self.G`) with `weights` and slacks 0 becomes the solution of the model,
+        without an (M)ILP. The variables are dicts of their values, read by `exactflow.CertifiedSolver.get_values()`.
+        """
+        self.external_solution_paths = [list(p) for p in paths]
+        self.path_weights_vars = {i: w for i, w in enumerate(weights)}
+        zero = 0 if self.weight_type == int else 0.0
+        self.path_slacks_vars = {i: zero for i in range(self.k)}
+        self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
+            self.contraction, self.additional_edges)
+        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        # the path lengths, read by verify_path_length()
+        s, t = self.G.source, self.G.sink
+        self.path_length_vars = {
+            i: sum(self.G[u][v].get(self.length_attr, 1) for (u, v) in zip([s] + p, p + [t])) if len(p) > 0 else 0
+            for i, p in enumerate(self.external_solution_paths)}
+        exactflow.install_solver(self, 0)
+
     def _product_flow_conservation_default(self) -> tuple:
         # The default of optimize_with_product_flow_conservation (see flowpaths/utils/productflowconservation.py): on
         # only if k > width, the width of the edges that the paths must cover (not ignored, non-zero flow; without the
