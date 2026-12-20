@@ -126,6 +126,8 @@ OPTIMIZATION_OPTIONS = {
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
     "given_weights_safety_deferral_time",
+    # kLeastSquares on DAGs: upper bound from SparseFlowDecomp (flowpaths/utils/sparseupperbound.py)
+    "optimize_with_sparse_upper_bound",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
@@ -152,6 +154,9 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     # a solution (walks, weights) installed as heuristic solution of the objective bound (set by the deferral of the
     # given-weights safety of kLeastAbsErrors: the incumbent of its first solve)
     "objective_upper_bound_solution",
+    # the sparse upper bound already computed for the same instance (set by the deferral of the given-weights safety
+    # of kLeastSquares for the model that it rebuilds, see flowpaths/utils/sparseupperbound.py)
+    "sparse_upper_bound_solution",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

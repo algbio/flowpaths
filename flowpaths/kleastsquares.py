@@ -1,4 +1,5 @@
 import math
+import time
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
@@ -11,6 +12,8 @@ from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
 from flowpaths.utils import smallklossdispatch
+from flowpaths.utils import sparseupperbound
+from flowpaths.utils import warmstart
 import copy
 
 
@@ -27,6 +30,12 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # The given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py) is deferred to after a first solve of
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
+    # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
+    # (see _init_sparse_upper_bound()): off by default
+    optimize_with_sparse_upper_bound = False
+    sparse_upper_bound_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff", "final_solution")
+    # The uses of optimize_with_sparse_upper_bound = True
+    sparse_upper_bound_default_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff")
 
     def __init__(
         self,
@@ -379,6 +388,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # We copy the dict, since we add entries to it below
         self.optimization_options = dict(optimization_options or {})
         self.cover_every_edge = cover_every_edge
+        self._init_sparse_upper_bound()
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -498,7 +508,230 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if self.cover_every_edge:
             self._encode_cover_every_edge_constraints()
 
+        # The sparse upper bound (see _init_sparse_upper_bound()), if no use computed it yet, and its objective cutoff
+        self._get_sparse_upper_bound()
+        self._apply_sparse_upper_bound_cutoff()
+
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    # ------------------------------------------------------------------ sparse upper bound
+    def _init_sparse_upper_bound(self):
+        """
+        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `False` (default), `True` (all uses), or a
+        list of uses among `sparse_upper_bound_uses`. The bound U is the least-squares objective of a feasible solution
+        built from the output of SparseFlowDecomp (see `flowpaths/utils/sparseupperbound.py`); no bound is used if no
+        such solution is obtained. Its uses, all valid for the exact model (U >= OPT) and for the piecewise-linear
+        approximation (whose objective under-estimates the squares, so that the same solution has piecewise-linear
+        objective at most U, and U is an upper bound on the optimum of the approximation too):
+
+        - `"objective_bound"`: U is one of the upper bounds of the objective-bound trusted edges (see
+          `utils/objectivebound.py`), whose smallest one, U*, trusts the edges with c_e f_e^2 > U* (an uncovered edge
+          costs exactly c_e f_e^2 also in the approximation, where the residual f_e is a breakpoint), is the upper
+          bound of the given-weights safety R_agg, and, **for the exact model only**, bounds the residuals by
+          sqrt(U* / c_e). The residuals of the approximation are not bounded with U: a solution of piecewise-linear
+          objective at most U can have a residual beyond sqrt(U / c_e), and the breakpoints depend on these bounds.
+        - `"given_weights_safety"`: U is the upper bound of R_agg (see `utils/givenweightssafety.py`) if it is smaller
+          than the one above (implied by `"objective_bound"`). The budget of R_agg is the objective of the model that
+          is solved (the squares, or the same tangents), which is at most U at its optimum.
+        - `"mip_start"`: the solution (or a better solution of the other heuristics) is passed to the solver as a MIP
+          start before the first solve.
+        - `"cutoff"`: the solver discards the solutions of objective larger than U (a row of the piecewise-linear
+          objective with HiGHS, the parameter `Cutoff` with Gurobi). The optimal solutions of the model that is solved
+          have objective at most U, so none is discarded.
+        - `"final_solution"` (not part of `True`): for the piecewise-linear approximation only, if the solution returned
+          by the solver has a larger least-squares objective than the best heuristic solution (the solver minimizes the
+          approximation, and can return a solution that is worse, in the true objective, than its MIP start), the
+          heuristic solution becomes the solution of the model (see `_install_better_heuristic_solution()`).
+
+        The option never changes the breakpoints of the piecewise-linear approximation.
+        """
+        option = self.optimization_options.get("optimize_with_sparse_upper_bound", kLeastSquares.optimize_with_sparse_upper_bound)
+        if option is None or isinstance(option, bool):
+            uses = kLeastSquares.sparse_upper_bound_default_uses if option else ()
+        elif isinstance(option, (list, tuple, set, frozenset)) and all(use in kLeastSquares.sparse_upper_bound_uses for use in option):
+            uses = tuple(use for use in kLeastSquares.sparse_upper_bound_uses if use in option)
+        else:
+            utils.logger.error(f"{__name__}: optimize_with_sparse_upper_bound must be True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
+            raise ValueError(f"optimize_with_sparse_upper_bound must be True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
+        self._sparse_upper_bound_uses = uses
+        # None: not computed yet; False: no bound; else the dictionary of sparseupperbound.sparse_least_squares_upper_bound()
+        self._sparse_upper_bound_result = None
+        self._sparse_upper_bound_mip_start_done = False
+        self._sparse_upper_bound_cutoff = None
+        self._heuristic_solution_installed = False
+
+    def _get_sparse_upper_bound(self):
+        """The sparse upper bound (see `_init_sparse_upper_bound()`), computed at the first call: a dictionary with keys
+        `"value"`, `"walks"` and `"weights"`, or `None` if the option is off or no feasible solution was obtained."""
+        if len(self._sparse_upper_bound_uses) == 0 or self.solution_weights_superset is not None:
+            return None
+        if self._sparse_upper_bound_result is None:
+            stats = self.solve_statistics
+            given = self.optimization_options.get("sparse_upper_bound_solution", None)
+            result = None
+            if given is not None:
+                # Computed by the model that built this one for the same instance (see the deferral of R_agg)
+                if given is not False:
+                    value = self._objective_bound_evaluate([list(walk) for walk in given["walks"]], list(given["weights"]))
+                    if value is not None:
+                        result = dict(given, value=value, weights=list(self._objective_bound_last_evaluated_weights))
+                # (the time that model took to compute it)
+                stats["sparse_upper_bound_time"] = given.get("time", 0.0) if given is not False else 0.0
+                stats["sparse_upper_bound_reused"] = True
+            else:
+                start_time = time.perf_counter()
+                try:
+                    result = sparseupperbound.sparse_least_squares_upper_bound(
+                        self, other_solutions=getattr(self, "_objective_bound_heuristic_walk_sets", None))
+                except Exception as e:  # a heuristic only
+                    utils.logger.warning(f"{__name__}: the sparse upper bound failed: {type(e).__name__}: {e}")
+                stats["sparse_upper_bound_time"] = time.perf_counter() - start_time
+            self._sparse_upper_bound_result = result if result is not None else False
+            stats["sparse_upper_bound"] = None if result is None else result["value"]
+            stats["sparse_upper_bound_uses"] = list(self._sparse_upper_bound_uses)
+            if result is not None:
+                stats["sparse_upper_bound_variant"] = result.get("variant")
+                stats["sparse_upper_bound_candidates"] = dict(result.get("candidates") or {})
+                stats["sparse_upper_bound_pool_size"] = result.get("pool_size")
+            utils.logger.info(f"{__name__}: sparse upper bound: {stats['sparse_upper_bound']}")
+        return self._sparse_upper_bound_result or None
+
+    def _objective_bound_extra_upper_bounds(self) -> dict:
+        # The sparse upper bound joins the upper bounds of the objective-bound trusted edges (use "objective_bound")
+        if "objective_bound" not in self._sparse_upper_bound_uses:
+            return {}
+        result = self._get_sparse_upper_bound()
+        if result is None:
+            return {}
+        self._objective_bound_last_evaluated_weights = list(result["weights"])
+        self._objective_bound_record_heuristic_solution(result["value"], [list(walk) for walk in result["walks"]])
+        return {"sparse_least_squares": result["value"]}
+
+    def _best_heuristic_solution(self):
+        """The best known feasible solution `(value, walks, weights)` among the sparse one and the recorded heuristic
+        solution of the objective bound, or `None`."""
+        best = None
+        result = self._get_sparse_upper_bound()
+        if result is not None:
+            best = (result["value"], result["walks"], result["weights"])
+        recorded = getattr(self, "_objective_bound_heuristic_solution", None)
+        weights = getattr(self, "_objective_bound_heuristic_weights", None)
+        if recorded is not None and weights and len(weights) == len(recorded[1]) and (best is None or recorded[0] < best[0]):
+            best = (recorded[0], recorded[1], weights)
+        return best
+
+    def _apply_sparse_upper_bound_cutoff(self):
+        """The use `"cutoff"` of the sparse upper bound U: the objective cutoff U (plus the solver tolerance) of the
+        main solver. The arguments of the model are frozen, to rebuild it without the cutoff if the solver then reports
+        the model infeasible (see `_solve_without_sparse_upper_bound_cutoff()`)."""
+        if "cutoff" not in self._sparse_upper_bound_uses or not isinstance(getattr(self, "solver", None), sw.SolverWrapper):
+            return
+        result = self._get_sparse_upper_bound()
+        if result is None:
+            return
+        tolerance = float((self.solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance))
+        cutoff = result["value"] + tolerance * max(1.0, abs(result["value"]))
+        self.solver.set_objective_cutoff(cutoff)
+        self._sparse_upper_bound_cutoff = cutoff
+        self.solve_statistics["sparse_upper_bound_cutoff"] = cutoff
+        self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
+        if not getattr(self, "_given_weights_safety_deferred", False):
+            # (the deferral of the given-weights safety has already frozen them)
+            graph = self._init_kwargs["G"]
+            memo = {id(node): node for node in graph}
+            memo[id(graph)] = graph.copy()
+            self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
+
+    def _set_sparse_upper_bound_mip_start(self):
+        """The use `"mip_start"` of the sparse upper bound: before the first solve, the best known heuristic solution is
+        passed to the solver as a MIP start. The outcome is in `solve_statistics["sparse_upper_bound_mip_start"]`."""
+        if self._sparse_upper_bound_mip_start_done:
+            return
+        self._sparse_upper_bound_mip_start_done = True
+        if "mip_start" not in self._sparse_upper_bound_uses or self.is_solved() \
+                or not isinstance(getattr(self, "solver", None), sw.SolverWrapper):
+            return
+        # (the deferral of the given-weights safety gives its incumbent to the model that it rebuilds)
+        if getattr(self, "_heuristic_mip_start_done", False):
+            self.solve_statistics["sparse_upper_bound_mip_start"] = "not set (the incumbent of the first solve is the start)"
+            return
+        best = self._best_heuristic_solution()
+        if best is None:
+            self.solve_statistics["sparse_upper_bound_mip_start"] = "no heuristic solution"
+            return
+        value, walks, weights = best
+        try:
+            ok = warmstart.set_mip_start_from_smaller_solution(self, [list(walk) for walk in walks], list(weights))
+        except Exception as e:  # a start only
+            utils.logger.warning(f"{__name__}: the MIP start of the sparse upper bound failed: {e}")
+            self.solve_statistics["sparse_upper_bound_mip_start"] = f"error: {type(e).__name__}"
+            return
+        self.solve_statistics["sparse_upper_bound_mip_start"] = "set" if ok else "not set (layer fixings)"
+        self.solve_statistics["sparse_upper_bound_mip_start_objective"] = value
+        if ok:
+            self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
+
+    def _install_better_heuristic_solution(self, true_objective_value: float) -> float:
+        """
+        The use `"final_solution"` of the sparse upper bound, for the piecewise-linear approximation: if the best
+        heuristic solution has a smaller least-squares objective than the solution returned by the solver (of objective
+        `true_objective_value`), it becomes the solution of the model (`get_solution()`, `get_objective_value()`); the
+        variables of the solver keep the values of the solver's solution, whose objective is in
+        `solve_statistics["solver_solution_true_objective_value"]`. Returns the objective of the solution of the model.
+        """
+        if "final_solution" not in self._sparse_upper_bound_uses or self.exact or self.solution_weights_superset is not None:
+            return true_objective_value
+        best = self._best_heuristic_solution()
+        if best is None or not best[0] < true_objective_value - 1e-9 * max(1.0, abs(true_objective_value)):
+            return true_objective_value
+        value, walks, weights = best
+        paths = [list(walk) for walk in walks]
+        weights = [round(w) if self.weight_type == int else float(w) for w in weights]
+        # (evaluated again, with the objective function of the solutions of the model)
+        if abs(self._get_least_squares_objective(paths, weights) - value) > 1e-9 * max(1.0, abs(value)):
+            return true_objective_value
+        explained_flows = self._get_explained_flows(paths, weights)
+        self.path_weights_sol = weights
+        self.edge_errors_sol = {}
+        for (u, v) in self.edge_indexes_basic:
+            error = abs(self.G[u][v][self.flow_attr] - explained_flows[(u, v)])
+            self.edge_errors_sol[(u, v)] = round(error) if self.weight_type == int and float(error).is_integer() else float(error)
+        if self.flow_attr_origin == "edge":
+            self._solution = {"paths": paths, "weights": weights, "edge_errors": self.edge_errors_sol}
+        else:
+            self._solution = {"_paths_internal": paths, "paths": self.G_internal.get_condensed_paths(paths),
+                              "weights": weights, "edge_errors": self.edge_errors_sol}
+        self._heuristic_solution_installed = True
+        self.solve_statistics["solver_solution_true_objective_value"] = true_objective_value
+        self.solve_statistics["sparse_upper_bound_final_solution"] = True
+        self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
+        utils.logger.info(f"{__name__}: the heuristic solution (objective {value}) replaces the solution of the solver (objective {true_objective_value})")
+        return value
+
+    def _solve_without_sparse_upper_bound_cutoff(self) -> bool:
+        """
+        The solver reported the model infeasible with the objective cutoff of the sparse upper bound, which cannot happen
+        for a feasible model (its optimum is at most the bound) except for numerical reasons: the model is rebuilt without
+        the sparse upper bound, and solved within the remaining time. This model then becomes the rebuilt one.
+        """
+        utils.logger.warning(f"{__name__}: infeasible with the objective cutoff of the sparse upper bound; solving again without it")
+        elapsed = time.perf_counter() - self._sparse_upper_bound_solve_start
+        time_limit = float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit))
+        kwargs = dict(self._init_kwargs)
+        kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        options["optimize_with_sparse_upper_bound"] = False
+        kwargs["optimization_options"] = options
+        if time_limit != float("inf"):
+            if time_limit - elapsed <= 0.1:
+                return False
+            kwargs["solver_options"] = {**(kwargs.get("solver_options") or {}), "time_limit": time_limit - elapsed}
+        rebuilt = type(self)(**kwargs)
+        solved = rebuilt.solve()
+        rebuilt.solve_statistics["sparse_upper_bound_cutoff_fallback"] = True
+        self.__dict__.clear()
+        self.__dict__.update(rebuilt.__dict__)
+        return solved
 
     def _get_edges_forced_by_objective_upper_bound(self) -> set:
         """
@@ -720,6 +953,15 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         """
         from flowpaths.utils import givenweightssafety as gws
         U = self.solve_statistics.get("objective_upper_bound")
+        heuristic = gws.objective_bound_heuristic(self, U)
+        # The sparse upper bound, if smaller (use "given_weights_safety", see _init_sparse_upper_bound())
+        if "given_weights_safety" in self._sparse_upper_bound_uses and self.weight_type == int:
+            sparse = self._get_sparse_upper_bound()
+            if sparse is not None and (U is None or sparse["value"] < U):
+                paths = [self.contraction.contract_path([self.G.source] + list(walk) + [self.G.sink]) for walk in sparse["walks"]]
+                if all(len(path) >= 2 for path in paths) and len(paths) == self.k:
+                    U, heuristic = sparse["value"], (paths, [int(round(w)) for w in sparse["weights"]])
+                    self.solve_statistics["given_weights_safety_sparse_upper_bound"] = U
         if U is None:
             return "no objective upper bound (see optimize_with_objective_bound_trusted_edges)"
         basic = set(self.edge_indexes_basic)
@@ -736,7 +978,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         constraints = gws.model_subpath_constraints(self)
         return dict(
             kind="ls", terms=terms, t=gws.weight_bound(self.max_flow_value, self, constraints), U=U,
-            heuristic=gws.objective_bound_heuristic(self, U), penalties=gws.model_penalties(self),
+            heuristic=heuristic, penalties=gws.model_penalties(self),
             subpath_constraints=constraints, min_weight=self._get_subpath_constraints_min_weight(int),
             exact_quadratic=self.exact, weight_ub=self.w_max,
             cover_edges={edge for edge, ts in terms.items() if any(term[0] > 0 for term in ts)},
@@ -830,9 +1072,14 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             return False
         if getattr(self, "_given_weights_safety_deferred", False):
             return self._solve_given_weights_safety_deferred()
+        self._sparse_upper_bound_solve_start = time.perf_counter()
+        self._set_sparse_upper_bound_mip_start()
         solved = super().solve()
+        if not solved and getattr(self, "_sparse_upper_bound_cutoff", None) is not None and self.external_solution_paths is None \
+                and self.solver.get_model_status() in ("kInfeasible", "kUnboundedOrInfeasible"):
+            return self._solve_without_sparse_upper_bound_cutoff()
         if solved:
-            true_objective_value = self.get_objective_value()
+            true_objective_value = self._install_better_heuristic_solution(self.get_objective_value())
             self.solve_statistics["true_objective_value"] = true_objective_value
             if not self.exact:
                 pwl_objective_value = self.solver.get_objective_value()
@@ -1001,6 +1248,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             if the exact objective value of the solution equals the solver objective value (for the exact model), or
             is at least the solver objective value (for the piecewise-linear approximation, which under-estimates the squares),
             up to a relative `tolerance`.
+        - If a heuristic solution replaced the solution of the solver (the use `"final_solution"` of the optimization
+            option `"optimize_with_sparse_upper_bound"`), the residuals are not compared with those of the solver.
         """
 
         if self._solution is None:
@@ -1013,6 +1262,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         residuals_sol = self.solver.get_values(self._model_residual_vars)
 
         for (u, v) in self.edge_indexes_basic:
+            if getattr(self, "_heuristic_solution_installed", False):
+                # The solution is a heuristic one of smaller least-squares objective than the solution of the solver
+                # (see _install_better_heuristic_solution()): the variables of the solver hold the latter
+                break
             residual = self.G[u][v][self.flow_attr] - explained_flows[(u, v)]
             # (the residual variable of its group, see _compute_residual_groups())
             residual_sol = residuals_sol[self._residual_representative[(u, v)]]

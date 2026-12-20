@@ -510,6 +510,26 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: passed {len(indices)} MIP start values to HiGHS (status {status}).")
         self._pending_start_values = {}
 
+    def set_objective_cutoff(self, objective_cutoff: float):
+        """Set the objective cutoff (see the solver option ``objective_cutoff``) of the next ``optimize()`` call.
+
+        For minimization only. With HiGHS it must be called before the first ``optimize()`` with the current objective
+        (the cutoff is a row added once per objective).
+        """
+        if isinstance(objective_cutoff, bool) or not isinstance(objective_cutoff, (int, float)) \
+                or objective_cutoff != objective_cutoff:
+            utils.logger.error(f"{__name__}: objective_cutoff must be a number, not {objective_cutoff!r}")
+            raise ValueError(f"objective_cutoff must be a number, not {objective_cutoff!r}")
+        if self.optimization_sense != "minimize":
+            utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
+            raise ValueError("objective_cutoff is supported only for minimization")
+        if self.external_solver == "highs" and self._highs_cutoff_applied_to is not None:
+            utils.logger.error(f"{__name__}: the objective cutoff of HiGHS was already added to the model")
+            raise ValueError("The objective cutoff of HiGHS was already added to the model.")
+        self.objective_cutoff = float(objective_cutoff)
+        if self.external_solver == "gurobi":
+            self.solver.setParam("Cutoff", self.objective_cutoff)
+
     def set_time_limit(self, time_limit: float):
         """Change the time limit (in seconds) of the next ``optimize()`` call.
 

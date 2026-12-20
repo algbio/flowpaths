@@ -652,6 +652,14 @@ class ObjectiveBoundTrustedEdgesMixin:
         """Whether the depth gate (see `OBJECTIVE_BOUND_TRUST_MAX_DEPTH`) is checked for this model."""
         return False
 
+    def _objective_bound_extra_upper_bounds(self) -> dict:
+        """
+        More upper bounds of the model, computed after the heuristics: a dictionary `name -> objective value` of solutions
+        that are feasible for the model (evaluated with `_objective_bound_evaluate`), which the model records with
+        `_objective_bound_record_heuristic_solution`. None by default.
+        """
+        return {}
+
     # ------------------------------------------------------------------ errors of the objective
     def _objective_bound_edge_error(self, edge, flow_value: float, explained_flow: float) -> float:
         """The value of the error variable of `edge` in the model, when the paths (walks) explain `explained_flow` on it."""
@@ -775,6 +783,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             candidates[self._objective_upper_bound_source] = self.objective_upper_bound
         if len(heuristics) > 0:
             candidates.update(self._objective_bound_heuristic_upper_bounds(heuristics))
+        candidates.update(self._objective_bound_extra_upper_bounds())
         # Internal: a solution of the model (walks, weights) given by the caller, e.g. the incumbent of a first solve
         # (see the deferral of the given-weights safety in kLeastAbsErrors); it becomes a heuristic solution
         given_solution = self.optimization_options.get("objective_upper_bound_solution", None)
@@ -1284,6 +1293,10 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         kwargs["k"] = self.k
         options = dict(kwargs.get("optimization_options") or {})
         options["given_weights_safety_deferral_time"] = 0
+        # The sparse upper bound of this model (kLeastSquares, see utils/sparseupperbound.py), if computed, is not
+        # computed again by the rebuilt model (the same instance)
+        if getattr(self, "_sparse_upper_bound_result", None) is not None:
+            options["sparse_upper_bound_solution"] = self._sparse_upper_bound_result
         upper_bound = self.solve_statistics.get("objective_upper_bound")
         if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound):
             # (the heuristics give larger upper bounds)

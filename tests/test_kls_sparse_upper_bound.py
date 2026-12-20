@@ -1,9 +1,13 @@
 """
-The sparse upper bound of kLeastSquares (see flowpaths/utils/sparseupperbound.py): a feasible solution built from the
-output of SparseFlowDecomp, whose objective value U is an upper bound on the optimum.
+The sparse upper bound of kLeastSquares (optimization option `optimize_with_sparse_upper_bound`, see
+flowpaths/utils/sparseupperbound.py): a feasible solution built from the output of SparseFlowDecomp, whose objective
+value U is used as an upper bound (objective-bound trusted edges, given-weights safety, MIP start, objective cutoff,
+final solution of the piecewise-linear approximation).
 
 - U is the objective of a valid solution of the instance, recomputed here from its paths and weights only;
-- instances with constraints, ignored edges and error scaling get a valid bound or none.
+- the optimum is unchanged with the option on (exact model with Gurobi: the least-squares optimum; piecewise-linear
+  model with HiGHS: the optimum of the approximation, and its breakpoints);
+- instances with constraints, ignored edges, error scaling, additional starts / ends / edges get a valid bound or none.
 """
 import itertools
 import random
@@ -198,3 +202,317 @@ def test_integer_refit():
             if m == 1:
                 assert fit.value(integer) == pytest.approx(best)
             assert fit.value(integer) >= best - 1e-9
+
+
+# ---------------------------------------------------------------------------------------------- the option
+ALL_USES = list(getattr(fp.kLeastSquares, "sparse_upper_bound_uses", ()))
+
+
+def test_option_values():
+    G = random_dag(random.Random(0))
+    assert build(G, 3, None, solver="highs")._sparse_upper_bound_uses == ()
+    assert build(G, 3, False, solver="highs")._sparse_upper_bound_uses == ()
+    assert build(G, 3, True, solver="highs")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_default_uses
+    assert build(G, 3, ["cutoff", "mip_start"], solver="highs")._sparse_upper_bound_uses == ("mip_start", "cutoff")
+    for value in ["yes", 1, ["cutoff", "other"], {"mip_start": True, "x": 1}]:
+        with pytest.raises(ValueError):
+            build(G, 3, value, solver="highs")
+    # off: nothing is computed
+    assert "sparse_upper_bound" not in build(G, 3, False, solver="highs").solve_statistics
+
+
+# ---------------------------------------------------------------------------------------------- U is valid
+@pytest.mark.parametrize("weight_type", [int, float])
+@pytest.mark.parametrize("seed", range(12))
+def test_bound_is_the_objective_of_a_valid_solution(seed, weight_type):
+    rng = random.Random(seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 4)
+    off = build(G, k, False, weight_type=weight_type)
+    optimum = solved_objective(off)
+    on = build(G, k, True, weight_type=weight_type)
+    result = on._sparse_upper_bound_result
+    assert result, "a plain instance gets a bound"
+    check_bound_solution(G, on, result, k, weight_type=weight_type)
+    assert on.solve_statistics["sparse_upper_bound"] == result["value"]
+    assert result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+    # every variant is the value of a feasible solution too
+    assert all(value is None or value >= optimum - 1e-6 * max(1.0, optimum) for value in result["candidates"].values())
+    assert result["value"] == min(value for value in result["candidates"].values() if value is not None)
+    assert sum(1 for name in result["candidates"] if name.startswith("sparse:")) >= 2
+
+
+# ---------------------------------------------------------------------------------------------- optimum unchanged
+@pytest.mark.parametrize("seed", range(10))
+def test_exact_optimum_unchanged(seed):
+    rng = random.Random(100 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 4)
+    optimum = solved_objective(build(G, k, False))
+    for option in [True, ALL_USES] + [[use] for use in ALL_USES]:
+        model = build(G, k, option)
+        assert solved_objective(model) == pytest.approx(optimum, rel=1e-6, abs=1e-6), option
+        assert model.solve_statistics.get("sparse_upper_bound_cutoff_fallback") is None
+
+
+@pytest.mark.parametrize("seed", range(10))
+def test_piecewise_linear_optimum_and_breakpoints_unchanged(seed):
+    rng = random.Random(200 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 4)
+    exact_optimum = solved_objective(build(G, k, False))
+    off = build(G, k, False, solver="highs")
+    true_off = solved_objective(off)
+    for option in [True, ALL_USES] + [[use] for use in ALL_USES]:
+        on = build(G, k, option, solver="highs")
+        # the tangent grid is the one of the model without the option
+        assert on.solve_statistics["pwl_tangents"] == off.solve_statistics["pwl_tangents"]
+        assert on.objective_upper_bound is None
+        for e in off.edge_indexes_basic:
+            assert on._get_residual_range(*e) == off._get_residual_range(*e)
+            assert on._get_residual_breakpoints(*e, on._get_residual_range(*e)) == off._get_residual_breakpoints(*e, off._get_residual_range(*e))
+        true_on = solved_objective(on)
+        # the optimum of the approximation (a lower bound of the least-squares optimum) is unchanged
+        assert on.solve_statistics["pwl_objective_value"] == pytest.approx(
+            off.solve_statistics["pwl_objective_value"], rel=1e-5, abs=1e-5), option
+        assert on.solve_statistics["pwl_objective_value"] <= exact_optimum + 1e-5 * max(1.0, exact_optimum)
+        # the returned solutions are compared by their true objective, recomputed from the paths
+        solution = on.get_solution(remove_empty_paths=False)
+        assert true_on == pytest.approx(independent_objective(G, solution["paths"], solution["weights"]))
+        assert true_on >= exact_optimum - 1e-6 * max(1.0, exact_optimum)
+        if "final_solution" in on._sparse_upper_bound_uses and on._sparse_upper_bound_result:
+            assert true_on <= on._sparse_upper_bound_result["value"] + 1e-9
+    assert true_off >= exact_optimum - 1e-6 * max(1.0, exact_optimum)
+
+
+def test_final_solution_replaces_a_worse_solution_of_the_approximation():
+    # The solver minimizes the approximation: its solution can have a larger least-squares objective than a heuristic
+    # solution. Coarse breakpoints make this happen on a small graph.
+    found = False
+    for seed in range(40):
+        rng = random.Random(300 + seed)
+        G = random_dag(rng, max_flow=40)
+        k = rng.randint(2, 3)
+        kwargs = dict(solver="highs", least_squares_breakpoints=[])
+        plain = build(G, k, ["mip_start"], **kwargs)
+        true_plain = solved_objective(plain)
+        model = build(G, k, ["mip_start", "final_solution"], **kwargs)
+        value = solved_objective(model)
+        bound = model._sparse_upper_bound_result["value"]
+        assert value <= min(true_plain, bound) + 1e-9
+        solution = model.get_solution(remove_empty_paths=False)
+        assert value == pytest.approx(independent_objective(G, solution["paths"], solution["weights"]))
+        assert model.solve_statistics["pwl_objective_value"] <= value + 1e-6
+        if model.solve_statistics.get("sparse_upper_bound_final_solution"):
+            found = True
+            assert value == pytest.approx(bound)
+            assert model.solve_statistics["solver_solution_true_objective_value"] > value
+            assert model.solve_statistics["true_objective_value"] == pytest.approx(value)
+            edge_errors = solution["edge_errors"]
+            assert sum(error ** 2 for error in edge_errors.values()) == pytest.approx(value)
+    assert found, "no instance where the heuristic solution is better than the solution of the approximation"
+
+
+# ---------------------------------------------------------------------------------------------- other features
+@pytest.mark.parametrize("seed", range(10))
+def test_ignored_edges_and_error_scaling(seed):
+    rng = random.Random(400 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 3)
+    edges = list(G.edges())
+    ignored = rng.sample(edges, 2)
+    scaling = {e: rng.choice([0, 0.25, 0.5]) for e in rng.sample(edges, 3)}
+    kwargs = dict(elements_to_ignore=ignored, error_scaling=scaling)
+    optimum = solved_objective(build(G, k, False, **kwargs))
+    on = build(G, k, ALL_USES, **kwargs)
+    result = on._sparse_upper_bound_result
+    if result:
+        check_bound_solution(G, on, result, k, ignored=ignored, scaling=scaling)
+        assert result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+    assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+    solution = on.get_solution(remove_empty_paths=False)
+    assert independent_objective(G, solution["paths"], solution["weights"], ignored, scaling) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+
+
+def test_a_path_of_ignored_edges_only():
+    # A source-to-sink path without any edge with an error term has the incidence vector 0 in SparseFlowDecomp with
+    # scaled errors: it is not a vertex of the method, and the instance still gets a valid bound
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 9), ("a", "t", 9), ("s", "b", 7), ("b", "t", 6), ("s", "c", 4), ("c", "t", 5), ("a", "b", 2)]:
+        G.add_edge(u, v, flow=f)
+    ignored = [("s", "a"), ("a", "t")]
+    optimum = solved_objective(build(G, 2, False, elements_to_ignore=ignored))
+    on = build(G, 2, ALL_USES, elements_to_ignore=ignored)
+    result = on._sparse_upper_bound_result
+    assert result
+    check_bound_solution(G, on, result, 2, ignored=ignored)
+    assert result["value"] >= optimum - 1e-9
+    assert solved_objective(on) == pytest.approx(optimum)
+    # all edges ignored: no bound, same optimum (0)
+    everything = list(G.edges())
+    on = build(G, 2, ALL_USES, elements_to_ignore=everything)
+    assert not on._sparse_upper_bound_result
+    assert solved_objective(on) == 0
+
+
+@pytest.mark.parametrize("coverage", [1.0, 0.5])
+@pytest.mark.parametrize("seed", range(10))
+def test_subpath_constraints(seed, coverage):
+    rng = random.Random(500 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 4)
+    constraints = random_constraints(rng, G)
+    kwargs = dict(subpath_constraints=constraints, subpath_constraints_coverage=coverage)
+    off = build(G, k, False, **kwargs)
+    feasible = off.solve()
+    on = build(G, k, ALL_USES, **kwargs)
+    result = on._sparse_upper_bound_result
+    if not feasible:
+        assert not result, "an infeasible instance gets no bound"
+        assert not on.solve()
+        return
+    optimum = off.get_objective_value()
+    if result:
+        check_bound_solution(G, on, result, k, constraints=constraints, coverage=coverage)
+        assert result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+    assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+    # also with the approximation: the same optimum of the approximation, and valid solutions
+    off_pwl, on_pwl = build(G, k, False, solver="highs", **kwargs), build(G, k, ALL_USES, solver="highs", **kwargs)
+    solved_objective(off_pwl), solved_objective(on_pwl)
+    assert on_pwl.solve_statistics["pwl_objective_value"] == pytest.approx(off_pwl.solve_statistics["pwl_objective_value"], rel=1e-5, abs=1e-5)
+    assert on_pwl.solve_statistics["pwl_tangents"] == off_pwl.solve_statistics["pwl_tangents"]
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_additional_starts_ends_and_edges(seed):
+    rng = random.Random(600 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 3)
+    nodes = sorted(G.nodes(), key=int)
+    starts, ends = rng.sample(nodes, 2), rng.sample(nodes, 2)
+    non_edges = [(u, v) for u, v in itertools.combinations(nodes, 2) if not G.has_edge(u, v)]
+    additional_edges = rng.sample(non_edges, min(2, len(non_edges)))
+    for kwargs in (dict(additional_starts=starts, additional_ends=ends),
+                   dict(additional_edges=additional_edges, additional_edges_lambda=3.0),
+                   dict(additional_starts=starts, additional_ends=ends, additional_edges=additional_edges)):
+        optimum = solved_objective(build(G, k, False, **kwargs))
+        on = build(G, k, ALL_USES, **kwargs)
+        result = on._sparse_upper_bound_result
+        if result:
+            # (the paths of the bound use no additional edge: they are paths of G)
+            check_bound_solution(G, on, result, k, starts=kwargs.get("additional_starts", ()), ends=kwargs.get("additional_ends", ()))
+            assert result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+        assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_node_flows_cover_every_edge_and_given_weights(seed):
+    rng = random.Random(700 + seed)
+    G = random_dag(rng)
+    k = rng.randint(2, 3)
+    # flows on the nodes
+    H = nx.DiGraph()
+    H.add_edges_from(G.edges())
+    for node in H.nodes():
+        H.nodes[node]["flow"] = rng.randint(0, 12)
+    optimum = solved_objective(build(H, k, False, flow_attr_origin="node"))
+    on = build(H, k, ALL_USES, flow_attr_origin="node")
+    if on._sparse_upper_bound_result:
+        assert on._sparse_upper_bound_result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+    assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+    # every edge must be covered: a bound only if its paths cover every edge
+    width = fp.stDAG(G).get_width()
+    off = build(G, width + 1, False, cover_every_edge=True)
+    optimum = solved_objective(off)
+    on = build(G, width + 1, ALL_USES, cover_every_edge=True)
+    result = on._sparse_upper_bound_result
+    if result:
+        used = {e for path in result["walks"] for e in zip(path[:-1], path[1:])}
+        assert used == set(G.edges())
+        assert result["value"] >= optimum - 1e-6 * max(1.0, optimum)
+    assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+    # given weights: no bound
+    weights = [1, 2, 4, 8]
+    optimum = solved_objective(build(G, None, False, solution_weights_superset=weights))
+    on = build(G, None, ALL_USES, solution_weights_superset=weights)
+    assert not on._sparse_upper_bound_result and on.solve_statistics.get("sparse_upper_bound") is None
+    assert solved_objective(on) == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+
+
+def test_all_zero_flow_and_single_path_get_no_invalid_bound():
+    G = nx.DiGraph()
+    G.add_edge("a", "b", flow=0)
+    G.add_edge("b", "c", flow=0)
+    for solver in ("highs", "gurobi"):
+        model = build(G, 2, ALL_USES, solver=solver)
+        assert solved_objective(model) == 0
+    G["a"]["b"]["flow"], G["b"]["c"]["flow"] = 5, 3
+    for solver in ("highs", "gurobi"):
+        model = build(G, 2, ALL_USES, solver=solver)
+        assert solved_objective(model) == pytest.approx(2)
+
+
+# ---------------------------------------------------------------------------------------------- fallback, deferral, NPO
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+def test_cutoff_fallback_on_an_invalid_bound(solver, monkeypatch):
+    # A bound below the optimum (never produced: forced here) makes the model infeasible with the cutoff; the model is
+    # then solved again without the sparse upper bound
+    G = random_dag(random.Random(11))
+    optimum = solved_objective(build(G, 2, False, solver=solver))
+    assert optimum > 1
+    real = sub.sparse_least_squares_upper_bound
+
+    def too_small(model, **kwargs):
+        result = real(model, **kwargs)
+        return dict(result, value=0.25 * optimum)
+
+    monkeypatch.setattr(sub, "sparse_least_squares_upper_bound", too_small)
+    model = build(G, 2, ["cutoff"], solver=solver)
+    assert model.solve_statistics["sparse_upper_bound_cutoff"] < optimum
+    assert solved_objective(model) == pytest.approx(optimum, rel=1e-5, abs=1e-5)
+    assert model.solve_statistics["sparse_upper_bound_cutoff_fallback"] is True
+
+
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+def test_with_the_deferred_given_weights_safety(solver):
+    # The given-weights safety is deferred to after a first solve: a tiny deferral time forces the rebuilt model, which
+    # gets the sparse upper bound of the first one
+    G = random_dag(random.Random(21), n=10, p=0.5, max_flow=30)
+    k = 4
+    optimum = solved_objective(build(G, k, False))
+    options = {"optimize_with_given_weights_safety": True, "given_weights_safety_deferral_time": 1e-4}
+    off = build(G, k, False, solver=solver, optimization_options=options)
+    true_off = solved_objective(off)
+    on = build(G, k, ALL_USES, solver=solver, optimization_options=options)
+    bound = on._sparse_upper_bound_result["value"]
+    true_on = solved_objective(on)
+    assert on.solve_statistics["sparse_upper_bound"] == bound
+    if solver == "gurobi":
+        assert true_on == pytest.approx(optimum, rel=1e-6, abs=1e-6) and true_off == pytest.approx(optimum, rel=1e-6, abs=1e-6)
+    else:
+        assert on.solve_statistics["pwl_objective_value"] == pytest.approx(off.solve_statistics["pwl_objective_value"], rel=1e-5, abs=1e-5)
+        assert true_on <= bound + 1e-9
+    if on.solve_statistics.get("given_weights_safety_deferral", {}).get("rebuilt"):
+        # (the rebuilt model does not compute the bound again)
+        assert on.solve_statistics["sparse_upper_bound_reused"] is True
+
+
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+@pytest.mark.parametrize("seed", range(4))
+def test_num_paths_optimization(seed, solver):
+    G = random_dag(random.Random(800 + seed))
+    results = []
+    for option in (False, True):
+        model = fp.NumPathsOptimization(
+            model_type=fp.kLeastSquares, stop_on_delta_rel=0.05, max_num_paths=6, G=G, flow_attr="flow", weight_type=int,
+            optimization_options={OPTION: option},
+            solver_options={"external_solver": solver, "threads": 1, "time_limit": 60, "tolerance": 1e-6})
+        assert model.solve()
+        solution = model.get_solution()
+        results.append((len(solution["paths"]), independent_objective(G, solution["paths"], solution["weights"]),
+                        model.model.solve_statistics.get("pwl_objective_value")))
+    if solver == "gurobi":
+        assert results[0][:2] == pytest.approx(results[1][:2])
+    else:
+        # the objective of the approximation at the selected number of paths is a lower bound of both true objectives
+        assert all(lower <= objective + 1e-6 for _, objective, lower in results)
