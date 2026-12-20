@@ -38,3 +38,40 @@ def test_greedy_keeps_integral_float_observations():
     assert model.solve()
     assert "greedy_solve_time" in model.solve_statistics
     assert sorted(model.get_solution()["weights"]) == [2, 3]
+
+
+def diamond(top, bottom):
+    return graph(("0", "1", top), ("1", "3", top), ("0", "2", bottom), ("2", "3", bottom))
+
+
+def test_single_zero_weight_witness_on_wide_graph():
+    # Nothing must be covered (all flows are zero), so the width 2 of the graph is not a lower bound: one witness of
+    # the constraint suffices. Before, the search started at k = 2 and returned two copies of the witness.
+    model = fp.MinFlowDecomp(diamond(0, 0), "f", weight_type=int, subpath_constraints=[[("0", "1")]],
+                             subpath_constraints_min_weight=0, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_solution() == {"paths": [["0", "1", "3"]], "weights": [0]}
+    assert model.get_objective_value() == 1
+
+
+def test_two_incompatible_zero_weight_witnesses():
+    model = fp.MinFlowDecomp(diamond(0, 0), "f", weight_type=int,
+                             subpath_constraints=[[("0", "1")], [("2", "3")]],
+                             subpath_constraints_min_weight=0, solver_options=SOLVER)
+    assert model.solve()
+    assert sorted(model.get_solution()["paths"]) == [["0", "1", "3"], ["0", "2", "3"]]
+    assert model.get_solution()["weights"] == [0, 0]
+
+
+def test_single_witness_when_every_edge_is_ignored():
+    g = diamond(3, 4)
+    model = fp.MinFlowDecomp(g, "f", weight_type=int, elements_to_ignore=list(g.edges),
+                             subpath_constraints=[[("0", "1")]], solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_solution()["paths"] == [["0", "1", "3"]]
+
+
+def test_zero_flow_without_constraints_has_no_paths():
+    model = fp.MinFlowDecomp(diamond(0, 0), "f", weight_type=int, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_solution() == {"paths": [], "weights": []}

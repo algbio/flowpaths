@@ -1527,7 +1527,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         )
         self._lowerbound_k = max(self._lowerbound_k, math.ceil(math.log2(num_distinct_flow_values + 1)))
 
-        self._positive_width = stG.get_width(edges_to_ignore=edges_to_ignore)
+        # (with every edge ignored or of zero flow nothing must be covered; get_width would then return the width of
+        # the whole graph, which is not a lower bound: a single witness of a subpath constraint can suffice)
+        if all(e in edges_to_ignore for e in stG.edges()):
+            self._positive_width = 0
+        else:
+            self._positive_width = stG.get_width(edges_to_ignore=edges_to_ignore)
         self._lowerbound_k = max(self._lowerbound_k, self._positive_width)
 
         # The flow-width (integer weights), the weighted-cut bound, or both combined, as one minimum flow
