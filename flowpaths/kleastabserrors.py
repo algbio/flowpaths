@@ -370,8 +370,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety or [])
         if self.subpath_constraints is not None:
-            if (self.subpath_constraints_coverage == 1.0 and self.subpath_constraints_coverage_length is None) \
-                or self.subpath_constraints_coverage_length == 1:
+            # (C1: with coverage by length 1, a zero-length constraint edge need not be covered)
+            if self._full_coverage_of_constraints():
                 for constraint in self.subpath_constraints:
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)

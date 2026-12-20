@@ -838,7 +838,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 - safe paths computed when `self.optimize_with_safe_paths` is enabled,
                 - maximal safe sequences via dominators when `self.optimize_with_safe_sequences` is enabled,
                 - safe sequences derived by extending each subpath constraint in `self.subpath_constraints` when `self.optimize_with_subpath_constraints_as_safe_sequences` is enabled 
-                (and coverage settings match: `self.subpath_constraints_coverage == 1` and `self.subpath_constraints_coverage_length in [1, None]`).
+                (only if every edge of every constraint must be covered, see `_full_coverage_of_constraints()`: a zero-length edge
+                under coverage by length 1 need not be).
 
             If `self.trusted_edges_for_safety` is not set, a warning is logged.
 
@@ -873,7 +874,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             self.solve_statistics["optimizations_applied"].add("optimize_with_safe_sequences")
 
         if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0:
-            if self.subpath_constraints_coverage == 1 and self.subpath_constraints_coverage_length in [1, None]:
+            # (C1: with coverage by length 1, a zero-length constraint edge need not be covered)
+            if self._full_coverage_of_constraints():
                 safe_lists += safetypathcovers.safe_sequences(
                     G=self.G_model,
                     edges_or_subpath_constraints_to_cover=self._get_input_subpath_constraints_model(),
