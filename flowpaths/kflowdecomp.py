@@ -463,6 +463,11 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if len(paths) == 0:
             return False
 
+        # The greedy weights are bottlenecks of the flow values: with integer weights, a fractional one is not a
+        # solution of the model (whose weight variables are integers), so we leave this case to the ILP.
+        if self.weight_type == int and any(weight != round(weight) for weight in weights):
+            return False
+
         if len(paths) <= self.k:
             # If paths contains strictly less than self.k paths, 
             # then we add arbitrary paths (i.e. we repeat the first path) with 0 weights to reach self.k paths.
