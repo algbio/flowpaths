@@ -68,6 +68,8 @@ class CertifiedSolver:
         self.time_limit = time_limit
 
     def get_model_status(self, raw=False):
+        if raw and self.external_solver == "gurobi":
+            return 2  # GRB.OPTIMAL, without importing an optional backend
         return "kOptimal"
 
     def get_objective_value(self):

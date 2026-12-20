@@ -152,3 +152,12 @@ def test_expired_rebuild_skips_second_solve(monkeypatch):
     monkeypatch.setattr(AbstractPathModelDAG, "solve", timeout)
     assert not model.solve()
     assert model.solver.get_model_status() == "kTimeLimit"
+
+
+@pytest.mark.parametrize("backend,expected", [("gurobi", 2), ("highs", "kOptimal")])
+def test_raw_status_for_solver_free_answers(backend, expected):
+    from flowpaths.utils.exactflow import CertifiedSolver
+
+    solver = CertifiedSolver(0, external_solver=backend)
+    assert solver.get_model_status() == "kOptimal"
+    assert solver.get_model_status(raw=True) == expected
