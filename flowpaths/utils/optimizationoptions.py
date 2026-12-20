@@ -132,6 +132,13 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_constraint_closure",
     # SparseFlowDecomp
     "early_stopping",
+    # kInexactFlowDecomp and MinInexactFlowDecomp (flowpaths/utils/inexactflow.py); they also read "optimize_with_greedy",
+    # "optimize_with_flow_safe_paths", "optimize_with_catfish", "catfish_time_limit", "optimize_with_component_split",
+    # "use_weighted_cut_lowerbound", "use_flow_width_lowerbound" and "use_safe_lists_lowerbound"
+    "optimize_with_interval_tightening",
+    "optimize_with_zero_edge_pruning",
+    "optimize_with_exact_flow_delegation",
+    "optimize_with_weight_sum_lowerbound",
 }
 
 # Keys set by the models themselves (to pass data to their parent classes or to the models they create internally).
@@ -157,6 +164,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     # the sparse upper bound already computed for the same instance (set by the deferral of the given-weights safety
     # of kLeastSquares for the model that it rebuilds, see flowpaths/utils/sparseupperbound.py)
     "sparse_upper_bound_solution",
+    # the preprocessed instance of MinInexactFlowDecomp, passed to its kInexactFlowDecomp models
+    "inexact_flow_instance",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

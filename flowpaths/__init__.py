@@ -4,6 +4,8 @@ from .minflowdecomp import MinFlowDecomp
 from .minflowdecompcycles import MinFlowDecompCycles
 from .kflowdecomp import kFlowDecomp
 from .kflowdecompcycles import kFlowDecompCycles
+from .kinexactflowdecomp import kInexactFlowDecomp
+from .mininexactflowdecomp import MinInexactFlowDecomp
 from .kminpatherror import kMinPathError
 from .kmindiscordantnodes import kMinDiscordantNodes
 from .kmindiscordantnodescycles import kMinDiscordantNodesCycles
@@ -35,6 +37,8 @@ __all__ = [
     "MinFlowDecompCycles",
     "kFlowDecomp",
     "kFlowDecompCycles",
+    "kInexactFlowDecomp",
+    "MinInexactFlowDecomp",
     "kMinPathError",
     "kMinDiscordantNodes",
     "kMinDiscordantNodesCycles",
