@@ -71,6 +71,7 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 - [**min_flow_decomp_automatic.py**](min_flow_decomp_automatic.py) - Using `NumPathsOptimization` to automatically find the minimum number of paths needed
 - [**min_flow_decomp_subpaths.py**](min_flow_decomp_subpaths.py) - Setting subpath constraints to require certain edges appear in the solution
 - [**mfd_demo.py**](mfd_demo.py) - Comprehensive demo showing various optimization options for MFD with file input
+- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Inexact flow decomposition (an interval [lb, ub] on every edge) with `kInexactFlowDecomp` and `MinInexactFlowDecomp`
 
 ### Path Error Minimization
 
@@ -96,7 +97,7 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 
 ### Extending the Package
 
-- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows)
+- [**custom_path_model.py**](custom_path_model.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows); a minimal version of the library model `kInexactFlowDecomp`
 
 ## Examples for General Graphs (with Cycles)
 

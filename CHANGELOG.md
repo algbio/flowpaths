@@ -2,11 +2,21 @@
 
 ## Unreleased
 
+### New models
+- `kInexactFlowDecomp` and `MinInexactFlowDecomp`: decomposition of an *inexact flow* (an interval [lb, ub] on every
+  edge or node, ub possibly infinite) into k / a minimum number of weighted paths (Williams, Reynolds and Mumey, BIBM
+  2019), with int (default) or float weights, subpath constraints, ignored edges, and the option
+  `minimize_total_weight` (the paper's tie-breaking objective). Infeasible intervals are detected by one minimum-cost
+  flow, before any (M)ILP. They replace the subclassing stub of `examples/inexact_flow_solver.py` (the subclassing
+  example is now `examples/custom_path_model.py`).
+
 ### Fixes
 - HiGHS objective: `HighsCustom.set_objective_without_solving` now delegates to highspy's public
   `Highs.setObjective(obj, sense)` (set or replace the objective without solving) instead of copying highspy's internal
   steps, so it does not depend on highspy internals; it also accepts a single variable or a constant, and an invalid
   sense no longer changes the model. Tests pin the no-solve and replace behaviour (`tests/test_highs_set_objective.py`).
+- `compute_inexact_flow_decomp_safe_paths` (`flowpaths/utils/safetyflowdecomp.py`): one-edge paths with lower bound 0
+  were reported safe, and an infinite upper bound gave `nan` excesses.
 - HiGHS MIP starts now take effect: `SolverWrapper.set_start_values` passes the start to HiGHS (`setSolution`) before
   optimizing; before, it was a no-op with HiGHS (Gurobi was not affected).
 - `kLeastAbsErrors` with `optimize_with_tight_weight_bounds=False`: the edge errors are bounded by max(f, k&middot;W - f)
@@ -22,6 +32,11 @@
   raise `TypeError`.
 
 ### New optimizations (see [Solver options and optimizations](docs/solver-options-optimizations.md); all exact unless stated)
+- Inexact flow decomposition (`kInexactFlowDecomp`, `MinInexactFlowDecomp`): `optimize_with_interval_tightening`,
+  `optimize_with_zero_edge_pruning`, `optimize_with_exact_flow_delegation` (to `kFlowDecomp` / `MinFlowDecomp` when
+  lb = ub everywhere), `optimize_with_weight_sum_lowerbound`, inexact flow-safe paths (`optimize_with_flow_safe_paths`),
+  greedy / catfish upper bounds, weighted-cut / flow-width / safe-lists lower bounds and the component split, adapted
+  to intervals (all default on).
 - `optimize_with_constraint_closure` (`MinPathsMinDiscordantNodes`): implied subsequence constraints are removed, the
   others replaced by their closures (dominator-based).
 - `optimize_with_constraint_gap_filling` (all models on DAGs): gaps of subpath constraints with a unique bridge are

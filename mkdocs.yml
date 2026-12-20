@@ -10,6 +10,8 @@ nav:
   - Acyclic Decomposition Models:
     - Minimum Flow Decomposition: minimum-flow-decomposition.md
     - $k$-Flow Decomposition: k-flow-decomposition.md
+    - Minimum Inexact Flow Decomposition: minimum-inexact-flow-decomposition.md
+    - $k$-Inexact Flow Decomposition: k-inexact-flow-decomposition.md
     - $k$-Least Absolute Errors: k-least-absolute-errors.md
     - $k$-Least Squares: k-least-squares.md
     - Sparse Least-Squares Error: sparse-least-squares.md

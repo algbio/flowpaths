@@ -8,8 +8,11 @@
 # https://doi.org/10.1109/BIBM47256.2019.8983180
 # 
 # In addition, to illustrate how to add an objective fuction to the model, we minimize the sum of the path weights.
-# 
-# NOTE: See kflowdecomp.py or kminpatherror.py for best practices on how to implement a new decomposition model.
+#
+# NOTE: This is only a minimal illustration of subclassing. The library model fp.kInexactFlowDecomp (and
+# fp.MinInexactFlowDecomp) solves this problem with all the optimizations, infinite upper bounds, float weights,
+# node intervals and subpath constraints; see examples/inexact_flow_solver.py.
+# See kflowdecomp.py or kminpatherror.py for best practices on how to implement a new decomposition model.
 ######################
 
 import flowpaths as fp
