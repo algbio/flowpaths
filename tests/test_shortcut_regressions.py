@@ -66,3 +66,14 @@ def test_absolute_delta_with_fixed_cost():
     assert model.solve()
     assert model.model.k == 2
     assert model.get_objective_value() == 2_000_000
+
+
+def test_previous_bound_preserves_pwl_grid():
+    g = graph(("s", "a", 5), ("a", "v", 19), ("s", "b", 3), ("b", "v", 9), ("v", "t", 4))
+    model = fp.NumPathsOptimization(
+        fp.kLeastSquares, G=g, flow_attr="f", weight_type=int, exact=False,
+        stop_on_delta_abs=13, max_num_paths=4, solver_options=SOLVER,
+        optimization_options={"optimize_with_given_weights_safety": False},
+    )
+    assert model.solve()
+    assert model.model.k == 1

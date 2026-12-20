@@ -103,7 +103,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 (for example [k-Least Absolute Errors](k-least-absolute-errors.md)), then the objective value of the solution
                 for k paths/walks is passed as `objective_upper_bound` to the model for k + 1 paths/walks (adding a path/walk
                 of weight 0 to it gives a solution with k + 1 paths/walks of the same objective value), unless a smaller one
-                is passed in `**kwargs`.
+                is passed in `**kwargs`. Approximate least squares skips this step because changing the
+                residual bounds also changes the tangent grid.
 
             !!! tip "Deciding the delta stopping rule with bounds"
 
@@ -386,7 +387,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
                 previous_feasible_model = model
                 previous_solution_objective_value = current_solution_objective_value
-                if self._pass_objective_upper_bound:
+                # Changing the error bounds of approximate least squares also changes its tangent grid.
+                if self._pass_objective_upper_bound and getattr(model, "exact", True):
                     objective_upper_bound_for_next_k = model.get_objective_upper_bound_for_more_paths()
 
                 # Preserve paper-like timeout semantics: when current k hits the

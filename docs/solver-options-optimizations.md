@@ -349,7 +349,8 @@ graphs) and the `kMinPathError` ones from 47 to 55, with no loss beyond noise on
 ### 2.5f NumPathsOptimization: the delta rule decided with bounds
 
 [NumPathsOptimization](numpathsoptimization.md) passes the objective value of its solution for k paths (walks) as
-`objective_upper_bound` to the model for k + 1 (when the model has this parameter; it is used by Section 2.5d). With
+`objective_upper_bound` to the model for k + 1 (when the model has this parameter; it is used by Section 2.5d).
+Approximate least squares skips this step to preserve the tangent grid at each k. With
 `stop_on_delta_abs` / `stop_on_delta_rel` and the models with an objective cutoff (`kLeastAbsErrors`,
 `kLeastAbsErrorsCycles`), the key `"optimize_with_delta_bounds"` (default `True`) of their optimization options decides
 the rule at k + 1, which only asks whether OPT(k + 1) &ge; &tau; (e.g. &tau; = (1 &minus; `stop_on_delta_rel`) OPT(k)),
