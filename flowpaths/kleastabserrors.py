@@ -355,9 +355,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value)
         self.w_max = max(self.w_max, max(self.solution_weights_superset or [0]))
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
-        self.edge_errors_vars = {}
+        self._model_edge_errors_vars = {}
 
         self.path_weights_sol = None
         self.edge_errors_sol = None
@@ -437,7 +437,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         )
 
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -461,7 +461,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         
         # With optimize_with_tight_weight_bounds, the error on an edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), 
         # where the explained flow is at most self.k * self.path_weights_ub
-        self.edge_errors_vars = self.solver.add_variables(
+        self._model_edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
@@ -478,12 +478,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             if len(error_groups) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
@@ -496,12 +496,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             for index, (_, f_u_v, _, representative) in enumerate(error_groups):
                 suffix = "" if index == 0 else f"_{index}"
                 self.solver.add_constraint(
-                    f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                    f_u_v - sum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) <= self._model_edge_errors_vars[representative],
                     name=f"9aa_u={u}_v={v}_i={i}{suffix}",
                 )
 
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self.edge_errors_vars[representative],
+                    self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self._model_edge_errors_vars[representative],
                     name=f"9ab_u={u}_v={v}_i={i}{suffix}",
                 )
 
@@ -541,7 +541,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         
         # The explained flow of an edge is at most the sum of the given weights, so its error is at most
         # max(f, sum(given weights) - f), which can exceed self.w_max (on an edge shared by several paths)
-        self.edge_errors_vars = self.solver.add_variables(
+        self._model_edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
@@ -556,12 +556,12 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             # If we minimize the sum of edge_errors_vars, then we are minimizing the sum of the absolute errors.
             suffix = "" if representative == (u, v) else f"_{representative[0]}_{representative[1]}"
             self.solver.add_constraint(
-                f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                f_u_v - self.solver.quicksum(self.solution_weights_superset[i] * self._model_edge_vars[(u, v, i)] for i in range(self.k)) <= self._model_edge_errors_vars[representative],
                 name=f"9aa_u={u}_v={v}{suffix}",
             )
 
             self.solver.add_constraint(
-                -f_u_v + self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                -f_u_v + self.solver.quicksum(self.solution_weights_superset[i] * self._model_edge_vars[(u, v, i)] for i in range(self.k)) <= self._model_edge_errors_vars[representative],
                 name=f"9ab_u={u}_v={v}{suffix}",
             )
 
@@ -569,7 +569,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
@@ -590,9 +590,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Create binary variables to track if each additional edge is used by at least one path
         # (one variable for all the additional edges attached to the same edge of the model graph)
         self._compute_additional_edge_groups()
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
@@ -605,17 +605,17 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
+                        self._model_additional_edges_used_vars[representative] >= self._model_edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_errors_vars[representative] * factor if factor != 1 else self.edge_errors_vars[representative]
+                self._model_edge_errors_vars[representative] * factor if factor != 1 else self._model_edge_errors_vars[representative]
                 for (_, _, factor, representative) in self._edge_error_groups)
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                    self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                    self._model_additional_edges_used_vars[representative] * count if count != 1 else self._model_additional_edges_used_vars[representative]
                     for (_, representative, count) in self._additional_edge_groups
             ), 
             sense="minimize"
@@ -633,7 +633,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             # At least one path must cover this edge
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v, i)] for i in range(self.k)
+                    self._model_edge_vars[(u, v, i)] for i in range(self.k)
                 ) >= 1,
                 name=f"cover_edge_u={u}_v={v}",
             )
@@ -706,7 +706,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             for i in range(self.k)
         ]
         # The error of every edge is the value of the error variable of its group (see _compute_edge_error_groups())
-        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
+        edge_errors_vars_sol = self.solver.get_values(self._model_edge_errors_vars)
         self.edge_errors_sol = {}
         for (u,v) in self.edge_indexes_basic:
             error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
@@ -809,7 +809,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         additional_edges_obj = 0
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
+            additional_edges_used_sol = self.solver.get_values(self._model_additional_edges_used_vars)
             additional_edges_obj = self.additional_edges_lambda * sum(
                 additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges
@@ -1013,9 +1013,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.path_weights_vars = {i: w for i, w in enumerate(weights)}
         self.edge_indexes_basic = [(u, v) for (u, v) in self.G.edges() if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges]
         self._compute_edge_error_groups()
-        self.edge_errors_vars = {representative: errors.get(representative, 0) for (_, _, _, representative) in self._edge_error_groups}
+        self._model_edge_errors_vars = {representative: errors.get(representative, 0) for (_, _, _, representative) in self._edge_error_groups}
         self._compute_additional_edge_groups()
-        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        self._model_additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
         objective = sum(self.edge_error_scaling.get(e, 1) * errors.get(e, 0) for e in self.edge_indexes_basic)
         exactflow.install_solver(self, objective)
 

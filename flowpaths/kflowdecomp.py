@@ -195,7 +195,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.length_attr = length_attr
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
 
         self.path_weights_sol = None
@@ -306,7 +306,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
 
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -332,12 +332,12 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             if len(flow_values) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.w_max,
                     name=f"10_u={u}_v={v}_i={i}",
@@ -348,7 +348,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             # flow need not be conserved); then there is no solution, exactly as without contraction.
             for index, f_u_v in enumerate(flow_values):
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
                     name=f"10d_u={u}_v={v}" if index == 0 else f"10d_u={u}_v={v}_{index}",
                 )
 
@@ -398,7 +398,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         for u, v in self.G_model.edges():
             for index, f_u_v in enumerate(self._get_flow_values_of_model_edge((u, v))):
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    self.solver.quicksum(self.solution_weights_superset[i] * self._model_edge_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
                     name=f"10d_u={u}_v={v}" if index == 0 else f"10d_u={u}_v={v}_{index}",
                 )
 
@@ -406,7 +406,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
@@ -415,7 +415,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_vars[(self.G_model.source, v, i)]
+                self._model_edge_vars[(self.G_model.source, v, i)]
                 for v in self.G_model.successors(self.G_model.source)
                 for i in range(self.k)
             ),

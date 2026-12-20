@@ -288,10 +288,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value)
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
         self.path_slacks_vars = {}
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
 
         self.path_weights_sol = None
         self.path_slacks_sol = None
@@ -393,10 +393,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
-        # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+        # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
         # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]; edge_vars[(u,v,i)] (the number of
         # times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -413,9 +413,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             var_type="integer" if self.weight_type == int else "continuous",
         )
         
-        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
         # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
-        self.gamma_vars = self.solver.add_variables(
+        self._model_gamma_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
@@ -434,24 +434,24 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             if len(error_terms) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
                     integer_ub=self.edge_upper_bounds_model[(u, v)],
                 )
 
-            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.gamma_vars[(u, v, i)],
+                    product_var=self._model_gamma_vars[(u, v, i)],
                     weight_var=self.path_slacks_vars[i],
                     weight_ub=self.w_max,
                     name=f"12_u={u}_v={v}_i={i}",
@@ -463,25 +463,25 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 )
 
             # We encode that 
-            #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+            #   abs(f_u_v - sum(self._model_pi_vars[(u, v, i)] for i in range(self.k))) 
             #   * edge_error_scale_u_v 
-            #   <= sum(self.gamma_vars[(u, v, i)] for i in range(self.k))
+            #   <= sum(self._model_gamma_vars[(u, v, i)] for i in range(self.k))
             # for every edge of self.G attached to (u, v). Since all these rows have the same right-hand side,
             # we keep only the rows whose left-hand side is not dominated by another one (see undominated_error_lines);
             # with error scaling 1, these are the rows of the largest and of the smallest flow value.
             decreasing_terms, increasing_terms = contraction.undominated_error_lines(error_terms)
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(decreasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)))
+                    (f_u_v - self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)))
                     * edge_error_scaling_u_v
-                    <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                    <= self.solver.quicksum(self._model_gamma_vars[(u, v, i)] for i in range(self.k)),
                     name=f"9aa_u={u}_v={v}_i={i}" if index == 0 else f"9aa_u={u}_v={v}_i={i}_{index}",
                 )
             for index, (f_u_v, edge_error_scaling_u_v) in enumerate(increasing_terms):
                 self.solver.add_constraint(
-                    (f_u_v - self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)))
+                    (f_u_v - self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)))
                     * edge_error_scaling_u_v
-                    >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                    >= -self.solver.quicksum(self._model_gamma_vars[(u, v, i)] for i in range(self.k)),
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
 
@@ -491,9 +491,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         # keyed by a representative edge, whose coefficient in the objective is their number
         self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
             self.contraction, self.additional_edges)
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
@@ -506,7 +506,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 ub_edge = self.edge_upper_bounds_model[(u, v)]
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.edge_vars[(u, v, i)] <= ub_edge * self.additional_edges_used_vars[representative],
+                        self._model_edge_vars[(u, v, i)] <= ub_edge * self._model_additional_edges_used_vars[representative],
                         name=f"edge_used_link_u={u}_v={v}_i={i}",
                     )
 
@@ -514,7 +514,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             self.solver.quicksum(self.path_slacks_vars[(i)] for i in range(self.k))
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                self._model_additional_edges_used_vars[representative] * count if count != 1 else self._model_additional_edges_used_vars[representative]
                 for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
@@ -711,7 +711,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         objective_value = sum(self._solution["slacks"])
 
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
+            additional_edges_used_sol = self.solver.get_values(self._model_additional_edges_used_vars)
             objective_value += self.additional_edges_lambda * sum(
                 additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges

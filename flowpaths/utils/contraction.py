@@ -25,6 +25,8 @@ With `GraphContraction.identity(G)`, the contracted graph is `G` itself, and eve
 models then build exactly the same (M)ILP as without contraction.
 """
 
+from collections.abc import Mapping
+
 import networkx as nx
 
 import flowpaths.utils as utils
@@ -51,6 +53,8 @@ class GraphContraction:
 
         # For every original edge, the unique model edge whose expansion contains it (None if there were several)
         self._model_edge_of = None
+        # For every original edge, the model edge to whose terms it is attached (computed when first needed)
+        self._terms_model_edge_of = None
         if not self.is_identity:
             self._model_edge_of = dict()
             for model_edge, expansion in self._expansions.items():
@@ -169,6 +173,18 @@ class GraphContraction:
             return original_edge
         return self._model_edge_of.get(original_edge)
 
+    def get_terms_model_edge(self, original_edge):
+        """
+        The model edge to whose terms the original edge is attached (see `get_terms()`), or `None` if `original_edge`
+        is not an edge of `G`. It differs from `get_model_edge()` only for a chain contracted to two model edges.
+        """
+        if self.is_identity:
+            return original_edge
+        if self._terms_model_edge_of is None:
+            self._terms_model_edge_of = {
+                edge: model_edge for model_edge, terms in self._terms.items() for edge in terms}
+        return self._terms_model_edge_of.get(original_edge)
+
     def get_edge_length(self, model_edge, length_attr: str = None):
         """
         The length of the model edge: the sum of the lengths (attribute `length_attr`, 1 if missing) of the original
@@ -274,6 +290,134 @@ class GraphContraction:
             "contracted_edge_number": self.graph.number_of_edges(),
             "contracted_node_number": self.graph.number_of_nodes(),
         }
+
+
+class OriginalEdgeView(Mapping):
+    """
+    A read-only view, keyed by the edges of the original graph `G`, of a dictionary of the (M)ILP keyed by the model
+    edges (see `OriginalEdgeKeyed`). Every original key is mapped to the key of the model edge to which its edge is
+    attached (many-to-one: all the edges of a chain read the same variable or value). A key of the model dictionary
+    itself (for example, an edge of `G_model` out of its global source) is also accepted. Iterating gives the original
+    keys only.
+    """
+
+    __slots__ = ("_model", "_to_model", "_original_keys")
+
+    def __init__(self, model_dict, to_model, original_keys):
+        self._model = model_dict
+        self._to_model = to_model
+        self._original_keys = original_keys
+
+    def __getitem__(self, key):
+        model_key = self._to_model(key)
+        if model_key is not None:
+            try:
+                return self._model[model_key]
+            except KeyError:
+                pass
+        return self._model[key]
+
+    def __iter__(self):
+        return self._original_keys()
+
+    def __len__(self):
+        return sum(1 for _ in self._original_keys())
+
+    def __repr__(self):
+        return f"OriginalEdgeView({dict(self.items())!r})"
+
+
+class OriginalEdgeKeyed:
+    """
+    Descriptor of the model attributes keyed by edges (`edge_vars[(u, v, i)]`, `edge_errors_vars[(u, v)]`, ...).
+
+    The model builds them on the model graph `G_model` (its contraction, see `GraphContraction`), and stores them in
+    the attribute `_model_<name>` (keyed by model edges; assigning `<name>` assigns it). Reading `<name>` gives the
+    dictionary itself without contraction, otherwise an `OriginalEdgeView` keyed by the edges of `G`, so that code
+    written for the uncontracted model keeps working.
+
+    With `representative=None`, the keys are tuples `(u, v, ...)` whose edge `(u, v)` is a model edge: an original
+    edge is mapped to the model edge whose expansion contains it (`GraphContraction.get_model_edge()`), or, with
+    `terms=True` (per-edge quantities such as the products `pi_vars`), to the model edge to whose terms it is attached
+    (`GraphContraction.get_terms_model_edge()`). Otherwise the keys are original edges (the representatives of groups
+    of edges sharing a variable), and `representative` is the name of the model attribute mapping every original edge
+    to the representative of its group.
+    """
+
+    def __init__(self, representative: str = None, terms: bool = False):
+        self.representative = representative
+        self.terms = terms
+
+    def __set_name__(self, owner, name):
+        self.name = name
+        self.model_name = "_model_" + name
+        self.cache_name = "_view_" + name
+
+    def __set__(self, obj, value):
+        obj.__dict__[self.model_name] = value
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        attributes = obj.__dict__
+        if self.model_name not in attributes:
+            raise AttributeError(f"'{type(obj).__name__}' object has no attribute '{self.name}'")
+        model_dict = attributes[self.model_name]
+        graph_contraction = attributes.get("contraction", None)
+        if model_dict is None or not isinstance(graph_contraction, GraphContraction) or graph_contraction.is_identity:
+            return model_dict
+        representative = None
+        if self.representative is not None:
+            representative = attributes.get(self.representative, None)
+            if representative is None:
+                return model_dict
+        cached = attributes.get(self.cache_name, None)
+        if cached is not None and cached[0] is model_dict and cached[1] is graph_contraction and cached[2] is representative:
+            return cached[3]
+        view = (
+            _edge_index_view(model_dict, graph_contraction, self.terms)
+            if representative is None
+            else _representative_view(model_dict, representative)
+        )
+        attributes[self.cache_name] = (model_dict, graph_contraction, representative, view)
+        return view
+
+
+def _edge_index_view(model_dict, graph_contraction: GraphContraction, terms: bool) -> OriginalEdgeView:
+    # Keys (u, v, ...) with (u, v) an edge: (u, v) is mapped to its model edge
+    get_model_edge = graph_contraction.get_terms_model_edge if terms else graph_contraction.get_model_edge
+    get_original_edges = graph_contraction.get_terms if terms else graph_contraction.get_expansion
+
+    def to_model(key):
+        if not isinstance(key, tuple) or len(key) < 2:
+            return None
+        model_edge = get_model_edge(key[:2])
+        if model_edge is None:
+            return None
+        return model_edge + key[2:]
+
+    def original_keys():
+        for key in model_dict:
+            for edge in get_original_edges(key[:2]):
+                yield edge + key[2:]
+
+    return OriginalEdgeView(model_dict, to_model, original_keys)
+
+
+def _representative_view(model_dict, representative: dict) -> OriginalEdgeView:
+    # Keys are original edges, mapped to the representative of their group
+    def to_model(key):
+        try:
+            return representative.get(key, None)
+        except TypeError:
+            return None
+
+    def original_keys():
+        for edge, edge_representative in representative.items():
+            if edge_representative in model_dict:
+                yield edge
+
+    return OriginalEdgeView(model_dict, to_model, original_keys)
 
 
 def unitig_model_edges(G) -> list:

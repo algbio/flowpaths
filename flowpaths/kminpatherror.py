@@ -341,10 +341,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             utils.logger.error(f"{__name__}: Error scale factors are only allowed for integer weights.")
             raise ValueError("Error scale factors are only allowed for integer weights.")
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
         self.path_slacks_vars = {}
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
 
         self.path_weights_sol = None
         self.path_slacks_sol = None
@@ -420,9 +420,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14
-        # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+        # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
         # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -440,9 +440,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         )
         
         # gamma vars from https://helda.helsinki.fi/server/api/core/bitstreams/96693568-d973-4b43-a68f-bc796bbeb225/content
-        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
         # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
-        self.gamma_vars = self.solver.add_variables(
+        self._model_gamma_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
@@ -500,18 +500,18 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             if len(error_terms) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
                 )
 
-            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
 
             for i in range(self.k):
@@ -519,7 +519,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 slack_var = self.path_slacks_vars[i] if len(self.path_length_factors) == 0 else self.scaled_slack_vars[i]
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.gamma_vars[(u, v, i)],
+                    product_var=self._model_gamma_vars[(u, v, i)],
                     weight_var=slack_var,
                     weight_ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
@@ -530,13 +530,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 )
 
             # We encode that 
-            #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+            #   abs(f_u_v - sum(self._model_pi_vars[(u, v, i)] for i in range(self.k))) 
             #   * edge_error_scale_u_v 
-            #   <= sum(self.gamma_vars[(u, v, i)] for i in range(self.k))
+            #   <= sum(self._model_gamma_vars[(u, v, i)] for i in range(self.k))
             # for every edge of self.G attached to (u, v). Since all these rows have the same right-hand side,
             # we keep only the rows whose left-hand side is not dominated by another one (see undominated_error_lines);
             # with error scaling 1, these are the rows of the largest and of the smallest flow value.
-            self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)))
+            self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)))
 
     def _add_error_rows(self, u, v, i, error_terms: list, explained_flow):
         # The rows |f - explained flow| * c <= sum_i gamma(u, v, i), for the undominated (f, c) of error_terms
@@ -546,14 +546,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.solver.add_constraint(
                 (f_u_v - explained_flow())
                 * edge_error_scaling_u_v
-                <= self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                <= self.solver.quicksum(self._model_gamma_vars[(u, v, i)] for i in range(self.k)),
                 name=f"9aa_u={u}_v={v}_i={i}" if index == 0 else f"9aa_u={u}_v={v}_i={i}_{index}",
             )
         for index, (f_u_v, edge_error_scaling_u_v) in enumerate(increasing_terms):
             self.solver.add_constraint(
                 (f_u_v - explained_flow())
                 * edge_error_scaling_u_v
-                >= -self.solver.quicksum(self.gamma_vars[(u, v, i)] for i in range(self.k)),
+                >= -self.solver.quicksum(self._model_gamma_vars[(u, v, i)] for i in range(self.k)),
                 name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
             )
 
@@ -617,9 +617,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         )
         
         # gamma vars from https://helda.helsinki.fi/server/api/core/bitstreams/96693568-d973-4b43-a68f-bc796bbeb225/content
-        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+        # We will encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
         # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
-        self.gamma_vars = self.solver.add_variables(
+        self._model_gamma_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
@@ -676,7 +676,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             if len(error_terms) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self.gamma_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_slacks_vars[(i)] = self._model_gamma_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_slacks_vars[(i)]
 
             for i in range(self.k):
@@ -684,29 +684,29 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 slack_var = self.path_slacks_vars[i] if len(self.path_length_factors) == 0 else self.scaled_slack_vars[i]
 
                 self.solver.add_binary_continuous_product_constraint(
-                    binary_var=self.edge_vars[(u, v, i)],
+                    binary_var=self._model_edge_vars[(u, v, i)],
                     continuous_var=slack_var,
-                    product_var=self.gamma_vars[(u, v, i)],
+                    product_var=self._model_gamma_vars[(u, v, i)],
                     lb=0,
                     ub=self._slack_product_ub,
                     name=f"12_u={u}_v={v}_i={i}",
                 )
                 # (the slacks of path i are a flow of value slack_i, see flowpaths/utils/productflowconservation.py)
-                self._record_product_family_member("slacks", u, v, i, self.gamma_vars[(u, v, i)], slack_var, self._slack_product_ub)
+                self._record_product_family_member("slacks", u, v, i, self._model_gamma_vars[(u, v, i)], slack_var, self._slack_product_ub)
 
             # We encode that 
-            #   abs(f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k))) 
+            #   abs(f_u_v - sum(self._model_pi_vars[(u, v, i)] for i in range(self.k))) 
             #   * edge_error_scale_u_v 
-            #   <= sum(self.gamma_vars[(u, v, i)] for i in range(self.k))
+            #   <= sum(self._model_gamma_vars[(u, v, i)] for i in range(self.k))
             # (only the undominated rows, see _encode_minpatherror_decomposition())
             self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(
-                self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k)))
+                self.solution_weights_superset[i] * self._model_edge_vars[(u, v, i)] for i in range(self.k)))
         
         # We state that at most self.original_k paths can be used
         self.solver.add_constraint(            
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
@@ -719,9 +719,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # contraction.get_additional_edge_groups(); without contraction, every additional edge is its own group)
         self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
             self.contraction, self.additional_edges)
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
@@ -733,7 +733,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
+                        self._model_additional_edges_used_vars[representative] >= self._model_edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
@@ -741,7 +741,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             self.solver.quicksum(self.path_slacks_vars[(i)] for i in range(self.k))
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                self._model_additional_edges_used_vars[representative] * count if count != 1 else self._model_additional_edges_used_vars[representative]
                 for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
@@ -982,7 +982,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         objective_value = sum(self._solution["slacks"])
 
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
+            additional_edges_used_sol = self.solver.get_values(self._model_additional_edges_used_vars)
             objective_value += self.additional_edges_lambda * sum(
                 additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges
@@ -1005,7 +1005,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self.path_slacks_vars = {i: zero for i in range(self.k)}
         self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
             self.contraction, self.additional_edges)
-        self.additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        self._model_additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
         # the path lengths, read by verify_path_length()
         s, t = self.G.source, self.G.sink
         self.path_length_vars = {

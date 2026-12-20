@@ -301,10 +301,10 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * (math.ceil(self.max_flow_value) if self.weight_type == int else self.max_flow_value)
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
-        self.edge_errors_vars = {}
-        self.additional_edges_used_vars = {}
+        self._model_edge_errors_vars = {}
+        self._model_additional_edges_used_vars = {}
 
         self.path_weights_sol = None
         self.edge_errors_sol = None
@@ -368,7 +368,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         # pi vars: pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
         # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -397,7 +397,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         # The error on the edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), where the explained flow
         # sum(pi_vars[(u,v,i)] for i) is at most self.k * (multiplicity bound of its model edge) * self.path_weights_ub
-        self.edge_errors_vars = self.solver.add_variables(
+        self._model_edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
@@ -413,12 +413,12 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             if len(error_groups) == 0:
                 continue
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"u={u}_v={v}_i={i}_10",
@@ -432,12 +432,12 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             for index, (_, f_u_v, _, representative) in enumerate(error_groups):
                 suffix = "" if index == 0 else f"_{index}"
                 self.solver.add_constraint(
-                    f_u_v - sum(self.pi_vars[(u, v, i)] for i in range(self.k)) <= self.edge_errors_vars[representative],
+                    f_u_v - sum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) <= self._model_edge_errors_vars[representative],
                     name=f"u={u}_v={v}_i={i}_9aa{suffix}",
                 )
 
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self.edge_errors_vars[representative],
+                    self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) - f_u_v <= self._model_edge_errors_vars[representative],
                     name=f"u={u}_v={v}_i={i}_9ab{suffix}",
                 )
 
@@ -447,9 +447,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         # keyed by a representative edge, whose coefficient in the objective is their number
         self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
             self.contraction, self.additional_edges)
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
@@ -463,17 +463,17 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 ub_edge = self.edge_upper_bounds_model[(u, v)]
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.edge_vars[(u, v, i)] <= ub_edge * self.additional_edges_used_vars[representative],
+                        self._model_edge_vars[(u, v, i)] <= ub_edge * self._model_additional_edges_used_vars[representative],
                         name=f"edge_used_link_u={u}_v={v}_i={i}",
                     )
 
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_errors_vars[representative] * factor if factor != 1 else self.edge_errors_vars[representative]
+                self._model_edge_errors_vars[representative] * factor if factor != 1 else self._model_edge_errors_vars[representative]
                 for (_, _, factor, representative) in self._edge_error_groups)
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                self._model_additional_edges_used_vars[representative] * count if count != 1 else self._model_additional_edges_used_vars[representative]
                 for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
@@ -546,7 +546,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             for i in range(self.k)
         ]
         # The error of every edge is the value of the error variable of its group (see _encode_leastabserrors_decomposition())
-        edge_errors_vars_sol = self.solver.get_values(self.edge_errors_vars)
+        edge_errors_vars_sol = self.solver.get_values(self._model_edge_errors_vars)
         self.edge_errors_sol = {}
         for (u,v) in self.edge_indexes_basic:
             error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
@@ -647,7 +647,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         additional_edges_obj = 0
         if self.additional_edges_lambda > 0 and len(self.additional_edges) > 0:
-            additional_edges_used_sol = self.solver.get_values(self.additional_edges_used_vars)
+            additional_edges_used_sol = self.solver.get_values(self._model_additional_edges_used_vars)
             additional_edges_obj = self.additional_edges_lambda * sum(
                 additional_edges_used_sol[self._additional_edge_representative[(u, v)]]
                 for (u, v) in self.additional_edges

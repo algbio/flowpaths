@@ -131,7 +131,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         w_max_base = (1 + self.discordance_tolerance) * max_flow
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
         self.discordant_edge_vars = {}
         self.discordant_low_vars = {}
@@ -218,7 +218,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
         # pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
         # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -261,7 +261,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
             f_u_v = data[self.flow_attr]
             concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
-            total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
+            total_pi_u_v = self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k))
             # Upper bound on total_pi_u_v (every walk can use the edge up to self.edge_upper_bounds[(u, v)] times),
             # from which we get the big-M constants below
             max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub
@@ -270,7 +270,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
@@ -337,7 +337,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v, i)] for i in range(self.k)
+                    self._model_edge_vars[(u, v, i)] for i in range(self.k)
                 )
                 >= 1,
                 name=f"cover_edge_u={u}_v={v}",

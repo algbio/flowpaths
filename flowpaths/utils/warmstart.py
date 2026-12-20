@@ -94,13 +94,13 @@ def set_mip_start_from_smaller_solution(model, paths: list, weights: list) -> bo
 
     start_values = dict()
     edges_of_graph = list(getattr(model, "G_model", model.G).edges())
-    pi_vars = getattr(model, "pi_vars", {}) or {}
+    pi_vars = getattr(model, "_model_pi_vars", {}) or {}
     has_weights = len(getattr(model, "path_weights_vars", {}) or {}) > 0
     for i in range(model.k):
         edges, weight = candidates[assignment[i]]
         for (u, v) in edges_of_graph:
             x = 1 if (u, v) in edges else 0
-            start_values[model.edge_vars[(u, v, i)]] = x
+            start_values[model._model_edge_vars[(u, v, i)]] = x
             if (u, v, i) in pi_vars:
                 start_values[pi_vars[(u, v, i)]] = weight * x
         if has_weights:

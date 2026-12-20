@@ -127,7 +127,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         self.w_max = math.ceil(w_max_base) if self.weight_type == int else float(w_max_base)
         self.path_cover_mip_start_paths = self.optimization_options.get("path_cover_mip_start_paths", [])
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
         self.discordant_edge_vars = {}
         self.discordant_low_vars = {}
@@ -211,7 +211,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             margin=0 if self.weight_type == int else (self.G.number_of_edges() + 1) * strict_eps,
         )
 
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -252,16 +252,16 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
             f_u_v = data[self.flow_attr]
             concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
-            total_pi_u_v = self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
+            total_pi_u_v = self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k))
             # Upper bound on total_pi_u_v, from which we get the big-M constants below
             max_total_pi_u_v = self.k * self.path_weights_ub
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
@@ -327,7 +327,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             # At least one path must cover this
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v, i)] for i in range(self.k)
+                    self._model_edge_vars[(u, v, i)] for i in range(self.k)
                 ) >= 1,
                 name=f"cover_edge_u={u}_v={v}",
             )
@@ -465,7 +465,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             for (u, v, path_index) in self.edge_indexes:
                 if path_index != i:
                     continue
-                start_values[self.edge_vars[(u, v, path_index)]] = 1.0 if (u, v) in path_edges else 0.0
+                start_values[self._model_edge_vars[(u, v, path_index)]] = 1.0 if (u, v) in path_edges else 0.0
 
         # The seeded paths have weight 0, except for those covering subsequence constraints, 
         # which must have weight at least the minimum weight (see _encode_subpath_constraints_min_weight)
@@ -484,7 +484,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             start_values[self.path_weights_vars[i]] = seeded_weights[i]
 
         for (u, v, i) in self.edge_indexes:
-            start_values[self.pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
+            start_values[self._model_pi_vars[(u, v, i)]] = seeded_weights[i] if (u, v) in path_edge_sets[i] else 0.0
 
         for (u, v) in self.edge_indexes_basic:
             total_pi_u_v = sum(seeded_weights[i] for i in range(self.k) if (u, v) in path_edge_sets[i])

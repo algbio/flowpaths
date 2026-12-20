@@ -43,6 +43,21 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
     # Whether the child class supports the contraction, that is, whether it encodes its edge terms via
     # self.contraction.get_terms() on the edges of self.G_model (the other child classes are always built on self.G)
     supports_contraction = False
+    # The attributes of the (M)ILP keyed by edges are built on the model graph self.G_model and stored in
+    # `_model_<name>` (keyed by model edges); reading `<name>` gives them keyed by the edges of self.G (a read-only
+    # view, many-to-one, with the unitig contraction; the dictionary itself otherwise). See contraction.OriginalEdgeKeyed.
+    edge_vars = contraction.OriginalEdgeKeyed()
+    edge_vars_sol = contraction.OriginalEdgeKeyed()
+    edge_position_vars = contraction.OriginalEdgeKeyed()
+    pi_vars = contraction.OriginalEdgeKeyed(terms=True)
+    gamma_vars = contraction.OriginalEdgeKeyed(terms=True)
+    edge_selected_vars = contraction.OriginalEdgeKeyed()
+    edge_used_vars = contraction.OriginalEdgeKeyed()
+    edge_errors_vars = contraction.OriginalEdgeKeyed(representative="_edge_error_representative")
+    residual_vars = contraction.OriginalEdgeKeyed(representative="_residual_representative")
+    squared_residual_vars = contraction.OriginalEdgeKeyed(representative="_residual_representative")
+    additional_edges_used_vars = contraction.OriginalEdgeKeyed(representative="_additional_edge_representative")
+
 
     @staticmethod
     def get_walk_multiplicity_min_weight(G: nx.DiGraph, flow_attr: str, edges_to_ignore, optimization_options: dict, solver_options: dict) -> float:
@@ -222,8 +237,8 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
 
         self.solve_statistics = solve_statistics if solve_statistics is not None else {}
         self.solve_statistics["optimizations_applied"] = set()
-        self.edge_vars = {}
-        self.edge_vars_sol = {}
+        self._model_edge_vars = {}
+        self._model_edge_vars_sol = {}
         # The products weight * edge_vars encoded with _encode_weight_product() (see flowpaths/utils/weightproducts.py)
         self._init_weight_products()
         self.subset_vars = {}
@@ -407,7 +422,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
 
         # Build per-index UBs for edge variables using self.edge_upper_bounds_model[(u,v)] repeated across layers
         edge_ubs = [float(self.edge_upper_bounds_model[(u, v)]) for (u, v, i) in self.edge_indexes]
-        self.edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=edge_ubs, var_type="integer")
+        self._model_edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=edge_ubs, var_type="integer")
 
         # Note that x[(u,v,i)] can take values bigger than 1 if using the edge (u,v) more times, but by our construction the self.G_model.source is
         # also a source of the graph, so the walk cannot come back to self.G_model.source.
@@ -415,7 +430,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             if not self.allow_empty_walks:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                     )
                     == 1,
@@ -424,7 +439,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             else:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                     )
                     <= 1,
@@ -436,8 +451,8 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                 if v == self.G_model.source or v == self.G_model.sink:
                     continue
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
-                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v))
+                    self.solver.quicksum(self._model_edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
+                    - self.solver.quicksum(self._model_edge_vars[(v, w, i)] for w in self.G_model.successors(v))
                     == 0,
                     f"17b_v={v}_i={i}",
                 )
@@ -445,7 +460,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         # Constraints to make sure the entire walk is strongly connected
         # Every vertex gets a distance d[v,i]
         self.distance_vars = self.solver.add_variables(self.vertex_indexes, name_prefix="distance", lb=0, ub=self.G_model.number_of_nodes(), var_type="integer")
-        self.edge_selected_vars = self.solver.add_variables(self.edge_indexes, name_prefix="selected_edge", lb=0, ub=1, var_type="binary")
+        self._model_edge_selected_vars = self.solver.add_variables(self.edge_indexes, name_prefix="selected_edge", lb=0, ub=1, var_type="binary")
 
         # Edge selected constraints
 
@@ -454,7 +469,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         for i in range(self.k):
             for (u,v) in self.G_model.edges:
                 self.solver.add_constraint(
-                    self.edge_vars[(u, v, i)] >= self.edge_selected_vars[(u, v, i)],
+                    self._model_edge_vars[(u, v, i)] >= self._model_edge_selected_vars[(u, v, i)],
                     name=f"21_edge_selected_u={u}_v={v}_i={i}",
                 )
 
@@ -463,8 +478,8 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             for v in self.G_model.nodes:
                 if v == self.G_model.source:
                     continue
-                incoming_flow_v     = self.solver.quicksum( self.edge_vars[(u, v, i)]          for u in self.G_model.predecessors(v) )
-                incoming_selected_v = self.solver.quicksum( self.edge_selected_vars[(u, v, i)] for u in self.G_model.predecessors(v) )
+                incoming_flow_v     = self.solver.quicksum( self._model_edge_vars[(u, v, i)]          for u in self.G_model.predecessors(v) )
+                incoming_selected_v = self.solver.quicksum( self._model_edge_selected_vars[(u, v, i)] for u in self.G_model.predecessors(v) )
 
                 # If at least one x[(u,v,i)] is 1, then at least one y[(u,v,i)] is 1
                 # Big-M uses per-edge upper bounds for incoming edges to v
@@ -492,7 +507,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                 # If edge is selected, distance must increase by at least 1 (or exactly 1, but exact equality not needed)
                 # Otherwise, we don't impose anything, which is why we use big M
                 self.solver.add_constraint(
-                    self.distance_vars[(v, i)] >= self.distance_vars[(u, i)] + 1 - M * (1 - self.edge_selected_vars[(u, v, i)]),
+                    self.distance_vars[(v, i)] >= self.distance_vars[(u, i)] + 1 - M * (1 - self._model_edge_selected_vars[(u, v, i)]),
                     name=f"19c_distance_order_u={u}_v={v}_i={i}",
                 )
 
@@ -519,19 +534,19 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         # Model z[(u,v,i)] = min(1, x[(u,v,i)]) with a binary aux var and per-edge UB:
         #   z <= x
         #   x <= U_e * z, where U_e is the per-edge upper bound
-        self.edge_used_vars = self.solver.add_variables(
+        self._model_edge_used_vars = self.solver.add_variables(
             self.edge_indexes, name_prefix="used_edge", lb=0, ub=1, var_type="binary"
         )
         for i in range(self.k):
             for (u, v) in self.G_model.edges:
                 # z_ei <= x_ei
                 self.solver.add_constraint(
-                    self.edge_used_vars[(u, v, i)] <= self.edge_vars[(u, v, i)],
+                    self._model_edge_used_vars[(u, v, i)] <= self._model_edge_vars[(u, v, i)],
                     name=f"min1_le_x_u={u}_v={v}_i={i}",
                 )
                 # x_ei <= U * z_ei
                 self.solver.add_constraint(
-                    self.edge_vars[(u, v, i)] <= self.edge_upper_bounds_model[(u, v)] * self.edge_used_vars[(u, v, i)],
+                    self._model_edge_vars[(u, v, i)] <= self.edge_upper_bounds_model[(u, v)] * self._model_edge_used_vars[(u, v, i)],
                     name=f"x_le_Ue_min1_u={u}_v={v}_i={i}",
                 )
 
@@ -541,7 +556,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         for i in range(self.k):
             for j, (terms, required) in enumerate(constraints_terms):
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_used_vars[(u, v, i)] * coefficient if coefficient != 1 else self.edge_used_vars[(u, v, i)] for ((u, v), coefficient) in terms)
+                    self.solver.quicksum(self._model_edge_used_vars[(u, v, i)] * coefficient if coefficient != 1 else self._model_edge_used_vars[(u, v, i)] for ((u, v), coefficient) in terms)
                     >= required
                     * self.subset_vars[(i, j)],
                     name=f"7a_i={i}_j={j}",
@@ -705,11 +720,11 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                         if self.optimize_with_safe_sequences_allow_geq_constraints:
                             if self.optimize_with_safe_sequences_fix_via_bounds:
                                 # Tighten variable lower bound directly
-                                self.solver.queue_set_var_lower_bound(self.edge_vars[(u, v, i)], m)
+                                self.solver.queue_set_var_lower_bound(self._model_edge_vars[(u, v, i)], m)
                             else:
                                 # Add inequality constraint x >= m
                                 self.solver.add_constraint(
-                                    self.edge_vars[(u, v, i)] >= m,
+                                    self._model_edge_vars[(u, v, i)] >= m,
                                     name=f"safe_list_u={u}_v={v}_i={i}_geq{m}",
                                 )
                             self.solve_statistics["edge_variables>=1"] += 1
@@ -721,10 +736,10 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                             raise ValueError(f"Unexpected multiplicity {m} != 1 for non-SCC edge ({u},{v})")
                         if self.optimize_with_safe_sequences_fix_via_bounds:
                             # Since UB=1, fixing is safe and sets both LB & UB to m
-                            self.solver.queue_fix_variable(self.edge_vars[(u, v, i)], 1)
+                            self.solver.queue_fix_variable(self._model_edge_vars[(u, v, i)], 1)
                         else:
                             self.solver.add_constraint(
-                                self.edge_vars[(u, v, i)] == 1,
+                                self._model_edge_vars[(u, v, i)] == 1,
                                 name=f"safe_list_u={u}_v={v}_i={i}_eq{m}",
                             )
                         self.edges_set_to_one[(u, v, i)] = True
@@ -753,7 +768,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         layer i.
 
         Notes:
-        - Requires `self.walks_to_fix` already computed and `self.edge_vars` created.
+        - Requires `self.walks_to_fix` already computed and `self._model_edge_vars` created.
         """
         if not hasattr(self, "walks_to_fix") or self.walks_to_fix is None:
             return
@@ -801,9 +816,9 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                 if (u, v) in protected_edges:
                     continue
                 # Queue zero-fix for batch bounds update
-                # self.solver.queue_fix_variable(self.edge_vars[(u, v, i)], int(0))
+                # self.solver.queue_fix_variable(self._model_edge_vars[(u, v, i)], int(0))
                 self.solver.add_constraint(
-                    self.edge_vars[(u, v, i)] == 0,
+                    self._model_edge_vars[(u, v, i)] == 0,
                     name=f"i={i}_u={u}_v={v}_fix0",
                 )
                 self.edges_set_to_zero[(u, v, i)] = True
@@ -919,7 +934,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         if product_ub is not None:
             raise ValueError("product_ub is not supported for the products of the walks")
         self.solver.add_integer_continuous_product_constraint(
-            integer_var=self.edge_vars[(u, v, i)],
+            integer_var=self._model_edge_vars[(u, v, i)],
             integer_ub=self.edge_upper_bounds_model[(u, v)] if integer_ub is None else integer_ub,
             continuous_var=weight_var, product_var=product_var, lb=0, ub=weight_ub, name=name)
 
@@ -979,7 +994,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
 
     def _store_incumbent_solution(self):
         """Capture the current solver incumbent into dedicated instance variables."""
-        self._incumbent_edge_vars_sol = self.solver.get_values(self.edge_vars)
+        self._incumbent_edge_vars_sol = self.solver.get_values(self._model_edge_vars)
         self._has_incumbent_solution = True
         try:
             self._incumbent_objective_value = self.solver.get_objective_value()
@@ -1041,9 +1056,9 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         with positive flow, ensuring complete flow decomposition.
         """
         
-        if self.edge_vars_sol == {}:
-            self.edge_vars_sol = self.solver.get_values(self.edge_vars)
-        return self._decode_solution_walks_from_values(self.edge_vars_sol)
+        if self._model_edge_vars_sol == {}:
+            self._model_edge_vars_sol = self.solver.get_values(self._model_edge_vars)
+        return self._decode_solution_walks_from_values(self._model_edge_vars_sol)
 
     def get_incumbent_solution_walks(self) -> list:
         if not self.has_incumbent_solution():

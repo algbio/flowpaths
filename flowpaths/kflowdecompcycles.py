@@ -170,7 +170,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.max_flow_value = max(0, self.max_flow_value)
         self.w_max = self.k * self.weight_type(self.max_flow_value)
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
 
         self.path_weights_sol = None
@@ -246,7 +246,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.pi_ubs = {(u, v, i): model_edge_pi_ubs[(u, v)] for (u, v, i) in self.edge_indexes}
 
         # pi vars 
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
@@ -273,12 +273,12 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 continue
             f_u_v = min(flow_values)
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 encoded_product = self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"i={i}_u={u}_v={v}_10",
@@ -288,7 +288,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 if encoded_product and self.optimize_with_tight_weight_bounds:
                     # pi_vars[(u,v,i)] <= f(u,v) * edge_vars[(u,v,i)]: stronger in the linear relaxation than the product encoding
                     self.solver.add_constraint(
-                        self.pi_vars[(u, v, i)] <= f_u_v * self.edge_vars[(u, v, i)],
+                        self._model_pi_vars[(u, v, i)] <= f_u_v * self._model_edge_vars[(u, v, i)],
                         name=f"i={i}_u={u}_v={v}_10_pi_ub",
                     )
 
@@ -296,7 +296,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             # flow need not be conserved); then there is no solution, exactly as without contraction.
             for index, f_u_v in enumerate(flow_values):
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
+                    self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
                     name=f"i={i}_u={u}_v={v}_10d" if index == 0 else f"i={i}_u={u}_v={v}_10d_{index}",
                 )
 
@@ -341,7 +341,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         expansion_lengths = {edge: len(self.contraction.get_expansion(edge)) for edge in self.G_model.edges()}
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_vars[(u, v, i)] * expansion_lengths[(u, v)] if expansion_lengths[(u, v)] != 1 else self.edge_vars[(u, v, i)]
+                self._model_edge_vars[(u, v, i)] * expansion_lengths[(u, v)] if expansion_lengths[(u, v)] != 1 else self._model_edge_vars[(u, v, i)]
                 for u, v in self.G_model.edges() for i in range(self.k)
             ),
             sense="minimize",

@@ -275,8 +275,14 @@ so that no parallel edge is created. The solution paths (walks) are expanded bac
 With `None` the contraction is applied only if it removes some edge and keeps at most 99% of the edges (60% for
 `kLeastSquares`); `True` applies it
 whenever it removes some edge; `False` never. The decision, the kept fraction, the numbers of nodes and edges before
-and after, and the time are in `solve_statistics["unitig_contraction"]`. With the contraction on, the attributes of the
-(M)ILP variables (for example `edge_vars`) are keyed by the edges of the model graph `G_model`, not of `G`.
+and after, and the time are in `solve_statistics["unitig_contraction"]`. The attributes of the (M)ILP variables
+and solution values keyed by edges (`edge_vars`, `edge_vars_sol`, `edge_position_vars`, `pi_vars`, `gamma_vars`,
+`edge_errors_vars`, `residual_vars`, `squared_residual_vars`, `additional_edges_used_vars`, and `edge_selected_vars`,
+`edge_used_vars` of the walk models) stay keyed by the edges of `G`, as without contraction: with the contraction on,
+they are read-only views mapping every edge of `G` to the variable (value) of the model edge of its chain (many edges
+to one variable; a key with an edge of `G_model` out of its global source or into its global sink is also accepted).
+The dictionaries keyed by the edges of `G_model` are in the attributes `_model_<name>` (for example
+`_model_edge_vars`), which the models use internally.
 
 ### 2.5d Objective-bound trusted edges (error models)
 

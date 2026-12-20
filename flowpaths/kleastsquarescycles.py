@@ -354,11 +354,11 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # Upper bound on the explained flow phi_e (sum of the products above, over all walks)
         self.phi_max = self.k * self.w_max
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
-        self.residual_vars = {}
-        self.squared_residual_vars = {}
-        self.additional_edges_used_vars = {}
+        self._model_residual_vars = {}
+        self._model_squared_residual_vars = {}
+        self._model_additional_edges_used_vars = {}
 
         self.path_weights_sol = None
         self.edge_errors_sol = None
@@ -462,7 +462,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # Upper bound on the explained flow phi_e: k products, each (walk weight) x (multiplicity of e) (C6)
         self.phi_max = self.k * max(self.edge_upper_bounds.values(), default=0) * self.w_max
         # pi vars: (walk weight) x (multiplicity of e), at most edge_upper_bounds[e] * w_max (C6)
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
@@ -483,12 +483,12 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         for (u, v) in self.edge_indexes_basic:
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.w_max,
                     name=f"u={u}_v={v}_i={i}_10",
@@ -498,7 +498,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # Encoding the residual on the edge (u, v) as the difference between
         # the flow value of the edge and the sum of the weights of the walks that go through it (pi variables)
         residual_ranges = {(u, v): self._get_residual_range(u, v) for (u, v) in self.edge_indexes_basic}
-        self.residual_vars = self.solver.add_variables(
+        self._model_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="res",
             lb={edge: residual_ranges[edge][0] for edge in self.edge_indexes_basic},
@@ -507,7 +507,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         )
         for (u, v) in self.edge_indexes_basic:
             self.solver.add_constraint(
-                self.residual_vars[(u, v)] + self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k)) == self.G[u][v][self.flow_attr],
+                self._model_residual_vars[(u, v)] + self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) == self.G[u][v][self.flow_attr],
                 name=f"res_u={u}_v={v}",
             )
 
@@ -518,7 +518,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # Piecewise-linear outer approximation of the squares. No upper bound on the squared residuals (see
         # kLeastSquares._encode_residuals): it is redundant, and the square of a large residual range
         # can exceed 2^31, where HiGHS 1.15.1 never returns from its root reduced-cost fixing
-        self.squared_residual_vars = self.solver.add_variables(
+        self._model_squared_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="sqres",
             lb=0,
@@ -541,8 +541,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 caller=__name__,
             )
             num_tangents += self.solver.add_square_outer_approximation_constraints(
-                x=self.residual_vars[(u, v)],
-                t=self.squared_residual_vars[(u, v)],
+                x=self._model_residual_vars[(u, v)],
+                t=self._model_squared_residual_vars[(u, v)],
                 breakpoints=breakpoints,
                 name_prefix=f"pwl_u={u}_v={v}",
             )
@@ -551,9 +551,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     def _encode_objective(self):
 
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 self.additional_edges,
                 name_prefix="edge_used",
                 lb=0,
@@ -567,26 +567,26 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 ub_edge = self.edge_upper_bounds[(u, v)]
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.edge_vars[(u, v, i)] <= ub_edge * self.additional_edges_used_vars[(u, v)],
+                        self._model_edge_vars[(u, v, i)] <= ub_edge * self._model_additional_edges_used_vars[(u, v)],
                         name=f"edge_used_link_u={u}_v={v}_i={i}",
                     )
 
         if self.exact:
             # Quadratic objective (MIQP), supported by Gurobi
             errors_objective = self.solver.quicksum(
-                self.edge_error_scaling.get((u, v), 1) * self.residual_vars[(u, v)] * self.residual_vars[(u, v)]
+                self.edge_error_scaling.get((u, v), 1) * self._model_residual_vars[(u, v)] * self._model_residual_vars[(u, v)]
                 for (u, v) in self.edge_indexes_basic)
         else:
             # Piecewise-linear outer approximation of the quadratic objective
             errors_objective = self.solver.quicksum(
-                self.squared_residual_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1) if self.edge_error_scaling.get((u, v), 1) != 1 else self.squared_residual_vars[(u, v)]
+                self._model_squared_residual_vars[(u, v)] * self.edge_error_scaling.get((u, v), 1) if self.edge_error_scaling.get((u, v), 1) != 1 else self._model_squared_residual_vars[(u, v)]
                 for (u, v) in self.edge_indexes_basic)
 
         self.solver.set_objective(
             errors_objective
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                self.additional_edges_used_vars[(u, v)]
+                self._model_additional_edges_used_vars[(u, v)]
                 for (u, v) in self.additional_edges
             ),
             sense="minimize"
@@ -779,7 +779,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         solution_weights = self._solution["weights"]
         explained_flows = self._get_explained_flows(solution_walks, solution_weights)
         num_edge_walks_on_edges = self._get_explained_flows(solution_walks, [1] * len(solution_walks))
-        residuals_sol = self.solver.get_values(self.residual_vars)
+        residuals_sol = self.solver.get_values(self._model_residual_vars)
 
         for (u, v) in self.edge_indexes_basic:
             residual = self.G[u][v][self.flow_attr] - explained_flows[(u, v)]

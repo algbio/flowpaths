@@ -415,10 +415,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         else:
             self.phi_max = sum(sorted(self.solution_weights_superset, reverse=True)[:self.original_k])
 
-        self.pi_vars = {}
+        self._model_pi_vars = {}
         self.path_weights_vars = {}
-        self.residual_vars = {}
-        self.squared_residual_vars = {}
+        self._model_residual_vars = {}
+        self._model_squared_residual_vars = {}
 
         self.path_weights_sol = None
         self.edge_errors_sol = None
@@ -562,7 +562,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self._compute_residual_groups()
 
         # pi vars from https://arxiv.org/pdf/2201.10923 page 14 (on the edges of the model graph with an objective term)
-        self.pi_vars = self.solver.add_variables(
+        self._model_pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self._residual_model_edges for i in range(self.k)],
             name_prefix="pi",
             lb=0,
@@ -582,12 +582,12 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         for (u, v) in self._residual_model_edges:
 
-            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self.pi_vars[(u,v,i)],
+            # We encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
             # assuming self.w_max is a bound for self.path_weights_vars[(i)]
             for i in range(self.k):
                 self._encode_weight_product(
                     u, v, i,
-                    product_var=self.pi_vars[(u, v, i)],
+                    product_var=self._model_pi_vars[(u, v, i)],
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.w_max,
                     name=f"10_u={u}_v={v}_i={i}",
@@ -595,7 +595,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # The explained flow of (u,v) is the sum of the weights of the paths that go through it (pi variables)
         self._encode_residuals(
-            lambda u, v: self.solver.quicksum(self.pi_vars[(u, v, i)] for i in range(self.k))
+            lambda u, v: self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k))
         )
 
     def _encode_leastsquares_decomposition_with_given_weights(self):
@@ -614,14 +614,14 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self._compute_residual_groups()
         # With fixed weights, the explained flow of (u,v) is linear in the edge variables
         self._encode_residuals(
-            lambda u, v: self.solver.quicksum(self.solution_weights_superset[i] * self.edge_vars[(u, v, i)] for i in range(self.k))
+            lambda u, v: self.solver.quicksum(self.solution_weights_superset[i] * self._model_edge_vars[(u, v, i)] for i in range(self.k))
         )
 
         # We state that at most self.original_k paths can be used
         self.solver.add_constraint(
             self.solver.quicksum(
                 self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                 ) for i in range(self.k)
             ) <= self.original_k,
@@ -638,7 +638,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         representatives = [representative for (_, representative, _) in self._residual_groups]
         residual_ranges = {(u, v): self._get_residual_range(u, v) for (u, v) in representatives}
 
-        self.residual_vars = self.solver.add_variables(
+        self._model_residual_vars = self.solver.add_variables(
             representatives,
             name_prefix="res",
             lb={edge: residual_ranges[edge][0] for edge in representatives},
@@ -651,7 +651,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             # the flow value of the edge and the sum of the weights of the paths that go through it
             # (through its model edge (a, b), which is (u, v) without contraction)
             self.solver.add_constraint(
-                self.residual_vars[(u, v)] + explained_flow(a, b) == self.G[u][v][self.flow_attr],
+                self._model_residual_vars[(u, v)] + explained_flow(a, b) == self.G[u][v][self.flow_attr],
                 name=f"res_u={u}_v={v}",
             )
 
@@ -665,7 +665,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # residual range beyond 46341), and HiGHS 1.15.1 then never returns from its root reduced-cost fixing, ignoring
         # the time limit, if presolve finds the variable implied integer: the bound overflows its 32-bit cast
         # (HighsRedcostFixing::addRootRedcost), and the loop over the lurking bounds never ends.
-        self.squared_residual_vars = self.solver.add_variables(
+        self._model_squared_residual_vars = self.solver.add_variables(
             representatives,
             name_prefix="sqres",
             lb=0,
@@ -676,8 +676,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         for (u, v) in representatives:
             breakpoints = self._get_residual_breakpoints(u, v, residual_ranges[(u, v)])
             num_tangents += self.solver.add_square_outer_approximation_constraints(
-                x=self.residual_vars[(u, v)],
-                t=self.squared_residual_vars[(u, v)],
+                x=self._model_residual_vars[(u, v)],
+                t=self._model_squared_residual_vars[(u, v)],
                 breakpoints=breakpoints,
                 name_prefix=f"pwl_u={u}_v={v}",
             )
@@ -736,9 +736,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # contraction.get_additional_edge_groups(); without contraction, every additional edge is its own group)
         self._additional_edge_groups, self._additional_edge_representative = contraction.get_additional_edge_groups(
             self.contraction, self.additional_edges)
-        self.additional_edges_used_vars = {}
+        self._model_additional_edges_used_vars = {}
         if len(self.additional_edges) > 0:
-            self.additional_edges_used_vars = self.solver.add_variables(
+            self._model_additional_edges_used_vars = self.solver.add_variables(
                 [representative for (_, representative, _) in self._additional_edge_groups],
                 name_prefix="edge_used",
                 lb=0,
@@ -751,26 +751,26 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             for (u, v), representative, _ in self._additional_edge_groups:
                 for i in range(self.k):
                     self.solver.add_constraint(
-                        self.additional_edges_used_vars[representative] >= self.edge_vars[(u, v, i)],
+                        self._model_additional_edges_used_vars[representative] >= self._model_edge_vars[(u, v, i)],
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
         if self.exact:
             # Quadratic objective (MIQP), supported by Gurobi
             errors_objective = self.solver.quicksum(
-                factor * self.residual_vars[(u, v)] * self.residual_vars[(u, v)]
+                factor * self._model_residual_vars[(u, v)] * self._model_residual_vars[(u, v)]
                 for (_, (u, v), factor) in self._residual_groups)
         else:
             # Piecewise-linear outer approximation of the quadratic objective
             errors_objective = self.solver.quicksum(
-                self.squared_residual_vars[(u, v)] * factor if factor != 1 else self.squared_residual_vars[(u, v)]
+                self._model_squared_residual_vars[(u, v)] * factor if factor != 1 else self._model_squared_residual_vars[(u, v)]
                 for (_, (u, v), factor) in self._residual_groups)
 
         self.solver.set_objective(
             errors_objective
             + self.additional_edges_lambda
             * self.solver.quicksum(
-                    self.additional_edges_used_vars[representative] * count if count != 1 else self.additional_edges_used_vars[representative]
+                    self._model_additional_edges_used_vars[representative] * count if count != 1 else self._model_additional_edges_used_vars[representative]
                     for (_, representative, count) in self._additional_edge_groups
             ),
             sense="minimize"
@@ -788,7 +788,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             # At least one path must cover this edge
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v, i)] for i in range(self.k)
+                    self._model_edge_vars[(u, v, i)] for i in range(self.k)
                 ) >= 1,
                 name=f"cover_edge_u={u}_v={v}",
             )
@@ -989,7 +989,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         solution_weights = self._solution["weights"]
         explained_flows = self._get_explained_flows(solution_paths, solution_weights)
         num_paths_on_edges = self._get_explained_flows(solution_paths, [1] * len(solution_paths))
-        residuals_sol = self.solver.get_values(self.residual_vars)
+        residuals_sol = self.solver.get_values(self._model_residual_vars)
 
         for (u, v) in self.edge_indexes_basic:
             residual = self.G[u][v][self.flow_attr] - explained_flows[(u, v)]
@@ -1085,7 +1085,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self.external_solution_paths = [list(p) for p in paths]
         self.path_weights_vars = {i: w for i, w in enumerate(weights)}
         explained = self._get_explained_flows(self.external_solution_paths, weights)
-        self.residual_vars = {e: self.G.edges[e][self.flow_attr] - explained[e] for e in self.edge_indexes_basic}
+        self._model_residual_vars = {e: self.G.edges[e][self.flow_attr] - explained[e] for e in self.edge_indexes_basic}
         self._residual_representative = {e: e for e in self.edge_indexes_basic}
         exactflow.install_solver(self, self._get_least_squares_objective(self.external_solution_paths, weights))
 

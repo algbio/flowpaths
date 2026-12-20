@@ -169,10 +169,10 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
             if self.subset_constraints_coverage == 1 and (u, v) in subset_constraint_edges:
                 continue
             
-            # We require that self.edge_vars[(u, v, i)] is 1 for at least one i
+            # We require that self._model_edge_vars[(u, v, i)] is 1 for at least one i
             self.solver.add_constraint(
                 self.solver.quicksum(
-                    self.edge_vars[(u, v, i)]
+                    self._model_edge_vars[(u, v, i)]
                     for i in range(self.k)
                 ) >= 1,
                 name=f"cover_u={u}_v={v}",
@@ -186,7 +186,7 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         
         self.solver.set_objective(
             self.solver.quicksum(
-                self.edge_vars[(u, v, i)]
+                self._model_edge_vars[(u, v, i)]
                 for (u, v) in self.G.edges()
                 for i in range(self.k)
             ),

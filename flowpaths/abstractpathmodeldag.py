@@ -94,6 +94,21 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     # Whether the child class supports the contraction, that is, whether it encodes its edge terms via
     # self.contraction.get_terms() on the edges of self.G_model (the other child classes are always built on self.G)
     supports_contraction = False
+    # The attributes of the (M)ILP keyed by edges are built on the model graph self.G_model and stored in
+    # `_model_<name>` (keyed by model edges); reading `<name>` gives them keyed by the edges of self.G (a read-only
+    # view, many-to-one, with the unitig contraction; the dictionary itself otherwise). See contraction.OriginalEdgeKeyed.
+    edge_vars = contraction.OriginalEdgeKeyed()
+    edge_vars_sol = contraction.OriginalEdgeKeyed()
+    edge_position_vars = contraction.OriginalEdgeKeyed()
+    pi_vars = contraction.OriginalEdgeKeyed(terms=True)
+    gamma_vars = contraction.OriginalEdgeKeyed(terms=True)
+    edge_selected_vars = contraction.OriginalEdgeKeyed()
+    edge_used_vars = contraction.OriginalEdgeKeyed()
+    edge_errors_vars = contraction.OriginalEdgeKeyed(representative="_edge_error_representative")
+    residual_vars = contraction.OriginalEdgeKeyed(representative="_residual_representative")
+    squared_residual_vars = contraction.OriginalEdgeKeyed(representative="_residual_representative")
+    additional_edges_used_vars = contraction.OriginalEdgeKeyed(representative="_additional_edge_representative")
+
     # Given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py), for the child classes implementing
     # _given_weights_safety_instance(). optimize_with_given_weights_safety = None (default): the rule of the model
     # (_given_weights_safety_default); True / False force it. Its time budget is at most a quarter of the time limit.
@@ -265,14 +280,14 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         self.solve_statistics = solve_statistics
         self.solve_statistics["optimizations_applied"] = set()
-        self.edge_vars = {}
-        self.edge_vars_sol = {}
+        self._model_edge_vars = {}
+        self._model_edge_vars_sol = {}
         # The products weight * edge_vars encoded with _encode_weight_product() (see flowpaths/utils/weightproducts.py)
         self._init_weight_products()
         self.subpaths_vars = {}
         self.encode_edge_position = encode_edge_position
         self.encode_path_length = encode_path_length
-        self.edge_position_vars = {}
+        self._model_edge_position_vars = {}
 
         self.edges_set_to_zero = {}
         self.edges_set_to_one = {}
@@ -530,14 +545,14 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         # The identifiers of the constraints come from https://arxiv.org/pdf/2201.10923 page 14-15
 
-        self.edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=1, var_type="binary")
+        self._model_edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=1, var_type="binary")
 
         for i in range(self.k):
             
             if not self.allow_empty_paths:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                     )
                     == 1,
@@ -546,7 +561,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             else:
                 self.solver.add_constraint(
                     self.solver.quicksum(
-                        self.edge_vars[(self.G_model.source, v, i)]
+                        self._model_edge_vars[(self.G_model.source, v, i)]
                         for v in self.G_model.successors(self.G_model.source)
                     )
                     <= 1,
@@ -555,7 +570,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             # Not needed, follows from the others
             # self.solver.add_constraint(
             #     self.solver.quicksum(
-            #         self.edge_vars[(u, self.G_model.sink, i)]
+            #         self._model_edge_vars[(u, self.G_model.sink, i)]
             #         for u in self.G_model.predecessors(self.G_model.sink)
             #     )
             #     == 1,
@@ -567,8 +582,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 if v == self.G_model.source or v == self.G_model.sink:
                     continue
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
-                    - self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v))
+                    self.solver.quicksum(self._model_edge_vars[(u, v, i)] for u in self.G_model.predecessors(v))
+                    - self.solver.quicksum(self._model_edge_vars[(v, w, i)] for w in self.G_model.successors(v))
                     == 0,
                     f"10c_v={v}_i={i}",
                 )
@@ -598,11 +613,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         for i in range(self.k):
             source_out_i = self.solver.quicksum(
-                self.edge_vars[(self.G_model.source, v, i)]
+                self._model_edge_vars[(self.G_model.source, v, i)]
                 for v in self.G_model.successors(self.G_model.source)
             )
             sink_in_i = self.solver.quicksum(
-                self.edge_vars[(u, self.G_model.sink, i)]
+                self._model_edge_vars[(u, self.G_model.sink, i)]
                 for u in self.G_model.predecessors(self.G_model.sink)
             )
             self.solver.add_constraint(
@@ -615,11 +630,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                     continue
 
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(u, v, i)] for u in self.G_model.predecessors(v)) <= 1,
+                    self.solver.quicksum(self._model_edge_vars[(u, v, i)] for u in self.G_model.predecessors(v)) <= 1,
                     name=f"lp_tight_in_deg_v={v}_i={i}",
                 )
                 self.solver.add_constraint(
-                    self.solver.quicksum(self.edge_vars[(v, w, i)] for w in self.G_model.successors(v)) <= 1,
+                    self.solver.quicksum(self._model_edge_vars[(v, w, i)] for w in self.G_model.successors(v)) <= 1,
                     name=f"lp_tight_out_deg_v={v}_i={i}",
                 )
 
@@ -645,7 +660,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             for i in range(self.k):
                 for j, (terms, required) in enumerate(constraints_terms):
                     self.solver.add_constraint(
-                        self.solver.quicksum(self.edge_vars[(u, v, i)] * coefficient if coefficient != 1 else self.edge_vars[(u, v, i)] for ((u, v), coefficient) in terms)
+                        self.solver.quicksum(self._model_edge_vars[(u, v, i)] * coefficient if coefficient != 1 else self._model_edge_vars[(u, v, i)] for ((u, v), coefficient) in terms)
                         >= required
                         * self.subpaths_vars[(i, j)],
                         name=f"7a_i={i}_j={j}",
@@ -782,15 +797,15 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             edge_length = {edge: self._get_model_edge_length(edge) for edge in self.G_model.edges()}
 
         if self.encode_edge_position:
-            self.edge_position_vars = self.solver.add_variables(
+            self._model_edge_position_vars = self.solver.add_variables(
                 self.edge_indexes, name_prefix="position", lb=0, ub=max_length, var_type="integer"
             )
             for i in range(self.k):
                 for (u,v) in self.G_model.edges():
                     self.solver.add_constraint(
-                        self.edge_position_vars[(u, v, i)] 
+                        self._model_edge_position_vars[(u, v, i)] 
                             == self.solver.quicksum(
-                                self.edge_vars[(edge[0], edge[1], i)] 
+                                self._model_edge_vars[(edge[0], edge[1], i)] 
                                 * edge_length[edge]
                                 for edge in self.G_model.reachable_edges_rev_from[u]
                                 ),
@@ -806,7 +821,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 self.solver.add_constraint(
                     self.path_length_vars[(i)] 
                         == self.solver.quicksum(
-                            self.edge_vars[(edge[0], edge[1], i)] 
+                            self._model_edge_vars[(edge[0], edge[1], i)] 
                             * edge_length[edge]
                             for edge in self.G_model.edges()
                             ),
@@ -1056,7 +1071,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 # iterate over the edges in the safe list to fix variables to 1
                 for u, v in self.paths_to_fix[i]:
                     self.solver.add_constraint(
-                        self.edge_vars[(u, v, i)] == 1,
+                        self._model_edge_vars[(u, v, i)] == 1,
                         name=f"safe_list_u={u}_v={v}_i={i}",
                     )
                     self.edges_set_to_one[(u, v, i)] = True
@@ -1091,7 +1106,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         layer i.
 
         Notes:
-        - Requires `self.paths_to_fix` already computed and `self.edge_vars` created.
+        - Requires `self.paths_to_fix` already computed and `self._model_edge_vars` created.
         """
         
         if not self.optimize_with_safe_zero_edges:
@@ -1141,9 +1156,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 if (u, v) in protected_edges:
                     continue
                 # Queue zero-fix for batch bounds update
-                # self.solver.queue_fix_variable(self.edge_vars[(u, v, i)], int(0))
+                # self.solver.queue_fix_variable(self._model_edge_vars[(u, v, i)], int(0))
                 self.solver.add_constraint(
-                    self.edge_vars[(u, v, i)] == 0,
+                    self._model_edge_vars[(u, v, i)] == 0,
                     name=f"i={i}_u={u}_v={v}_fix0",
                 )
                 self.edges_set_to_zero[(u, v, i)] = True
@@ -1304,8 +1319,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         for i in free_pair_indices:
             for p, (u, v) in enumerate(edge_list):
-                x_i   = self.edge_vars[(u, v, i)]
-                x_im1 = self.edge_vars[(u, v, previous_path[i])]
+                x_i   = self._model_edge_vars[(u, v, i)]
+                x_im1 = self._model_edge_vars[(u, v, previous_path[i])]
                 diff   = self.symmetry_diff_vars[(p, i)]
                 # tied[0] = 1 is a constant; for p >= 1 use the variable
                 tied_p  = 1 if p == 0 else self.symmetry_tied_vars[(p, i)]
@@ -1384,7 +1399,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                                           product_ub=None, integer_ub=None):
         # edge_vars are binary: a McCormick product (see flowpaths/utils/weightproducts.py)
         self.solver.add_binary_continuous_product_constraint(
-            binary_var=self.edge_vars[(u, v, i)], continuous_var=weight_var, product_var=product_var,
+            binary_var=self._model_edge_vars[(u, v, i)], continuous_var=weight_var, product_var=product_var,
             lb=0, ub=weight_ub, name=name, product_ub=product_ub)
 
     def solve(self) -> bool:
@@ -1449,7 +1464,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
     def _store_incumbent_solution(self):
         """Capture the current solver incumbent into dedicated instance variables."""
-        self._incumbent_edge_vars_sol = self.solver.get_values(self.edge_vars, binary_values=True)
+        self._incumbent_edge_vars_sol = self.solver.get_values(self._model_edge_vars, binary_values=True)
         self._has_incumbent_solution = True
         try:
             self._incumbent_objective_value = self.solver.get_objective_value()
@@ -1508,10 +1523,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         if self.external_solution_paths is not None:
             return self.external_solution_paths
 
-        if self.edge_vars_sol == {}:
-            self.edge_vars_sol = self.solver.get_values(self.edge_vars, binary_values=True)
+        if self._model_edge_vars_sol == {}:
+            self._model_edge_vars_sol = self.solver.get_values(self._model_edge_vars, binary_values=True)
 
-        return self._decode_solution_paths_from_values(self.edge_vars_sol)
+        return self._decode_solution_paths_from_values(self._model_edge_vars_sol)
 
     def get_incumbent_solution_paths(self) -> list:
         if not self.has_incumbent_solution():
@@ -1577,7 +1592,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         paths = self.get_solution_paths()
 
-        edge_position_sol = self.solver.get_values(self.edge_position_vars)
+        edge_position_sol = self.solver.get_values(self._model_edge_position_vars)
 
         for path_index, path in enumerate(paths):
             current_edge_position = 0
