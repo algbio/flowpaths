@@ -84,21 +84,43 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         return min(1.0, min(positive_flows)) if positive_flows else 1.0
 
     @staticmethod
-    def get_walk_multiplicity_bounds(bounds: dict, weight_type: type, min_weight: float) -> dict:
+    def get_walk_multiplicity_bounds(bounds: dict, weight_type: type, min_weight: float,
+                                     ignored_edges=(), preserve_zero_weight_support=False) -> dict:
         """
         Returns the upper bounds on the number of times a walk traverses each edge, from `bounds`, which hold
         for walks of weight at least 1 (for example, the flow values of the edges in an exact decomposition).
 
-        With integer weights these are returned unchanged (but at least 1). With float weights, a walk of weight w traverses an edge
+        With integer weights these are returned rounded up (and at least 1). With float weights, a walk of weight w traverses an edge
         at most bound / w times, so the bounds are divided by `min_weight`, the smallest walk weight considered
-        (see `get_walk_multiplicity_min_weight`).
+        (see `get_walk_multiplicity_min_weight`). The edges in `ignored_edges` have no observed flow bounding their
+        traversals; they get the support-preserving bound below, and `preserve_zero_weight_support` (subset
+        constraints of minimum weight 0) raises every bound to the structural bound of a zero-weight witness walk.
         """
         # Every bound is at least 1, since zero-weight walks can traverse any edge (for example, all walks when all flows 
         # are zero); in exact decompositions, walks of positive weight still cannot use edges of zero flow.
         if weight_type == int or min_weight >= 1:
-            return {edge: max(1, bound) for edge, bound in bounds.items()}
-        # rounding up by 1e-6 so that, e.g., 0.3 / 0.1 gives 3
-        return {edge: max(1.0, float(int(bound / min_weight + 1e-6))) for edge, bound in bounds.items()}
+            result = {edge: max(1, math.ceil(bound)) for edge, bound in bounds.items()}
+        else:
+            # rounding up by 1e-6 so that, e.g., 0.3 / 0.1 gives 3
+            result = {edge: max(1.0, float(int(bound / min_weight + 1e-6))) for edge, bound in bounds.items()}
+        if preserve_zero_weight_support:
+            # Mark one occurrence of each support edge and erase closed subwalks
+            # between marks. At most |E|+1 simple connectors plus a marked
+            # occurrence per edge suffice, preserving
+            # all subset witnesses even when their witnessing weight may be zero.
+            result = {edge: max(value, len(bounds) + 2) for edge, value in result.items()}
+        ignored = set(ignored_edges) & set(bounds)
+        if ignored:
+            # Mark every observed traversal and one occurrence of each ignored
+            # support edge (preserving every subset witness). Between successive
+            # marks, remove ignored-only closed subwalks. Each remaining segment
+            # uses an ignored edge at most once. There are at most N+|I|+1 such
+            # segments, plus its one marked occurrence, with N bounded by the sum
+            # of observed traversal bounds.
+            bridge_bound = sum(math.ceil(value) for edge, value in result.items() if edge not in ignored) + len(ignored) + 2
+            for edge in ignored:
+                result[edge] = bridge_bound
+        return result
 
     def __init__(
         self,
@@ -206,7 +228,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         if max_edge_repetition_dict is None:
             self.edge_upper_bounds = {edge: max_edge_repetition for edge in self.G.edges()}
         else:
-            self.edge_upper_bounds = max_edge_repetition_dict
+            self.edge_upper_bounds = dict(max_edge_repetition_dict)
             for edge in self.G.edges():
                 if edge not in self.edge_upper_bounds:
                     utils.logger.critical(f"{__name__}: Missing max_edge_repetition in max_edge_repetition_dict for edge {edge}")
@@ -214,8 +236,12 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         # We set to 1 in edge_upper_bounds if the edge is not inside an SCC of self.G,
         # because these edges cannot be traversed more than 1 times by any walk
         for edge in self.G.edges():
+            value = self.edge_upper_bounds[edge]
+            if not math.isfinite(value) or value < 0 or int(value) != value:
+                raise ValueError("Edge repetition bounds must be finite non-negative integers")
+            self.edge_upper_bounds[edge] = int(value)
             if not self.G.is_scc_edge(edge[0], edge[1]):
-                self.edge_upper_bounds[edge] = 1
+                self.edge_upper_bounds[edge] = min(1, self.edge_upper_bounds[edge])
 
         self.subset_constraints = copy.deepcopy(subset_constraints)
         if self.subset_constraints is not None:
