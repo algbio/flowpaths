@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Fixes
+- HiGHS objective: `HighsCustom.set_objective_without_solving` now delegates to highspy's public
+  `Highs.setObjective(obj, sense)` (set or replace the objective without solving) instead of copying highspy's internal
+  steps, so it does not depend on highspy internals; it also accepts a single variable or a constant, and an invalid
+  sense no longer changes the model. Tests pin the no-solve and replace behaviour (`tests/test_highs_set_objective.py`).
 - HiGHS MIP starts now take effect: `SolverWrapper.set_start_values` passes the start to HiGHS (`setSolution`) before
   optimizing; before, it was a no-op with HiGHS (Gurobi was not affected).
 - `kLeastAbsErrors` with `optimize_with_tight_weight_bounds=False`: the edge errors are bounded by max(f, k&middot;W - f)

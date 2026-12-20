@@ -1,4 +1,4 @@
-"""
+r"""
 **Cut scan and saturated weight classes** of MinFlowDecomp (`use_split_cut_scan_lowerbound`,
 `optimize_with_split_weight_classes`), for hard integer instances (see the gate in `minflowdecomp.py`).
 

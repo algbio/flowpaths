@@ -1372,60 +1372,46 @@ class SolverWrapper:
 
 
 class HighsCustom(highspy.Highs):
-    """Thin subclass of ``highspy.Highs`` exposing a no-solve objective setter.
+    """Thin subclass of ``highspy.Highs`` with a no-solve objective setter.
 
-    The stock ``Highs`` object couples ``minimize`` / ``maximize`` with an
-    immediate solve. For modelling convenience we sometimes want to *build* a
-    model incrementally and set/replace an objective multiple times before the
-    first solve. ``set_objective_without_solving`` mirrors the internal logic of
-    ``Highs.minimize`` / ``Highs.maximize`` sans the final call to ``solve``.
+    ``Highs.minimize`` / ``Highs.maximize`` set the objective and then solve at once. flowpaths builds a model
+    first and solves only when the user calls ``solve()``, so it needs to set (or replace) the objective without
+    solving. Older highspy versions offered no public way to do this, so flowpaths used to copy the internal
+    steps of ``minimize`` without the final ``solve``. highspy now has the public ``Highs.setObjective(obj, sense)``
+    (it sets the costs, the offset and the sense, and does not solve); this class delegates to it, so it relies only
+    on highspy's public API.
     """
+
+    _SENSES = {
+        "minimize": highspy.ObjSense.kMinimize,
+        "min": highspy.ObjSense.kMinimize,
+        "maximize": highspy.ObjSense.kMaximize,
+        "max": highspy.ObjSense.kMaximize,
+    }
 
     def __init__(self):
         super().__init__()
 
     def set_objective_without_solving(self, obj, sense: str = "minimize") -> None:
-        """Set objective coefficients and sense without triggering ``solve``.
+        """Set (replace) the objective and its sense without triggering a solve.
 
         Parameters
         ----------
-        obj : linear expression
-            Must be a linear expression (a single variable should be wrapped
-            by the caller). Inequality expressions are rejected.
+        obj : linear expression, single variable, number, or None
+            The new objective. Coefficients of repeated variables are added, and the constant becomes the
+            objective offset. Every variable not in ``obj`` gets cost 0 (the previous objective is replaced).
+            ``None`` keeps the current costs and only changes the sense.
         sense : {"minimize", "min", "maximize", "max"}, default "minimize"
             Optimization direction.
 
         Raises
         ------
-        Exception
-            If the provided expression encodes an inequality.
         ValueError
-            If ``sense`` is invalid.
+            If ``sense`` is invalid (checked before anything is changed).
+        highspy.HighsError
+            If ``obj`` is an inequality (raised by highspy).
         """
-
-        if obj is not None:
-            # if we have a single variable, wrap it in a linear expression
-            # expr = highspy.highs_linear_expression(obj) if isinstance(obj, highspy.highs_var) else obj
-            expr = obj
-
-            if expr.bounds is not None:
-                raise Exception("Objective cannot be an inequality")
-
-            # reset objective
-            super().changeColsCost(
-                self.numVariables,
-                np.arange(self.numVariables, dtype=np.int32),
-                np.full(self.numVariables, 0, dtype=np.float64),
-            )
-
-            # if we have duplicate variables, add the vals
-            idxs, vals = expr.unique_elements()
-            super().changeColsCost(len(idxs), idxs, vals)
-            super().changeObjectiveOffset(expr.constant or 0.0)
-
-        if sense in ["minimize", "min"]:
-            super().changeObjectiveSense(highspy.ObjSense.kMinimize)
-        elif sense in ["maximize", "max"]:
-            super().changeObjectiveSense(highspy.ObjSense.kMaximize)
-        else:
+        if sense not in self._SENSES:
             raise ValueError(f"Invalid objective sense: {sense}. Use 'minimize' or 'maximize'.")
+        # Public highspy API: sets the costs, offset and sense; does not solve.
+        self.setObjective(obj, self._SENSES[sense])
