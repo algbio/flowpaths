@@ -352,6 +352,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self._upper_before_refinement = None
         self._st_graph_value = None
         self._greedy_num_paths_value = False  # not computed yet
+        # Which method answered (see solve_statistics["mfd_method"]), and the last one of the split stages
+        self._answer_method = None
+        self._split_answer = None
+        self._proven_lowerbound_k = None
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}")
 
@@ -368,19 +372,91 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         Note:
             This overloads the `solve()` method from `AbstractPathModelDAG` class.
+
+        Whatever method answered, `solve_statistics` has the keys of `MFD_STATISTICS_KEYS` (see
+        `_fill_mfd_statistics()`), and `fd_model` is the model whose solution was accepted.
         """
         self.solve_time_start = time.perf_counter()
+        self._answer_method = None
+        self._proven_lowerbound_k = None
+        solved = self._solve_search()
+        self._fill_mfd_statistics(solved)
+        return solved
+
+    # The keys that solve() always sets in solve_statistics (None when not known):
+    # - "mfd_method": which method answered: "kFlowDecomp" (the kFlowDecomp model at k), "affine_decomposition",
+    #   "component_split", "given_weights", an upper-bound provider accepted at k ("mfdw", "catfish" (possibly improved
+    #   by the junction refinement), "fdsc_heuristic", "junction_mfdw_rescue"), "restricted_weights_probe",
+    #   "split_weight_classes", "anchored_split" or "split_weights"; None if not solved
+    # - "mfd_model": the class name of `fd_model` (None if not solved)
+    # - "mfd_k": the number of paths of the solution (None if not solved)
+    # - "mfd_lowerbound_k", "mfd_upperbound_k": lower and upper bounds on the minimum number of paths (both equal to
+    #   mfd_k when solved; otherwise the largest k below which every k was proven infeasible, and the fewest paths of a
+    #   known decomposition, or None)
+    # - "optimizations_applied": the optimizations applied by the answering model (if it records them), plus the option
+    #   of the method that answered (a set)
+    # - "mfd_solve_time": the time of solve(), in seconds
+    MFD_STATISTICS_KEYS = ("mfd_method", "mfd_model", "mfd_k", "mfd_lowerbound_k", "mfd_upperbound_k",
+                           "optimizations_applied", "mfd_solve_time")
+    _METHOD_OPTIONS = {
+        "affine_decomposition": "optimize_with_affine_decomposition",
+        "component_split": "optimize_with_component_split",
+        "given_weights": "optimize_with_given_weights",
+        "mfdw": "optimize_with_mfdw",
+        "catfish": "optimize_with_catfish",
+        "fdsc_heuristic": "optimize_with_fdsc_heuristic",
+        "junction_mfdw_rescue": "optimize_with_junction_mfdw_rescue",
+        "restricted_weights_probe": "optimize_with_restricted_weights_probe",
+        "split_weight_classes": "optimize_with_split_weight_classes",
+        "anchored_split": "optimize_with_anchored_split",
+        "split_weights": "optimize_with_split_weights",
+    }
+
+    def _fill_mfd_statistics(self, solved: bool):
+        """Sets the keys `MFD_STATISTICS_KEYS` of `solve_statistics` (see their description above)."""
+        stats = self.solve_statistics
+        fd_model = getattr(self, "fd_model", None) if solved else None
+        applied = set()
+        if solved:
+            k = len(self._solution["paths"])
+            lower = upper = k
+            if self._answer_method == "component_split":
+                for model in self._component_models or []:
+                    applied |= set(model.solve_statistics.get("optimizations_applied", set()))
+            elif fd_model is not None:
+                applied |= set(fd_model.solve_statistics.get("optimizations_applied", set()))
+            if self._answer_method in self._METHOD_OPTIONS:
+                applied.add(self._METHOD_OPTIONS[self._answer_method])
+        else:
+            k = None
+            lower = self._proven_lowerbound_k if self._proven_lowerbound_k is not None else self._lowerbound_k
+            try:
+                upper = self._incumbent_upper_bound()
+            except Exception:
+                upper = None
+        stats["mfd_method"] = self._answer_method if solved else None
+        stats["mfd_model"] = type(fd_model).__name__ if fd_model is not None else None
+        stats["mfd_k"] = k
+        stats["mfd_lowerbound_k"] = lower
+        stats["mfd_upperbound_k"] = upper
+        stats["optimizations_applied"] = applied
+        stats["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+
+    def _solve_search(self) -> bool:
+        """The body of `solve()`: the methods in their order, then the loop over k."""
 
         # The route-exchange decomposition (low-dimensional route ambiguity): a minimum flow decomposition, or nothing
         certificate = self._solve_with_affine_decomposition()
         if certificate is not None:
             self._lowerbound_k = len(certificate.get_solution()["paths"])
+            self._answer_method = "affine_decomposition"
             return self._accept_decomposition(certificate)
 
         # A minimum flow decomposition is the union of minimum flow decompositions of the weakly connected components
         if self.optimization_options.get("optimize_with_component_split", MinFlowDecomp.optimize_with_component_split):
             components = self._get_components_to_split()
             if components is not None:
+                self._answer_method = "component_split"
                 return self._solve_with_component_split(components)
 
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecomp.optimize_with_given_weights):            
@@ -405,18 +481,23 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
             if i < safe_lists_lowerbound:
                 continue
+            # every k < i was proven infeasible (or is below a lower bound)
+            self._proven_lowerbound_k = i
             utils.logger.info(f"{__name__}: iteration with k = {i}")
             fd_model = None
+            method = "kFlowDecomp"
             # Checking if we have already found a solution with the same number of paths
             # via the min gen set and given weights approach
             if self._given_weights_model is not None and self._given_weights_model.is_solved():
                 if len(self._given_weights_model.get_solution(remove_empty_paths=True)["paths"]) == i:
                     fd_model = self._given_weights_model
+                    method = "given_weights"
             # No decomposition with fewer than i paths exists, so a known decomposition with at most i paths is optimal
             if fd_model is None:
                 name, incumbent = self._best_incumbent()
                 if incumbent is not None and len(incumbent.get_solution()["paths"]) <= i:
                     fd_model = incumbent
+                    method = name
                     self._bounds_statistics["upper_bound_accepted"] = name
 
             # The anchored split and the split weights at k = w + j: k decided exactly, without the kFlowDecomp model, by
@@ -429,6 +510,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     continue
                 if split_status == "solved":
                     fd_model = split_model
+                    method = self._split_answer
 
             fd_solver_options = copy.deepcopy(self.solver_options)
             if "time_limit" in fd_solver_options:
@@ -459,11 +541,15 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                         continue
                 if use_probe and not fd_model.is_solved() and getattr(fd_model, "external_solution_paths", None) is None:
                     # The restricted-weight probe at k = i: an MFDW solution with i paths is optimal
-                    fd_model = restrictedweights.run_probe(self, fd_model, i)
+                    probed_model = restrictedweights.run_probe(self, fd_model, i)
+                    if probed_model is not fd_model:
+                        method = "restricted_weights_probe"
+                    fd_model = probed_model
                 if not fd_model.is_solved():
                     fd_model.solve()
 
             if fd_model.is_solved():
+                self._answer_method = method
                 return self._accept_decomposition(fd_model)
             elif fd_model.solver.get_model_status() != sw.SolverWrapper.infeasible_status:
                 # If the model is not solved and the status is not infeasible,
@@ -911,6 +997,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         if use_weight_classes:
             status, model = splitcutscan.mfd_decide_k(self, k)
             if status is not None:
+                self._split_answer = "split_weight_classes"
                 return status, model
             if self.time_limit - self.solve_time_elapsed <= 0:
                 return None, None
@@ -919,10 +1006,12 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if status == "unknown":
                 return None, None
             if status is not None:
+                self._split_answer = "anchored_split"
                 return status, model
             if self.time_limit - self.solve_time_elapsed <= 0:
                 return None, None
         if use_split_weights:
+            self._split_answer = "split_weights"
             return splitweights.mfd_decide_k(self, k)
         return None, None
 
@@ -1105,6 +1194,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             self._solution["_paths_internal"] = self._solution["paths"]
             self._solution["paths"] = self.G_internal.get_condensed_paths(self._solution["paths"])
         self.set_solved()
+        # The solution is the union of the solutions of the component models (self._component_models)
+        self.fd_model = None
         self.solve_statistics = {
             "component_split_num_components": len(components),
             "mfd_solve_time": time.perf_counter() - self.solve_time_start,
