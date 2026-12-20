@@ -49,7 +49,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, exactflow, onepathconstraints, twopathconstraints
+from flowpaths.utils import nativenumbers, smallkloss, exactflow, onepathconstraints, twopathconstraints
 from flowpaths.utils.logging import logger
 
 KEY = "optimize_with_smallk_loss_dp"
@@ -250,7 +250,8 @@ def try_solve(model, squared: bool = False, boundary_changes: bool = False) -> b
         for edge in zip(path, path[1:]):
             if edge in explained:
                 explained[edge] += weight
-    errors = {edge: abs(graph.edges[edge][model.flow_attr] - value) for edge, value in explained.items()}
+    errors = {edge: abs(nativenumbers.native_scalar(graph.edges[edge][model.flow_attr]) - value)
+              for edge, value in explained.items()}
     model._install_exact_flow_certificate(paths, weights, errors)
     model._is_solved = True
     stats.update(status="optimal", seconds=time.perf_counter() - start, budget=budget,

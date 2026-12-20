@@ -29,3 +29,13 @@ def test_positive_loss_cannot_certify_zero(cls, optimum):
     model = cls(g, "f", k=1, weight_type=float, solver_options=SOLVER)
     assert model.solve()
     assert model.get_objective_value() == pytest.approx(optimum)
+
+
+def test_unsigned_loss():
+    import numpy as np
+
+    g = graph(("s", "a", np.uint8(1)), ("a", "b", np.uint8(10)), ("b", "t", np.uint8(10)))
+    model = fp.kLeastAbsErrors(g, "f", k=1, weight_type=int, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == 9
+    assert model.get_solution()["edge_errors"]["s", "a"] == 9
