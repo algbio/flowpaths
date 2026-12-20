@@ -66,12 +66,13 @@ import flowpaths.utils.solverwrapper as sw
 
 INF = float("inf")
 
-# Values closer than this to an integer are considered integers.
+# Minimum rounding margin for the real-valued weighted cut ratio.
 INTEGRALITY_TOLERANCE = 1e-9
 
 
-def is_integral(value, tolerance: float = INTEGRALITY_TOLERANCE) -> bool:
-    return abs(value - round(value)) <= tolerance * max(1.0, abs(value))
+def is_integral(value) -> bool:
+    # Integer-domain reductions must preserve the counted observations exactly.
+    return value == round(value)
 
 
 def get_constrained_flows(stG, flow_attr: str, edges_to_ignore=None) -> dict:
