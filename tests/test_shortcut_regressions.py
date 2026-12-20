@@ -105,3 +105,24 @@ def test_deferred_graph_snapshot(monkeypatch):
     monkeypatch.setattr(AbstractPathModelDAG, "solve", first_timeout)
     assert model.solve()
     assert model.get_objective_value() == 5
+
+
+def test_deferred_incumbent_survives_timeout(monkeypatch):
+    from flowpaths.abstractpathmodeldag import AbstractPathModelDAG
+
+    model = deferred_model(graph(("s", "a", 2), ("a", "t", 7)))
+    solve = AbstractPathModelDAG.solve
+
+    def both_timeout(self):
+        if self is model:
+            assert solve(self)
+            self._store_incumbent_solution()
+            self._is_solved = False
+        self.solver.get_model_status = lambda raw=False: "kTimeLimit"
+        return False
+
+    monkeypatch.setattr(AbstractPathModelDAG, "solve", both_timeout)
+    assert not model.solve()
+    assert model.has_incumbent_solution()
+    assert model.get_incumbent_objective_value() == 5
+    assert ["s", "a", "t"] in model.get_incumbent_solution_paths()

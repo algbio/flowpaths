@@ -1305,6 +1305,14 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         solved = rebuilt.solve()
         phase["total_time"] = time.perf_counter() - start_time
         rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
+        # Keep the entire winning model: solver variables and contracted edges are phase-specific.
+        if not solved and self.has_incumbent_solution():
+            previous = self.get_incumbent_objective_value()
+            current = rebuilt.get_incumbent_objective_value() if rebuilt.has_incumbent_solution() else None
+            if current is None or (previous is not None and previous <= current):
+                phase["retained_first_incumbent"] = True
+                self.solver.set_time_limit(current_limit)
+                return False
         # This model becomes the rebuilt one
         self.__dict__.clear()
         self.__dict__.update(rebuilt.__dict__)
