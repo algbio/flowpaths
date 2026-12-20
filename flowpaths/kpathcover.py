@@ -6,6 +6,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import constrainedcovers
 from copy import deepcopy
 
 class kPathCover(pathmodel.AbstractPathModelDAG):
@@ -156,18 +157,14 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
         self.optimization_options = optimization_options.copy() if optimization_options else {}
         self.optimization_options["trusted_edges_for_safety"] = set(e for e in self.G.edges() if e not in self.edges_to_ignore)
 
-        # Without subpath constraints, a minimum path cover is one minimum flow (see stDAG.get_min_edge_cover_paths):
-        # if it has at most k paths, it is a solution (padded to k paths by repeating a path), and no ILP is needed.
+        # A minimum path cover by one minimum flow instead of the ILP (optimize_with_min_flow_cover, see _apply_min_flow_cover)
         self.optimize_with_min_flow_cover = self.optimization_options.get(
             "optimize_with_min_flow_cover", kPathCover.optimize_with_min_flow_cover)
-        if self.optimize_with_min_flow_cover and len(self.subpath_constraints) == 0 \
-                and self.optimization_options.get("external_solution_paths") is None:
-            start_time = time.perf_counter()
-            cover = self.G.get_min_edge_cover_paths(edges_to_ignore=self.edges_to_ignore)
-            self.solve_statistics["min_flow_cover_time"] = time.perf_counter() - start_time
-            if cover is not None and 0 < len(cover) <= self.k:
-                self.solve_statistics["min_flow_cover_size"] = len(cover)
-                self.optimization_options["external_solution_paths"] = cover + [cover[0]] * (self.k - len(cover))
+        self._min_flow_cover_given = "optimize_with_min_flow_cover" in self.optimization_options
+        # (MinPathCover passes the cover it computed with the internal option "min_flow_cover", so that it is not
+        # computed twice; it is not passed on to the parent class)
+        self._precomputed_min_flow_cover = self.optimization_options.get("min_flow_cover", None)
+        self.optimization_options.pop("min_flow_cover", None)
 
         # Call the constructor of the parent class AbstractPathModelDAG
         super().__init__(
@@ -182,6 +179,10 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             solve_statistics=self.solve_statistics,
         )
 
+        # After the parent class has filled the gaps of the subpath constraints (optimize_with_constraint_gap_filling):
+        # contiguous constraints are needed by the minimum flow
+        self._apply_min_flow_cover()
+
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
 
@@ -190,6 +191,52 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             self._encode_path_cover()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    def _apply_min_flow_cover(self):
+        """
+        The option `optimize_with_min_flow_cover` (default True; exact): a minimum set of s-t paths covering the edges
+        (nodes, with `cover_type="node"`) that are not ignored and containing every subpath constraint is computed by
+        one minimum flow, without an ILP. Without subpath constraints its size is the width
+        (`stDAG.get_min_edge_cover_paths`); with subpath constraints it applies when they must be covered entirely and
+        are contiguous (each a path of edges, possibly after the gap filling of the parent class), and the minimum is
+        the largest number of pairwise-incompatible items (`flowpaths/utils/constrainedcovers.py`; with gapped
+        constraints the problem is NP-hard, and the ILP is used). If the cover has at most k paths, it is the
+        solution (padded to k paths by repeating a path) and no ILP is built; otherwise the ILP is used. The decision
+        is in `solve_statistics["min_flow_cover"]`, the size and time in `min_flow_cover_size` (when used) and
+        `min_flow_cover_time`.
+        """
+        prefix = "given" if self._min_flow_cover_given else "default"
+        cover = None
+        if not self.optimize_with_min_flow_cover:
+            reason = "off"
+        elif self.external_solution_paths is not None:
+            reason = "off (external solution)"
+        elif len(self.subpath_constraints) == 0:
+            start_time = time.perf_counter()
+            paths = self.G.get_min_edge_cover_paths(edges_to_ignore=self.edges_to_ignore)
+            self.solve_statistics["min_flow_cover_time"] = time.perf_counter() - start_time
+            reason = "on" if paths is not None and len(paths) > 0 else "off (no cover)"
+            if reason == "on":
+                cover = paths
+        else:
+            if self._precomputed_min_flow_cover is not None:
+                reason, result = "on", self._precomputed_min_flow_cover
+            else:
+                reason, result = constrainedcovers.kpathcover_min_flow_cover(
+                    self.G, self.edges_to_ignore, self.subpath_constraints, self._full_coverage_of_constraints())
+            if result is not None:
+                self.solve_statistics["min_flow_cover_time"] = result[2]
+                cover = result[1]
+        if cover is not None and len(cover) > self.k:
+            reason = f"off (the minimum cover has {len(cover)} > k paths)"
+            cover = None
+        self.solve_statistics["min_flow_cover"] = f"{prefix}: {reason}"
+        if cover is not None:
+            self.solve_statistics["min_flow_cover_size"] = len(cover)
+            self.solve_statistics["optimizations_applied"].add("optimize_with_min_flow_cover")
+            self.external_solution_paths = [list(p) for p in cover] + [list(cover[0]) for _ in range(self.k - len(cover))]
+            self._is_solved = True
+            utils.logger.debug(f"{__name__}: minimum flow cover with {len(cover)} paths used for k = {self.k}")
 
     def _encode_path_cover(self):
         

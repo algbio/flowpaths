@@ -140,6 +140,8 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "given_weights",
     "lowerbound_k",
     "path_cover_mip_start_paths",
+    # the minimum flow cover computed by MinPathCover, passed to its kPathCover model (see optimize_with_min_flow_cover)
+    "min_flow_cover",
     # the source of `objective_upper_bound` (set by NumPathsOptimization, see flowpaths/utils/objectivebound.py)
     "objective_upper_bound_source",
     # the objective cutoff of the model for k + 1 (set by NumPathsOptimization, see its optimize_with_delta_bounds)

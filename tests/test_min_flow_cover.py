@@ -1,4 +1,4 @@
-"""MinPathCover / kPathCover without subpath constraints: one minimum flow (optimize_with_min_flow_cover) instead of the
+"""MinPathCover / kPathCover without subpath constraints (with them: tests/test_constrained_min_flow_cover.py): one minimum flow (optimize_with_min_flow_cover) instead of the
 ILP. Its paths must be a valid cover of the same (minimum) size as the ILP's, on random DAGs, with edge and node covers,
 ignored elements and additional starts / ends."""
 import random
@@ -86,8 +86,13 @@ def test_kpathcover_too_few_paths_uses_the_ilp():
     assert not m.solve()
 
 
-def test_with_subpath_constraints_uses_the_ilp():
-    G = nx.DiGraph([("a", "b"), ("b", "c"), ("a", "c")])
+def test_with_subpath_constraints():
+    # contiguous constraints: the minimum flow too (see tests/test_constrained_min_flow_cover.py); gapped ones: the ILP
+    G = nx.DiGraph([("a", "b"), ("b", "c"), ("a", "c"), ("b", "x"), ("x", "c")])
     m = fp.MinPathCover(G, subpath_constraints=[[("a", "b"), ("b", "c")]])
-    assert m.solve() and m.get_objective_value() == 2
+    assert m.solve() and m.get_objective_value() == 3
+    assert m.solve_statistics["min_flow_cover_size"] == 3
+    m = fp.MinPathCover(G, subpath_constraints=[[("a", "b"), ("x", "c")], [("a", "c")]],
+                        optimization_options={"optimize_with_constraint_gap_filling": False})
+    assert m.solve() and m.get_objective_value() == 3
     assert "min_flow_cover_size" not in m.solve_statistics

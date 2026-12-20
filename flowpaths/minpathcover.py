@@ -7,6 +7,8 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.stdag as stdag
 import flowpaths.kpathcover as kpathcover
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import constrainedcovers
+from flowpaths.utils import constraintgaps
 from copy import deepcopy
 
 class MinPathCover(pathmodel.AbstractPathModelDAG):
@@ -166,8 +168,17 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         self.solve_time_start = time.perf_counter()
         self._proven_lowerbound_k = self.get_lowerbound_k()
-        
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges()):
+
+        # With subpath constraints, the minimum cover by one minimum flow (optimize_with_min_flow_cover): its size is
+        # the optimum, so the loop starts there, and the kPathCover model receives the cover (no ILP)
+        min_flow_cover = self._constrained_min_flow_cover()
+        start_k = self.get_lowerbound_k()
+        if min_flow_cover is not None:
+            start_k = max(start_k, min_flow_cover[0])
+            self._proven_lowerbound_k = start_k
+
+        # (the minimum cover can have more paths than edges with many pairwise-incompatible constraints)
+        for i in range(start_k, max(self.G.number_of_edges(), start_k + 1)):
             # Every smaller k was proven infeasible (or is below the lower bound)
             self._proven_lowerbound_k = i
             utils.logger.info(f"{__name__}: iteration with k = {i}")
@@ -191,7 +202,8 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                         elements_to_ignore=self._elements_to_ignore_input,
                         additional_starts=self.additional_starts,
                         additional_ends=self.additional_ends,
-                        optimization_options=self.optimization_options,
+                        optimization_options=self.optimization_options if min_flow_cover is None or i != min_flow_cover[0]
+                            else {**self.optimization_options, "min_flow_cover": min_flow_cover},
                         solver_options=i_solver_options,
                     )
             model.solve()
@@ -212,6 +224,36 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             
         return False
     
+    def _constrained_min_flow_cover(self):
+        """
+        With subpath constraints and `optimize_with_min_flow_cover` (default True): a minimum cover by one minimum flow
+        (`flowpaths/utils/constrainedcovers.py`) when the constraints must be covered entirely and are contiguous after
+        the gap filling of `optimize_with_constraint_gap_filling` (default True; the gaps with a unique bridge are
+        filled, as kPathCover does). Returns `(size, node paths of the stDAG, time)` (as `kPathCover` takes it with the
+        internal option `"min_flow_cover"`), or `None` (then the loop over k solves the kPathCover ILPs).
+        """
+        opts = self.optimization_options
+        if len(self.subpath_constraints) == 0 \
+                or not opts.get("optimize_with_min_flow_cover", kpathcover.kPathCover.optimize_with_min_flow_cover) \
+                or opts.get("external_solution_paths") is not None:
+            return None
+        start_time = time.perf_counter()
+        try:
+            full_coverage = pathmodel.AbstractPathModelDAG._full_coverage_of_constraints(self)
+            constraints = self.subpath_constraints
+            if full_coverage and opts.get("optimize_with_constraint_gap_filling",
+                                          pathmodel.AbstractPathModelDAG.optimize_with_constraint_gap_filling) \
+                    and constraintgaps.has_gaps(constraints):
+                constraints, _ = constraintgaps.fill_unique_gaps(self.G, constraints)
+            _, result = constrainedcovers.kpathcover_min_flow_cover(self.G, self.edges_to_ignore, constraints, full_coverage)
+        except (KeyError, ValueError, TypeError) as e:
+            # (invalid constraints: kPathCover reports them)
+            utils.logger.debug(f"{__name__}: minimum flow cover not used: {e}")
+            return None
+        if result is None:
+            return None
+        return result[0], result[1], time.perf_counter() - start_time
+
     @property
     def solve_time_elapsed(self):
         """

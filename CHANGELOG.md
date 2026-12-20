@@ -20,6 +20,8 @@
 - `safe_lists_selection` (default `"incompatible_lex"` for `kFlowDecomp`/`MinFlowDecomp`, `kLeastAbsErrors`,
   `kMinPathError`, `kMinDiscordantNodes`, `MinFlowDecompCycles`): pairwise-incompatible safe lists fixed to distinct
   paths; `use_safe_lists_lowerbound` (`MinFlowDecomp`).
+- `optimize_with_min_flow_cover` (`kPathCover`, `MinPathCover`) now also with subpath constraints: contiguous ones of
+  full coverage (after the gap filling) give a minimum path cover by one minimum flow, without ILPs.
 - `optimize_with_unitig_contraction` (kFD/MFD, kLAE, kMPE, kLS and kFD/MFD, kLAE, kMPE with cycles): the (M)ILP is built
   on the unitig contraction of the graph; the per-edge attributes (`edge_vars`, `pi_vars`, `edge_errors_vars`, ...)
   stay keyed by the edges of the input graph.
