@@ -193,3 +193,13 @@ def test_zero_weight_witness(cyclic):
     assert model.solve()
     assert model.get_objective_value() == 1
     assert model.get_solution()["weights"] == [0]
+
+
+def test_all_ignored_cyclic_witness():
+    g = graph(("s", "t", 0))
+    model = fp.MinFlowDecompCycles(g, "f", weight_type=int, elements_to_ignore=[("s", "t")],
+                                   subset_constraints=[[("s", "t")]], subset_constraints_min_weight=10,
+                                   solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == 1
+    assert model.get_solution()["weights"][0] >= 10

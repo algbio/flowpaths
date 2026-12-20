@@ -183,10 +183,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._is_solved = False
 
         # Get the max flow value on an edge
-        self.w_max = max(self.G.edges[edge][self.flow_attr] 
-                          for edge in self.G.edges 
-                          if self.flow_attr in self.G.edges[edge]
-                          and edge not in self.edges_to_ignore) if self.G.number_of_edges() > 0 else 0
+        counted = (data[self.flow_attr] for u, v, data in self.G.edges(data=True)
+                   if self.flow_attr in data and (u, v) not in self.edges_to_ignore)
+        self.w_max = max(counted, default=0)
 
         # Internal variables
         self._generating_set = None
