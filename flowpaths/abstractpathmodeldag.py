@@ -1013,6 +1013,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             decision = "on: optimize_with_given_weights_safety = True"
         if self.given_weights_safety_deferral_time > 0 and hasattr(self, "_solve_given_weights_safety_deferred"):
             # R_agg costs many small ILPs: the model is first solved without it (see given_weights_safety_deferral_time)
+            # Freeze deferred inputs once, preserving node identity across the graph and constraints.
+            graph = self._init_kwargs["G"]
+            memo = {id(node): node for node in graph}
+            memo[id(graph)] = graph.copy()
+            self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
             self._given_weights_safety_deferred = True
             return skip(decision + "; deferred to after a first solve of at most "
                                    f"{self.given_weights_safety_deferral_time} s without it")

@@ -77,3 +77,31 @@ def test_previous_bound_preserves_pwl_grid():
     )
     assert model.solve()
     assert model.model.k == 1
+
+
+def deferred_model(g, **solver_options):
+    options = {
+        "optimize_with_smallk_loss_dp": False, "optimize_with_given_weights_safety": True,
+        "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": 1,
+    }
+    return fp.kLeastAbsErrors(g, "f", k=3, weight_type=int, optimization_options=options,
+                              solver_options={**SOLVER, **solver_options})
+
+
+def test_deferred_graph_snapshot(monkeypatch):
+    from flowpaths.abstractpathmodeldag import AbstractPathModelDAG
+
+    g = graph(("s", "a", 2), ("a", "t", 7))
+    model = deferred_model(g)
+    g["a"]["t"]["f"] = 2
+    solve = AbstractPathModelDAG.solve
+
+    def first_timeout(self):
+        if self is model:
+            self.solver.get_model_status = lambda raw=False: "kTimeLimit"
+            return False
+        return solve(self)
+
+    monkeypatch.setattr(AbstractPathModelDAG, "solve", first_timeout)
+    assert model.solve()
+    assert model.get_objective_value() == 5
