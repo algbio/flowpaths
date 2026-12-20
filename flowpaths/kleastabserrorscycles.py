@@ -405,7 +405,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 representative: max(f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v)
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="integer" if self._integer_edge_errors() else "continuous",
         )
 
         for u, v in self.G_model.edges():
@@ -550,7 +550,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self.edge_errors_sol = {}
         for (u,v) in self.edge_indexes_basic:
             error = edge_errors_vars_sol[self._edge_error_representative[(u, v)]]
-            self.edge_errors_sol[(u,v)] = round(error) if self.weight_type == int else float(error)
+            self.edge_errors_sol[(u,v)] = round(error) if self._integer_edge_errors() else float(error)
 
         if self.flow_attr_origin == "edge":
             self._solution = {
@@ -671,10 +671,27 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self.edge_upper_bounds[edge] * self._objective_bound_weight_ub() - flow_value)
 
+    def _integer_edge_errors(self) -> bool:
+        """
+        Whether the edge error variables are integer: with int weights and an integral flow value on every edge with
+        an error term, the errors |f - explained flow| are integral, so integer error variables are exact (and the
+        model is the same as before). With a fractional flow value they would round the error up (a wrong optimum),
+        and make the model infeasible when an error bound max(f, k*W - f) is below 1; then they are continuous.
+        """
+        if self.weight_type != int:
+            return False
+        if getattr(self, "_integer_edge_errors_value", None) is None:
+            self._integer_edge_errors_value = all(
+                abs(f - round(f)) <= 1e-9
+                for (u, v, f) in self.G.edges(data=self.flow_attr)
+                if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges and f is not None)
+        return self._integer_edge_errors_value
+
     def _objective_bound_edge_error(self, edge, flow_value: float, explained_flow: float) -> float:
-        # With integer weights the error variables are integer: the error of the model is the absolute error rounded up
+        # With integer error variables (int weights and integral flow values, see _integer_edge_errors()) the error of
+        # the model is the absolute error (integral; rounded up against numerical noise)
         error = abs(flow_value - explained_flow)
-        if self.weight_type == int:
+        if self._integer_edge_errors():
             return math.ceil(error - 1e-9)
         return error
 

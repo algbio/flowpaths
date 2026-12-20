@@ -415,15 +415,15 @@ def test_least_squares_num_paths_optimization():
 
 @pytest.mark.parametrize("solver", ["highs", "gurobi"])
 def test_fractional_flows_with_integer_weights(solver):
-    # With integer weights the error variables of kLeastAbsErrors are integer, so the model's error of an edge with a
-    # fractional flow value is the absolute error rounded up: U must be evaluated that way (else U < OPT is possible)
+    # With integer weights and fractional flow values the error variables of kLeastAbsErrors are continuous (they were
+    # integer, rounding the errors up); U must be evaluated as the model does (else U < OPT would be possible)
     G = nx.DiGraph()
     G.graph["id"] = "objective_bound_fractional"
     for u, v, f in [("s", "a", 2.5), ("a", "t", 2.5), ("s", "b", 1.5), ("b", "t", 1.5), ("a", "b", 0.5)]:
         G.add_edge(u, v, flow=f)
     objectives = []
     for options in [dict(OFF), {}]:
-        # (k = 1 is infeasible on main with integer weights: the integer error variable of (a, b) has upper bound 0.5)
+        # (k = 1 was infeasible with integer error variables: the error variable of (a, b) has upper bound 0.5)
         model = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=int, optimization_options=options,
                                    solver_options={**SOLVER_OPTIONS, "external_solver": solver})
         model.solve()
@@ -432,8 +432,9 @@ def test_fractional_flows_with_integer_weights(solver):
     assert objectives[0] == pytest.approx(objectives[1], abs=1e-6)
     U = model.solve_statistics["objective_upper_bound"]
     assert U is not None and U >= objectives[1] - 1e-6
-    # every error is 0.5, rounded up to 1 (the continuous objective would be 2.5)
-    assert model._objective_bound_evaluate([["s", "a", "t"], ["s", "b", "t"]], [2, 1]) == 5
+    # every error is 0.5 (rounded up to 1 with the former integer error variables: 5)
+    assert not model._integer_edge_errors()
+    assert model._objective_bound_evaluate([["s", "a", "t"], ["s", "b", "t"]], [2, 1]) == pytest.approx(2.5)
 
 
 # ------------------------------------------------------------------------------------------ depth gate
