@@ -1,0 +1,39 @@
+# Changelog
+
+## Unreleased
+
+### Fixes
+- HiGHS MIP starts now take effect: `SolverWrapper.set_start_values` passes the start to HiGHS (`setSolution`) before
+  optimizing; before, it was a no-op with HiGHS (Gurobi was not affected).
+
+### New optimizations (see [Solver options and optimizations](docs/solver-options-optimizations.md); all exact unless stated)
+- `optimize_with_constraint_closure` (`MinPathsMinDiscordantNodes`): implied subsequence constraints are removed, the
+  others replaced by their closures (dominator-based).
+- `optimize_with_constraint_gap_filling` (all models on DAGs): gaps of subpath constraints with a unique bridge are
+  filled.
+- `safe_lists_selection` (default `"incompatible_lex"` for `kFlowDecomp`/`MinFlowDecomp`, `kLeastAbsErrors`,
+  `kMinPathError`, `kMinDiscordantNodes`, `MinFlowDecompCycles`): pairwise-incompatible safe lists fixed to distinct
+  paths; `use_safe_lists_lowerbound` (`MinFlowDecomp`).
+- `optimize_with_unitig_contraction` (kFD/MFD, kLAE, kMPE, kLS and kFD/MFD, kLAE, kMPE with cycles): the (M)ILP is built
+  on the unitig contraction of the graph; the per-edge attributes (`edge_vars`, `pi_vars`, `edge_errors_vars`, ...)
+  stay keyed by the edges of the input graph.
+- `MinFlowDecomp` upper bounds before / inside the loop over k: `optimize_with_mfdw` (MFD with given weights),
+  `optimize_with_catfish`, `optimize_with_restricted_weights_probe`, `optimize_with_fdsc_heuristic` (with subpath
+  constraints), `optimize_with_junction_refinement`, `optimize_with_junction_mfdw_rescue`.
+- `MinFlowDecomp` lower bounds and exact decisions of k: `use_split_weights_lowerbound` / `optimize_with_split_weights`,
+  `use_mandatory_free_lowerbound` / `optimize_with_anchored_split`, `use_split_cut_scan_lowerbound` /
+  `optimize_with_split_weight_classes`.
+- `optimize_with_affine_decomposition` (`MinFlowDecomp`): a minimum decomposition found without an ILP on instances with
+  few routes.
+- `MinFlowDecomp.solve_statistics` always has the keys `MinFlowDecomp.MFD_STATISTICS_KEYS` (which method answered, k,
+  bounds, `optimizations_applied`, time), whatever model answered (`fd_model`).
+- `optimize_with_objective_bound_trusted_edges` (kLAE, kLS and their cycle versions): edges whose error alone would exceed
+  a heuristic upper bound U are trusted for the safety optimizations; new parameter `objective_upper_bound`.
+- `optimize_with_exact_flow_certificate` (kLAE, kLS, kMPE): a zero-error decomposition on exact flows is certified
+  without the ILP; `exact_flow_pfc_gate` (kLAE, kLS).
+- `NumPathsOptimization`: the optimum at the previous k as upper bound, and `optimize_with_delta_bounds` (the stopping
+  rule decided with lower bounds and an objective cutoff).
+- `optimize_with_heuristic_mip_start` (kLAE with subpath constraints): the best heuristic solution as MIP start.
+- `optimize_with_given_weights_safety` (kLAE, kLS with int weights): safe paths of all solutions within the bound U
+  (R_agg), with a size gate (`given_weights_safety_min_size`) and, with Gurobi, deferral behind a short plain solve
+  (`given_weights_safety_deferral_time`).
