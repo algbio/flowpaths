@@ -119,8 +119,9 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 k + 1; (2) otherwise the model for k + 1 is solved with the objective cutoff tau (the optimization option
                 `"objective_cutoff"`): if no solution of objective at most tau exists, the solver stops as soon as its
                 bound proves it, and the rule holds; otherwise the solver returns the optimum OPT(k + 1), and the rule is
-                applied to it as before. Only the comparison of recomputed float losses allows for roundoff
-                (at most 1e-9 in objective units). The decisions are in `solve_statistics["delta_bounds"]`.
+                applied to it as before. Only the comparison of float losses (float weights, with or without
+                bounds) allows for roundoff (at most 1e-9 in objective units). The decisions are in
+                `solve_statistics["delta_bounds"]`.
 
         Raises
         ------
@@ -364,10 +365,11 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                     break
                 if previous_solution_objective_value is not None:
                     abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
-                    # A cutoff can change the last bits of the re-evaluated float loss at a tie.
-                    # Bound that allowance in absolute units, and keep it out of the cutoff itself.
+                    # Two solutions of equal loss can differ in the last bits of their re-evaluated float losses,
+                    # with or without a cutoff. Bound that allowance in absolute units, and keep it out of the cutoff
+                    # itself. The rule is then the same whether it is decided with bounds or not.
                     tie = 0
-                    if cutoff is not None and getattr(model, "weight_type", None) is float:
+                    if getattr(model, "weight_type", None) is float:
                         tie = min(64 * math.ulp(previous_solution_objective_value), 1e-9)
                     if self.stop_on_delta_abs is not None:
                         if abs_delta <= self.stop_on_delta_abs + tie:

@@ -99,3 +99,20 @@ def test_representable_residual_is_not_rounding(delta):
                                optimization_options={"optimize_with_smallk_loss_dp": False})
     model.solve()
     assert model.solve_statistics["exact_flow"].get("certificate") is None
+
+
+def test_float_tie_is_the_same_with_and_without_delta_bounds():
+    # OPT(3) = OPT(4) = 12.4 up to the last bits of the float losses. The rule stops at k = 3 in both modes
+    # (before, only the mode with bounds allowed for the roundoff, and the other one went on to k = 5).
+    g = graph(("0", "1", 0.0), ("0", "2", 1.5), ("1", "2", 0.2), ("2", "3", 0.3), ("2", "4", 13.6), ("3", "4", 0.3),
+              ("4", "5", 1.7999999999999998))
+    selected = {}
+    for bounds in (True, False):
+        model = fp.NumPathsOptimization(
+            fp.kLeastAbsErrors, G=g, flow_attr="f", weight_type=float, stop_on_delta_abs=0, max_num_paths=6,
+            solver_options=SOLVER, optimization_options={"optimize_with_delta_bounds": bounds},
+        )
+        assert model.solve()
+        selected[bounds] = model.model.k
+        assert model.get_objective_value() == pytest.approx(12.4)
+    assert selected == {True: 3, False: 3}
