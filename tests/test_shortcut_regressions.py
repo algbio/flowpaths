@@ -126,3 +126,29 @@ def test_deferred_incumbent_survives_timeout(monkeypatch):
     assert model.has_incumbent_solution()
     assert model.get_incumbent_objective_value() == 5
     assert ["s", "a", "t"] in model.get_incumbent_solution_paths()
+
+
+def test_expired_rebuild_skips_second_solve(monkeypatch):
+    from types import SimpleNamespace
+    from flowpaths.abstractpathmodeldag import AbstractPathModelDAG
+    from flowpaths.utils import objectivebound
+
+    model = deferred_model(graph(("s", "a", 2), ("a", "t", 7)), time_limit=1)
+    init = fp.kLeastAbsErrors.__init__
+    now = 0
+
+    def slow_init(self, *args, **kwargs):
+        nonlocal now
+        init(self, *args, **kwargs)
+        now += 2
+
+    def timeout(self):
+        assert self is model, "second solve started after the deadline"
+        self.solver.get_model_status = lambda raw=False: "kTimeLimit"
+        return False
+
+    monkeypatch.setattr(objectivebound, "time", SimpleNamespace(perf_counter=lambda: now))
+    monkeypatch.setattr(fp.kLeastAbsErrors, "__init__", slow_init)
+    monkeypatch.setattr(AbstractPathModelDAG, "solve", timeout)
+    assert not model.solve()
+    assert model.solver.get_model_status() == "kTimeLimit"

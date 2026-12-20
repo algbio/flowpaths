@@ -1253,7 +1253,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             first = min(first, 0.1 * time_limit)
         phase = {"time_limit": first}
         self.solve_statistics["given_weights_safety_deferral"] = phase
-        self.solver.set_time_limit(max(first, 0.01))
+        self.solver.set_time_limit(first)
         solved = self.solve()
         status = self.solver.get_model_status()
         phase.update(time=time.perf_counter() - start_time, status=status)
@@ -1263,6 +1263,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             return solved
         remaining = (time_limit - (time.perf_counter() - start_time)) if time_limit != float("inf") else time_limit
         if remaining <= 0.1:
+            self.solver.set_time_limit(current_limit)
             phase["rebuilt"] = False
             return False
         incumbent = None
@@ -1290,11 +1291,6 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         rebuilt = type(self)(**kwargs)
         phase["rebuilt"] = True
         phase["rebuild_time"] = time.perf_counter() - start_time - phase["time"]
-        # The rebuilt model gets the time that remains after the rebuilding (its R_agg time is already subtracted, E35)
-        if time_limit != float("inf") and isinstance(getattr(rebuilt, "solver", None), sw.SolverWrapper):
-            left = time_limit - (time.perf_counter() - start_time)
-            rebuilt.solver.set_time_limit(max(0.1, min(rebuilt.solver.time_limit, left)))
-            phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
         if incumbent is not None:
             from flowpaths.utils import warmstart
             try:
@@ -1302,6 +1298,16 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
                 rebuilt._heuristic_mip_start_done = True
             except Exception as e:  # a start only
                 logger.debug(f"{__name__}: the MIP start of the incumbent failed: {e}")
+        # Include construction and MIP start submission in the caller's wall-clock budget.
+        if time_limit != float("inf"):
+            elapsed = time.perf_counter() - start_time
+            if elapsed >= time_limit:
+                phase.update(total_time=elapsed, rebuilt_time_limit=0)
+                self.solver.set_time_limit(current_limit)
+                return False
+            if isinstance(getattr(rebuilt, "solver", None), sw.SolverWrapper):
+                rebuilt.solver.set_time_limit(min(rebuilt.solver.time_limit, time_limit - elapsed))
+                phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
         solved = rebuilt.solve()
         phase["total_time"] = time.perf_counter() - start_time
         rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
