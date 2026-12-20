@@ -34,9 +34,14 @@ def compute_inexact_flow_decomp_safe_paths(
 
     - `decomp_paths`: list
 
-        The list of paths from which flow decomposition safe paths will be extracted.
-        It is recommended that the paths correspond to a flow decomposition, otherwise the output
-        does not necessarily correspond to flow decomposition safe paths.
+        The list of paths from which flow decomposition safe paths will be extracted (lists of nodes of `G`).
+        The output is sound for any input paths: every returned path has positive *inexact excess*, that is,
+        `lb(e_1)` minus the upper bounds of the edges leaving its internal nodes outside the path is positive, so
+        some path of positive weight of every decomposition of every flow within the intervals contains it.
+        It is complete (all maximal safe paths) if the input paths are the paths of a decomposition of some flow
+        within the intervals, since every safe path is a subpath of a path of positive weight of that decomposition.
+        An upper bound may be infinite (`float("inf")`): no safe path then extends past a node with such an edge
+        leaving it outside the path.
 
     - `no_duplicates`: bool
 
@@ -121,7 +126,7 @@ def compute_inexact_flow_decomp_safe_paths(
 
             # Maximally extend the safe path to the right
             while R+1 < len(path):
-                rightdiff = G.edges[path[R], path[R+1]][upperbound_attr] - sum(G.edges[u, v][upperbound_attr] for u, v in G.out_edges(path[R]))
+                rightdiff = -_other_out_upper_bounds(G, path[R], path[R+1], upperbound_attr)
 
                 if inexact_excess + rightdiff <= 0:
                     break
@@ -131,13 +136,15 @@ def compute_inexact_flow_decomp_safe_paths(
                 R += 1
                 path_not_suffix_of_previous = True
 
-            if path_not_suffix_of_previous:
+            # A one-edge window with lower bound 0 (excess 0) is not safe: no path of positive weight needs to use it
+            if path_not_suffix_of_previous and inexact_excess > 0:
                 safe_paths_set.add(tuple(safe_path.copy())) if no_duplicates else safe_paths_list.append(safe_path.copy())
 
             # Remove the left most edge of the safe path
             inexact_excess -= G.edges[path[L], path[L+1]][lowerbound_attr]
             if L+1 < R:
-                inexact_excess += sum(G.edges[u, v][upperbound_attr] for u, v in G.out_edges(path[L+1])) - G.edges[path[L+1], path[L+2]][upperbound_attr]
+                # (the window was extended past path[L+1], so these upper bounds are finite)
+                inexact_excess += _other_out_upper_bounds(G, path[L+1], path[L+2], upperbound_attr)
                 inexact_excess += G.edges[path[L+1], path[L+2]][lowerbound_attr]
             safe_path.popleft()
             L += 1
@@ -156,6 +163,17 @@ def compute_inexact_flow_decomp_safe_paths(
         safe_paths_list_edges.append(safe_path_edges)
 
     return safe_paths_list_edges
+
+def _other_out_upper_bounds(G: nx.DiGraph, u, v, upperbound_attr: str):
+    # The sum of the upper bounds of the edges leaving u other than (u, v) (infinite if one of them is). For finite
+    # integer bounds, this equals the sum over all the out-edges of u minus the upper bound of (u, v); computing it
+    # directly avoids inf - inf with infinite upper bounds.
+    total = 0
+    for x, y in G.out_edges(u):
+        if y != v:
+            total += G.edges[x, y][upperbound_attr]
+    return total
+
 
 def compute_flow_decomp_safe_paths(
     G: nx.DiGraph, 
