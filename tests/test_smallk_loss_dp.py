@@ -372,6 +372,7 @@ def test_default_off_outside_the_measured_regime(change):
         kw["error_scaling"] = {("s", "a"): .5}
     if change == "constraints":
         kw["subpath_constraints"] = [[("s", "a")]]
+        kw["subpath_constraints_min_weight"] = 2
     if change == "given_weights":
         kw["solution_weights_superset"] = [2, 7]
     m = fp.kLeastAbsErrors(g, "flow", 1, weight_type=float if change == "real_weights" else int,
@@ -395,7 +396,7 @@ def test_default_off_outside_the_measured_regime(change):
     ({"optimization_options": {"objective_cutoff": 10}}, "objective cutoff"),
     ({"solver_options": {"objective_cutoff": 10}}, "objective cutoff"),
     ({"optimization_options": {"optimize_with_heuristic_mip_start": True}}, "heuristic MIP start requested"),
-    ({"subpath_constraints": [[("a", "b")]]}, "subpath constraints"),
+    ({"subpath_constraints": [[("a", "b")]], "k": 2, "weight_type": float}, "subpath constraints with k != 1"),
 ])
 def test_ineligible_is_native(solver, extra, reason):
     g = nx.DiGraph()

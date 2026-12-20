@@ -377,7 +377,8 @@ LS_SOLVERS = [{"external_solver": "highs"}] + ([{"external_solver": "gurobi"}] i
 ], ids=["dag", "dag_constraints", "dag_greedy_trap", "cyclic", "cyclic_greedy_trap"])
 def test_least_squares_same_optimum(solver, cls, G, kwargs):
     objectives = []
-    for options in [dict(OFF), {}]:
+    # (the exact small-k loss DP would answer k = 1 before the bound is computed)
+    for options in [dict(OFF), {"optimize_with_smallk_loss_dp": False}]:
         model = cls(G, flow_attr="flow", weight_type=int, optimization_options=options,
                     solver_options={**SOLVER_OPTIONS, **solver}, **kwargs)
         model.solve()

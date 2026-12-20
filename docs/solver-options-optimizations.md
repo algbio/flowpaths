@@ -420,6 +420,11 @@ computed by exact dynamic programs on the DAG instead of the (M)ILP:
   are split for k = 2.
 - `kLeastSquares`, k = 1, exact objective (Gurobi): for each number L of counted edges, a longest path by the sum B of
   the flow values; the best weight of such a path is the rounded mean B / L. Only with error scaling factors 0 or 1.
+- k = 1 with subpath constraints that are contiguous paths of edges (after the gap filling, Section 2.1) of full
+  coverage by count: the DAG is reduced to the edges lying on some source-to-sink path through every constraint edge
+  (two longest-path passes counting constraint edges); the one-path programs above run on it, with
+  `subpath_constraints_min_weight` as lower bound of the weight. If no path contains every constraint, the model is
+  proven infeasible (`solve()` returns `False`, `solver.get_model_status()` is `"kInfeasible"`).
 
 Exact arithmetic (integers or fractions) throughout. The solution is installed as the optimal solution of the model:
 `solve()`, `get_solution()`, `get_objective_value()`, `is_valid_solution()` and `solver.get_model_status()` (`"kOptimal"`)
@@ -427,10 +432,11 @@ work as usual. No (M)ILP exists, so the dictionaries of variables keyed by edges
 dicts (as with the zero-error certificate); use `get_solution()`.
 
 - `"optimize_with_smallk_loss_dp"` (default `None`): `None` applies it in the measured regime: integer weights,
-  integral flow values and error scaling factors in {0, 1} on the edges that are not ignored, no subpath constraints, no
-  given weights, and `kLeastAbsErrors` with k &le; 2 or `kLeastSquares` with k = 1 and the exact objective. `True`
+  integral flow values and error scaling factors in {0, 1} on the edges that are not ignored, no given weights, and
+  `kLeastAbsErrors` with k &le; 2 or `kLeastSquares` with k = 1 and the exact objective; with subpath constraints only
+  k = 1, contiguous constraints of full coverage by count, and the default minimum weight. `True`
   applies it whenever it is supported (also float weights, fractional flow values, other error scaling factors for
-  `kLeastAbsErrors`); `False` never.
+  `kLeastAbsErrors`, any minimum weight); `False` never.
 - `"smallk_loss_dp_time_limit"` (default `5`, seconds; at most 10% of the solver time limit): if the dynamic program
   does not finish in time, or exceeds its memory limits, the usual model is built.
 
@@ -441,7 +447,9 @@ It is not applied (the usual model is built) with additional edges / starts / en
 The decision, the outcome (`"optimal"`, `"ineligible"`, `"fallback"`, `"skipped"`), the algorithm and its statistics are
 in `solve_statistics["smallk_loss_dp"]`; `kLeastSquares` also sets `solve_statistics["least_squares_method"]` to
 `"one_path_length_dp"`. In a research version (1 thread, natural k = width, held-out RNA graphs), the eligible instances
-took 3.48 &rarr; 0.65 s with HiGHS (5.35&times;) and 4.50 &rarr; 1.00 s with Gurobi (4.51&times;), all with the same optimum.
+took 3.48 &rarr; 0.65 s with HiGHS (5.35&times;) and 4.50 &rarr; 1.00 s with Gurobi (4.51&times;), all with the same optimum;
+with one constrained path (100 RNA graphs with reads, 48 feasible, 52 infeasible, same outcomes), the feasible ones
+were 10.4&times; (HiGHS), 7.5&times; (Gurobi, kLeastAbsErrors) and 26.5&times; (Gurobi, kLeastSquares) faster.
 
 ### 2.6 Internal keys
 

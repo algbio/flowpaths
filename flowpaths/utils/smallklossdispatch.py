@@ -15,6 +15,11 @@ Scope (otherwise the usual model is built):
 
 - `kLeastAbsErrors` with k = 1 or 2, `kLeastSquares` with k = 1 and the exact (MIQP, Gurobi) objective; no subpath
   constraints (r28);
+- the same models with k = 1 and subpath constraints that are contiguous paths of edges (after the gap filling) of full
+  coverage by count (`subpath_constraints_coverage` 1, no coverage by length), with any minimum weight: the DAG is
+  reduced to the edges on some source-to-sink path through every constraint edge (`utils/onepathconstraints.py`), and
+  the one-path dynamic program runs there with the minimum weight as lower bound of the weight; if no path contains
+  every constraint, the model is proven infeasible (`solve()` returns `False`, status `"kInfeasible"`) (r29);
 - not with: given weights, additional edges / starts / ends, `cover_every_edge`, trusted edges other than the edges of
   the subpath constraints, `objective_upper_bound`, an objective cutoff (option or solver option), an explicitly
   requested heuristic MIP start, solver options other than the common valid ones, error scaling factors other than 0
@@ -22,7 +27,8 @@ Scope (otherwise the usual model is built):
 
 The default (`None`) applies it only in the measured regime of the development version: integer weights, integral
 flow values and error scaling factors in {0, 1} on the edges that are not ignored, no subpath constraints, no given
-weights, and `kLeastAbsErrors` with k in {1, 2} or `kLeastSquares` with k = 1 (exact objective, i.e. Gurobi).
+weights, and `kLeastAbsErrors` with k in {1, 2} or `kLeastSquares` with k = 1 (exact objective, i.e. Gurobi); with
+subpath constraints only k = 1, contiguous constraints of full coverage by count and the default minimum weight (1).
 
 Timeouts and resource limits of the dynamic programs mean "build the usual model", never infeasibility or optimality.
 
@@ -34,7 +40,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, exactflow
+from flowpaths.utils import smallkloss, exactflow, onepathconstraints
 from flowpaths.utils.logging import logger
 
 KEY = "optimize_with_smallk_loss_dp"
@@ -86,6 +92,17 @@ def _integral_costs(model) -> bool:
     return True
 
 
+def _counted_constraints(model) -> bool:
+    """Full coverage by count, with the default minimum weight of the covering paths (1 with integer weights)."""
+    floor = model.subpath_constraints_min_weight
+    return (model.subpath_constraints_coverage == 1 and model.subpath_constraints_coverage_length is None
+            and (floor is None or (isinstance(floor, (int, float)) and not isinstance(floor, bool) and floor == 1)))
+
+
+def _contiguous_constraints(model) -> bool:
+    return all(len(path) > 0 and all(a[1] == b[0] for a, b in zip(path, path[1:])) for path in model.subpath_constraints)
+
+
 def default_gate(model, squared: bool) -> str:
     """
     The default of the option (the measured regime of the development version): `""` if the dynamic program is
@@ -99,7 +116,12 @@ def default_gate(model, squared: bool) -> str:
         return "non-integral flow values or error scaling factors"
     k = model.k
     if model.subpath_constraints:
-        return "subpath constraints"
+        if not _counted_constraints(model):
+            return "subpath constraints not of full coverage by count with the default minimum weight"
+        if not _contiguous_constraints(model):
+            return "non-contiguous subpath constraints"
+        if k != 1:
+            return "subpath constraints with k != 1"
     if squared:
         if k != 1 or not model.exact:
             return "kLeastSquares: only k = 1 with the exact objective"
@@ -145,8 +167,14 @@ def try_solve(model, squared: bool = False, boundary_changes: bool = False) -> b
                      scaling=model.edge_error_scaling, deadline=deadline)
     reduction = None
     try:
-        result = (smallkloss.solve_one_squared(graph, model.flow_attr, **arguments) if squared
-                  else smallkloss.solve_l1(graph, model.k, model.flow_attr, **arguments))
+        if model.subpath_constraints:
+            result, reduction = onepathconstraints.solve(
+                graph, model.subpath_constraints, model.flow_attr, squared=squared,
+                minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
+            stats["constraint_reduction"] = reduction
+        else:
+            result = (smallkloss.solve_one_squared(graph, model.flow_attr, **arguments) if squared
+                      else smallkloss.solve_l1(graph, model.k, model.flow_attr, **arguments))
     except (TimeoutError, ValueError) as error:
         stats.update(status="fallback", reason=str(error), seconds=time.perf_counter() - start)
         return False
@@ -210,6 +238,22 @@ def _install_infeasible(model, stats, start, budget, reduction):
     model.solve_statistics[f"milp_solve_time_for_num_paths_{model.k}"] = 0.0
 
 
+def _constraint_reason(model) -> str:
+    if model.k != 1:
+        return "subpath constraints with k != 1"
+    if model.subpath_constraints_coverage != 1 or model.subpath_constraints_coverage_length is not None:
+        return "partial or length-qualified constraints"
+    if len(model.subpath_constraints) != model.num_input_subpath_constraints:
+        return "differently qualified constraint witnesses"
+    if not _contiguous_constraints(model):
+        return "noncontiguous constraints"
+    floor = model._get_subpath_constraints_min_weight(model.weight_type)
+    if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not math.isfinite(floor) \
+            or not 0 <= floor <= MAX_OBSERVATION:
+        return "unsupported constraint witness weight"
+    return ""
+
+
 def _ineligible(model, squared, boundary_changes) -> str:
     from flowpaths.kleastabserrors import kLeastAbsErrors
     from flowpaths.kleastsquares import kLeastSquares
@@ -229,7 +273,9 @@ def _ineligible(model, squared, boundary_changes) -> str:
     if (model.optimization_options or {}).get("optimize_with_heuristic_mip_start", None) is True:
         return "heuristic MIP start requested"
     if model.subpath_constraints:
-        return "subpath constraints"
+        reason = _constraint_reason(model)
+        if reason:
+            return reason
     if model.solution_weights_superset is not None:
         return "given weights"
     if model.additional_edges or boundary_changes:
