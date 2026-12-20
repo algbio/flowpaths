@@ -446,10 +446,22 @@ def _validate(model, paths: list, weights: list):
             explained[e] += w
             used.add(e)
     flows = {e: G.edges[e][model.flow_attr] for e in counted}
-    # A relative residual can hide positive loss even for exactly representable data.
-    if any(explained[e] != value for e, value in flows.items()):
-        return None
-    errors = dict.fromkeys(flows, weight_type(0))
+    # A relative residual can hide positive loss even for exactly representable data (e.g. 0.25 at 1e9): the
+    # observations must be explained exactly. With float weights, exactly means up to the rounding of the float
+    # arithmetic on these values: the greedy weights are differences of observations, explained[e] is a sum of
+    # n = len(out_paths) of them, and the observations of a float flow are such sums too (0.1 + 0.2 is not the float
+    # 0.3). A sum of n terms has n - 1 roundings, each of at most half a unit in the last place of the largest value,
+    # on either side. One path is compared exactly; the residuals that remain are reported as the errors.
+    if weight_type == float:
+        largest = max([abs(value) for value in flows.values()] + [abs(value) for value in explained.values()], default=0.0)
+        roundoff = 2 * (len(out_paths) - 1) * math.ulp(largest)
+        errors = {e: abs(float(value) - explained[e]) for e, value in flows.items()}
+        if any(error > roundoff for error in errors.values()):
+            return None
+    else:
+        if any(explained[e] != value for e, value in flows.items()):
+            return None
+        errors = dict.fromkeys(flows, weight_type(0))
     if getattr(model, "cover_every_edge", False) and any(e not in used for e in counted):
         return None
     # the trusted edges (given, or edges of the subpath constraints of full coverage) are in every solution of the model

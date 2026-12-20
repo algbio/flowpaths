@@ -75,3 +75,27 @@ def test_zero_flow_without_constraints_has_no_paths():
     model = fp.MinFlowDecomp(diamond(0, 0), "f", weight_type=int, solver_options=SOLVER)
     assert model.solve()
     assert model.get_solution() == {"paths": [], "weights": []}
+
+
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kMinPathError, fp.kLeastSquares])
+def test_float_flow_keeps_zero_loss_certificate(cls):
+    # A flow in real arithmetic whose float sums differ in the last place: 0.1 + 0.2 != 0.3 and 0.3 - 0.1 != 0.2.
+    g = graph(("s", "a", 0.1), ("a", "v", 0.1), ("s", "b", 0.2), ("b", "v", 0.2), ("v", "c", 0.3), ("c", "t", 0.3))
+    model = cls(g, "f", k=2, weight_type=float, solver_options=SOLVER,
+                optimization_options={"optimize_with_smallk_loss_dp": False})
+    assert model.solve()
+    assert model.solve_statistics["exact_flow"]["certificate"] is not None
+    assert model.get_objective_value() <= 1e-16
+
+
+@pytest.mark.parametrize("delta", [2.0 ** -20, 2.0 ** -22])
+def test_representable_residual_is_not_rounding(delta):
+    # The residual is a few units in the last place of 1e9 (1.2e-7), yet exactly representable: it is a loss
+    # (one path has no rounding).
+    f = 1_000_000_000.0
+    assert f + delta != f
+    g = graph(("s", "a", f), ("a", "b", f + delta), ("b", "t", f + delta))
+    model = fp.kLeastAbsErrors(g, "f", k=1, weight_type=float, solver_options=SOLVER,
+                               optimization_options={"optimize_with_smallk_loss_dp": False})
+    model.solve()
+    assert model.solve_statistics["exact_flow"].get("certificate") is None
