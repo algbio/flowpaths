@@ -459,15 +459,15 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # The error variables, one for every edge of the model graph and every distinct flow value of the edges attached to it
         self._compute_edge_error_groups()
         
-        # With optimize_with_tight_weight_bounds, the error on an edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), 
-        # where the explained flow is at most self.k * self.path_weights_ub
+        # The error on an edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), where the explained flow is at most
+        # self.k * self.path_weights_ub (also without optimize_with_tight_weight_bounds: the former cap self.w_max = k * F
+        # made instances infeasible whose path weights must exceed F, e.g. with a constraint minimum weight above F)
         self._model_edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
             ub={
                 representative: max(f_u_v, self.k * self.path_weights_ub - f_u_v)
-                if self.optimize_with_tight_weight_bounds else self.w_max
                 for (_, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self.weight_type == int else "continuous",
