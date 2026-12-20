@@ -44,7 +44,8 @@
 - `optimize_with_heuristic_mip_start` (kLAE with subpath constraints): the best heuristic solution as MIP start.
 - `optimize_with_smallk_loss_dp` (kLAE with k = 1, 2; kLS with k = 1, exact objective): the optimum by exact dynamic
   programs, without the (M)ILP; with k = 1 also with contiguous subpath constraints of full coverage (forced-edge
-  reduction, infeasibility proven without the (M)ILP).
+  reduction, infeasibility proven without the (M)ILP), and for kLAE with k = 2, integer weights and such constraints
+  (bounded two-path DP over the 2-colorings of the constraint conflicts).
 - `optimize_with_given_weights_safety` (kLAE, kLS with int weights): safe paths of all solutions within the bound U
   (R_agg), with a size gate (`given_weights_safety_min_size`) and deferral behind a short plain solve
   (`given_weights_safety_deferral_time`; kLS with every solver, kLAE with Gurobi).

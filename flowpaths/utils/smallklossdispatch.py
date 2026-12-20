@@ -20,6 +20,11 @@ Scope (otherwise the usual model is built):
   reduced to the edges on some source-to-sink path through every constraint edge (`utils/onepathconstraints.py`), and
   the one-path dynamic program runs there with the minimum weight as lower bound of the weight; if no path contains
   every constraint, the model is proven infeasible (`solve()` returns `False`, status `"kInfeasible"`) (r29);
+- `kLeastAbsErrors` with k = 2, integer weights and such constraints (`utils/twopathconstraints.py`): the constraints
+  that cannot lie on one path form a conflict graph; if it is not bipartite the model is infeasible; otherwise, for
+  each of the (at most 64) assignments of the constraints to the two paths given by its 2-colorings, each path is
+  restricted to the DAG reduced by its constraints, and the two-path product DP runs with the minimum weight as lower
+  bound of the weights of the constrained paths (r30);
 - not with: given weights, additional edges / starts / ends, `cover_every_edge`, trusted edges other than the edges of
   the subpath constraints, `objective_upper_bound`, an objective cutoff (option or solver option), an explicitly
   requested heuristic MIP start, solver options other than the common valid ones, error scaling factors other than 0
@@ -28,7 +33,11 @@ Scope (otherwise the usual model is built):
 The default (`None`) applies it only in the measured regime of the development version: integer weights, integral
 flow values and error scaling factors in {0, 1} on the edges that are not ignored, no subpath constraints, no given
 weights, and `kLeastAbsErrors` with k in {1, 2} or `kLeastSquares` with k = 1 (exact objective, i.e. Gurobi); with
-subpath constraints only k = 1, contiguous constraints of full coverage by count and the default minimum weight (1).
+subpath constraints only contiguous constraints of full coverage by count and the default minimum weight (1), with
+k = 1, or with k = 2 for `kLeastAbsErrors` when there are no ignored edges, the error scaling factors are 1, the graph
+has at most 128 edges and 128 nodes, at most 16 constraints and 32 distinct positive flow values, and these values rule
+out an explanation with zero error (more than 3 values, or 3 values none the sum of the other two; otherwise the
+zero-error certificate is fast).
 
 Timeouts and resource limits of the dynamic programs mean "build the usual model", never infeasibility or optimality.
 
@@ -40,7 +49,7 @@ import time
 
 import networkx as nx
 
-from flowpaths.utils import smallkloss, exactflow, onepathconstraints
+from flowpaths.utils import smallkloss, exactflow, onepathconstraints, twopathconstraints
 from flowpaths.utils.logging import logger
 
 KEY = "optimize_with_smallk_loss_dp"
@@ -103,6 +112,32 @@ def _contiguous_constraints(model) -> bool:
     return all(len(path) > 0 and all(a[1] == b[0] for a, b in zip(path, path[1:])) for path in model.subpath_constraints)
 
 
+# The bounded domain of the default of two constrained paths (counted edges, nodes, constraints, distinct positive flow
+# values)
+TWO_PATH_MAX_EDGES = 128
+TWO_PATH_MAX_NODES = 128
+TWO_PATH_MAX_CONSTRAINTS = 16
+TWO_PATH_MAX_VALUES = 32
+
+
+def _two_path_default_gate(model) -> str:
+    """
+    kLeastAbsErrors, k = 2, with constraints: no ignored edges, error scaling 1, a bounded domain, and flow values
+    that exclude an explanation with zero error (otherwise the zero-error certificate answers fast).
+    """
+    G = model.G_internal
+    if any(e in model.edges_to_ignore for e in G.edges()) or any(model.edge_error_scaling.get(e, 1) != 1 for e in G.edges()):
+        return "two constrained paths: ignored edges or error scaling"
+    positive = sorted({int(G.edges[e].get(model.flow_attr, 0)) for e in G.edges() if G.edges[e].get(model.flow_attr, 0) > 0})
+    if (G.number_of_edges() > TWO_PATH_MAX_EDGES or G.number_of_nodes() > TWO_PATH_MAX_NODES
+            or len(model.subpath_constraints) > TWO_PATH_MAX_CONSTRAINTS or len(positive) > TWO_PATH_MAX_VALUES):
+        return "two constrained paths: outside the bounded domain"
+    # Two paths of weights x, y explain the positive flow values among x, y, x + y
+    if len(positive) <= 2 or (len(positive) == 3 and positive[0] + positive[1] == positive[2]):
+        return "two constrained paths: a zero-error explanation is possible"
+    return ""
+
+
 def default_gate(model, squared: bool) -> str:
     """
     The default of the option (the measured regime of the development version): `""` if the dynamic program is
@@ -120,6 +155,8 @@ def default_gate(model, squared: bool) -> str:
             return "subpath constraints not of full coverage by count with the default minimum weight"
         if not _contiguous_constraints(model):
             return "non-contiguous subpath constraints"
+        if k == 2 and not squared:
+            return _two_path_default_gate(model)
         if k != 1:
             return "subpath constraints with k != 1"
     if squared:
@@ -167,7 +204,12 @@ def try_solve(model, squared: bool = False, boundary_changes: bool = False) -> b
                      scaling=model.edge_error_scaling, deadline=deadline)
     reduction = None
     try:
-        if model.subpath_constraints:
+        if model.subpath_constraints and model.k == 2:
+            result, reduction = twopathconstraints.solve(
+                graph, model.subpath_constraints, model.flow_attr,
+                minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
+            stats["constraint_reduction"] = reduction
+        elif model.subpath_constraints:
             result, reduction = onepathconstraints.solve(
                 graph, model.subpath_constraints, model.flow_attr, squared=squared,
                 minimum_weight=model._get_subpath_constraints_min_weight(model.weight_type), **arguments)
@@ -239,8 +281,8 @@ def _install_infeasible(model, stats, start, budget, reduction):
 
 
 def _constraint_reason(model) -> str:
-    if model.k != 1:
-        return "subpath constraints with k != 1"
+    if model.k == 2 and model.weight_type is not int:
+        return "two constrained paths need integer weights"
     if model.subpath_constraints_coverage != 1 or model.subpath_constraints_coverage_length is not None:
         return "partial or length-qualified constraints"
     if len(model.subpath_constraints) != model.num_input_subpath_constraints:
@@ -251,6 +293,8 @@ def _constraint_reason(model) -> str:
     if isinstance(floor, bool) or not isinstance(floor, (int, float)) or not math.isfinite(floor) \
             or not 0 <= floor <= MAX_OBSERVATION:
         return "unsupported constraint witness weight"
+    if model.k == 2 and 0 < floor - math.floor(floor) <= 1e-9:
+        return "witness floor near an integer bound"
     return ""
 
 

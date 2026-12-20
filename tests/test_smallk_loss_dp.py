@@ -396,7 +396,7 @@ def test_default_off_outside_the_measured_regime(change):
     ({"optimization_options": {"objective_cutoff": 10}}, "objective cutoff"),
     ({"solver_options": {"objective_cutoff": 10}}, "objective cutoff"),
     ({"optimization_options": {"optimize_with_heuristic_mip_start": True}}, "heuristic MIP start requested"),
-    ({"subpath_constraints": [[("a", "b")]], "k": 2, "weight_type": float}, "subpath constraints with k != 1"),
+    ({"subpath_constraints": [[("a", "b")]], "k": 2, "weight_type": float}, "two constrained paths need integer weights"),
 ])
 def test_ineligible_is_native(solver, extra, reason):
     g = nx.DiGraph()

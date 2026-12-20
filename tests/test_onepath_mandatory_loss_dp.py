@@ -139,7 +139,7 @@ def test_default_on_matches_milp(solver, squared, infeasible):
 
 @pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("kw", [
-    {"fractional_flow": True}, {"error_scaling": {("s", "a"): .5}}, {"weight_type": float}, {"k": 2}, {"k": 3},
+    {"fractional_flow": True}, {"error_scaling": {("s", "a"): .5}}, {"weight_type": float}, {"k": 3},
     {"subpath_constraints_coverage": .5}, {"subpath_constraints_coverage_length": 1, "length_attr": "length"},
     {"subpath_constraints_min_weight": 2}, {"subpath_constraints_min_weight": 0},
     {"additional_starts": ["a"]}, {"trusted_edges_for_safety": [("s", "b")]},
@@ -162,7 +162,7 @@ def test_default_off_outside_the_measured_regime(solver, kw):
 @pytest.mark.parametrize("extra,reason", [
     ({"subpath_constraints_coverage": .5}, "partial or length-qualified constraints"),
     ({"subpath_constraints_coverage_length": 1, "length_attr": "length"}, "partial or length-qualified constraints"),
-    ({"k": 2}, "subpath constraints with k != 1"),
+    ({"k": 2, "weight_type": float}, "two constrained paths need integer weights"),
     ({"additional_starts": ["a"]}, "additional edges or boundaries"),
     ({"trusted_edges_for_safety": [("s", "b")]}, "trusted edges"),
     ({"solver_options": {"objective_cutoff": 1}}, "objective cutoff"),
