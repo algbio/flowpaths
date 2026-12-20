@@ -178,3 +178,18 @@ def test_cover_deadline_during_augmentation(monkeypatch):
     monkeypatch.setattr(constrainedcovers, "_reduce_flow", expire)
     assert not model.solve()
     assert not model.is_solved()
+
+
+@pytest.mark.parametrize("cyclic", [False, True])
+def test_zero_weight_witness(cyclic):
+    g = graph(("s", "t", 0))
+    constraints = [[("s", "t")]]
+    if cyclic:
+        model = fp.MinFlowDecompCycles(g, "f", weight_type=int, subset_constraints=constraints,
+                                       subset_constraints_min_weight=0, solver_options=SOLVER)
+    else:
+        model = fp.MinFlowDecomp(g, "f", weight_type=int, subpath_constraints=constraints,
+                                 subpath_constraints_min_weight=0, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == 1
+    assert model.get_solution()["weights"] == [0]

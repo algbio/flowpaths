@@ -475,8 +475,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         return self._lowerbound_k
 
     def _remove_zero_weight_walks(self, solution: dict) -> dict:
-        # A minimum flow decomposition never needs walks of weight 0. They can appear only if the search
-        # started from an invalid lower bound on the number of walks; in this case, we remove them.
+        # At minimum k even a zero-weight layer can be the sole witness of a requirement.
+        if self.subset_constraints and self.subset_constraints_min_weight == 0:
+            return solution
         non_zero_indices = [i for i, weight in enumerate(solution["weights"]) if weight > 0]
         if len(non_zero_indices) < len(solution["weights"]):
             utils.logger.warning(f"{__name__}: removed {len(solution['weights']) - len(non_zero_indices)} zero-weight walks from the solution of graph id = {utils.fpid(self.G)}")
