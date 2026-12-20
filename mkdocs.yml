@@ -46,6 +46,7 @@ nav:
     - Abstract Source Sink Graph: abstractsourcesinkgraph.md
     - Minimum Generating Set: minimum-generating-set.md
     - Minimum Set Cover: minimum-set-cover.md
+    - Optimization history: development/optimization-history.md
 
 use_directory_urls: false
 
