@@ -673,6 +673,8 @@ class ObjectiveBoundTrustedEdgesMixin:
         # The best heuristic solution (objective value, walks) and its weights
         self._objective_bound_heuristic_solution = None
         self._objective_bound_heuristic_weights = None
+        # The walks of every heuristic (name -> list of walks, before the padding), for the models that re-use them
+        self._objective_bound_heuristic_walk_sets = {}
 
     def _objective_bound_counted_edges(self) -> list:
         """The edges whose error counts in the objective."""
@@ -1080,6 +1082,7 @@ class ObjectiveBoundTrustedEdgesMixin:
                     continue
                 walks, bottlenecks = [walk], [0]
             num_greedy_walks = len(walks)
+            self._objective_bound_heuristic_walk_sets[heuristic] = [list(walk) for walk in walks]
             # Padding with copies of weight 0 (they use no new additional edge)
             padded_walks = walks + [walks[0]] * (self.k - num_greedy_walks)
 
