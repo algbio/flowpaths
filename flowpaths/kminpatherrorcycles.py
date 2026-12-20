@@ -3,6 +3,7 @@ import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
+from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 import copy
@@ -198,7 +199,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             edges_to_ignore_internal = list(set(edges_to_ignore_internal))
             additional_edges_internal = set([self.G_internal.get_expanded_edge(edge, check_in_graph=False) for edge in self.additional_edges])
 
-            error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
+            error_scaling_internal = {self.G_internal.get_expanded_edge(node): nativenumbers.native_scalar(error_scaling[node]) for node in error_scaling}
 
         elif self.flow_attr_origin == "edge":
             if G.number_of_edges() == 0:
@@ -213,7 +214,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             additional_starts_internal = additional_starts
             additional_ends_internal = additional_ends
             additional_edges_internal = self.additional_edges
-            error_scaling_internal = error_scaling
+            error_scaling_internal = nativenumbers.native_dict(error_scaling)
         else:
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")

@@ -1,5 +1,6 @@
 import networkx as nx
 import flowpaths.utils as utils
+from flowpaths.utils import nativenumbers
 from typing import Optional
 
 class AbstractSourceSinkGraph(nx.DiGraph):
@@ -82,6 +83,12 @@ class AbstractSourceSinkGraph(nx.DiGraph):
         # Add base nodes/edges
         self.add_nodes_from(self.base_graph.nodes(data=True))
         self.add_edges_from(self.base_graph.edges(data=True))
+        # The attribute dicts above are copies: make their NumPy scalars (e.g. np.int64 flows) native Python numbers,
+        # which the solver expressions need (see utils/nativenumbers.py)
+        for _, data in self.nodes(data=True):
+            nativenumbers.normalize_data(data)
+        for _, _, data in self.edges(data=True):
+            nativenumbers.normalize_data(data)
 
         # Connect global source & sink
         for u in self.base_graph.nodes:

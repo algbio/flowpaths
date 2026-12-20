@@ -1,6 +1,7 @@
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.stdag as stdag
 import flowpaths.utils as utils
+from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 import networkx as nx
 from copy import deepcopy
@@ -108,7 +109,7 @@ class MinErrorFlow():
             edges_to_ignore_internal += [self.G_internal.get_expanded_edge(node) for node in elements_to_ignore]
             edges_to_ignore_internal = list(set(edges_to_ignore_internal))
 
-            error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
+            error_scaling_internal = {self.G_internal.get_expanded_edge(node): nativenumbers.native_scalar(error_scaling[node]) for node in error_scaling}
 
         elif self.flow_attr_origin == "edge":
             if G.number_of_edges() == 0:
@@ -124,7 +125,7 @@ class MinErrorFlow():
                 raise ValueError(f"elements_to_ignore must be a list of edges (i.e. tuples of nodes), not {elements_to_ignore}")
             edges_to_ignore_internal = elements_to_ignore
 
-            error_scaling_internal = error_scaling
+            error_scaling_internal = nativenumbers.native_dict(error_scaling)
         else:
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")
             raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")

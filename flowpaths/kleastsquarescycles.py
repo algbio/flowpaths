@@ -3,6 +3,7 @@ import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
+from flowpaths.utils import nativenumbers
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
@@ -242,7 +243,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             trusted_edges_for_safety_internal = [self.G_internal.get_expanded_edge(edge) for edge in trusted_edges_for_safety] if trusted_edges_for_safety else []
             additional_edges_internal = set([self.G_internal.get_expanded_edge(edge, check_in_graph=False) for edge in self.additional_edges])
 
-            error_scaling_internal = {self.G_internal.get_expanded_edge(node): error_scaling[node] for node in error_scaling}
+            error_scaling_internal = {self.G_internal.get_expanded_edge(node): nativenumbers.native_scalar(error_scaling[node]) for node in error_scaling}
             if isinstance(least_squares_breakpoints, dict):
                 least_squares_breakpoints_internal = {self.G_internal.get_expanded_edge(node): spec for node, spec in least_squares_breakpoints.items()}
             else:
@@ -262,7 +263,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             additional_ends_internal = additional_ends
             trusted_edges_for_safety_internal = trusted_edges_for_safety or []
             additional_edges_internal = self.additional_edges
-            error_scaling_internal = error_scaling
+            error_scaling_internal = nativenumbers.native_dict(error_scaling)
             least_squares_breakpoints_internal = least_squares_breakpoints
         else:
             utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.flow_attr_origin}")

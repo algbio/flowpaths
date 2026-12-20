@@ -6,6 +6,7 @@ import re
 import os
 import signal
 import math
+import numbers
 import flowpaths.utils as utils
 import numpy as np
 import warnings
@@ -356,8 +357,9 @@ class SolverWrapper:
         
         # Normalize bounds to per-index arrays when necessary
         def _materialize_bounds(param, default_value, param_name):
-            # scalar
-            if isinstance(param, (int, float)):
+            # scalar (numbers.Real also covers NumPy scalars such as np.int64 / np.float32, which are not int / float
+            # and would otherwise reach the non-iterable fallback below and silently get the default bound)
+            if isinstance(param, numbers.Real):
                 return [float(param)] * len(indexes)
             # dict mapping index -> value
             if isinstance(param, dict):
@@ -380,8 +382,10 @@ class SolverWrapper:
                     raise ValueError(f"Length of {param_name} does not match number of indexes.")
                 return [float(x) for x in seq]
             except TypeError:
-                # Not iterable; fall back to default scalar for all
-                return [float(default_value)] * len(indexes)
+                # Not iterable: only None means the default; anything else is an error (never a silent default bound)
+                if param is None:
+                    return [float(default_value)] * len(indexes)
+                raise TypeError(f"{param_name} must be a real number, a dict or a sequence, not {type(param).__name__}")
 
         lbs = _materialize_bounds(lb, 0.0, "lb")
         ubs = _materialize_bounds(ub, 1.0, "ub")

@@ -11,6 +11,11 @@
   forced by the default safety options (subpath constraints as safe sequences, constraint edges as trusted edges).
 - `kLeastAbsErrors(Cycles)` with integer weights and fractional flow values: continuous error variables (they were
   integer, which rounded the errors up and could make the model infeasible).
+- NumPy scalar flow values (`np.int64`, `np.float32`, ...): a NumPy variable bound (e.g. the path weight bound =
+  maximum flow) silently became 1 in `SolverWrapper.add_variables`, giving wrong optima (e.g. `kLeastAbsErrors` 7
+  instead of 5), and HiGHS rejected NumPy numbers in constraints / error scaling. The models now convert NumPy numbers
+  of their internal graph and error scaling to Python numbers (the input graph is not modified); non-numeric bounds
+  raise `TypeError`.
 
 ### New optimizations (see [Solver options and optimizations](docs/solver-options-optimizations.md); all exact unless stated)
 - `optimize_with_constraint_closure` (`MinPathsMinDiscordantNodes`): implied subsequence constraints are removed, the
