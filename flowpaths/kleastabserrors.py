@@ -7,6 +7,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
+from flowpaths.utils import smallklossdispatch
 from flowpaths.utils import warmstart
 import copy
 import time
@@ -404,6 +405,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
         exactflow.init_options(self, self.optimization_options)
+        # Exact small-k loss dynamic programs (see utils/smallklossdispatch.py): if they apply, the model is solved (or
+        # proven infeasible) without an (M)ILP
+        if smallklossdispatch.try_solve(self, squared=False, boundary_changes=bool(additional_starts or additional_ends)):
+            return
         if exactflow.try_certificate(self):
             return
 
@@ -857,6 +862,9 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         repaired to cover the constraints, with re-fitted weights) is passed to the solver as a MIP start (padded with
         paths of weight 0). This does not change the optimum. The outcome is in `solve_statistics["heuristic_mip_start"]`.
         """
+        # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
+        if getattr(self, "_smallk_loss_infeasible", False):
+            return False
         if getattr(self, "_given_weights_safety_deferred", False):
             return self._solve_given_weights_safety_deferred()
         self._set_heuristic_mip_start()

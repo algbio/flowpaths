@@ -662,9 +662,24 @@ def try_certificate(model) -> bool:
     return True
 
 
+# The dictionaries of variables keyed by edges of the models (`contraction.OriginalEdgeKeyed` attributes of
+# AbstractPathModelDAG): without an (M)ILP they are empty
+VARIABLE_DICTS = ("edge_vars", "edge_vars_sol", "edge_position_vars", "pi_vars", "gamma_vars", "edge_selected_vars",
+                  "edge_used_vars", "edge_errors_vars", "residual_vars", "squared_residual_vars",
+                  "additional_edges_used_vars")
+
+
 def install_solver(model, objective_value: float):
-    """Sets `model.solver` to a `CertifiedSolver` (see `_install_exact_flow_certificate` of the models)."""
+    """
+    Sets `model.solver` to a `CertifiedSolver` (see `_install_exact_flow_certificate` of the models). The model has no
+    (M)ILP: every dictionary of variables keyed by edges that the model has not set (`edge_vars`, `pi_vars`, ...; see
+    `VARIABLE_DICTS`) is set to an empty dict, so reading it is safe; the solution is available only through
+    `get_solution()`.
+    """
     from flowpaths.utils.solverwrapper import SolverWrapper
+    for name in VARIABLE_DICTS:
+        if "_model_" + name not in model.__dict__:
+            setattr(model, name, {})
     solver_options = getattr(model, "solver_options", None) or {}
     model.solver = CertifiedSolver(objective_value, solver_options.get("external_solver", SolverWrapper.external_solver),
                                    solver_options.get("time_limit", float("inf")))

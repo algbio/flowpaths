@@ -757,7 +757,7 @@ def test_default_gate():
     # kept fraction between 0.6 and 0.99: applied by default, except for kLeastSquares
     G = dense_graph_with_one_chain(6)
     assert 0.6 < kept_fraction_of(G) <= 0.99
-    model = fp.kLeastAbsErrors(G, "flow", k=2, weight_type=int, solver_options=so)
+    model = fp.kLeastAbsErrors(G, "flow", k=2, weight_type=int, optimization_options={"optimize_with_smallk_loss_dp": False}, solver_options=so)
     assert not model.contraction.is_identity and model.G_model is not model.G
     assert model.solve_statistics["unitig_contraction"]["decision"].startswith("default: on (kept fraction")
     assert "optimize_with_unitig_contraction" in model.solve_statistics["optimizations_applied"]

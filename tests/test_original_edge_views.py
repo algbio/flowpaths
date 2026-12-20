@@ -15,8 +15,8 @@ from flowpaths.utils import contraction
 from test_contraction import random_graph, perturbed, random_cyclic_graph, gurobi_available
 
 SO = {"threads": 1, "time_limit": 60}
-ON = {"optimize_with_unitig_contraction": True}
-OFF = {"optimize_with_unitig_contraction": False}
+ON = {"optimize_with_unitig_contraction": True, "optimize_with_smallk_loss_dp": False}
+OFF = {"optimize_with_unitig_contraction": False, "optimize_with_smallk_loss_dp": False}
 SOLVERS = ["highs"] + (["gurobi"] if gurobi_available() else [])
 
 

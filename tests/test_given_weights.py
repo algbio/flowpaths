@@ -20,6 +20,7 @@ MODELS = [fp.kFlowDecomp, fp.kLeastAbsErrors, fp.kMinPathError]
 NO_OPTIMIZATIONS = {
     # (the zero-error certificate would solve the model without an ILP, which this test modifies)
     "optimize_with_exact_flow_certificate": False,
+    "optimize_with_smallk_loss_dp": False,
     "optimize_with_greedy": False,
     "optimize_with_flow_safe_paths": False,
     "optimize_with_safe_paths": False,

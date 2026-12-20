@@ -339,7 +339,8 @@ without building the (M)ILP. This is exact: the decomposition is checked exactly
   (1.37&times;), with Gurobi 1.12&times; faster; with subpath constraints the effect was mixed, so it is not applied there.
 
 The certificate is not applied with given weights, `path_length_factors`, an external solution or external safe paths. A certified model
-has the interface of a solved model (`solver.get_model_status()` is `"kOptimal"`). The flow check, the heuristic and
+has the interface of a solved model (`solver.get_model_status()` is `"kOptimal"`; no (M)ILP exists, so the dictionaries
+of variables keyed by edges, `edge_vars`, `pi_vars`, ..., are empty dicts: use `get_solution()`). The flow check, the heuristic and
 `kFlowDecomp` times, and the certificate (`"greedy"`, `"catfish"`, `"fdsc_greedy"`, `"fdsc_catfish"`, `"kfd"`, or
 `None`) are in `solve_statistics["exact_flow"]`. In a research version of the library (1 thread, 60 s), on exact-flow
 instances, this raised e.g. the `kLeastSquares` instances solved by HiGHS from 32 to 48 (Huizenga perfect haplotype
@@ -405,6 +406,42 @@ graphs solved in 0.1 s by the plain ILP (with HiGHS it lost an instance, hence o
 kLeastSquares instances (HiGHS, 60 s), R<sub>agg</sub> up front solved 4 more instances but made the easy and medium
 ones 5&ndash;12 s slower (geometric mean 0.85&times;), hence the deferral there with every solver. It is not applied to
 kMinPathError (2.5&ndash;3.6&times; slower there).
+
+### 2.5h Exact small-k loss dynamic programs (kLeastAbsErrors, kLeastSquares on DAGs)
+
+Read by `kLeastAbsErrors` and `kLeastSquares` (`flowpaths/utils/smallkloss.py`, `flowpaths/utils/smallklossdispatch.py`),
+before the zero-error certificate (Section 2.5e) and before any (M)ILP is built. For one or two paths, the optimum is
+computed by exact dynamic programs on the DAG instead of the (M)ILP:
+
+- `kLeastAbsErrors`, k = 1 or 2: an optimal weight lies among the breakpoints of the absolute errors (for k = 2, the
+  pairs of them and their differences); for each candidate (pair of) weight(s), a shortest path (a shortest path in the
+  synchronized product of the DAG with itself, for two paths) gives the best path(s). Candidate pairs are pruned with a
+  lower bound from single paths (convexity) and the edges on every source-to-sink path; the weakly connected components
+  are split for k = 2.
+- `kLeastSquares`, k = 1, exact objective (Gurobi): for each number L of counted edges, a longest path by the sum B of
+  the flow values; the best weight of such a path is the rounded mean B / L. Only with error scaling factors 0 or 1.
+
+Exact arithmetic (integers or fractions) throughout. The solution is installed as the optimal solution of the model:
+`solve()`, `get_solution()`, `get_objective_value()`, `is_valid_solution()` and `solver.get_model_status()` (`"kOptimal"`)
+work as usual. No (M)ILP exists, so the dictionaries of variables keyed by edges (`edge_vars`, `pi_vars`, ...) are empty
+dicts (as with the zero-error certificate); use `get_solution()`.
+
+- `"optimize_with_smallk_loss_dp"` (default `None`): `None` applies it in the measured regime: integer weights,
+  integral flow values and error scaling factors in {0, 1} on the edges that are not ignored, no subpath constraints, no
+  given weights, and `kLeastAbsErrors` with k &le; 2 or `kLeastSquares` with k = 1 and the exact objective. `True`
+  applies it whenever it is supported (also float weights, fractional flow values, other error scaling factors for
+  `kLeastAbsErrors`); `False` never.
+- `"smallk_loss_dp_time_limit"` (default `5`, seconds; at most 10% of the solver time limit): if the dynamic program
+  does not finish in time, or exceeds its memory limits, the usual model is built.
+
+It is not applied (the usual model is built) with additional edges / starts / ends, `cover_every_edge`, trusted edges
+(other than the edges of the subpath constraints), `objective_upper_bound` (e.g. from
+[NumPathsOptimization](numpathsoptimization.md) for k &ge; 2), an objective cutoff, an explicitly requested
+`optimize_with_heuristic_mip_start`, solver options other than the common valid ones, or subclasses of the two models.
+The decision, the outcome (`"optimal"`, `"ineligible"`, `"fallback"`, `"skipped"`), the algorithm and its statistics are
+in `solve_statistics["smallk_loss_dp"]`; `kLeastSquares` also sets `solve_statistics["least_squares_method"]` to
+`"one_path_length_dp"`. In a research version (1 thread, natural k = width, held-out RNA graphs), the eligible instances
+took 3.48 &rarr; 0.65 s with HiGHS (5.35&times;) and 4.50 &rarr; 1.00 s with Gurobi (4.51&times;), all with the same optimum.
 
 ### 2.6 Internal keys
 

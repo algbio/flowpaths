@@ -14,6 +14,8 @@ import flowpaths as fp
 
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 OFF = {"optimize_with_tight_weight_bounds": False}
+# (the exact small-k loss DP would answer kLeastAbsErrors with k <= 2 without the weight bounds)
+NO_DP = {"optimize_with_smallk_loss_dp": False}
 
 
 def planted_dag(seed: int, noise: bool):
@@ -84,7 +86,7 @@ def solved_objective(model):
 
 def assert_same_optimum(make_model):
     """make_model(optimization_options) creates a model; the optimum must not depend on optimize_with_tight_weight_bounds."""
-    tight, loose = make_model({}), make_model(dict(OFF))
+    tight, loose = make_model(dict(NO_DP)), make_model({**OFF, **NO_DP})
     # (with float weights and discordance tolerance 0, the tight bound of the discordant nodes is the maximum flow plus
     # (|E| + 1) * 1e-6, and the loose one is the maximum flow)
     assert tight.path_weights_ub <= loose.path_weights_ub + 1e-3

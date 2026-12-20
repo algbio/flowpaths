@@ -18,8 +18,8 @@ from flowpaths.utils import givenweightssafety as gws
 from test_npo_delta_bounds import random_noisy_dag, constraints_from, solvers
 
 ON = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0,
-      "given_weights_safety_deferral_time": 0}
-OFF = {"optimize_with_given_weights_safety": False}
+      "given_weights_safety_deferral_time": 0, "optimize_with_smallk_loss_dp": False}
+OFF = {"optimize_with_given_weights_safety": False, "optimize_with_smallk_loss_dp": False}
 
 
 def make(model, G, k, options, solver="highs", **kwargs):
@@ -297,7 +297,7 @@ def test_default_rule_off_when_most_edges_trusted():
     G = nx.DiGraph()
     for u, v, f in [("a", "b", 50), ("b", "c", 50), ("c", "d", 50), ("d", "e", 50), ("b", "x", 1), ("x", "d", 0)]:
         G.add_edge(u, v, flow=f)
-    m = make("lae", G, 1, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False})
+    m = make("lae", G, 1, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False, "optimize_with_smallk_loss_dp": False})
     assert m.solve_statistics["given_weights_safety"].startswith("off: |T(U)|/m")
 
 
@@ -305,13 +305,13 @@ def test_default_rule_off_without_gap():
     G = nx.DiGraph()
     for u, v, f in [("a", "b", 3), ("b", "c", 3), ("a", "c", 2)]:
         G.add_edge(u, v, flow=f)
-    m = make("lae", G, 2, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False})
+    m = make("lae", G, 2, {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False, "optimize_with_smallk_loss_dp": False})
     assert m.solve_statistics["given_weights_safety"].startswith("off: plain greedy U = 0")
 
 
 def test_size_gate():
     G, _ = tiny(1)
-    m = make("lae", G, 2, {"optimize_with_given_weights_safety": True})
+    m = make("lae", G, 2, {"optimize_with_given_weights_safety": True, "optimize_with_smallk_loss_dp": False})
     assert m.given_weights_safety_min_size == 100
     assert m.solve_statistics["given_weights_safety"].startswith("off: small model")
     m = make("ls", G, 2, {"optimize_with_given_weights_safety": True, "given_weights_safety_deferral_time": 0})
@@ -364,7 +364,7 @@ def test_deferral_defaults():
             assert "deferred" not in decision and "given_weights_safety_status" in m.solve_statistics
         # a given value is kept
         m = make(model, G, 3, {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0,
-                               "given_weights_safety_deferral_time": 0}, solver)
+                               "given_weights_safety_deferral_time": 0, "optimize_with_smallk_loss_dp": False}, solver)
         assert m.given_weights_safety_deferral_time == 0
         assert "given_weights_safety_status" in m.solve_statistics
 

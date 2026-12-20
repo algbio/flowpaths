@@ -25,8 +25,10 @@ def solvers():
     return [s for s in SOLVERS if s != "gurobi" or _gurobi_available()]
 
 
-ALL_ON = {"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": 5}
-OFF = {"optimize_with_exact_flow_certificate": False}
+# (the exact small-k loss DP, which would answer k <= 2 before the certificate, is off in these tests)
+NO_DP = {"optimize_with_smallk_loss_dp": False}
+ALL_ON = {"optimize_with_exact_flow_certificate": True, "exact_flow_mfd_time_limit": 5, **NO_DP}
+OFF = {"optimize_with_exact_flow_certificate": False, **NO_DP}
 MODELS = {"klae": fp.kLeastAbsErrors, "kls": fp.kLeastSquares, "kmpe": fp.kMinPathError}
 
 
@@ -235,7 +237,7 @@ def test_kfd_step(solver):
     opt = len(mfd.get_solution()["paths"])
     certified_by_kfd = False
     for k in range(1, opt + 2):
-        b = fp.kLeastAbsErrors(G, flow_attr="flow", k=k, weight_type=int, optimization_options={"exact_flow_mfd_time_limit": 10},
+        b = fp.kLeastAbsErrors(G, flow_attr="flow", k=k, weight_type=int, optimization_options={"exact_flow_mfd_time_limit": 10, **NO_DP},
                                solver_options={"external_solver": solver, "threads": 1})
         b.solve()
         a = fp.kLeastAbsErrors(G, flow_attr="flow", k=k, weight_type=int, optimization_options=dict(OFF),
@@ -249,7 +251,7 @@ def test_kfd_step(solver):
         else:
             assert st["certificate"] is None and b.get_objective_value() > 0
     # without the kFlowDecomp step, k = MFD is not certified by the heuristics on this graph
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=opt, weight_type=int, optimization_options={"exact_flow_mfd_time_limit": 0})
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=opt, weight_type=int, optimization_options={"exact_flow_mfd_time_limit": 0, **NO_DP})
     if m.solve_statistics["exact_flow"]["certificate"] is None:
         assert certified_by_kfd
 
@@ -355,14 +357,14 @@ def test_flow_status_with_free_edges():
     G = nx.DiGraph()
     for u, v, f in [("s", "a", 5), ("a", "b", 0), ("b", "t", 5)]:
         G.add_edge(u, v, flow=f)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, elements_to_ignore=[("a", "b")])
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, elements_to_ignore=[("a", "b")], optimization_options=dict(NO_DP))
     assert m.solve_statistics["exact_flow"]["is_flow"] is True
     assert m.solve() and m.get_objective_value() == 0
     # not a flow: an imbalance that no free edge can absorb
     H = nx.DiGraph()
     for u, v, f in [("s", "a", 5), ("a", "b", 3), ("b", "t", 5)]:
         H.add_edge(u, v, flow=f)
-    status_model = fp.kLeastAbsErrors(H, flow_attr="flow", k=1, weight_type=int)
+    status_model = fp.kLeastAbsErrors(H, flow_attr="flow", k=1, weight_type=int, optimization_options=dict(NO_DP))
     assert status_model.solve_statistics["exact_flow"]["is_flow"] is False
 
 
@@ -428,8 +430,8 @@ def test_validate_rejects_invalid_decompositions():
 
 
 # ------------------------------------------------------------------ product flow conservation gate (exact_flow_pfc_gate)
-GATE_ON = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": True}
-GATE_OFF = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": False}
+GATE_ON = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": True, **NO_DP}
+GATE_OFF = {"optimize_with_exact_flow_certificate": False, "exact_flow_pfc_gate": False, **NO_DP}
 
 
 @pytest.mark.parametrize("solver", solvers())

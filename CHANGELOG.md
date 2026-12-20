@@ -42,6 +42,8 @@
 - `NumPathsOptimization`: the optimum at the previous k as upper bound, and `optimize_with_delta_bounds` (the stopping
   rule decided with lower bounds and an objective cutoff).
 - `optimize_with_heuristic_mip_start` (kLAE with subpath constraints): the best heuristic solution as MIP start.
+- `optimize_with_smallk_loss_dp` (kLAE with k = 1, 2; kLS with k = 1, exact objective): the optimum by exact dynamic
+  programs, without the (M)ILP.
 - `optimize_with_given_weights_safety` (kLAE, kLS with int weights): safe paths of all solutions within the bound U
   (R_agg), with a size gate (`given_weights_safety_min_size`) and deferral behind a short plain solve
   (`given_weights_safety_deferral_time`; kLS with every solver, kLAE with Gurobi).

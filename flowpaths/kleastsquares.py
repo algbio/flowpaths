@@ -9,6 +9,7 @@ from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import contraction
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
+from flowpaths.utils import smallklossdispatch
 import copy
 
 
@@ -469,6 +470,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
         exactflow.init_options(self, self.optimization_options)
+        # Exact small-k loss dynamic programs (see utils/smallklossdispatch.py): if they apply, the model is solved (or
+        # proven infeasible) without an (M)ILP
+        if smallklossdispatch.try_solve(self, squared=True, boundary_changes=bool(additional_starts or additional_ends)):
+            return
         if exactflow.try_certificate(self):
             return
 
@@ -819,6 +824,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         solved without it, and rebuilt with it only if this first solve does not finish (see
         [Solver options and optimizations](solver-options-optimizations.md), Section 2.5g).
         """
+        # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
+        if getattr(self, "_smallk_loss_infeasible", False):
+            return False
         if getattr(self, "_given_weights_safety_deferred", False):
             return self._solve_given_weights_safety_deferred()
         solved = super().solve()

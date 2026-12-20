@@ -111,6 +111,9 @@ OPTIMIZATION_OPTIONS = {
     # kLeastAbsErrors, kLeastSquares, kMinPathError on DAGs: zero-error certificate on exact flows (utils/exactflow.py)
     "optimize_with_exact_flow_certificate",
     "exact_flow_mfd_time_limit",
+    # kLeastAbsErrors, kLeastSquares on DAGs: exact small-k loss dynamic programs (utils/smallklossdispatch.py)
+    "optimize_with_smallk_loss_dp",
+    "smallk_loss_dp_time_limit",
     # kLeastAbsErrors, kLeastSquares on DAGs: product flow conservation off on exact flows (utils/exactflow.py)
     "exact_flow_pfc_gate",
     # NumPathsOptimization (read from the optimization options of the models): the delta rule decided with bounds

@@ -315,7 +315,9 @@ def test_highs_pwl_sparse_breakpoints_is_lower_bound():
 def test_gurobi_exact_vs_brute_force_int(gurobi, k):
     G = tiny_dag()
     opt = brute_force_int(st_paths(G), k, edge_flows(G), path_edges, max_weight=9)
-    model = fp.kLeastSquares(G, flow_attr="flow", k=k, weight_type=int, solver_options=GUROBI)
+    # (the MIQP: with k = 1 the exact small-k loss DP would answer without it)
+    model = fp.kLeastSquares(G, flow_attr="flow", k=k, weight_type=int, solver_options=GUROBI,
+                             optimization_options={"optimize_with_smallk_loss_dp": False})
     model.solve()
     assert model.solve_statistics["least_squares_method"] == "miqp"
     assert model.solver.objective_is_quadratic

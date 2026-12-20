@@ -20,7 +20,7 @@ import os
 TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
-OFF = {"optimize_with_objective_bound_trusted_edges": False}
+OFF = {"optimize_with_objective_bound_trusted_edges": False, "optimize_with_smallk_loss_dp": False}
 NO_SAFETY = {
     "optimize_with_safe_paths": False,
     "optimize_with_safe_sequences": False,
@@ -190,7 +190,7 @@ def test_greedy_solution_violating_subpath_constraints_is_not_used():
     candidates = model.solve_statistics["objective_upper_bound_candidates"]
     assert all(value is None or value >= objective for value in candidates.values())
     # Without constraints, the greedy solution is used
-    unconstrained = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, solver_options=SOLVER_OPTIONS)
+    unconstrained = fp.kLeastAbsErrors(G, flow_attr="flow", k=1, weight_type=int, optimization_options={"optimize_with_smallk_loss_dp": False}, solver_options=SOLVER_OPTIONS)
     assert unconstrained.solve_statistics["objective_upper_bound"] == 3
     assert unconstrained.objective_bound_trusted_edges == {("s", "b"), ("b", "c"), ("c", "x"), ("x", "t")}
 
@@ -450,7 +450,7 @@ def long_path_graph(length, k_paths=2):
     return G
 
 
-NO_CERTIFICATE = {"optimize_with_exact_flow_certificate": False}
+NO_CERTIFICATE = {"optimize_with_exact_flow_certificate": False, "optimize_with_smallk_loss_dp": False}
 
 
 def test_depth_gate():
