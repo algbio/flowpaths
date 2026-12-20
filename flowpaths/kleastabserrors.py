@@ -1028,8 +1028,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         return self._objective_bound_weight_ub()
 
     def _objective_bound_error_ub(self, edge) -> float:
-        if not self.optimize_with_tight_weight_bounds:
-            return self.w_max
+        # The bound of the error variables (see _encode_leastabserrors_decomposition()), with or without tight bounds
         flow_value = self.G.edges[edge][self.flow_attr]
         return max(flow_value, self.k * self._objective_bound_weight_ub() - flow_value)
 

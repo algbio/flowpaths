@@ -60,3 +60,14 @@ def test_klae_two_paths_on_a_shared_edge(solver):
         assert model.is_solved()
         # s-a carries 20 (error 19); a-b, b-t, a-c, c-t carry 10 (error 9 each)
         assert model.get_objective_value() == pytest.approx(19 + 4 * 9)
+
+
+@pytest.mark.parametrize("tight", [True, False])
+def test_klae_objective_bound_accepts_heavy_paths(tight):
+    # The objective-bound heuristics check their solutions against the bounds of the model's error variables: with
+    # the old cap k * F (tight bounds off), the heuristic solution (weight 10, error 9) was rejected (no U)
+    model = fp.kLeastAbsErrors(instance(), "flow", k=1, weight_type=int,
+                               subpath_constraints=[[("a", "b")]], subpath_constraints_min_weight=10,
+                               optimization_options={"optimize_with_tight_weight_bounds": tight},
+                               solver_options={"threads": 1})
+    assert model.solve_statistics["objective_upper_bound"] == 9
