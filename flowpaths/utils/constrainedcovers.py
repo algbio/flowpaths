@@ -30,6 +30,11 @@ import networkx as nx
 
 
 # ================================================================================================== items
+def _check_deadline(deadline):
+    if deadline is not None and time.perf_counter() >= deadline:
+        raise TimeoutError("minimum cover deadline reached")
+
+
 def _check_path(H, X):
     return len(X) >= 1 and all(v in H for v in X) and all(H.has_edge(a, b) for a, b in zip(X, X[1:]))
 
@@ -46,7 +51,7 @@ def is_subpath(X, W) -> bool:
     return tuple(W[i:i + n]) == tuple(X)
 
 
-def normalize_items(H, items) -> list:
+def normalize_items(H, items, deadline=None) -> list:
     """Tuples, without duplicates and without the items contained (as subpaths) in another item."""
     xs, seen = [], set()
     for X in items:
@@ -61,6 +66,7 @@ def normalize_items(H, items) -> list:
     xs.sort(key=len, reverse=True)
     kept, occ = [], defaultdict(list)
     for X in xs:
+        _check_deadline(deadline)
         if any(pos + len(X) <= len(kept[i]) and kept[i][pos:pos + len(X)] == X for (i, pos) in occ.get(X[0], ())):
             continue
         idx = len(kept)
@@ -70,7 +76,7 @@ def normalize_items(H, items) -> list:
     return kept
 
 
-def _overlap_pairs(items):
+def _overlap_pairs(items, deadline=None):
     """[(i, j)]: a nonempty suffix of items[i] is a proper prefix of items[j] (items pairwise non-nested)."""
     occ = defaultdict(list)
     for i, X in enumerate(items):
@@ -78,6 +84,7 @@ def _overlap_pairs(items):
             occ[v].append((i, pos))
     pairs = []
     for j, Y in enumerate(items):
+        _check_deadline(deadline)
         if len(Y) < 2:
             continue
         for (i, pos) in occ.get(Y[0], ()):
@@ -171,11 +178,12 @@ def _route_through(net, a, par_f, par_b):
     return pre + [a] + post
 
 
-def _complete_flow(net, flow, src, snk):
+def _complete_flow(net, flow, src, snk, deadline=None):
     """Adds one unit through every lower-bound arc not yet covered. Returns the added value, or None if infeasible."""
     par_f, par_b = _bfs_trees(net, src, snk)
     added = 0
     for a in range(len(net.tail)):
+        _check_deadline(deadline)
         if net.lb[a] > flow[a]:
             r = _route_through(net, a, par_f, par_b)
             if r is None:
@@ -186,13 +194,14 @@ def _complete_flow(net, flow, src, snk):
     return added
 
 
-def _reduce_flow(net, flow, src, snk, value):
+def _reduce_flow(net, flow, src, snk, value, deadline=None):
     """Decreases the src-snk flow value by unit snk-src residual paths (infinite capacities: an arc can always gain
     flow; it can lose flow down to its lower bound) until there is none. The result is a minimum flow. Returns its
     value."""
     N = len(net.out)
     tail, head, lb, out, inn = net.tail, net.head, net.lb, net.out, net.inn
     while value > 0:
+        _check_deadline(deadline)
         par = [-2] * N
         par[snk] = -1
         dq = deque([snk])
@@ -234,11 +243,12 @@ def _reduce_flow(net, flow, src, snk, value):
     return value
 
 
-def _decompose(net, flow, src, snk):
+def _decompose(net, flow, src, snk, deadline=None):
     """The flow (integral, acyclic network) as a list of src-snk paths (lists of arcs)."""
     f = list(flow)
     paths = []
     while True:
+        _check_deadline(deadline)
         a0 = next((a for a in net.out[src] if f[a] > 0), None)
         if a0 is None:
             break
@@ -254,7 +264,7 @@ def _decompose(net, flow, src, snk):
     return paths
 
 
-def _network(H, s, t, items):
+def _network(H, s, t, items, deadline=None):
     """The network of the module documentation for the (non-nested) items. Returns (net, src, snk)."""
     net = _Net()
     vin, vout = {}, {}
@@ -263,6 +273,7 @@ def _network(H, s, t, items):
         vout[v] = net.node(("v+", v))
         net.arc(vin[v], vout[v], 0)
     for (u, v) in H.edges():
+        _check_deadline(deadline)
         net.arc(vout[u], vin[v])
     gin, gout = {}, {}
     for i, X in enumerate(items):
@@ -274,7 +285,7 @@ def _network(H, s, t, items):
         net.arc(vin[X[0]], gin[i])
         net.arc(gin[i], gout[i], 1)
         net.arc(gout[i], vout[X[-1]])
-    for (i, j) in _overlap_pairs(items):
+    for (i, j) in _overlap_pairs(items, deadline):
         net.arc(gout[i], gin[j])
     return net, vin[s], vout[t]
 
@@ -294,21 +305,21 @@ def _decode(net, items, arcs):
     return tuple(W)
 
 
-def min_cover(H, s, t, items):
+def min_cover(H, s, t, items, deadline=None):
     """
     A minimum cover of the items by s-t paths of the DAG H: `(size, paths)` (paths as tuples of vertices), or
     `(None, None)` if some item lies on no s-t path. One minimum flow (see the module documentation).
     """
     if not nx.is_directed_acyclic_graph(H):
         raise ValueError("H must be a DAG")
-    items = normalize_items(H, items)
-    net, src, snk = _network(H, s, t, items)
+    items = normalize_items(H, items, deadline)
+    net, src, snk = _network(H, s, t, items, deadline)
     flow = [0] * len(net.tail)
-    added = _complete_flow(net, flow, src, snk)
+    added = _complete_flow(net, flow, src, snk, deadline)
     if added is None:
         return None, None
-    value = _reduce_flow(net, flow, src, snk, added)
-    paths = [_decode(net, items, arcs) for arcs in _decompose(net, flow, src, snk)]
+    value = _reduce_flow(net, flow, src, snk, added, deadline)
+    paths = [_decode(net, items, arcs) for arcs in _decompose(net, flow, src, snk, deadline)]
     if len(paths) != value:  # pragma: no cover - a flow of value v decomposes into v paths
         raise AssertionError("decomposition size")
     return value, paths
@@ -322,7 +333,7 @@ def is_contiguous_edge_path(edges) -> bool:
     return len(edges) > 0 and all(a[1] == b[0] for a, b in zip(edges, edges[1:]))
 
 
-def edge_instance(D, required_edges=(), constraints=()):
+def edge_instance(D, required_edges=(), constraints=(), deadline=None):
     """
     The line-graph instance of an edge-cover problem on a DAG `D` with a unique source `D.source` and sink `D.sink`
     (an `stDAG`). The covers are the sets of source-sink paths of D containing every required edge, and every
@@ -345,6 +356,7 @@ def edge_instance(D, required_edges=(), constraints=()):
     for (u, v) in E:
         out_by_tail[u].append((u, v))
     for (u, v) in E:
+        _check_deadline(deadline)
         for f in out_by_tail[v]:
             L.add_edge((u, v), f)
         if u == source:
@@ -367,20 +379,20 @@ def edge_instance(D, required_edges=(), constraints=()):
     return L, s_, t_, items
 
 
-def edge_min_cover(D, required_edges=(), constraints=()):
+def edge_min_cover(D, required_edges=(), constraints=(), deadline=None):
     """
     A minimum cover in the edge version (see `edge_instance`): `(size, paths)`, where every path is a list of edges of
     D from `D.source` to `D.sink`, or `(None, None)` if there is no cover (some item is on no source-sink path). One
     minimum flow, no solver.
     """
-    L, s_, t_, items = edge_instance(D, required_edges, constraints)
-    size, paths = min_cover(L, s_, t_, items)
+    L, s_, t_, items = edge_instance(D, required_edges, constraints, deadline)
+    size, paths = min_cover(L, s_, t_, items, deadline)
     if size is None:
         return None, None
     return size, [[e for e in W if e not in (s_, t_)] for W in paths]
 
 
-def kpathcover_min_flow_cover(D, edges_to_ignore, constraints, full_coverage: bool):
+def kpathcover_min_flow_cover(D, edges_to_ignore, constraints, full_coverage: bool, deadline=None):
     """
     The minimum cover used by `kPathCover` / `MinPathCover` (`optimize_with_min_flow_cover`) with subpath
     constraints: all edges of the stDAG `D` except `edges_to_ignore` (which include the source and sink edges) must be
@@ -397,10 +409,11 @@ def kpathcover_min_flow_cover(D, edges_to_ignore, constraints, full_coverage: bo
     start = time.perf_counter()
     required = [e for e in D.edges() if e not in edges_to_ignore]
     try:
-        size, paths = edge_min_cover(D, required, constraints)
+        size, paths = edge_min_cover(D, required, constraints, deadline)
     except ValueError as e:
         return f"off ({e})", None
     if size is None:
         return "off (no cover exists)", None
     node_paths = [[u for (u, _) in P][1:] for P in paths]
+    _check_deadline(deadline)
     return "on", (size, node_paths, time.perf_counter() - start)

@@ -171,7 +171,10 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         # With subpath constraints, the minimum cover by one minimum flow (optimize_with_min_flow_cover): its size is
         # the optimum, so the loop starts there, and the kPathCover model receives the cover (no ILP)
-        min_flow_cover = self._constrained_min_flow_cover()
+        try:
+            min_flow_cover = self._constrained_min_flow_cover()
+        except TimeoutError:
+            return False
         start_k = self.get_lowerbound_k()
         if min_flow_cover is not None:
             start_k = max(start_k, min_flow_cover[0])
@@ -245,7 +248,10 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
                                           pathmodel.AbstractPathModelDAG.optimize_with_constraint_gap_filling) \
                     and constraintgaps.has_gaps(constraints):
                 constraints, _ = constraintgaps.fill_unique_gaps(self.G, constraints)
-            _, result = constrainedcovers.kpathcover_min_flow_cover(self.G, self.edges_to_ignore, constraints, full_coverage)
+            _, result = constrainedcovers.kpathcover_min_flow_cover(
+                self.G, self.edges_to_ignore, constraints, full_coverage,
+                deadline=self.solve_time_start + self.time_limit,
+            )
         except (KeyError, ValueError, TypeError) as e:
             # (invalid constraints: kPathCover reports them)
             utils.logger.debug(f"{__name__}: minimum flow cover not used: {e}")

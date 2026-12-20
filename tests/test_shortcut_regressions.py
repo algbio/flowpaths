@@ -161,3 +161,20 @@ def test_raw_status_for_solver_free_answers(backend, expected):
     solver = CertifiedSolver(0, external_solver=backend)
     assert solver.get_model_status() == "kOptimal"
     assert solver.get_model_status(raw=True) == expected
+
+
+def test_cover_deadline_during_augmentation(monkeypatch):
+    from types import SimpleNamespace
+    from flowpaths.utils import constrainedcovers
+
+    g = graph(("s", "a", 1), ("a", "t", 1))
+    model = fp.MinPathCover(g, subpath_constraints=[[("s", "a")]], solver_options={**SOLVER, "time_limit": 1})
+    original = constrainedcovers._reduce_flow
+
+    def expire(*args, **kwargs):
+        monkeypatch.setattr(constrainedcovers, "time", SimpleNamespace(perf_counter=lambda: float("inf")))
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(constrainedcovers, "_reduce_flow", expire)
+    assert not model.solve()
+    assert not model.is_solved()
