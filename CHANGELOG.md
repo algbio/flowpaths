@@ -5,6 +5,12 @@
 ### Fixes
 - HiGHS MIP starts now take effect: `SolverWrapper.set_start_values` passes the start to HiGHS (`setSolution`) before
   optimizing; before, it was a no-op with HiGHS (Gurobi was not affected).
+- `kLeastAbsErrors` with `optimize_with_tight_weight_bounds=False`: the edge errors are bounded by max(f, k&middot;W - f)
+  (the cap k&middot;F made instances infeasible whose path weights must exceed F, e.g. a constraint minimum weight).
+- Subpath constraints with `subpath_constraints_coverage_length=1` and a zero-length edge: that edge is no longer
+  forced by the default safety options (subpath constraints as safe sequences, constraint edges as trusted edges).
+- `kLeastAbsErrors(Cycles)` with integer weights and fractional flow values: continuous error variables (they were
+  integer, which rounded the errors up and could make the model infeasible).
 
 ### New optimizations (see [Solver options and optimizations](docs/solver-options-optimizations.md); all exact unless stated)
 - `optimize_with_constraint_closure` (`MinPathsMinDiscordantNodes`): implied subsequence constraints are removed, the
