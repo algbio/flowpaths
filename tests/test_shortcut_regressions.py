@@ -20,3 +20,12 @@ def test_fractional_counted_flow(mfdw):
     model = fp.MinFlowDecomp(g, "f", weight_type=int, elements_to_ignore=[("a", "t")],
                              optimization_options={"optimize_with_mfdw": mfdw}, solver_options=SOLVER)
     assert not model.solve()
+
+
+@pytest.mark.parametrize("cls,optimum", [(fp.kLeastAbsErrors, 0.25), (fp.kMinPathError, 0.125)])
+def test_positive_loss_cannot_certify_zero(cls, optimum):
+    f = 1_000_000_000
+    g = graph(("s", "a", f), ("a", "b", f + .25), ("b", "t", f + .25))
+    model = cls(g, "f", k=1, weight_type=float, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == pytest.approx(optimum)

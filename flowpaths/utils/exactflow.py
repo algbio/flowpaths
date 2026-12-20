@@ -39,8 +39,7 @@ import networkx as nx
 
 from flowpaths.utils.logging import logger
 
-# Relative tolerance of "f is a flow" and of "the decomposition explains f exactly" with float flow values (integer
-# flow values are compared exactly)
+# Tolerance for finding candidate flows. Certificate replay below requires equality.
 FLOW_TOLERANCE = 1e-9
 
 DEFAULT_CERTIFICATE = True
@@ -397,8 +396,7 @@ def _validate(model, paths: list, weights: list):
     Checks that the `paths` (node lists of `model.G` without its source and sink) with the `weights` are a solution
     of `model` with objective 0: at most k paths, all source-to-sink paths of `model.G`; weights of the weight type,
     non-negative and within the bounds of the model (`model._exact_flow_weight_ub()`); the flow explained on every
-    counted edge equals its flow value (exactly for integer flow values, within the relative tolerance
-    `FLOW_TOLERANCE` otherwise); no additional edge used; every subpath constraint covered (with the coverage of the
+    counted edge equals its flow value exactly; no additional edge used; every subpath constraint covered (with the coverage of the
     model) by a path of weight at least the minimum weight; with `cover_every_edge`, every counted edge used by a path;
     every trusted edge (`trusted_edges_for_safety`) used by a path.
     Returns `(paths, weights, errors)` padded to k paths (copies of the first path, of weight 0), where `errors` are
@@ -446,16 +444,10 @@ def _validate(model, paths: list, weights: list):
             explained[e] += w
             used.add(e)
     flows = {e: G.edges[e][model.flow_attr] for e in counted}
-    # integer data (flow values and weights): compared exactly; otherwise within the relative tolerance
-    integral = all(_is_integral(v) for v in flows.values()) and all(_is_integral(w) for w in out_weights)
-    max_flow = max(flows.values(), default=0)
-    tolerance = 1e-12 if integral else FLOW_TOLERANCE * max(1.0, max_flow)
-    errors = {}
-    for e, value in flows.items():
-        error = abs(value - explained.get(e, 0))
-        if error > tolerance:
-            return None
-        errors[e] = int(round(error)) if weight_type == int else float(error)
+    # A relative residual can hide positive loss even for exactly representable data.
+    if any(explained[e] != value for e, value in flows.items()):
+        return None
+    errors = dict.fromkeys(flows, weight_type(0))
     if getattr(model, "cover_every_edge", False) and any(e not in used for e in counted):
         return None
     # the trusted edges (given, or edges of the subpath constraints of full coverage) are in every solution of the model
