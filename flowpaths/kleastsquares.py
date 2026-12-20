@@ -22,6 +22,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # keeps at most 60% of the edges (above, it was measured not to pay off for this model)
     supports_contraction = True
     unitig_contraction_max_kept_fraction = 0.6
+    # The given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py) is deferred to after a first solve of
+    # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
+    given_weights_safety_deferral_time_default = 2.0
 
     def __init__(
         self,
@@ -231,6 +234,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             - If `exact=True` and the solver is not Gurobi.
             - If `least_squares_breakpoints` or `objective_upper_bound` are invalid.
         """
+
+        # The arguments, to rebuild the model after the deferral of the given-weights safety (see solve())
+        self._init_kwargs = {key: value for key, value in locals().items() if key not in ("self", "__class__")}
 
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
 
@@ -808,7 +814,13 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
           `(true_objective_value - OPT) / true_objective_value` of the returned solution, where `OPT` is the optimal least-squares objective value.
         - `"incumbent_true_objective_value"`: if the solver stopped at the time limit with a feasible incumbent,
           the least-squares objective value of this incumbent, computed exactly from its paths and weights.
+
+        If the given-weights safety is deferred (`given_weights_safety_deferral_time`, default 2 s), the model is first
+        solved without it, and rebuilt with it only if this first solve does not finish (see
+        [Solver options and optimizations](solver-options-optimizations.md), Section 2.5g).
         """
+        if getattr(self, "_given_weights_safety_deferred", False):
+            return self._solve_given_weights_safety_deferred()
         solved = super().solve()
         if solved:
             true_objective_value = self.get_objective_value()

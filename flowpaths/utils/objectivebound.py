@@ -1211,6 +1211,105 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         return list(self.external_safe_paths or [])
 
 
+    # ------------------------------------------------------------------ deferral of the given-weights safety
+    def _incumbent_walks_and_weights(self):
+        """The paths (lists of nodes of self.G, without source and sink) and the weights of the incumbent of the solver."""
+        edge_vars = self._incumbent_edge_vars_sol
+        weights = self.solver.get_values(self.path_weights_vars)
+        D = self.G_model
+        walks = []
+        for i in range(self.k):
+            nodes = [D.source]
+            while nodes[-1] != D.sink:
+                successors = [v for v in D.successors(nodes[-1]) if edge_vars.get((nodes[-1], v, i), 0) > 0.5]
+                if len(successors) != 1:
+                    return None
+                nodes.append(successors[0])
+            nodes = self.contraction.expand_path(nodes)
+            walks.append(nodes[1:-1])
+        return walks, [weights[i] for i in range(self.k)]
+
+    def _solve_given_weights_safety_deferred(self) -> bool:
+        """
+        The deferral of the given-weights safety (`given_weights_safety_deferral_time` > 0; by default 2 s for
+        kLeastSquares, and for kLeastAbsErrors with Gurobi): the model was built without R_agg, and is first solved for
+        at most `given_weights_safety_deferral_time` seconds (and at most 10% of its time limit). If that proves
+        optimality (or infeasibility), the result is returned. Otherwise the model is rebuilt with R_agg within the
+        remaining time (the solver of the rebuilt model gets the time limit minus all the time since this method was
+        called, including the rebuilding), with the incumbent of the solver (if it improves U) as the upper bound U, as
+        the heuristic solution of R_agg and as a MIP start, and the rebuilt model is solved; this model then becomes the
+        rebuilt one. Exact: both models have the same optimum. The incumbent is evaluated with the model's own objective
+        on its paths and weights (for the piecewise-linear approximation of kLeastSquares: the least-squares objective,
+        which is at least the piecewise-linear one, so it is still an upper bound of the model that is solved). The
+        outcome is in `solve_statistics["given_weights_safety_deferral"]`.
+        """
+        self._given_weights_safety_deferred = False
+        start_time = time.perf_counter()
+        current_limit = self.solver.time_limit
+        # The time limit of the whole solve (that of the solver, if the model reduced it)
+        time_limit = min(float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)), float(current_limit))
+        first = float(self.given_weights_safety_deferral_time)
+        if time_limit != float("inf"):
+            first = min(first, 0.1 * time_limit)
+        phase = {"time_limit": first}
+        self.solve_statistics["given_weights_safety_deferral"] = phase
+        self.solver.set_time_limit(max(first, 0.01))
+        solved = self.solve()
+        status = self.solver.get_model_status()
+        phase.update(time=time.perf_counter() - start_time, status=status)
+        if solved or status != "kTimeLimit":
+            self.solver.set_time_limit(current_limit)
+            phase["rebuilt"] = False
+            return solved
+        remaining = (time_limit - (time.perf_counter() - start_time)) if time_limit != float("inf") else time_limit
+        if remaining <= 0.1:
+            phase["rebuilt"] = False
+            return False
+        incumbent = None
+        if self.has_incumbent_solution():
+            try:
+                walks_weights = self._incumbent_walks_and_weights()
+                if walks_weights is not None:
+                    value = self._objective_bound_evaluate(*walks_weights)
+                    if value is not None:
+                        incumbent = (value, walks_weights[0], list(self._objective_bound_last_evaluated_weights))
+                        phase["incumbent_objective"] = value
+            except Exception as e:  # the incumbent is only a start
+                logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
+        kwargs = dict(self._init_kwargs)
+        kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        options["given_weights_safety_deferral_time"] = 0
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound):
+            # (the heuristics give larger upper bounds)
+            options["objective_bound_heuristics"] = []
+            options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
+        kwargs["optimization_options"] = options
+        kwargs["solver_options"] = {**(kwargs.get("solver_options") or {}), "time_limit": remaining}
+        rebuilt = type(self)(**kwargs)
+        phase["rebuilt"] = True
+        phase["rebuild_time"] = time.perf_counter() - start_time - phase["time"]
+        # The rebuilt model gets the time that remains after the rebuilding (its R_agg time is already subtracted, E35)
+        if time_limit != float("inf") and isinstance(getattr(rebuilt, "solver", None), sw.SolverWrapper):
+            left = time_limit - (time.perf_counter() - start_time)
+            rebuilt.solver.set_time_limit(max(0.1, min(rebuilt.solver.time_limit, left)))
+            phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
+        if incumbent is not None:
+            from flowpaths.utils import warmstart
+            try:
+                phase["start_set"] = warmstart.set_mip_start_from_smaller_solution(rebuilt, incumbent[1], incumbent[2])
+                rebuilt._heuristic_mip_start_done = True
+            except Exception as e:  # a start only
+                logger.debug(f"{__name__}: the MIP start of the incumbent failed: {e}")
+        solved = rebuilt.solve()
+        phase["total_time"] = time.perf_counter() - start_time
+        rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
+        # This model becomes the rebuilt one
+        self.__dict__.clear()
+        self.__dict__.update(rebuilt.__dict__)
+        return solved
+
 class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
     """
     The hooks of the objective-bound trusted edges shared by the models on graphs with cycles (`kLeastAbsErrorsCycles`,

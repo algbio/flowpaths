@@ -41,5 +41,5 @@
   rule decided with lower bounds and an objective cutoff).
 - `optimize_with_heuristic_mip_start` (kLAE with subpath constraints): the best heuristic solution as MIP start.
 - `optimize_with_given_weights_safety` (kLAE, kLS with int weights): safe paths of all solutions within the bound U
-  (R_agg), with a size gate (`given_weights_safety_min_size`) and, with Gurobi, deferral behind a short plain solve
-  (`given_weights_safety_deferral_time`).
+  (R_agg), with a size gate (`given_weights_safety_min_size`) and deferral behind a short plain solve
+  (`given_weights_safety_deferral_time`; kLS with every solver, kLAE with Gurobi).
