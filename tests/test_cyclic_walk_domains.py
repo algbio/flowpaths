@@ -77,9 +77,11 @@ def test_multiplicity_bounds_of_ignored_edges():
     bounds = {("s", "h"): 0, ("h", "a"): 0, ("a", "b"): 1, ("b", "h"): 0, ("a", "c"): 1.5, ("c", "h"): 0, ("h", "t"): 0}
     ignored = [e for e in bounds if e not in [("a", "b"), ("a", "c")]]
     result = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1, ignored_edges=ignored)
-    # observed: ceil of the bounds (at least 1); ignored: N + |I| + 2 = (1 + 2) + 5 + 2
+    # observed: ceil of the bounds (at least 1); ignored edges of the component {h, a, b, c}: at most
+    # N_S + |I_S| = (1 + 2) + 3 = 6, and at most the bounds of the edges leaving their head or entering their tail
     assert result[("a", "b")] == 1 and result[("a", "c")] == 2
-    assert all(result[e] == 10 for e in ignored)
+    assert result[("h", "a")] == 3 and result[("b", "h")] == 1 and result[("c", "h")] == 2
+    assert result[("s", "h")] == 1 and result[("h", "t")] == 1
     result = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1, preserve_zero_weight_support=True)
     assert all(value == len(bounds) + 2 for value in result.values())
     # without ignored edges and zero-weight witnesses: the old bounds (rounded up)

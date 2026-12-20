@@ -111,16 +111,56 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             result = {edge: max(value, len(bounds) + 2) for edge, value in result.items()}
         ignored = set(ignored_edges) & set(bounds)
         if ignored:
-            # Mark every observed traversal and one occurrence of each ignored
-            # support edge (preserving every subset witness). Between successive
-            # marks, remove ignored-only closed subwalks. Each remaining segment
-            # uses an ignored edge at most once. There are at most N+|I|+1 such
-            # segments, plus its one marked occurrence, with N bounded by the sum
-            # of observed traversal bounds.
-            bridge_bound = sum(math.ceil(value) for edge, value in result.items() if edge not in ignored) + len(ignored) + 2
-            for edge in ignored:
-                result[edge] = bridge_bound
+            AbstractWalkModelDiGraph._bound_ignored_traversals(result, ignored)
         return result
+
+    @staticmethod
+    def _bound_ignored_traversals(result: dict, ignored: set):
+        """
+        Sets in `result` the traversal bounds of the edges in `ignored`, from the bounds of the other (observed) edges.
+
+        Mark every observed traversal of a walk and one occurrence of each ignored edge of its support (preserving every
+        subset witness). Between successive marks, remove the closed subwalks, which use ignored edges only: each
+        remaining segment is a simple path. Two successive traversals of an ignored edge e are then separated by a
+        mark (a simple path does not traverse e twice, nor return to a marked occurrence of e), and that mark lies on a
+        closed walk through e, so in the strongly connected component S of e. Hence e is traversed at most
+        N_S + |I_S| times, with N_S the sum of the observed bounds in S and I_S the ignored edges in S. Since the walk
+        is conserved at the endpoints of e, e is also traversed at most as many times as the edges leaving its head
+        together, and as the edges entering its tail together: these sums are applied until nothing changes (they
+        hold for the same walk as the bounds they use). An edge outside the components is traversed at most once.
+        """
+        graph = nx.DiGraph(list(result))
+        component = {}
+        for index, nodes in enumerate(nx.strongly_connected_components(graph)):
+            for node in nodes:
+                component[node] = index
+        in_component = {(u, v): component[u] for (u, v) in result if component[u] == component[v]}
+        observed_sum, ignored_count = Counter(), Counter()
+        for edge, index in in_component.items():
+            if edge in ignored:
+                ignored_count[index] += 1
+            else:
+                observed_sum[index] += math.ceil(result[edge])
+        # (the bounds used in the sums: 1 outside the components, as the model sets them)
+        bound = {edge: math.ceil(value) if edge in in_component else 1 for edge, value in result.items()}
+        for edge in ignored:
+            if edge in in_component:
+                index = in_component[edge]
+                bound[edge] = observed_sum[index] + ignored_count[index]
+        changed = True
+        while changed:
+            changed = False
+            for (u, v) in ignored:
+                if (u, v) not in in_component:
+                    continue
+                leaving = sum(bound[v, w] for w in graph.successors(v))
+                entering = sum(bound[w, u] for w in graph.predecessors(u))
+                tighter = max(1, min(bound[u, v], leaving, entering))
+                if tighter < bound[u, v]:
+                    bound[u, v] = tighter
+                    changed = True
+        for edge in ignored:
+            result[edge] = bound[edge]
 
     def __init__(
         self,

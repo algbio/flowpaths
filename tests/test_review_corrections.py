@@ -116,3 +116,62 @@ def test_float_tie_is_the_same_with_and_without_delta_bounds():
         selected[bounds] = model.model.k
         assert model.get_objective_value() == pytest.approx(12.4)
     assert selected == {True: 3, False: 3}
+
+
+def _global_ignored_bound(bounds, ignored):
+    # the bound that every ignored edge had before: all observed traversals, one mark per ignored edge, two ends
+    return sum(max(1, -(-b // 1)) for e, b in bounds.items() if e not in ignored) + len(ignored) + 2
+
+
+def test_ignored_edges_are_bounded_within_their_component():
+    from flowpaths.abstractwalkmodeldigraph import AbstractWalkModelDiGraph
+
+    # two cycles joined by a bridge: the large flow of the second cycle does not bound the ignored edge of the first
+    bounds = {("s", "a"): 1, ("a", "b"): 3, ("b", "a"): 0, ("b", "c"): 1, ("c", "d"): 1000, ("d", "c"): 0, ("d", "t"): 1}
+    ignored = [("b", "a"), ("d", "c")]
+    result = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1, ignored_edges=ignored)
+    assert result[("b", "a")] == 3 and result[("d", "c")] == 1000
+    assert _global_ignored_bound(bounds, ignored) == 1010
+    # an ignored edge between two ignored edges takes the bound of its component (nothing tighter is known)
+    bounds = {("s", "a"): 1, ("a", "b"): 0, ("b", "c"): 0, ("c", "a"): 0, ("a", "d"): 4, ("d", "a"): 4, ("a", "t"): 1}
+    ignored = [("a", "b"), ("b", "c"), ("c", "a")]
+    result = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1, ignored_edges=ignored)
+    assert all(result[e] == 8 + 3 for e in ignored)
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_ignored_bounds_never_exceed_the_global_bound(seed):
+    import random
+    from flowpaths.abstractwalkmodeldigraph import AbstractWalkModelDiGraph
+
+    rng = random.Random(seed)
+    n = rng.randint(3, 9)
+    edges = {(str(u), str(v)) for u in range(n) for v in range(n) if u != v and rng.random() < 0.3}
+    if not edges:
+        return
+    bounds = {e: rng.choice([0, 1, 2, 2.5, 7, 40]) for e in sorted(edges)}
+    ignored = [e for e in sorted(edges) if rng.random() < 0.4]
+    result = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1, ignored_edges=ignored)
+    plain = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(bounds, int, 1)
+    for e in bounds:
+        if e in ignored:
+            assert 1 <= result[e] <= _global_ignored_bound(bounds, ignored) and result[e] == int(result[e])
+        else:
+            assert result[e] == plain[e]
+
+
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+@pytest.mark.parametrize("weight_type", [int, float])
+def test_ignored_return_edge_repeats_as_often_as_the_loop(solver, weight_type):
+    # The loop a -> b carries 5 units on a single entry and exit: its ignored return edge is traversed 4 times.
+    g = graph(("s", "a", 1), ("a", "b", 5), ("b", "a", 0), ("b", "t", 1))
+    options = dict(SOLVER, external_solver=solver)
+    model = fp.kFlowDecompCycles(g, "f", k=1, weight_type=weight_type, elements_to_ignore=[("b", "a")],
+                                 solver_options=options)
+    assert model.edge_upper_bounds[("b", "a")] == 5
+    assert model.solve() and model.is_valid_solution()
+    walk = model.get_solution()["walks"][0]
+    assert sum(1 for edge in zip(walk, walk[1:]) if edge == ("b", "a")) == 4
+    model = fp.MinFlowDecompCycles(g, "f", weight_type=weight_type, elements_to_ignore=[("b", "a")],
+                                   solver_options=options)
+    assert model.solve() and len(model.get_solution()["walks"]) == 1
