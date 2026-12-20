@@ -180,8 +180,9 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
             start_k = max(start_k, min_flow_cover[0])
             self._proven_lowerbound_k = start_k
 
-        # (the minimum cover can have more paths than edges with many pairwise-incompatible constraints)
-        for i in range(start_k, max(self.G.number_of_edges(), start_k + 1)):
+        # From any cover keep one path per required edge and one per constraint.
+        max_k = self.G.number_of_edges() + len(self.subpath_constraints)
+        for i in range(start_k, max(max_k, start_k) + 1):
             # Every smaller k was proven infeasible (or is below the lower bound)
             self._proven_lowerbound_k = i
             utils.logger.info(f"{__name__}: iteration with k = {i}")

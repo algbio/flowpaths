@@ -215,9 +215,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         if self.optimization_options.get("optimize_with_given_weights", MinFlowDecompCycles.optimize_with_given_weights):            
             self._solve_with_given_weights()
 
-        # A minimum flow decomposition has at most as many walks as edges (e.g. exactly one per edge in a star),
-        # so we try also k = number of edges.
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+        # Reserve a walk per subset constraint before decomposing the remaining flow.
+        # The witnesses alone can outnumber the edges, even on an acyclic input.
+        max_k = self.G.number_of_edges() + len(self.subset_constraints)
+        for i in range(self.get_lowerbound_k(), max_k + 1):
             utils.logger.info(f"{__name__}: solving with k = {i}")
             fd_model = None
             # Checking if we have already found a solution with the same number of walks

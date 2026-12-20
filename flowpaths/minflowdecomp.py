@@ -467,8 +467,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         for provider in self._upper_bound_providers:
             getattr(self, provider)()
 
-        # A minimum flow decomposition has at most as many paths as edges (e.g. exactly one per edge in a star),
-        # so we try also k = number of edges.
+        # Reserve one witness per constraint. Greedily decomposing the residual flow
+        # eliminates at least one edge per path, including when some edges are ignored.
+        max_k = self.G.number_of_edges() + len(self.subpath_constraints)
         use_safe_lists_lowerbound = self.optimization_options.get("use_safe_lists_lowerbound", MinFlowDecomp.use_safe_lists_lowerbound)
         use_probe = self._restricted_weights_probe_applies()
         use_split_weights = self._split_weights_apply("optimize_with_split_weights", self.optimization_options.get(
@@ -478,7 +479,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         use_weight_classes = self._hard_mfd_applies("optimize_with_split_weight_classes", self.optimization_options.get(
             "optimize_with_split_weight_classes", MinFlowDecomp.optimize_with_split_weight_classes))
         safe_lists_lowerbound = 0
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+        for i in range(self.get_lowerbound_k(), max_k + 1):
             if i < safe_lists_lowerbound:
                 continue
             # every k < i was proven infeasible (or is below a lower bound)

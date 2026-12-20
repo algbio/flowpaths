@@ -203,3 +203,28 @@ def test_all_ignored_cyclic_witness():
     assert model.solve()
     assert model.get_objective_value() == 1
     assert model.get_solution()["weights"][0] >= 10
+
+
+@pytest.mark.parametrize("kind", ["mfd", "cycles", "partial_cover"])
+def test_more_required_routes_than_edges(kind):
+    g = nx.DiGraph()
+    for i in range(4):
+        a, b, d = str(i), str(i + 1), f"d{i}"
+        g.add_edges_from([(a, b), (a, d), (d, b)], f=8)
+    routes = [list(zip(path, path[1:])) for path in nx.all_simple_paths(g, "0", "4")]
+    # All sixteen routes are required, even at 99% coverage (at most eight edges per route).
+    if kind == "partial_cover":
+        model = fp.MinPathCover(g, subpath_constraints=routes, subpath_constraints_coverage=.99,
+                                solver_options=SOLVER)
+    elif kind == "cycles":
+        # Supply the known lower bound and weights to exercise the loop without
+        # spending a minute rediscovering them in the symmetric walk formulation.
+        model = fp.MinFlowDecompCycles(
+            g, "f", weight_type=int, subset_constraints=routes, solver_options=SOLVER,
+            optimization_options={"lowerbound_k": 16, "given_weights": [1] * 16},
+        )
+    else:
+        model = fp.MinFlowDecomp(g, "f", weight_type=int, subpath_constraints=routes,
+                                 solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == 16
