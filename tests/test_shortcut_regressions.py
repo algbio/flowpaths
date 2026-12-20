@@ -39,3 +39,18 @@ def test_unsigned_loss():
     assert model.solve()
     assert model.get_objective_value() == 9
     assert model.get_solution()["edge_errors"]["s", "a"] == 9
+
+
+def test_large_fixed_cost_does_not_certify_heuristic():
+    g = graph(("s", "u", 2), ("v", "a", 1), ("a", "t", 1), ("v", "b", 2), ("b", "t", 2))
+    options = {
+        "optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0,
+        "given_weights_safety_deferral_time": 0, "given_weights_safety_time_limit": 0,
+        "objective_bound_heuristics": [],
+        "objective_upper_bound_solution": ([["s", "u", "v", "a", "t"]], [1]),
+    }
+    model = fp.kLeastAbsErrors(g, "f", k=1, weight_type=int, additional_edges=[("u", "v")],
+                               additional_edges_lambda=10_000_000, subpath_constraints=[[("u", "v")]],
+                               optimization_options=options, solver_options=SOLVER)
+    assert model.solve()
+    assert model.get_objective_value() == 10_000_002

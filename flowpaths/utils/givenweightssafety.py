@@ -56,8 +56,8 @@ evaluates them as feasible (`solution_value`, the model's `_objective_bound_eval
 subpath constraints not passed to $R_{agg}$, and its objective with integer errors; bug E60 of the development version
 used them unchecked with partial coverage).
 
-**Lower bound and early stop.** $OPT(R_{agg}) \\le OPT_X$ (the dual bound of the solver). If it is at least $U$ (up to the
-solver tolerance), the heuristic solution is optimal, and the model fixes its $k$ paths to the layers (X then only has to
+**Lower bound and early stop.** $OPT(R_{agg}) \\le OPT_X$ (the dual bound of the solver). If it is at least $U$,
+the heuristic solution is optimal, and the model fixes its $k$ paths to the layers (X then only has to
 find the weights).
 
 **Search.** TopDown (Grigorjew et al., Bioinformatics 2024, btad640) from the positive-weight paths of the heuristic
@@ -640,7 +640,6 @@ class ModelGivenWeightsSafety:
         self.solver_options = {key: value for key, value in (solver_options or {}).items()
                                if key not in ("time_limit", "objective_cutoff")}
         self.time_limit = float(time_limit)
-        self.tolerance = float(self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
 
         self.st_edges = list(D.edges())
         self.edge_pos = {e: i for i, e in enumerate(self.st_edges)}
@@ -1049,7 +1048,7 @@ class ModelGivenWeightsSafety:
 
     def _certified(self) -> bool:
         return self.lower_bound is not None and self.heuristic is not None \
-            and self.lower_bound >= self.U - self.tolerance * max(1.0, abs(self.U))
+            and self.lower_bound >= self.U
 
     # ------------------------------------------------------------------ main entry point
     def compute(self) -> list:
