@@ -1,6 +1,7 @@
 import time
 import copy
 import inspect
+import math
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
@@ -18,9 +19,6 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
     # The delta stopping rule decided with bounds (see the documentation of __init__), for the models with an objective
     # cutoff (the optimization option "optimize_with_delta_bounds" of the models)
     optimize_with_delta_bounds = True
-    # The relative precision of the objective values of the solvers (their default tolerance, bug E1), with which the
-    # delta rule decides exact ties when it is decided with bounds
-    delta_tie_tolerance = 1e-6
 
     def __init__(
         self,
@@ -120,8 +118,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 k + 1; (2) otherwise the model for k + 1 is solved with the objective cutoff tau (the optimization option
                 `"objective_cutoff"`): if no solution of objective at most tau exists, the solver stops as soon as its
                 bound proves it, and the rule holds; otherwise the solver returns the optimum OPT(k + 1), and the rule is
-                applied to it as before. Exact ties are decided with the relative tolerance 1e-6 of the solvers'
-                objective values. The decisions are in `solve_statistics["delta_bounds"]`.
+                applied to it as before. Only the comparison of recomputed float losses allows for roundoff
+                (at most 1e-9 in objective units). The decisions are in `solve_statistics["delta_bounds"]`.
 
         Raises
         ------
@@ -190,21 +188,17 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             raise ValueError(f"optimize_with_delta_bounds must be True or False, not {value!r}")
         return value
 
-    def _delta_tie_tolerance(self, previous_value: float) -> float:
-        return NumPathsOptimization.delta_tie_tolerance * max(1.0, abs(previous_value))
-
     def _delta_threshold(self, previous_value: float) -> float:
         """The threshold tau of the delta stopping rule: with OPT(k + 1) <= OPT(k) = `previous_value`, the rule stops at
         k + 1 iff OPT(k + 1) >= tau. For stop_on_delta_abs: |OPT(k) - OPT(k + 1)| <= delta iff OPT(k + 1) >= OPT(k) - delta;
         for stop_on_delta_rel: iff OPT(k + 1) >= OPT(k) - delta |OPT(k)| (with OPT(k) = 0: iff OPT(k + 1) = 0, i.e. >= 0,
-        as the objectives are non-negative). Both set: the rule stops if either holds, i.e. the smaller threshold. Minus
-        the tie tolerance."""
-        tie = self._delta_tie_tolerance(previous_value)
+        as the objectives are non-negative). Both set: the rule stops if either holds, i.e. the smaller threshold.
+        """
         thresholds = []
         if self.stop_on_delta_abs is not None:
-            thresholds.append(previous_value - self.stop_on_delta_abs - tie)
+            thresholds.append(previous_value - self.stop_on_delta_abs)
         if self.stop_on_delta_rel is not None:
-            thresholds.append(previous_value - self.stop_on_delta_rel * abs(previous_value) - tie)
+            thresholds.append(previous_value - self.stop_on_delta_rel * abs(previous_value))
         return min(thresholds)
 
     def _get_unfiltered_solution_from_model(self, model):
@@ -368,10 +362,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                     selected_model = model
                     break
                 if previous_solution_objective_value is not None:
-                    # Decided with bounds, exact ties are decided with the tolerance of the objective values (as the
-                    # threshold, see _delta_threshold); otherwise exactly
-                    tie = self._delta_tie_tolerance(previous_solution_objective_value) if use_delta_bounds else 0
                     abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
+                    # A cutoff can change the last bits of the re-evaluated float loss at a tie.
+                    # Bound that allowance in absolute units, and keep it out of the cutoff itself.
+                    tie = 0
+                    if cutoff is not None and getattr(model, "weight_type", None) is float:
+                        tie = min(64 * math.ulp(previous_solution_objective_value), 1e-9)
                     if self.stop_on_delta_abs is not None:
                         if abs_delta <= self.stop_on_delta_abs + tie:
                             solve_status = NumPathsOptimization.solved_status_name
@@ -379,12 +375,11 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                             break
                     if self.stop_on_delta_rel is not None:
                         if previous_solution_objective_value == 0:
-                            if abs_delta <= tie:
+                            if abs_delta == 0:
                                 solve_status = NumPathsOptimization.solved_status_name
                                 selected_model = previous_feasible_model
                                 break
-                        elif (abs_delta <= self.stop_on_delta_rel * abs(previous_solution_objective_value) + tie) if use_delta_bounds \
-                                else (abs_delta / abs(previous_solution_objective_value) <= self.stop_on_delta_rel):
+                        elif abs_delta <= self.stop_on_delta_rel * abs(previous_solution_objective_value) + tie:
                             solve_status = NumPathsOptimization.solved_status_name
                             selected_model = previous_feasible_model
                             break

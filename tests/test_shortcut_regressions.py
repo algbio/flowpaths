@@ -54,3 +54,15 @@ def test_large_fixed_cost_does_not_certify_heuristic():
                                optimization_options=options, solver_options=SOLVER)
     assert model.solve()
     assert model.get_objective_value() == 10_000_002
+
+
+def test_absolute_delta_with_fixed_cost():
+    g = graph(("s", "a", 2), ("b", "t", 2), ("x", "y", 1))
+    model = fp.NumPathsOptimization(
+        fp.kLeastAbsErrors, G=g, flow_attr="f", weight_type=int, additional_edges=[("a", "b")],
+        additional_edges_lambda=2_000_000, subpath_constraints=[[("a", "b")]],
+        stop_on_delta_abs=0, max_num_paths=3, solver_options=SOLVER,
+    )
+    assert model.solve()
+    assert model.model.k == 2
+    assert model.get_objective_value() == 2_000_000

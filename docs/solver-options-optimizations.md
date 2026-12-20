@@ -355,8 +355,8 @@ graphs) and the `kMinPathError` ones from 47 to 55, with no loss beyond noise on
 the rule at k + 1, which only asks whether OPT(k + 1) &ge; &tau; (e.g. &tau; = (1 &minus; `stop_on_delta_rel`) OPT(k)),
 with bounds: if the distance from the flow values to the nearest flow (one LP, a lower bound for every k) is at least
 &tau;, the solution for k is returned without building the model for k + 1; otherwise that model is solved with the
-objective cutoff &tau; (infeasible: the rule holds; otherwise its optimum, and the rule as usual). Exact (exact ties
-within the relative tolerance 10<sup>-6</sup> of the objective values). The decisions are in
+objective cutoff &tau; (infeasible: the rule holds; otherwise its optimum, and the rule as usual). Only the final
+comparison of recomputed float losses allows for roundoff, capped at 10<sup>−9</sup> in objective units. The decisions are in
 `solve_statistics["delta_bounds"]`. In a research version (kLeastAbsErrors, 60 s), this raised the solved instances
 of the Huizenga-thesis graphs (46) from 4 to 11 (Gurobi) and 0 to 10 (HiGHS), and was 1.7&ndash;2.1&times; faster on
 SIRV intron graphs.
