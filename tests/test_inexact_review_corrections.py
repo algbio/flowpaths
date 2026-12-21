@@ -211,3 +211,22 @@ def test_zero_weight_witness_of_a_zero_minimum_weight_constraint(solver, options
     if model.solve():
         assert all(w > 0 for w in model.get_solution()["weights"])
         assert model.is_valid_solution()
+
+
+# ----------------------------------------------------------------------------------------- raw solver status
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("case", ["greedy", "all_lower_bounds_zero", "delegation", "milp", "infeasible"])
+def test_raw_status_without_a_solver(solver, case):
+    # As the CertifiedSolver of the exact models (b7e1210): the answers found without a solver report the native
+    # optimal (2) and infeasible (3) codes of Gurobi with raw=True, like the answers of the solver
+    edges = {"greedy": [("s", "t", 2, 3)], "all_lower_bounds_zero": [("s", "t", 0, 3)],
+             "delegation": [("s", "t", 2, 2)], "milp": [("s", "t", 2, 3)], "infeasible": [("s", "a", 2, 3), ("a", "t", 4, 5)]}
+    options = NO_HEURISTICS if case == "milp" else {}
+    model = fp.kInexactFlowDecomp(graph(*edges[case]), "lb", "ub", k=1, optimization_options=options,
+                                  solver_options=solver)
+    solved = model.solve()
+    assert solved == (case != "infeasible")
+    status = "kOptimal" if solved else "kInfeasible"
+    assert model.get_model_status() == status
+    gurobi = solver["external_solver"] == "gurobi"
+    assert model.get_model_status(raw=True) == ((2 if solved else 3) if gurobi else status)

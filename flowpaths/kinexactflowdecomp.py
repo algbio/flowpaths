@@ -439,17 +439,22 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.solve_statistics["kifd_solve_time"] = time.perf_counter() - start
         return solved
 
-    def get_model_status(self):
+    def get_model_status(self, raw: bool = False):
         """
         `sw.SolverWrapper.infeasible_status` ("kInfeasible") if the model was proven infeasible (also by the
-        preprocessing), `"kOptimal"` if solved without a solver, otherwise the status of the solver.
+        preprocessing), `"kOptimal"` if solved without a solver, otherwise the status of the solver. With `raw=True`
+        and Gurobi, the native code (as `sw.SolverWrapper.get_model_status`): 3 (infeasible) and 2 (optimal) for the
+        answers found without a solver.
         """
+        gurobi = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi"
         if self._infeasible:
-            return sw.SolverWrapper.infeasible_status
+            return 3 if raw and gurobi else sw.SolverWrapper.infeasible_status
         solver = self.solver if self._delegate is None else getattr(self._delegate, "solver", None)
         if solver is None:
-            return "kOptimal" if self.is_solved() else None
-        return solver.get_model_status()
+            if not self.is_solved():
+                return None
+            return 2 if raw and gurobi else "kOptimal"
+        return solver.get_model_status(raw=raw)
 
     def get_solution(self, remove_empty_paths: bool = False):
         """
