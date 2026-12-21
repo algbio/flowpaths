@@ -31,8 +31,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
-    # (see _init_sparse_upper_bound()): off by default
-    optimize_with_sparse_upper_bound = False
+    # (see _init_sparse_upper_bound()): on by default
+    optimize_with_sparse_upper_bound = True
     sparse_upper_bound_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff", "final_solution")
     # The uses of optimize_with_sparse_upper_bound = True: all of them
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
@@ -517,7 +517,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # ------------------------------------------------------------------ sparse upper bound
     def _init_sparse_upper_bound(self):
         """
-        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `False` (default), `True` (all uses), or a
+        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `True` (default: all uses), `False`, or a
         list of uses among `sparse_upper_bound_uses`. The bound U is the least-squares objective of a feasible solution
         built from the output of SparseFlowDecomp (see `flowpaths/utils/sparseupperbound.py`); no bound is used if no
         such solution is obtained. Its uses, all valid for the exact model (U >= OPT) and for the piecewise-linear

@@ -473,8 +473,8 @@ within the weight bounds (integers for integer weights). The coverage of the sub
 solution is evaluated by the model itself; if no feasible solution is obtained (or with given weights), nothing is
 used. Its least-squares objective U is an upper bound on the optimum.
 
-- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `False`): `True` for all the uses below, or a list of
-  them.
+- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `True`): `True` for all the uses below, a list of
+  them, or `False`.
     - `"objective_bound"`: U joins the upper bounds of the objective-bound trusted edges (Section 2.5d), and through
       them the bound of R<sub>agg</sub> (Section 2.5g).
     - `"given_weights_safety"`: the solution is the heuristic solution of R<sub>agg</sub> when it is the better one.

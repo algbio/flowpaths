@@ -69,11 +69,15 @@ def test_absolute_delta_with_fixed_cost():
 
 
 def test_previous_bound_preserves_pwl_grid():
+    # Without the sparse upper bound: the stopping rule then sees the objectives of the solutions of the approximation
+    # (232 at k = 1, 220 at k = 2), and stops at k = 1. With it (the default) the rule sees 231 and 215 and stops at
+    # k = 2, as with the exact model: see test_num_paths_optimization_stops_where_the_exact_model_does in
+    # tests/test_kls_sparse_upper_bound.py, which also checks that the grid is the same.
     g = graph(("s", "a", 5), ("a", "v", 19), ("s", "b", 3), ("b", "v", 9), ("v", "t", 4))
     model = fp.NumPathsOptimization(
         fp.kLeastSquares, G=g, flow_attr="f", weight_type=int, exact=False,
         stop_on_delta_abs=13, max_num_paths=4, solver_options=SOLVER,
-        optimization_options={"optimize_with_given_weights_safety": False},
+        optimization_options={"optimize_with_given_weights_safety": False, "optimize_with_sparse_upper_bound": False},
     )
     assert model.solve()
     assert model.model.k == 1

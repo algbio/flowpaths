@@ -485,8 +485,9 @@ def test_highs_completes_the_least_squares_mip_start(seed):
     # piecewise-linear model of kLeastSquares (residuals, tangents): with no branching, no heuristics and no presolve,
     # the incumbent is the start, with its piecewise-linear objective
     from flowpaths.utils import warmstart
+    # (without the sparse upper bound of kLeastSquares, which would give a start of its own to the model without start)
     no_safety = {**OFF, "optimize_with_safe_sequences": False, "optimize_with_safe_paths": False,
-                 "optimize_with_safe_zero_edges": False}
+                 "optimize_with_safe_zero_edges": False, "optimize_with_sparse_upper_bound": False}
     G, _ = random_noisy_dag(seed + 300, n_range=(9, 12), noise=2, max_weight=10)
     off = solve("ls", G, 4, OFF)
     walks, weights = off._objective_bound_solution_walks_and_weights()

@@ -210,7 +210,9 @@ ALL_USES = list(getattr(fp.kLeastSquares, "sparse_upper_bound_uses", ()))
 
 def test_option_values():
     G = random_dag(random.Random(0))
-    assert build(G, 3, None, solver="highs")._sparse_upper_bound_uses == ()
+    # the default: on, with all the uses
+    assert fp.kLeastSquares.optimize_with_sparse_upper_bound is True
+    assert build(G, 3, None, solver="highs")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_uses
     assert build(G, 3, False, solver="highs")._sparse_upper_bound_uses == ()
     assert build(G, 3, True, solver="highs")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_default_uses
     assert build(G, 3, ["cutoff", "mip_start"], solver="highs")._sparse_upper_bound_uses == ("mip_start", "cutoff")
