@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-21)
+
+### Changes in behaviour
+- Many exact optimizations are now on by default (see "New optimizations" below and
+  [Solver options and optimizations](docs/solver-options-optimizations.md)). Optimal objective values are unchanged,
+  but a model can return a different optimal solution, answer without building an (M)ILP, and report other
+  `solve_statistics`. Pass the options as `False` to turn them off.
+- `MinFlowDecomp.fd_model` is the model whose solution was accepted, and it is `None` when the answer was found without
+  a `kFlowDecomp` model (e.g. after the component split or by a heuristic meeting the lower bound).
+- When a model answers without an (M)ILP (the small-k dynamic programs, the exact-flow certificate), its per-edge
+  variable dicts (`edge_vars`, `pi_vars`, `edge_errors_vars`, ...) are empty.
+- `NumPathsOptimization`: `stop_on_delta_abs` / `stop_on_delta_rel` also stop when the objective for k + 1 does not
+  decrease (before, an increase larger than the delta did not stop the search).
+- `kLeastSquares` with HiGHS uses `optimize_with_sparse_upper_bound` by default (off with Gurobi).
 
 ### New models
 - `kInexactFlowDecomp` and `MinInexactFlowDecomp`: decomposition of an *inexact flow* (an interval [lb, ub] on every
