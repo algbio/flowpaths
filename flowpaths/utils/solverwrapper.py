@@ -266,6 +266,8 @@ class SolverWrapper:
         self._pending_lb_vals = []       # list[float]
         # MIP start values queued for HiGHS (see set_start_values)
         self._pending_start_values = {}  # dict[column index, float]
+        # Whether set_start_values() was given values (with either solver)
+        self.start_values_set = False
 
     def queue_fix_variable(self, var, value: Union[int, float]):
         """Queue a variable to be fixed (LB=UB=value) in a later batch update."""
@@ -484,6 +486,7 @@ class SolverWrapper:
         """
         if not variable_values:
             return
+        self.start_values_set = True
 
         if self.external_solver == "gurobi":
             import gurobipy as gp

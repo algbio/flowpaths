@@ -480,6 +480,56 @@ def test_final_solution_does_no_work_on_a_zero_error_solution(monkeypatch):
     assert calls == [1]
 
 
+@pytest.mark.parametrize("solver", ["highs", "gurobi"])
+def test_an_objective_cutoff_of_the_solver_is_kept(solver):
+    # A cutoff given to the solver (solver option "objective_cutoff") below the optimum leaves the model without
+    # solution, with or without the sparse upper bound (which must not replace it by its own cutoff)
+    G = random_dag(random.Random(11))
+    optimum = solved_objective(build(G, 2, False, solver=solver))
+    assert optimum > 1
+    for cutoff, expected in ((optimum / 2, False), (2 * optimum + 1, True)):
+        answers = []
+        for option in (False, True, ["cutoff"]):
+            model = fp.kLeastSquares(
+                G, flow_attr="flow", k=2, weight_type=int, optimization_options={OPTION: option},
+                solver_options={"external_solver": solver, "threads": 1, "time_limit": 60, "tolerance": 1e-6, "objective_cutoff": cutoff})
+            answers.append(model.solve())
+            assert model.solver.objective_cutoff == cutoff
+            assert not model.solve_statistics.get("sparse_upper_bound_cutoff_fallback")
+            if option is not False:
+                assert model.solve_statistics["sparse_upper_bound_cutoff"] == "not set (the solver has an objective cutoff)"
+            if answers[-1]:
+                if solver == "gurobi":
+                    assert model.get_objective_value() == pytest.approx(optimum)
+                else:
+                    assert model.get_objective_value() >= optimum - 1e-6
+        assert answers == [expected] * 3, (cutoff, answers)
+
+
+def test_a_start_given_to_the_solver_is_not_replaced():
+    # With no branching, no heuristics and no presolve, the incumbent of HiGHS is the completed start: it must be the
+    # start given by the caller, not the one of the sparse upper bound
+    from flowpaths.utils import warmstart
+    G = random_dag(random.Random(12))
+    off = build(G, 2, False, solver="highs")
+    assert off.solve()
+    # a feasible solution that is not optimal: one path with weight 1
+    path = off.get_solution_paths()[0]
+    values = {}
+    for given in (True, False):
+        model = build(G, 2, ["mip_start"], solver="highs")
+        if given:
+            assert warmstart.set_mip_start_from_smaller_solution(model, [list(path)], [1])
+        for option, value in (("mip_max_nodes", 0), ("presolve", "off"), ("mip_heuristic_effort", 0.0)):
+            model.solver.solver.setOptionValue(option, value)
+        model.solve()
+        values[given] = model.solver.solver.getInfo().objective_function_value
+        expected = "not set (the solver already has a start)" if given else "set"
+        assert model.solve_statistics["sparse_upper_bound_mip_start"] == expected
+    # (the start of the bound is better than the given one: the two incumbents differ)
+    assert values[False] < values[True] < 1e30
+
+
 # ---------------------------------------------------------------------------------------------- fallback, deferral, NPO
 @pytest.mark.parametrize("solver", ["highs", "gurobi"])
 def test_cutoff_fallback_on_an_invalid_bound(solver, monkeypatch):

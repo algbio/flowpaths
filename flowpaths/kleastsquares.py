@@ -630,6 +630,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         result = self._get_sparse_upper_bound()
         if result is None:
             return
+        if self.solver.objective_cutoff is not None:
+            # The solver was given an objective cutoff (solver option "objective_cutoff"): it is kept as it is, since
+            # the model must stay without solution when that cutoff is below the optimum
+            self.solve_statistics["sparse_upper_bound_cutoff"] = "not set (the solver has an objective cutoff)"
+            return
         tolerance = float((self.solver_options or {}).get("tolerance", sw.SolverWrapper.tolerance))
         cutoff = result["value"] + tolerance * max(1.0, abs(result["value"]))
         self.solver.set_objective_cutoff(cutoff)
@@ -655,6 +660,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # (the deferral of the given-weights safety gives its incumbent to the model that it rebuilds)
         if getattr(self, "_heuristic_mip_start_done", False):
             self.solve_statistics["sparse_upper_bound_mip_start"] = "not set (the incumbent of the first solve is the start)"
+            return
+        if getattr(self.solver, "start_values_set", False):
+            # (a start given to the solver by the caller, or by another optimization, is not replaced)
+            self.solve_statistics["sparse_upper_bound_mip_start"] = "not set (the solver already has a start)"
             return
         best = self._best_heuristic_solution()
         if best is None:
