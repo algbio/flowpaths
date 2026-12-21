@@ -176,8 +176,11 @@ def test_pfc_kmpe_given_weights_superset(seed, solver):
     weights = sorted({G.edges[e]["flow"] for e in G.edges() if G.edges[e]["flow"] > 0})[:k + 2]
     vals = _optima(lambda o: fp.kMinPathError(G, flow_attr="flow", k=k, solution_weights_superset=weights,
                                               optimization_options=o, solver_options=_so(solver)))
-    # float weights: equal up to the solver tolerance
-    assert vals[1] == pytest.approx(vals[0], rel=1e-6, abs=1e-5) and vals[2] == pytest.approx(vals[0], rel=1e-6, abs=1e-5), (seed, vals)
+    # the rows do not change feasibility (with k paths that may be empty, some seeds are infeasible: None everywhere)
+    assert (vals[0] is None) == (vals[1] is None) == (vals[2] is None), (seed, vals)
+    # float weights: equal up to the solver tolerance (pytest >= 9.2 rejects approx(None))
+    if vals[0] is not None:
+        assert vals[1] == pytest.approx(vals[0], rel=1e-6, abs=1e-5) and vals[2] == pytest.approx(vals[0], rel=1e-6, abs=1e-5), (seed, vals)
     m = fp.kMinPathError(G, flow_attr="flow", k=k, solution_weights_superset=weights, optimization_options=ON,
                          solver_options=_so(solver))
     m.solve()
