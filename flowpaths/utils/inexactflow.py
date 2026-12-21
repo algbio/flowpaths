@@ -311,6 +311,11 @@ def _tighten_intervals(G: nx.DiGraph, sources: set, sinks: set, weight_type: typ
     # With integer weights the intervals are integers and their sums exact: no rounding margin (a relative margin of
     # 1e-9 is one unit at 1e9)
     eps = (lambda value: 0) if weight_type == int else _relative_eps
+    # With fractional float bounds, the new bounds are float sums: they are moved outwards by their rounding, so that
+    # the tightened interval contains the exact one (a bound rounded inwards can exclude solutions, e.g. through the
+    # exact excess of the inexact flow-safe paths). Integral bounds whose sums are below 2^53 are added exactly.
+    finite = [abs(d[attr]) for _, _, d in G.edges(data=True) for attr in (LB_ATTR, UB_ATTR) if d[attr] != INF]
+    exact = weight_type == int or (all(mfdbounds.is_integral(value) for value in finite) and sum(finite) < 2 ** 53)
     tightened = set()
     internal = [v for v in G.nodes() if v not in sources and v not in sinks]
     passes = 0
@@ -329,8 +334,17 @@ def _tighten_intervals(G: nx.DiGraph, sources: set, sinks: set, weight_type: typ
                     lb, ub = G.edges[e][LB_ATTR], G.edges[e][UB_ATTR]
                     rest_ub = others(side_ub, ub)
                     rest_lb = others(side_lb, lb)
-                    new_lb = lb if rest_ub == INF else max(lb, opposite_lb - rest_ub)
-                    new_ub = ub if opposite_ub == INF else min(ub, opposite_ub - rest_lb)
+                    new_lb = lb if rest_ub == INF else opposite_lb - rest_ub
+                    new_ub = ub if opposite_ub == INF else opposite_ub - rest_lb
+                    if not exact:
+                        # (at most len(side) + len(opposite) + 2 roundings, each of at most half a unit in the last
+                        # place of the largest partial sum)
+                        scale = max(abs(x) for x in (opposite_lb, opposite_ub, side_lb[0], side_ub[0], new_lb, new_ub)
+                                    if x != INF)
+                        roundoff = (len(side) + len(opposite) + 2) * math.ulp(scale)
+                        new_lb = new_lb if rest_ub == INF else new_lb - roundoff
+                        new_ub = new_ub if opposite_ub == INF else new_ub + roundoff
+                    new_lb, new_ub = max(lb, new_lb), min(ub, new_ub)
                     if weight_type == int:
                         new_lb, new_ub = _integer_interval(new_lb, new_ub)
                     update = False

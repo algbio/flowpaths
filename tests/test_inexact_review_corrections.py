@@ -332,3 +332,32 @@ def test_exact_flow_delegation_of_tightened_float_intervals(solver, case):
                                   optimization_options=NO_HEURISTICS, solver_options=solver)
     assert model.solve()
     assert model.is_valid_solution()
+
+
+# ------------------------------------------------------------------------------- tightening of float intervals
+# (a random instance with two-decimal bounds; minimum 3 paths, e.g. 15.99 on 0-1-2-3-6, 12.78 on 0-1-5-6, 33.17 on
+# 0-5-6). The tightening of (0, 1) to 12.78 + 15.99 rounded the float sum upwards, and with the exact excess of the
+# safe paths, 28.77 - 12.78 - 15.99 > 0 made 0-1-2-3-5-6 safe, which excludes every 3-path solution.
+_ROUNDED_TIGHTENING = [
+    ("0", "1", 25.89, 31.65), ("0", "2", 0.0, 0.0), ("0", "3", 0.0, 0.0), ("0", "5", 29.85, 36.49),
+    ("1", "2", 15.99, 15.99), ("1", "4", 0.0, 0.0), ("1", "5", 12.78, 12.78), ("2", "3", 14.39, 17.59),
+    ("2", "4", 0.0, 0.0), ("2", "5", 0.0, 0.0), ("2", "6", 0.0, 0.0), ("3", "4", 0.0, 0.0), ("3", "5", 0.0, INF),
+    ("3", "6", 12.79, 19.19), ("4", "5", 0.0, 0.0), ("4", "6", 0.0, 0.0), ("5", "6", 45.95, 45.95)]
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("options", [{}, NO_HEURISTICS], ids=["default", "no_heuristics"])
+def test_float_tightening_contains_the_exact_interval(solver, options):
+    from fractions import Fraction
+    from flowpaths.utils import inexactflow
+
+    g = graph(*_ROUNDED_TIGHTENING)
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, optimization_options=options,
+                                    solver_options=solver)
+    assert model.solve()
+    assert model.get_objective_value() == 3
+    assert model.is_valid_solution()
+    # the tightened interval of (0, 1) contains the exact value 12.78 + 15.99 of the input floats
+    instance = inexactflow.prepare_instance(g, "lb", "ub", [], float, [], {}, {})
+    data = instance.G_work.edges["0", "1"]
+    assert Fraction(data[inexactflow.LB_ATTR]) <= Fraction(12.78) + Fraction(15.99) <= Fraction(data[inexactflow.UB_ATTR])
