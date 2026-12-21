@@ -594,3 +594,34 @@ def test_num_paths_optimization(seed, solver):
     else:
         # the objective of the approximation at the selected number of paths is a lower bound of both true objectives
         assert all(lower <= objective + 1e-6 for _, objective, lower in results)
+
+
+def test_num_paths_optimization_stops_where_the_exact_model_does():
+    # The stopping rule of NumPathsOptimization compares the objectives at consecutive k. With HiGHS these are the
+    # least-squares objectives of the solutions of the approximation (232 and 220 here), with the option the best
+    # known ones (231 and 215, the optima), so that the rule can stop at another k: on this graph, at the k of the
+    # exact model. The breakpoints of the approximation, and its optimum, are the same at every k.
+    G = nx.DiGraph()
+    G.add_weighted_edges_from([("s", "a", 5), ("a", "v", 19), ("s", "b", 3), ("b", "v", 9), ("v", "t", 4)], weight="flow")
+
+    def answer(solver, option, exact):
+        model = fp.NumPathsOptimization(
+            model_type=fp.kLeastSquares, stop_on_delta_abs=13, max_num_paths=4, G=G, flow_attr="flow", weight_type=int,
+            exact=exact, optimization_options={OPTION: option, "optimize_with_given_weights_safety": False},
+            solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-6})
+        assert model.solve()
+        solution = model.get_solution()
+        return model.model.k, independent_objective(G, solution["paths"], solution["weights"])
+
+    assert answer("gurobi", False, True) == (2, 215)
+    assert answer("gurobi", True, True) == (2, 215)
+    assert answer("highs", False, False) == (1, 232)
+    assert answer("highs", True, False) == (2, 215)
+    for k in (1, 2, 3):
+        off = build(G, k, False, solver="highs", optimization_options={"optimize_with_given_weights_safety": False})
+        on = build(G, k, True, solver="highs", optimization_options={"optimize_with_given_weights_safety": False})
+        for e in off.edge_indexes_basic:
+            assert on._get_residual_range(*e) == off._get_residual_range(*e)
+            assert on._get_residual_breakpoints(*e, on._get_residual_range(*e)) == off._get_residual_breakpoints(*e, off._get_residual_range(*e))
+        assert off.solve() and on.solve()
+        assert on.solve_statistics["pwl_objective_value"] == pytest.approx(off.solve_statistics["pwl_objective_value"], abs=1e-5)
