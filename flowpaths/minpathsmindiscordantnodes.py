@@ -15,7 +15,8 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
     """
     Minimize the number of paths for k-MinDiscordantNodes on DAG-like inputs.
 
-    The class wraps :class:`NumPathsOptimization` with:
+    The class wraps `NumPathsOptimization` with:
+
     - ``model_type`` fixed to ``kMinDiscordantNodes``
     - ``stop_on_delta_abs`` fixed to ``0``
 

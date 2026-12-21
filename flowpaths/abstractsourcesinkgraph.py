@@ -6,7 +6,7 @@ from typing import Optional
 class AbstractSourceSinkGraph(nx.DiGraph):
     """Base class for s-t augmented graphs (internal).
 
-    This class (introduced when unifying :class:`stDAG` and :class:`stDiGraph`) factors out
+    This class (introduced when unifying `stDAG` and `stDiGraph`) factors out
     logic previously duplicated in both classes.
 
     Core responsibilities
@@ -17,8 +17,8 @@ class AbstractSourceSinkGraph(nx.DiGraph):
     * Attach the global source to every (in-degree 0) source or additional start; attach every (out-degree 0) sink
       or additional end to the global sink.
     * Expose convenience collections: ``source_edges``, ``sink_edges``, ``source_sink_edges``.
-    * Provide shared flow helper utilities: :meth:`get_non_zero_flow_edges` and
-      :meth:`get_max_flow_value_and_check_non_negative_flow`.
+    * Provide shared flow helper utilities: `get_non_zero_flow_edges` and
+      `get_max_flow_value_and_check_non_negative_flow`.
 
     Extension hooks
     ---------------

@@ -37,6 +37,7 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
     Read one node-weighted graph from a folder produced in the intron-graph TSV format.
 
     Expected files inside `graph_dir`:
+
     - `vertices.tsv`: node list. Each row becomes one graph node, with:
       - node id from `vertex_id`
       - node weight stored in `G.nodes[node]["flow"]` from the `weight` column
@@ -58,6 +59,7 @@ def read_intron_graph(graph_dir) -> nx.DiGraph:
 
     The returned graph uses node weights (`flow`) in the same spirit as `read_ngraph`.
     It also stores:
+
     - `G.graph["id"]`: folder name
     - `G.graph["source_folder"]`: absolute folder path
     - `G.graph["constraints"]`: list of node lists from `read_subpaths.tsv:path_simple`
@@ -227,6 +229,7 @@ def read_intron_graphs(foldername) -> list:
     Read all intron-format graph folders inside `foldername`.
 
     Behavior:
+
     - If `foldername` itself contains `vertices.tsv`, it is parsed as one graph folder.
     - Otherwise, every immediate child directory containing `vertices.tsv` is parsed.
 
@@ -382,9 +385,10 @@ def read_graphs(filename):
 
     Supports graphs whose header consists of one or multiple consecutive lines
     prefixed by '#'. Each graph block is:
-        - one or more header lines starting with '#'
-        - one line with the number of vertices (n)
-        - zero or more edge lines "u v w"
+
+    - one or more header lines starting with '#'
+    - one line with the number of vertices (n)
+    - zero or more edge lines "u v w"
 
     Graphs are delimited by the start of the next header (a line starting with '#')
     or the end of file.
@@ -426,18 +430,20 @@ def read_ngraph(graph_raw) -> nx.DiGraph:
     Parse a single node-weighted ngraph block from a list of lines.
 
     Expected block structure:
-        - one or more leading header lines starting with '#'
-          (optional #S constraints can appear here)
-        - one line with the number of nodes n
-        - a marker line starting with '#NODES'
-        - exactly n node lines: "node_id node_weight"
-        - a marker line starting with '#EDGES'
-        - zero or more edge lines: "u v edge_weight"
+
+    - one or more leading header lines starting with '#'
+      (optional #S constraints can appear here)
+    - one line with the number of nodes n
+    - a marker line starting with '#NODES'
+    - exactly n node lines: "node_id node_weight"
+    - a marker line starting with '#EDGES'
+    - zero or more edge lines: "u v edge_weight"
 
     Constraint lines:
-        - '#S n1 n2 n3 ...' lines define subpath constraints.
-        - Duplicates are filtered by exact node sequence.
-        - Constraints are stored in G.graph['constraints'] as node lists.
+
+    - '#S n1 n2 n3 ...' lines define subpath constraints.
+    - Duplicates are filtered by exact node sequence.
+    - Constraints are stored in G.graph['constraints'] as node lists.
     """
 
     idx = 0

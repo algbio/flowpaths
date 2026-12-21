@@ -413,6 +413,7 @@ class NodeExpandedDiGraph(nx.DiGraph):
 
         - The nodes in the expanded graph are named as 'node.0' and 'node.1', where 'node' is the name of the node in the
         original graph. 
+
         - The paths are lists of nodes in the expanded graph, where the nodes are ordered as 'nodeA.0', 'nodeA.1', 'nodeB.0', 'nodeB.1', etc.
         Meaning that we always have two nodes from the same original node in sequence.
 

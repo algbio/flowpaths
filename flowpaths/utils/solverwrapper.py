@@ -77,34 +77,35 @@ class SolverWrapper:
     ----------
     **kwargs :
         Flexible configuration. Recognised keys (all optional):
-        - ``external_solver`` (str): ``"highs"`` (default) or ``"gurobi"``.
-        - ``threads`` (int): Thread limit for solver (default: ``4``).
-        - ``time_limit`` (float): Internal solver time limit in seconds
-            (default: ``inf`` = no limit).
-        - ``use_also_custom_timeout`` (bool): If ``True`` activate an *extra*
-            signal based timeout equal to ``time_limit`` (default ``False``).
-        - ``presolve`` (str): HiGHS presolve strategy (default ``"choose"``).
-        - ``highs_run_rens`` (bool): Whether HiGHS runs its RENS heuristic
-            (default ``False``: in HiGHS 1.15.1 it can ignore the time limit).
-        - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
-            ``"false"``) - normalized to solver specific flags.
-        - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
-            applied uniformly (default ``1e-6``; must be >= 1e-9).
-        - ``optimization_sense`` (str): ``"minimize"`` or ``"maximize``
-            (default ``"minimize"``).
-        - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
-            through via ``Env.setParam`` before model creation.
-        - ``objective_cutoff`` (float): for minimization, discard every solution
-            whose objective value is larger than this value (with HiGHS, the
-            constraint objective <= cutoff is added to the model before solving,
-            for a linear objective; with Gurobi, the parameter ``Cutoff``). If no
-            solution is within the cutoff, the model status is ``kInfeasible``
-            (Gurobi's ``CUTOFF`` status is mapped to it). HiGHS' own option
-            ``objective_bound`` is not used (with highspy 1.15.1 its MIP solver
-            returned solutions above it as optimal). Default ``None`` (no
-            cutoff). The models set it on their main solver only, from the
-            optimization option ``"objective_cutoff"`` (see
-            ``objective_cutoff_solver_options`` in ``abstractpathmodeldag``).
+
+    - ``external_solver`` (str): ``"highs"`` (default) or ``"gurobi"``.
+    - ``threads`` (int): Thread limit for solver (default: ``4``).
+    - ``time_limit`` (float): Internal solver time limit in seconds
+        (default: ``inf`` = no limit).
+    - ``use_also_custom_timeout`` (bool): If ``True`` activate an *extra*
+        signal based timeout equal to ``time_limit`` (default ``False``).
+    - ``presolve`` (str): HiGHS presolve strategy (default ``"choose"``).
+    - ``highs_run_rens`` (bool): Whether HiGHS runs its RENS heuristic
+        (default ``False``: in HiGHS 1.15.1 it can ignore the time limit).
+    - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
+        ``"false"``) - normalized to solver specific flags.
+    - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
+        applied uniformly (default ``1e-6``; must be >= 1e-9).
+    - ``optimization_sense`` (str): ``"minimize"`` or ``"maximize``
+        (default ``"minimize"``).
+    - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
+        through via ``Env.setParam`` before model creation.
+    - ``objective_cutoff`` (float): for minimization, discard every solution
+        whose objective value is larger than this value (with HiGHS, the
+        constraint objective <= cutoff is added to the model before solving,
+        for a linear objective; with Gurobi, the parameter ``Cutoff``). If no
+        solution is within the cutoff, the model status is ``kInfeasible``
+        (Gurobi's ``CUTOFF`` status is mapped to it). HiGHS' own option
+        ``objective_bound`` is not used (with highspy 1.15.1 its MIP solver
+        returned solutions above it as optimal). Default ``None`` (no
+        cutoff). The models set it on their main solver only, from the
+        optimization option ``"objective_cutoff"`` (see
+        ``objective_cutoff_solver_options`` in ``abstractpathmodeldag``).
 
     Attributes
     ----------
@@ -341,9 +342,10 @@ class SolverWrapper:
             respect to existing prefixes (no prefix / super-prefix relations).
         lb, ub : float | dict | sequence, default (0, 1)
             Lower and upper bounds for created variables. Can be:
-            - scalars (applied to all indexes), or
-            - dicts mapping each index -> bound, or
-            - sequences aligned with ``indexes`` order (same length).
+
+        - scalars (applied to all indexes), or
+        - dicts mapping each index -> bound, or
+        - sequences aligned with ``indexes`` order (same length).
         var_type : {"integer", "continuous", "binary"}, default "integer"
             Variable domain type.
 
@@ -557,8 +559,9 @@ class SolverWrapper:
         This function adds constraints to model the equality: `binary_var` * `continuous_var` = `product_var`.
 
         Assumptions:
-            - `binary_var` $\in [0,1]$
-            - lb ≤ `continuous_var` ≤ ub
+
+        - `binary_var` $\in [0,1]$
+        - lb ≤ `continuous_var` ≤ ub
 
         Note:
             This works correctly also if `continuous_var` is an integer variable.
@@ -726,10 +729,9 @@ class SolverWrapper:
 
         Raises
         ------
-        ValueError
-            - If ``sense`` is invalid.
-            - If ``expr`` is quadratic and the backend is HiGHS, which cannot
-              solve mixed-integer quadratic programs (see ``supports_quadratic_objective``).
+        - ``ValueError`` if ``sense`` is invalid.
+        - ``ValueError`` if ``expr`` is quadratic and the backend is HiGHS, which cannot
+          solve mixed-integer quadratic programs (see ``supports_quadratic_objective``).
         """
 
         if sense not in ["minimize", "min", "maximize", "max"]:
@@ -767,6 +769,7 @@ class SolverWrapper:
         """Run the solver.
 
         Behaviour:
+
         - If ``time_limit`` is infinity OR ``use_also_custom_timeout`` is
             ``False`` we rely solely on the backend's time limit handling.
         - Otherwise we also arm a POSIX signal based timeout (coarse, whole
@@ -926,13 +929,14 @@ class SolverWrapper:
         """Parse a variable name and extract indices inside parentheses or brackets.
 
         Supported forms:
+
         - ``<prefix>(i,j,...)`` (HiGHS style / tuple repr)
         - ``<prefix>[i,j,...]`` (Gurobi addVars style)
         - Single-suffix names ``<prefix><i>`` are handled elsewhere.
 
-    Returns a list of raw index components as strings (quotes stripped).
-    Commas inside nested parentheses/brackets are treated as part of the
-    component, e.g. ``var((a,b))`` -> ["(a,b)"].
+        Returns a list of raw index components as strings (quotes stripped).
+        Commas inside nested parentheses/brackets are treated as part of the
+        component, e.g. ``var((a,b))`` -> ["(a,b)"].
         """
         # Try parentheses first
         match = re.match(rf"{re.escape(name_prefix)}\(\s*(.*?)\s*\)$", string)
@@ -1017,6 +1021,7 @@ class SolverWrapper:
 
         This method matches variables using one of these forms for the given
         ``name_prefix``:
+
         - Structured names: ``<prefix>(i, j, ...)`` or ``<prefix>[i, j, ...]``
         - Legacy single numeric suffix: ``<prefix>k`` or ``<prefix>_k``
         - Exact scalar variable name: ``<prefix>`` (when ``index_types`` is empty)
@@ -1225,10 +1230,12 @@ class SolverWrapper:
             `if x in [ranges[i][0], ranges[i][1]] then y = constants[i].`
 
         Assumptions:
-            - The ranges must be non-overlapping. Otherwise, if x belongs to more ranges, the solver will choose one arbitrarily.
-            - The value of x must be within the union of the ranges. Otherwise the solver will not find a feasible solution.
+
+        - The ranges must be non-overlapping. Otherwise, if x belongs to more ranges, the solver will choose one arbitrarily.
+        - The value of x must be within the union of the ranges. Otherwise the solver will not find a feasible solution.
         
         This is modeled by:
+
         - introducing binary variables z[i] with sum(z) = 1,
         - for each piece i:
                 `x >= L_i - M*(1 - z[i])`

@@ -54,6 +54,7 @@ class MinGenSet():
             A list of lists, where each inner list is made up of numbers, such that the sum of the numbers in each inner list is equal to `total`.
             That is, each inner list is a number partition of `total`.
             These constraints are imposed as:
+
             - each number in an inner list must be obtained by summing up a subset of numbers in the generating set, and
             - each number in the generating set must be used exactly once to obtain the numbers in the inner list.
 

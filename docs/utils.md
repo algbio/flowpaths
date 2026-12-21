@@ -108,6 +108,7 @@ fp.utils.draw(
 **File formats:**
 
 The function automatically saves both formats:
+
 - HTML file (interactive): `[basename].html`
 - Static image: `[basename].pdf` (or .png, .svg if specified)
 
@@ -156,6 +157,7 @@ fp.utils.configure_logging(
 ```
 
 Notes:
+
 - Levels available: `fp.utils.logging.DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL`.
 - Default level is DEBUG. If you prefer quieter output, use INFO or WARNING.
 - Internally, the package logs through its own logger; `configure_logging` sets handlers/formatters accordingly.

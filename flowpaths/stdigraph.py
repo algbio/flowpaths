@@ -153,6 +153,7 @@ class stDiGraph(AbstractSourceSinkGraph):
         parallel copy. SCC-internal expanded edges are kept as-is.
 
         Also build:
+
         - self._edge_to_parallel_first_edge: maps each original edge to the first
           edge used in this graph representation.
         - self._parallel_first_to_second_edge: for subdivided paths, maps the first
@@ -574,6 +575,7 @@ class stDiGraph(AbstractSourceSinkGraph):
 
     def compute_edge_max_reachable_value(self, flow_attr: str) -> Dict[Tuple[str, str], float]:
         """For each base edge (u,v), compute the maximum ``flow_attr`` over:
+
         - the edge (u,v) itself,
         - any edge reachable forward from v,
         - any edge whose head can reach u (i.e., backward reachability to u).
@@ -583,22 +585,23 @@ class stDiGraph(AbstractSourceSinkGraph):
 
         Returns a dict mapping each original edge (u,v) to the computed float. 
 
-        If an edge has a missing ``flow_attr'' (the source and sink edges) we treat its flow value as 0.
+        If an edge has a missing ``flow_attr`` (the source and sink edges) we treat its flow value as 0.
 
-        Examples
-        --------
-        >>> import networkx as nx
-        >>> from flowpaths.stdigraph import stDiGraph
-        >>> G = nx.DiGraph()
-        >>> G.add_edge("a", "b", flow=1)
-        >>> G.add_edge("b", "c", flow=5)
-        >>> G.add_edge("c", "a", flow=3)  # cycle among a,b,c
-        >>> G.add_edge("c", "d", flow=2)
-        >>> H = stDiGraph(G)
-        >>> res = H.compute_edge_max_reachable_value("flow")
-        >>> # Every edge can reach an edge of weight 5 within the SCC or forward
-        >>> res[("a", "b")] == 5 and res[("b", "c")] == 5 and res[("c", "a")] == 5 and res[("c", "d")] == 5
-        True
+        Example:
+
+        ```python
+        import networkx as nx
+        from flowpaths.stdigraph import stDiGraph
+        G = nx.DiGraph()
+        G.add_edge("a", "b", flow=1)
+        G.add_edge("b", "c", flow=5)
+        G.add_edge("c", "a", flow=3)  # cycle among a,b,c
+        G.add_edge("c", "d", flow=2)
+        H = stDiGraph(G)
+        res = H.compute_edge_max_reachable_value("flow")
+        # Every edge can reach an edge of weight 5 (within the SCC or forward)
+        print(res[("a", "b")], res[("c", "d")])  # 5.0 5.0
+        ```
         """
         C: nx.DiGraph = self._condensation
         mapping = C.graph["mapping"]  # original node -> condensation node (int)

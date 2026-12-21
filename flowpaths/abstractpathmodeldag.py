@@ -21,6 +21,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
     - The class is designed to be extended by other classes that model specific path-finding problems in DAGs.
     In this way, they all benefit from the variables it encodes, and the safety optimizations it provides.
+
     - The class uses our custom [SolverWrapper](solver-wrapper.md) class, which is a wrapper around the solvers HiGHS (open source) and 
     Gurobi (free with academic license). In this way, both solvers can be used interchangeably.
 
@@ -157,11 +158,13 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         - `subpath_constraints_coverage: float`, optional
             
             Coverage fraction of the subpath constraints that must be covered by some solution paths, in terms of number of edges. 
-                - Defaults to 1 (meaning that 100% of the edges of the constraint need to be covered by some solution path).
+
+            - Defaults to 1 (meaning that 100% of the edges of the constraint need to be covered by some solution path).
         
         - `subpath_constraints_coverage_length: float`, optional 
             
             Coverage fraction of the subpath constraints that must be covered by some solution paths, in terms of length of the subpath. Defaults to `None`, meaning that this is not imposed. 
+
             - If you set this constraint, you cannot set `subpath_constraints_coverage` (and its default value of 1 will be ignored).
             - If you set this constraint, you also need to set `length_attr`. If an edge has missing edge length, it gets length 1.
 
@@ -596,6 +599,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         improving the linear relaxation.
 
         The added constraints are:
+
         1) For each internal node v and path i:
            - sum_in(v, i) <= 1
            - sum_out(v, i) <= 1
@@ -1096,18 +1100,19 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         For each path/sequence i in `self.paths_to_fix` we build a protection set of edges that
         must not be fixed to 0 for layer i:
-            1) Protect all edges that appear in the path/sequence itself.
-            2) Whole path/sequence reachability: let first_node be the first node of the path/sequence
-                    and last_node the last node. Protect any edge (u,v) such that
-                        - u is reachable (forward) from last_node, OR
-                        - v can reach (backward) first_node.
-            3) Gap-bridging between consecutive edges: for every pair of consecutive
-                    edges whose endpoints do not match (a gap), let
-                        - current_last  = end node of the first edge, and
-                        - current_start = start node of the next edge.
-                    Protect any edge (u,v) such that
-                        - u is reachable (forward) from current_last, AND
-                        - v can reach (backward) current_start.
+
+        1) Protect all edges that appear in the path/sequence itself.
+        2) Whole path/sequence reachability: let first_node be the first node of the path/sequence
+                and last_node the last node. Protect any edge (u,v) such that
+                    - u is reachable (forward) from last_node, OR
+                    - v can reach (backward) first_node.
+        3) Gap-bridging between consecutive edges: for every pair of consecutive
+                edges whose endpoints do not match (a gap), let
+                    - current_last  = end node of the first edge, and
+                    - current_start = start node of the next edge.
+                Protect any edge (u,v) such that
+                    - u is reachable (forward) from current_last, AND
+                    - v can reach (backward) current_start.
 
         All remaining edges (u,v) not in the protection set are fixed to 0 in
         layer i.
@@ -1263,8 +1268,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         In the following, (i-1, i) then denotes such a pair of paths, which are not necessarily consecutive.
 
         For each consecutive free pair of paths (i-1, i) and each edge position p:
-          - tied[(p, i)] = 1 iff paths i-1 and i agree on all edges before position p
-          - diff[(p, i)] >= |x[edge_p, i] - x[edge_p, i-1]|  (unsigned difference)
+
+        - tied[(p, i)] = 1 iff paths i-1 and i agree on all edges before position p
+        - diff[(p, i)] >= |x[edge_p, i] - x[edge_p, i-1]|  (unsigned difference)
 
         tied[(0, i)] = 1, per definition, so only p = 1..m are variables.
 

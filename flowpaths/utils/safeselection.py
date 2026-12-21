@@ -22,6 +22,7 @@ DAGs; for walks, incomparable edges cannot be on one walk, so the incompatibilit
 unable to contain two "compatible" lists, which only makes the selection weaker, never unsound).
 
 Exact selection.
+
 - If every list is a contiguous path of a DAG, compatibility is the comparability graph of a partial order (SEA 2024,
   Appendix B, Lemma 11: the dependency relation between safe paths is transitive), and a maximum-weight antichain of
   this order is found by a minimum flow (weighted Dilworth), in polynomial time.

@@ -198,6 +198,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                 the maximum number of times that edge can be used within a single walk (layer).
 
                 Requirements and behavior:
+
                 - If provided, it must contain an entry for every edge in `G` (missing entries raise `ValueError`).
                 - Values should be integers ≥ 0; a value of 0 forbids the edge in any walk.
                 - When both `max_edge_repetition` and this dict are provided, the dict takes precedence per edge.
@@ -214,7 +215,8 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         - `subset_constraints_coverage: float`, optional
             
             Coverage fraction of the subset constraints that must be covered by some solution walk, in terms of number of edges. 
-                - Defaults to 1 (meaning that 100% of the edges of the constraint need to be covered by some solution walk).
+
+            - Defaults to 1 (meaning that 100% of the edges of the constraint need to be covered by some solution walk).
 
         - `subset_constraints_min_weight: float`, optional
 
@@ -818,17 +820,18 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
 
         For each walk i in `walks_to_fix` we build a protection set of edges that
         must not be fixed to 0 for layer i:
-            1) Protect all edges that appear in the walk itself.
-            2) Whole-walk reachability: let first_node be the first node of the walk
-                    and last_node the last node. Protect any edge (u,v) such that
-                        - u is reachable (forward) from last_node, OR
-                        - v can reach (backward) first_node.
-            3) Gap-bridging between consecutive edges: for every pair of consecutive, let
-                        - current_last  = end node of the first edge, and
-                        - current_start = start node of the next edge.
-                    Protect any edge (u,v) such that
-                        - u is reachable (forward) from current_last, AND
-                        - v can reach (backward) current_start.
+
+        1) Protect all edges that appear in the walk itself.
+        2) Whole-walk reachability: let first_node be the first node of the walk
+                and last_node the last node. Protect any edge (u,v) such that
+                    - u is reachable (forward) from last_node, OR
+                    - v can reach (backward) first_node.
+        3) Gap-bridging between consecutive edges: for every pair of consecutive, let
+                    - current_last  = end node of the first edge, and
+                    - current_start = start node of the next edge.
+                Protect any edge (u,v) such that
+                    - u is reachable (forward) from current_last, AND
+                    - v can reach (backward) current_start.
 
         All remaining edges (u,v) not in the protection set are fixed to 0 in
         layer i.
@@ -963,6 +966,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         - True if the subset constraints are valid, False otherwise.
 
         The method checks if the subset constraints are valid by ensuring that:
+
         - `self.subset_constraints` is a list of lists
         - each subset is a non-empty list of tuples of nodes
         - each such tuple of nodes is an edge of the graph `self.G`

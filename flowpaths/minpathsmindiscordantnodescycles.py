@@ -14,7 +14,8 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
     """
     Minimize the number of walks for k-MinDiscordantNodes on cyclic graphs.
 
-    The class wraps :class:`NumPathsOptimization` with:
+    The class wraps `NumPathsOptimization` with:
+
     - ``model_type`` fixed to ``kMinDiscordantNodesCycles``
     - ``stop_on_delta_abs`` fixed to ``0``
 
