@@ -16,7 +16,8 @@
   steps, so it does not depend on highspy internals; it also accepts a single variable or a constant, and an invalid
   sense no longer changes the model. Tests pin the no-solve and replace behaviour (`tests/test_highs_set_objective.py`).
 - `compute_inexact_flow_decomp_safe_paths` (`flowpaths/utils/safetyflowdecomp.py`): one-edge paths with lower bound 0
-  were reported safe, and an infinite upper bound gave `nan` excesses.
+  were reported safe, an infinite upper bound gave `nan` excesses, and with float bounds the excess was a float running
+  sum (an `AssertionError`, and paths of excess 0 reported safe); the excess of float bounds is now exact.
 - HiGHS MIP starts now take effect: `SolverWrapper.set_start_values` passes the start to HiGHS (`setSolution`) before
   optimizing; before, it was a no-op with HiGHS (Gurobi was not affected).
 - `kLeastAbsErrors` with `optimize_with_tight_weight_bounds=False`: the edge errors are bounded by max(f, k&middot;W - f)
