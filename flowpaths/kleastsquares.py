@@ -34,8 +34,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # (see _init_sparse_upper_bound()): off by default
     optimize_with_sparse_upper_bound = False
     sparse_upper_bound_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff", "final_solution")
-    # The uses of optimize_with_sparse_upper_bound = True
-    sparse_upper_bound_default_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff")
+    # The uses of optimize_with_sparse_upper_bound = True: all of them
+    sparse_upper_bound_default_uses = sparse_upper_bound_uses
 
     def __init__(
         self,
@@ -538,11 +538,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         - `"cutoff"`: the solver discards the solutions of objective larger than U (a row of the piecewise-linear
           objective with HiGHS, the parameter `Cutoff` with Gurobi). The optimal solutions of the model that is solved
           have objective at most U, so none is discarded.
-        - `"final_solution"` (not part of `True`): for the piecewise-linear approximation only. The solver minimizes the
-          approximation, and can return a solution that is worse, in the true objective, than its MIP start. The
-          solution of the model becomes the best, by the least-squares objective, of: the solution returned by the
-          solver, the same paths with their weights re-fitted by least squares, and the best heuristic solution (see
-          `_install_better_heuristic_solution()`).
+        - `"final_solution"`: for the piecewise-linear approximation only (no effect on the exact model). The solver
+          minimizes the approximation, and can return a solution that is worse, in the true objective, than its MIP
+          start. The solution of the model becomes the best, by the least-squares objective, of: the solution returned
+          by the solver, the same paths with their weights re-fitted by least squares, and the best heuristic solution
+          (see `_install_better_heuristic_solution()`).
 
         The option never changes the breakpoints of the piecewise-linear approximation.
         """
