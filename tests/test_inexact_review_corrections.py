@@ -275,3 +275,28 @@ def test_interval_flow_lp_within_the_time_limit(solver):
     assert model.solve()
     assert model.is_valid_solution()
     assert model.get_objective_value() == 2
+
+
+# --------------------------------------------------------------------------------------- the search limit (b7a08e1)
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_search_reaches_more_paths_than_edges(solver):
+    # The search stops at |E| + |R| paths (one witness per subpath constraint more than the paths of a flow
+    # decomposition), as MinFlowDecomp since b7a08e1: here every one of the 2^5 = 32 source-to-sink paths of 5
+    # diamonds in series (20 edges) is a constraint, so the minimum is 32 > |E|.
+    import itertools
+
+    g = nx.DiGraph()
+    for i in range(5):
+        for side in ("a", "b"):
+            g.add_edge(f"v{i}", f"{side}{i}", lb=0, ub=INF)
+            g.add_edge(f"{side}{i}", f"v{i + 1}", lb=0, ub=INF)
+    constraints = []
+    for sides in itertools.product("ab", repeat=5):
+        path = ["v0"]
+        for i, side in enumerate(sides):
+            path += [f"{side}{i}", f"v{i + 1}"]
+        constraints.append(list(zip(path[:-1], path[1:])))
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", subpath_constraints=constraints, solver_options=solver)
+    assert model.solve()
+    assert model.get_objective_value() == 32
+    assert model.is_valid_solution()
