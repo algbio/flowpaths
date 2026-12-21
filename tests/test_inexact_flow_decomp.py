@@ -72,13 +72,18 @@ CONFIGS = {
     "no_tight_bounds": {**NO_HEURISTICS, "optimize_with_tight_weight_bounds": False},
     "no_weight_sum_lowerbound": {**NO_HEURISTICS, "optimize_with_weight_sum_lowerbound": False},
     "contraction": {**NO_HEURISTICS, "optimize_with_unitig_contraction": True},
+    # the default of optimize_with_product_flow_conservation is a rule (free paths); forced on and off
     "pfc": {**NO_HEURISTICS, "optimize_with_product_flow_conservation": True},
+    "no_pfc": {**NO_HEURISTICS, "optimize_with_product_flow_conservation": False},
     "symmetry_breaking": {**NO_HEURISTICS, "optimize_with_symmetry_breaking_lexicographic_paths": True},
     "lp_tightening": {**NO_HEURISTICS, "optimize_with_lp_tightening_constraints": True},
     "no_lower_bounds": {**NO_HEURISTICS, "use_weighted_cut_lowerbound": False, "use_flow_width_lowerbound": False,
                         "use_safe_lists_lowerbound": False},
     "no_component_split": {**NO_HEURISTICS, "optimize_with_component_split": False},
     "greedy_only": {"optimize_with_catfish": False},
+    # the default of optimize_with_catfish is a rule (inexactflow.catfish_default); forced on, with and without greedy
+    "catfish_forced": {"optimize_with_catfish": True},
+    "catfish_only": {"optimize_with_greedy": False, "optimize_with_catfish": True},
 }
 
 
@@ -538,3 +543,150 @@ def test_options_on_larger_instances(solver):
             assert model.is_valid_solution()
             answers.add(len(model.get_solution()["paths"]))
         assert len(answers) == 1, (seed, answers)
+
+
+# ---------------------------------------------------------------------------------------------------- default rules
+class _FakeInstance:
+    def __init__(self, integral=True, weight_type=int, has_subpath_constraints=False):
+        self.integral, self.weight_type, self.has_subpath_constraints = integral, weight_type, has_subpath_constraints
+
+
+def test_catfish_default_rule():
+    # every branch of the default rule of optimize_with_catfish
+    rule = inexactflow.catfish_default
+    assert inexactflow.catfish_max_gap == 3
+
+    def bound(value):
+        return lambda: value
+
+    def never():
+        raise AssertionError("the lower bound is not needed here")
+
+    assert rule(_FakeInstance(integral=False), 5, never)[0] is False
+    assert rule(_FakeInstance(weight_type=float), 5, never)[0] is False
+    assert rule(_FakeInstance(), None, never) == (True, "on (no greedy decomposition)")
+    # kInexactFlowDecomp built on its own: the greedy decomposition answers
+    assert rule(_FakeInstance(), 5, never, k=5)[0] is False
+    assert rule(_FakeInstance(), 5, never, k=7)[0] is False
+    assert rule(_FakeInstance(), 5, bound(4), k=4)[0] is True
+    # the greedy decomposition meets the lower bound
+    on, reason = rule(_FakeInstance(), 5, bound(5))
+    assert on is False and "meets the lower bound 5" in reason
+    # within catfish_max_gap of the lower bound: on; above: off
+    for gap in (1, 2, 3):
+        assert rule(_FakeInstance(), 5 + gap, bound(5))[0] is True
+    on, reason = rule(_FakeInstance(), 9, bound(5))
+    assert on is False and "more than 3 above the lower bound 5" in reason
+    assert rule(_FakeInstance(), 20, bound(5))[0] is False
+    # with subpath constraints the greedy decomposition may not satisfy them: on up to the gap
+    constrained = _FakeInstance(has_subpath_constraints=True)
+    assert rule(constrained, 5, bound(5))[0] is True
+    assert rule(constrained, 5, bound(5), k=5)[0] is True
+    assert rule(constrained, 9, bound(5))[0] is False
+
+
+def _catfish_decision(model) -> str:
+    return model.solve_statistics["inexact_preprocessing"]["catfish"]["decision"]
+
+
+def _gap_instance():
+    """Intervals around a flow whose greedy decompositions have 4 paths, with lower bound 3 (and minimum 3)."""
+    G = nx.DiGraph()
+    for u, v, lb, ub in GAP_INSTANCE_EDGES:
+        G.add_edge(u, v, lb=lb, ub=ub)
+    return G
+
+
+GAP_INSTANCE_EDGES = [("0", "1", 19, 20), ("1", "3", 7, 9), ("1", "2", 8, 9), ("1", "4", 3, 4), ("3", "4", 8, 9),
+                      ("3", "6", 8, 9), ("4", "5", 7, 9), ("4", "6", 4, 5), ("5", "6", 7, 8), ("2", "3", 8, 8)]
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_catfish_default_decisions(solver, monkeypatch):
+    # greedy meets the lower bound: off by default, on if forced, off if forbidden; the same answer
+    G = nx.DiGraph()
+    G.add_edge("s", "a", lb=3, ub=5)
+    G.add_edge("a", "t", lb=3, ub=5)
+    G.add_edge("s", "t", lb=2, ub=2)
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", solver_options=solver)
+    assert model.solve() and len(model.get_solution()["paths"]) == 2
+    assert _catfish_decision(model).startswith("default: off (the greedy decomposition, 2 paths, meets the lower bound 2")
+    assert not any(method.startswith("catfish") for method in model.solve_statistics["inexact_preprocessing"]["heuristic_num_paths"])
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", optimization_options={"optimize_with_catfish": True}, solver_options=solver)
+    assert model.solve() and len(model.get_solution()["paths"]) == 2
+    assert _catfish_decision(model) == "given: on"
+    assert any(method.startswith("catfish") for method in model.solve_statistics["inexact_preprocessing"]["heuristic_num_paths"])
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", optimization_options={"optimize_with_catfish": False}, solver_options=solver)
+    assert model.solve() and _catfish_decision(model) == "given: off"
+    with pytest.raises(ValueError):
+        fp.MinInexactFlowDecomp(G, "lb", "ub", optimization_options={"optimize_with_catfish": "yes"}, solver_options=solver).solve()
+
+    # float weights: off by default
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", weight_type=float, solver_options=solver)
+    assert model.solve() and _catfish_decision(model) == "default: off (weight_type is not int)"
+
+    # the greedy decomposition is one path above the lower bound: on by default; off if the gap allowed is smaller
+    G = _gap_instance()
+    answers = set()
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", solver_options=solver)
+    assert model.solve() and model.is_valid_solution()
+    answers.add(len(model.get_solution()["paths"]))
+    assert _catfish_decision(model).startswith("default: on (the greedy decomposition has 4 paths, the lower bound is 3")
+    monkeypatch.setattr(inexactflow, "catfish_max_gap", 0)
+    model = fp.MinInexactFlowDecomp(G, "lb", "ub", solver_options=solver)
+    assert model.solve() and model.is_valid_solution()
+    answers.add(len(model.get_solution()["paths"]))
+    assert _catfish_decision(model).startswith("default: off (the greedy decomposition has 4 paths, more than 0 above the lower bound 3")
+    assert not any(method.startswith("catfish") for method in model.solve_statistics["inexact_preprocessing"]["heuristic_num_paths"])
+    monkeypatch.undo()
+    for options in ({"optimize_with_catfish": True}, {"optimize_with_catfish": False}, dict(NO_HEURISTICS)):
+        model = fp.MinInexactFlowDecomp(G, "lb", "ub", optimization_options=options, solver_options=solver)
+        assert model.solve() and model.is_valid_solution()
+        answers.add(len(model.get_solution()["paths"]))
+    assert answers == {3}
+
+    # kInexactFlowDecomp on its own: the greedy decomposition has at most k paths
+    kmodel = fp.kInexactFlowDecomp(G, "lb", "ub", k=4, solver_options=solver)
+    assert kmodel.solve() and kmodel.is_valid_solution()
+    assert _catfish_decision(kmodel).startswith("default: off (the greedy decomposition has 4 <= k = 4 paths)")
+    kmodel = fp.kInexactFlowDecomp(G, "lb", "ub", k=3, solver_options=solver)
+    assert kmodel.solve() and kmodel.is_valid_solution()
+    assert _catfish_decision(kmodel).startswith("default: on")
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_product_flow_conservation_default_rule(solver):
+    # on iff at least 2 of the k paths have no safe list fixed to them
+    assert fp.kInexactFlowDecomp.product_flow_conservation_min_free_paths == 2
+    G = nx.DiGraph()
+    G.add_edge("s", "a", lb=4, ub=9)
+    G.add_edge("a", "b", lb=4, ub=9)
+    G.add_edge("a", "c", lb=0, ub=9)
+    G.add_edge("b", "t", lb=4, ub=9)
+    G.add_edge("c", "t", lb=0, ub=9)
+
+    def model_for(k, **options):
+        model = fp.kInexactFlowDecomp(G, "lb", "ub", k=k, optimization_options={**NO_HEURISTICS, **options},
+                                      solver_options=solver)
+        assert model.solve() and model.is_valid_solution()
+        return model
+
+    # one safe list (through the edges with lb > 0) is fixed to one path
+    for k, expected in ((1, "off (0 of the k = 1 paths"), (2, "off (1 of the k = 2 paths"), (3, "on (2 of the k = 3 paths"),
+                        (4, "on (3 of the k = 4 paths")):
+        model = model_for(k)
+        assert len(model.paths_to_fix) == 1
+        decision = model.solve_statistics["product_flow_conservation"]
+        assert decision.startswith("default: kInexactFlowDecomp: " + expected), decision
+        assert model.optimize_with_product_flow_conservation == expected.startswith("on")
+        assert ("optimize_with_product_flow_conservation" in model.solve_statistics["optimizations_applied"]) == expected.startswith("on")
+    # forced values override the rule
+    model = model_for(1, optimize_with_product_flow_conservation=True)
+    assert model.solve_statistics["product_flow_conservation"] == "given: on"
+    model = model_for(4, optimize_with_product_flow_conservation=False)
+    assert model.solve_statistics["product_flow_conservation"] == "given: off"
+    # without safe lists every path is free
+    model = model_for(2, optimize_with_safe_sequences=False, optimize_with_flow_safe_paths=False)
+    assert len(model.paths_to_fix) == 0
+    assert model.solve_statistics["product_flow_conservation"].startswith("default: kInexactFlowDecomp: on (2 of the k = 2 paths")
+

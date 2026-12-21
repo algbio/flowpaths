@@ -28,10 +28,9 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     optimize_with_flow_safe_paths = True
     optimize_with_exact_flow_delegation = True
     optimize_with_weight_sum_lowerbound = True
-    # The product flow conservation rows are valid inequalities here too (exact), but off by default, as for
-    # kFlowDecomp: on the 20 hardest graphs of the SEA 2024 inexact dataset (60 s, 1 thread), the time ratio with/without
-    # was 0.88 (HiGHS, geometric mean) and 1.24 (Gurobi); see docs/k-inexact-flow-decomposition.md
-    product_flow_conservation_default = False
+    # The product flow conservation rows are valid inequalities here too (exact). Default rule
+    # (_product_flow_conservation_default): on iff at least this many of the k paths have no safe list fixed to them
+    product_flow_conservation_min_free_paths = 2
 
     def __init__(
         self,
@@ -153,7 +152,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
             instance = inexactflow.prepare_instance(
                 self.G_internal, lowerbound_attr, upperbound_attr, edges_to_ignore_internal, weight_type,
                 subpath_constraints_internal, options, self.solver_options, length_attr=length_attr,
-                compute_decompositions=not self.minimize_total_weight)
+                compute_decompositions=not self.minimize_total_weight, k=k)
         self.instance = instance
 
         self.solve_statistics = {"inexact_preprocessing": dict(instance.statistics)}
@@ -392,6 +391,28 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self.minimize_total_weight:
             self.solver.set_objective(
                 self.solver.quicksum(self.path_weights_vars[i] for i in range(self.k)), sense="minimize")
+
+    def _product_flow_conservation_default(self) -> tuple:
+        """
+        The default of `optimize_with_product_flow_conservation` (see `flowpaths/utils/productflowconservation.py`): on
+        iff at least `product_flow_conservation_min_free_paths` (2) of the `k` paths are *free*, i.e. have no safe list
+        fixed to them (`k` minus the number of safe lists fixed to distinct paths, `paths_to_fix`).
+
+        A path with a safe list fixed has most of its edge variables fixed (the list, and the edges that no path
+        through it can use), so its products are nearly determined by its weight and the rows add little; they pay off
+        on the free paths. On the development half of the benchmark of `docs/solver-options-optimizations.md`
+        (Section 2.2c; 162 instances, 60 s, two runs), the time ratio with / without the rows was 1.05-1.07 (Gurobi)
+        and 0.99-1.02 (HiGHS) on the 85 instances without a free path (and the rows cost 17-20% more model building
+        time), 1.04-1.06 / 0.95-1.04 with one free path, 0.89-0.93 / 0.99-1.04 with two, and 0.68-0.71 / 0.91-0.99
+        with three or more (shifted geometric means). The effect on one instance is reproducible for a solver, but
+        not correlated between the two solvers.
+        """
+        fixed = len(getattr(self, "paths_to_fix", None) or [])
+        free = self.k - fixed
+        threshold = kInexactFlowDecomp.product_flow_conservation_min_free_paths
+        on = free >= threshold
+        return on, (f"kInexactFlowDecomp: {'on' if on else 'off'} ({max(free, 0)} of the k = {self.k} paths have no "
+                    f"safe list fixed, {'at least' if on else 'fewer than'} {threshold})")
 
     # ------------------------------------------------------------------ solving and solutions
     def solve(self) -> bool:

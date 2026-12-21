@@ -291,7 +291,9 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     def _solve_loop(self) -> bool:
         instance = self.instance
         # The heuristic decompositions (upper bounds), within the time limit of solve()
-        inexactflow.compute_heuristic_decompositions(instance, self.optimization_options, self.time_limit)
+        inexactflow.compute_heuristic_decompositions(
+            instance, self.optimization_options, self.time_limit,
+            tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
         lowerbound = max(1, self.get_lowerbound_k())
         incumbent = self._incumbent()
         # A minimum decomposition has at most |E| paths without constraints (the paths of positive weight of a flow

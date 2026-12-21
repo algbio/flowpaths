@@ -32,6 +32,8 @@ with `lb <= f <= ub`, and every such flow is decomposable. All the reductions be
 6. **Heuristic decompositions** (`optimize_with_greedy`, `optimize_with_catfish`): two feasible flows (minimum value,
    minimum total flow) are decomposed by the greedy (maximum bottleneck) and, for
    integral flows, by Catfish. Every such decomposition is a solution (an upper bound on the minimum number of paths).
+   By default (`optimize_with_catfish` not given, or `None`), Catfish runs only when it can plausibly give the answer:
+   see `catfish_default()`.
 7. **Inexact flow-safe paths** (`optimize_with_flow_safe_paths`, default True): the paths whose *inexact excess* is
    positive, forwards (`lb(e_1)` minus the upper bounds of the edges leaving the internal nodes outside the path) or
    backwards (`lb(e_m)` minus those entering them); see `safetyflowdecomp.compute_inexact_flow_decomp_safe_paths`
@@ -96,6 +98,7 @@ class InexactFlowInstance:
         self.decompositions = []
         self.decompositions_computed = False
         self.safe_paths = []
+        self.has_subpath_constraints = False
         self.statistics = {}
         self.pruned_edges = set()
         self._lower_bound = None
@@ -130,6 +133,7 @@ def prepare_instance(
     length_attr: str = None,
     compute_decompositions: bool = True,
     compute_safe_paths: bool = True,
+    k: int = None,
 ) -> InexactFlowInstance:
     """
     Builds the `InexactFlowInstance` of the input (see the module documentation).
@@ -144,6 +148,7 @@ def prepare_instance(
     instance = InexactFlowInstance()
     instance.G_internal = G_internal
     instance.weight_type = weight_type
+    instance.has_subpath_constraints = len(subpath_constraints or []) > 0
     stats = instance.statistics
     edges_to_ignore = set(edges_to_ignore or [])
 
@@ -236,7 +241,8 @@ def prepare_instance(
 
     # 6. Heuristic decompositions
     if compute_decompositions:
-        compute_heuristic_decompositions(instance, options, solver_options.get("time_limit", sw.SolverWrapper.time_limit))
+        compute_heuristic_decompositions(instance, options, solver_options.get("time_limit", sw.SolverWrapper.time_limit),
+                                         tolerance=tolerance, k=k)
 
     # 7. Inexact flow-safe paths
     on, prefix = _decision(optimization_options.get("optimize_with_flow_safe_paths"), True)
@@ -422,45 +428,97 @@ def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = 
 
 # Catfish runs within at most this fraction of the time limit (and catfish_time_limit seconds)
 catfish_time_fraction = 0.1
+# The default rule of optimize_with_catfish (see catfish_default): Catfish runs only if the best greedy decomposition
+# has at most this many paths more than the lower bound
+catfish_max_gap = 3
 
 
-def compute_heuristic_decompositions(instance: InexactFlowInstance, options: dict, time_limit: float = INF):
+def catfish_default(instance: InexactFlowInstance, greedy_num_paths, lowerbound, k: int = None) -> tuple:
+    """
+    The default rule of `optimize_with_catfish` (the option not given, or `None`), as `(on, reason)`. `greedy_num_paths`
+    is the number of paths of the best valid greedy decomposition (`None`: no greedy decomposition), `lowerbound` a
+    function returning `lower_bound()` of the instance (called only when needed), `k` the number of paths of a
+    `kInexactFlowDecomp` model built on its own (`None` for `MinInexactFlowDecomp`).
+
+    A heuristic decomposition is used only as a solution: by `kInexactFlowDecomp` if it has at most `k` paths, by
+    `MinInexactFlowDecomp` when the search over the number of paths reaches its number of paths. Catfish costs much
+    more than the greedy decomposition (it is the larger part of the time before the first (M)ILP), so by default it
+    runs only when it can plausibly give a solution that the greedy one does not:
+
+    - integral data and integer weights (as before; with float weights or fractional data: off);
+    - not if the greedy decomposition already answers: it has at most `k` paths (`kInexactFlowDecomp`), or as many
+      paths as the lower bound (then it is a minimum decomposition; with subpath constraints the greedy decomposition
+      may not satisfy them, so this case stays on);
+    - not if the greedy decomposition has more than `catfish_max_gap` (3) paths above the lower bound: the minimum is
+      then found by the (M)ILPs well before the search reaches a Catfish decomposition. On the 1,821 screened benchmark
+      instances outside the held-out graphs (notes of the benchmark: docs/solver-options-optimizations.md, Section
+      2.2c), Catfish gave the answer 29 times, always with a gap of at most 3, and never on the 316 instances with a
+      gap of at least 4, which spend most of the heuristic time.
+
+    Without a greedy decomposition (`optimize_with_greedy` False), Catfish is on.
+    """
+    if not instance.integral:
+        return False, "off (fractional data)"
+    if instance.weight_type != int:
+        return False, "off (weight_type is not int)"
+    if greedy_num_paths is None:
+        return True, "on (no greedy decomposition)"
+    if k is not None and greedy_num_paths <= k and not instance.has_subpath_constraints:
+        return False, f"off (the greedy decomposition has {greedy_num_paths} <= k = {k} paths)"
+    bound = lowerbound()
+    gap = greedy_num_paths - bound
+    if gap <= 0 and not instance.has_subpath_constraints:
+        return False, f"off (the greedy decomposition, {greedy_num_paths} paths, meets the lower bound {bound})"
+    if gap > catfish_max_gap:
+        return False, (f"off (the greedy decomposition has {greedy_num_paths} paths, more than {catfish_max_gap} "
+                       f"above the lower bound {bound})")
+    return True, f"on (the greedy decomposition has {greedy_num_paths} paths, the lower bound is {bound})"
+
+
+def compute_heuristic_decompositions(instance: InexactFlowInstance, options: dict, time_limit: float = INF,
+                                     tolerance: float = None, k: int = None):
     """
     The heuristic decompositions of a few feasible flows (see the module documentation, step 6), stored in
     `instance.decompositions` (sorted by number of paths). Catfish runs within `catfish_time_limit` seconds (default 5)
-    and `catfish_time_fraction` of `time_limit`.
+    and `catfish_time_fraction` of `time_limit`; whether it runs by default is decided by `catfish_default()`
+    (`tolerance`: that of `lower_bound()`; `k`: of a `kInexactFlowDecomp` model built on its own).
     """
     if instance.decompositions_computed or not instance.is_feasible():
         return
     start = time.perf_counter()
     stG = stdag.stDAG(instance.G_work)
-    _compute_decompositions(instance, stG, options, time_limit)
+    _compute_decompositions(instance, stG, options, time_limit,
+                            sw.SolverWrapper.tolerance if tolerance is None else tolerance, k)
     instance.decompositions_computed = True
     instance.statistics["heuristic_time"] = time.perf_counter() - start
 
 
-def _compute_decompositions(instance: InexactFlowInstance, stG, options: dict, time_limit: float):
+def _compute_decompositions(instance: InexactFlowInstance, stG, options: dict, time_limit: float, tolerance: float,
+                            k: int = None):
     stats = instance.statistics
     use_greedy, prefix = _decision(options.get("optimize_with_greedy"), True)
     catfish_option = options.get("optimize_with_catfish", None)
-    use_catfish = (instance.integral and instance.weight_type == int) if catfish_option is None else bool(catfish_option)
-    use_catfish = use_catfish and instance.integral
+    if catfish_option not in (None, True, False):
+        utils.logger.error(f"{__name__}: optimize_with_catfish must be None, True or False, not {catfish_option!r}")
+        raise ValueError(f"optimize_with_catfish must be None, True or False, not {catfish_option!r}")
     stats["greedy"] = {"decision": f"{prefix}: {'on' if use_greedy else 'off'}"}
-    stats["catfish"] = {"decision": f"{'default' if catfish_option is None else 'given'}: "
-                                    f"{'on' if use_catfish else ('off (fractional data)' if not instance.integral else 'off')}"}
-    if not use_greedy and not use_catfish:
-        return
+    if catfish_option is False:
+        stats["catfish"] = {"decision": "given: off"}
+    if not use_greedy:
+        # Nothing to compute if Catfish is off too (given, or by the part of its default rule that needs no greedy)
+        if catfish_option is None and not catfish_default(instance, None, None)[0]:
+            stats["catfish"] = {"decision": "default: " + catfish_default(instance, None, None)[1]}
+            return
+        if catfish_option is False:
+            return
     flows = [("min_value", instance.feasible_flow)]
     # (the flow minimizing the flow on the optional edges, as Heuristic 1 of the paper, was rarely better)
     for cost in ("total",):
         result = interval_flow(stG, instance.integral, cost=cost)
         if result is not None:
             flows.append((cost, {e: x for e, x in result[1].items()}))
-    catfish_time_limit = options.get("catfish_time_limit", 5)
-    if time_limit != INF:
-        catfish_time_limit = min(catfish_time_limit, catfish_time_fraction * time_limit)
-    catfish_deadline = time.perf_counter() + catfish_time_limit
     seen = set()
+    graphs = []
     for name, flow in flows:
         flow = {e: x for e, x in flow.items() if instance.G_work.has_edge(*e)}
         key = tuple(sorted((str(e), round(x, 9)) for e, x in flow.items()))
@@ -471,12 +529,33 @@ def _compute_decompositions(instance: InexactFlowInstance, stG, options: dict, t
         H.add_nodes_from(instance.G_work.nodes())
         for (u, v), x in flow.items():
             H.add_edge(u, v, **{FLOW_ATTR: x})
-        if use_greedy:
+        graphs.append((name, H))
+    # The greedy decompositions (only those that are valid solutions of the intervals)
+    if use_greedy:
+        for name, H in graphs:
             paths, weights = _greedy_decomposition(H, stG)
-            if paths is not None:
+            if paths is not None and is_valid_decomposition(instance, paths, weights):
                 instance.decompositions.append((f"greedy_{name}", paths, weights))
-        if use_catfish and H.number_of_edges() > 0:
-            from flowpaths.utils import catfishheuristic
+    # Catfish: given, or the default rule
+    if catfish_option is None:
+        greedy_num_paths = min((len(d[1]) for d in instance.decompositions), default=None)
+        use_catfish, reason = catfish_default(
+            instance, greedy_num_paths, lambda: lower_bound(instance, options, tolerance), k)
+        stats["catfish"] = {"decision": f"default: {reason}"}
+    elif catfish_option:
+        use_catfish = instance.integral
+        stats["catfish"] = {"decision": f"given: {'on' if use_catfish else 'off (fractional data)'}"}
+    else:
+        use_catfish = False
+    if use_catfish:
+        from flowpaths.utils import catfishheuristic
+        catfish_time_limit = options.get("catfish_time_limit", 5)
+        if time_limit != INF:
+            catfish_time_limit = min(catfish_time_limit, catfish_time_fraction * time_limit)
+        catfish_deadline = time.perf_counter() + catfish_time_limit
+        for name, H in graphs:
+            if H.number_of_edges() == 0:
+                continue
             try:
                 remaining = catfish_deadline - time.perf_counter()
                 if remaining <= 0:
@@ -484,11 +563,11 @@ def _compute_decompositions(instance: InexactFlowInstance, stG, options: dict, t
                 model = catfishheuristic.CatfishModel(H, FLOW_ATTR, time_limit=remaining)
                 if model.solve():
                     solution = model.get_solution()
-                    instance.decompositions.append((f"catfish_{name}", solution["paths"], solution["weights"]))
+                    if is_valid_decomposition(instance, solution["paths"], solution["weights"]):
+                        instance.decompositions.append((f"catfish_{name}", solution["paths"], solution["weights"]))
             except ValueError as error:
                 utils.logger.debug(f"{__name__}: catfish not applicable: {error}")
-    # Only the decompositions that are valid solutions of the intervals
-    instance.decompositions = [d for d in instance.decompositions if is_valid_decomposition(instance, d[1], d[2])]
+    # (stable: among decompositions with the same number of paths, the greedy ones first, then by flow)
     instance.decompositions.sort(key=lambda d: len(d[1]))
     stats["heuristic_num_paths"] = {d[0]: len(d[1]) for d in instance.decompositions}
 

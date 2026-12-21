@@ -36,7 +36,10 @@
   `optimize_with_zero_edge_pruning`, `optimize_with_exact_flow_delegation` (to `kFlowDecomp` / `MinFlowDecomp` when
   lb = ub everywhere), `optimize_with_weight_sum_lowerbound`, inexact flow-safe paths (`optimize_with_flow_safe_paths`),
   greedy / catfish upper bounds, weighted-cut / flow-width / safe-lists lower bounds and the component split, adapted
-  to intervals (all default on).
+  to intervals (all default on). Two options have a default rule when not given (Section 2.2c of the documentation;
+  `True` / `False` force them, the decisions are in `solve_statistics`): `optimize_with_catfish` (only if the greedy
+  decomposition is 1 to 3 paths above the lower bound) and `optimize_with_product_flow_conservation` (on iff at least
+  2 of the k paths have no safe list fixed to them).
 - `optimize_with_constraint_closure` (`MinPathsMinDiscordantNodes`): implied subsequence constraints are removed, the
   others replaced by their closures (dominator-based).
 - `optimize_with_constraint_gap_filling` (all models on DAGs): gaps of subpath constraints with a unique bridge are

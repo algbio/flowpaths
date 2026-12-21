@@ -169,6 +169,21 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"optimize_with_flow_safe_paths"` | `True` | Fixes the inexact flow-safe paths (Khan et al., RECOMB 2022) as safe lists. |
 | `"optimize_with_weight_sum_lowerbound"` | `True` | Adds the valid inequality: the sum of the path weights is at least the minimum value of a flow within the intervals. |
 
+*Default rules.* Two options are decided per instance when they are not given (or are `None`); `True` / `False` always override the rule, and the decision is recorded in `solve_statistics`. All the other options are on (product flow conservation aside, they were measured to help or to be neutral), with fixed defaults.
+
+| Option | Rule when not given | Recorded in |
+|---|---|---|
+| `"optimize_with_catfish"` | Catfish runs only with integral data and integer weights, and only if the best greedy decomposition has 1 to 3 paths more than the lower bound (`flowpaths.utils.inexactflow.catfish_default`, `catfish_max_gap = 3`). If the greedy decomposition meets the lower bound it is already a minimum decomposition (with subpath constraints, which the greedy decomposition may violate, Catfish still runs); if it is more than 3 paths above, the (M)ILPs find the minimum before the search reaches a heuristic decomposition. `kInexactFlowDecomp` built on its own also skips Catfish when the greedy decomposition has at most k paths. | `solve_statistics["inexact_preprocessing"]["catfish"]["decision"]` |
+| `"optimize_with_product_flow_conservation"` (Section 2.5) | On iff at least 2 of the k paths of the `kInexactFlowDecomp` model are *free*, that is, have no safe list fixed to them (`kInexactFlowDecomp.product_flow_conservation_min_free_paths = 2`). A path with a fixed safe list has most of its edge variables fixed, and the rows only cost there. | `solve_statistics["product_flow_conservation"]` of the `kInexactFlowDecomp` model |
+
+The rules were derived on the development half of a benchmark of 320 inexact instances (80 graphs of the inexact dataset of Grigorjew et al., SEA 2024, and intervals of several kinds around the exact flows of IsoQuant, Catfish, RefSim and StringTie graphs, some with subpath constraints or node intervals; split by graph), `MinInexactFlowDecomp` with integer weights, 60 s, 1 thread, HiGHS and Gurobi, by switching every option off (or on) in turn, and validated on the other half. On the development half (162 instances; shifted geometric mean of the time with shift 1 s; first HiGHS, then Gurobi):
+
+- everything off is 13.3 and 7.9 times slower than the defaults (69 and 109 instances solved instead of 153 and 154);
+- switching off one option costs: the exact safe-list selection `"incompatible_lex"` 1.63 and 1.57, the inexact flow-safe paths 1.22 and 1.33, the interval tightening 1.12 and 1.16, the safe zero edges 1.15 and 1.09, the unitig contraction 1.14 and 1.05, the subpath constraints as safe sequences 1.07 and 1.05, the component split 1.05 and 1.03; the others (the lower bounds, the tight weight bounds, the weight-sum inequality, the greedy decomposition, the zero-edge pruning, the gap filling) are within 2% of the defaults, as are the symmetry breaking, the LP tightening constraints and safe paths instead of safe sequences, which stay off (a second run of the defaults is within 1%);
+- Catfish everywhere costs 2% and 8% (it is most of the time before the first (M)ILP), and gave the answer on 3 instances; on 1,821 screened instances it gave the answer 29 times, always with the greedy decomposition at most 3 paths above the lower bound (never on the 316 instances with a larger gap);
+- the product flow conservation rows change the time by 0.99&ndash;1.02 and 1.05&ndash;1.07 on the 85 instances without a free path, by 0.95&ndash;1.04 and 1.04&ndash;1.06 with one free path, 0.99&ndash;1.04 and 0.89&ndash;0.93 with two, and 0.91&ndash;0.99 and 0.68&ndash;0.71 with three or more (two runs each). Their effect on a given instance is reproducible for one solver, but not correlated between the two solvers; solving first without them and adding them after a few seconds was slower than either choice;
+- the delegation of exact flows stays on: on 55 exact flows (lower bound = upper bound) `MinFlowDecomp` solved one more instance with Gurobi and was faster on the hard ones, although its lower and upper bounds cost about 1 s more than the search of `MinInexactFlowDecomp` on the instances of medium size (time ratio without the delegation 0.78 and 0.92). Returning at once a heuristic decomposition that meets the lower bound, before the delegation, was tried and rejected (it only fired where both ways take a few milliseconds).
+
 ### 2.3 Models on graphs with cycles
 
 These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so they apply to all models on graphs with cycles: `kFlowDecompCycles`, `MinFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`, `kMinPathErrorCycles`, `kMinDiscordantNodesCycles`, `MinPathsMinDiscordantNodesCycles`, `kPathCoverCycles` and `MinPathCoverCycles`. Independently of these options, an edge not inside a strongly connected component can be used at most once by a walk.
@@ -235,6 +250,8 @@ flow; e.g. the LP bound of `kLeastAbsErrors` is at least the distance from $f$ t
 - for `kMinPathError`: **on only if k > width**, where the width is that of the edges that the paths must cover (not
   ignored, with non-zero flow; without the subpath constraints). With k = width the paths are nearly forced, and the
   rows did not pay off; with more paths than the width, they tighten the LP relaxation of the weights and the slacks;
+- for `kInexactFlowDecomp` (and thus `MinInexactFlowDecomp`): **on only if at least 2 of the k paths have no safe
+  list fixed to them** (Section 2.2c);
 - **off** for the other models (`kFlowDecomp`, `MinFlowDecomp`, `kFlowDecompCycles`, `MinFlowDecompCycles`,
   `kMinPathErrorCycles`, `kMinDiscordantNodes(Cycles)`, `MinPathsMinDiscordantNodes(Cycles)`), where it was neutral or
   slower in our experiments; the path covers have no weights.
