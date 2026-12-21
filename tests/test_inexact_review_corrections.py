@@ -76,3 +76,42 @@ def test_integer_weights_large_tightened_intervals(solver):
     assert model.solve()
     assert sorted(model.get_solution()["weights"]) == [1, 1_000_000_000]
     assert model.is_valid_solution(tolerance=1e-9)
+
+
+# ------------------------------------------------------------------------------- heuristic decompositions as answers
+def _residual_graph(unit):
+    # The minimum-value flow (and the minimum-total one) is unique: f(a, b) = unit. The greedy decomposition takes
+    # s-a-t and s2-b-t with weight B, which leaves `unit` on (s, a), (a, b), (b, t); a relative margin of 1e-9 dropped
+    # it (it is at most 1e-9 * B), and the validity check accepted the decomposition, `unit` below two lower bounds.
+    B = 1_000_000_000
+    return graph(("s", "a", B + unit, B + unit), ("a", "t", B, B + unit), ("a", "b", 0, unit),
+                 ("s2", "b", B, B + unit), ("b", "t", B + unit, B + unit))
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("weight_type,unit", [(int, 1), (float, 0.25), (float, 1.0)])
+def test_heuristic_decomposition_explains_the_intervals_exactly(solver, weight_type, unit):
+    g = _residual_graph(unit)
+    tolerance = 1e-9 if weight_type == int else 1e-3
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=weight_type, solver_options=solver)
+    assert model.solve()
+    assert model.is_valid_solution(tolerance=tolerance)
+    assert model.get_objective_value() == 2
+    for k in (2, 3):
+        model = fp.kInexactFlowDecomp(g, "lb", "ub", k=k, weight_type=weight_type, solver_options=solver)
+        assert model.solve()
+        assert model.is_valid_solution(tolerance=tolerance)
+
+
+def test_greedy_decomposition_is_exact():
+    from flowpaths.utils import inexactflow
+
+    g = _residual_graph(1)
+    instance = inexactflow.prepare_instance(g, "lb", "ub", [], int, [], {}, {})
+    assert instance.decompositions
+    for _, paths, weights in instance.decompositions:
+        assert inexactflow.is_valid_decomposition(instance, paths, weights)
+        assert sorted(weights) == [1, 1_000_000_000, 1_000_000_000]
+    # one unit below a lower bound of 1e9 is not a solution
+    assert not inexactflow.is_valid_decomposition(instance, [["s", "a", "t"], ["s2", "b", "t"]],
+                                                  [1_000_000_000, 1_000_000_000])

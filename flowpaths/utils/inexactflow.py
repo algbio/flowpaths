@@ -585,16 +585,21 @@ def _greedy_decomposition(H: nx.DiGraph, stG) -> tuple:
     sinks = {v for v in stG.predecessors(stG.sink)}
     G = nx.DiGraph()
     G.add_nodes_from(H.nodes())
-    G.add_edges_from((u, v, d) for u, v, d in H.edges(data=True) if d[FLOW_ATTR] > 0)
+    G.add_edges_from((u, v, dict(d)) for u, v, d in H.edges(data=True) if d[FLOW_ATTR] > 0)
+    # A residual is dropped only if it is the rounding of the subtractions (none for integer flows): a relative margin
+    # dropped one unit at 1e9, and the decomposition then explained less than the flow
+    exact = all(isinstance(d[FLOW_ATTR], int) for _, _, d in G.edges(data=True))
+    largest = max((d[FLOW_ATTR] for _, _, d in G.edges(data=True)), default=0)
     paths, weights = [], []
     for _ in range(H.number_of_edges() + 1):
         # The widest path from a source to a sink
         best, path = _max_bottleneck_st_path(G, sources, sinks)
         if path is None or best <= 0:
             break
+        roundoff = 0 if exact else (len(paths) + 1) * math.ulp(largest)
         for e in zip(path[:-1], path[1:]):
             G.edges[e][FLOW_ATTR] -= best
-            if G.edges[e][FLOW_ATTR] <= _relative_eps(best):
+            if G.edges[e][FLOW_ATTR] <= roundoff:
                 G.remove_edge(*e)
         paths.append(path)
         weights.append(best)
@@ -627,10 +632,17 @@ def _max_bottleneck_st_path(G: nx.DiGraph, sources: set, sinks: set) -> tuple:
     return best[end], list(reversed(path))
 
 
-def is_valid_decomposition(instance: InexactFlowInstance, paths: list, weights: list, tolerance: float = 1e-9) -> bool:
-    """Whether `paths` (lists of nodes of `G_work`, from a source to a sink of the input graph) with `weights` explain
-    every interval of `G_work`."""
+def is_valid_decomposition(instance: InexactFlowInstance, paths: list, weights: list) -> bool:
+    """
+    Whether `paths` (lists of nodes of `G_work`, from a source to a sink of the input graph) with `weights` explain
+    every interval of `G_work`. Such a decomposition is returned without an (M)ILP, so the intervals must hold exactly:
+    with integer weights, exactly; with float weights, up to the rounding of the float sums, `2 (n - 1)` units in the
+    last place of the largest value for `n` paths (as the zero-loss certificate of `flowpaths/utils/exactflow.py`). A
+    relative margin of `1e-9` accepted a decomposition one unit below a lower bound of `1e9`.
+    """
     G = instance.G_work
+    if instance.weight_type == int and any(w != int(w) for w in weights):
+        return False
     explained = {e: 0 for e in G.edges()}
     for path, weight in zip(paths, weights):
         if len(path) < 2 or weight < 0:
@@ -641,12 +653,16 @@ def is_valid_decomposition(instance: InexactFlowInstance, paths: list, weights: 
             if e not in explained:
                 return False
             explained[e] += weight
+    roundoff = 0
+    if instance.weight_type != int and len(paths) > 1:
+        largest = max([abs(value) for value in explained.values()]
+                      + [abs(d[LB_ATTR]) for _, _, d in G.edges(data=True)]
+                      + [abs(d[UB_ATTR]) for _, _, d in G.edges(data=True) if d[UB_ATTR] != INF], default=0)
+        roundoff = 2 * (len(paths) - 1) * math.ulp(largest)
     for (u, v), value in explained.items():
         lb, ub = G.edges[u, v][LB_ATTR], G.edges[u, v][UB_ATTR]
-        if value < lb - tolerance * max(1, lb) or value > ub + tolerance * max(1, value):
+        if value < lb - roundoff or value > ub + roundoff:
             return False
-    if instance.weight_type == int and any(w != int(w) for w in weights):
-        return False
     return True
 
 
