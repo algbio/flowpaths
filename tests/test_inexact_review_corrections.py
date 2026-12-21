@@ -242,6 +242,36 @@ def test_zero_weight_witness_of_a_zero_minimum_weight_constraint(solver, options
         assert model.is_valid_solution()
 
 
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("options", [{}, NO_HEURISTICS, {"optimize_with_exact_flow_delegation": False,
+                                                          "optimize_with_component_split": False}],
+                         ids=["default", "no_heuristics", "no_delegation_no_split"])
+@pytest.mark.parametrize("case", list(_WITNESS_CASES), ids=list(_WITNESS_CASES))
+def test_k_model_keeps_zero_weight_witnesses_when_removing_empty_paths(solver, options, case):
+    # get_solution(remove_empty_paths=True) removed every path of weight 0, also the only witness of a constraint
+    edges, constraints, k, weights = _WITNESS_CASES[case]
+    g = graph(*edges)
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=k + 1, subpath_constraints=constraints,
+                                  subpath_constraints_min_weight=0, optimization_options=options,
+                                  solver_options=solver)
+    assert model.solve()
+    full = model.get_solution()
+    reduced = model.get_solution(remove_empty_paths=True)
+    assert len(reduced["paths"]) == len(reduced["weights"]) <= len(full["paths"])
+    # every constraint is still covered by a path of the reduced solution
+    for constraint in constraints:
+        assert any(all(any(p[j] == u and p[j + 1] == v for j in range(len(p) - 1)) for u, v in constraint)
+                   for p in reduced["paths"])
+    # the positive weights are all kept, and at most one zero-weight path per constraint
+    assert sorted(w for w in reduced["weights"] if w > 0) == sorted(w for w in full["weights"] if w > 0)
+    assert sum(1 for w in reduced["weights"] if w == 0) <= len(constraints)
+    # with the default minimum weight nothing of weight 0 is kept
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=k + 1, subpath_constraints=constraints,
+                                  optimization_options=options, solver_options=solver)
+    if model.solve():
+        assert all(w > 0 for w in model.get_solution(remove_empty_paths=True)["weights"])
+
+
 # ----------------------------------------------------------------------------------------- raw solver status
 @pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
 @pytest.mark.parametrize("case", ["greedy", "all_lower_bounds_zero", "delegation", "milp", "infeasible"])

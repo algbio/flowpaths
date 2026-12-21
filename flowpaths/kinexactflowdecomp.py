@@ -474,7 +474,8 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     def get_solution(self, remove_empty_paths: bool = False):
         """
         Retrieves the solution: a dict with the `k` paths (key `"paths"`, lists of nodes) and their weights (key
-        `"weights"`). With `remove_empty_paths`, the paths of weight 0 are removed.
+        `"weights"`). With `remove_empty_paths`, the paths of weight 0 are removed, except, with
+        `subpath_constraints_min_weight=0`, those needed as the only witness of a subpath constraint.
 
         Raises
         ------
@@ -499,6 +500,18 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
                 self._solution = {"paths": paths, "weights": weights}
         if remove_empty_paths:
             keep = [i for i, w in enumerate(self._solution["weights"]) if w > 0 and len(self._solution["paths"][i]) > 0]
+            if len(self.input_subpath_constraints) > 0 and self._min_weight() == 0:
+                # With subpath_constraints_min_weight=0 a path of weight 0 can be the only witness of a subpath
+                # constraint: keep the paths of weight 0 that are needed to cover the constraints (as MinInexactFlowDecomp)
+                internal = self._solution.get("_paths_internal", self._solution["paths"])
+                weights = self._solution["weights"]
+                zero = [i for i, w in enumerate(weights) if w == 0 and len(self._solution["paths"][i]) > 0]
+                kept = sorted(keep + zero)
+                for i in zero:
+                    trial = [j for j in kept if j != i]
+                    if self._covers_constraints([internal[j] for j in trial], [weights[j] for j in trial]):
+                        kept = trial
+                keep = kept
             result = {"paths": [self._solution["paths"][i] for i in keep],
                       "weights": [self._solution["weights"][i] for i in keep]}
             if "_paths_internal" in self._solution:
