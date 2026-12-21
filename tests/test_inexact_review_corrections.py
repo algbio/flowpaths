@@ -54,6 +54,35 @@ def test_integer_weights_round_the_interval_exactly(solver, options, lb, ub, wei
 
 
 @pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("options", [{}, NO_HEURISTICS], ids=["default", "no_heuristics"])
+@pytest.mark.parametrize("lb,ub,weight", [
+    (7.000000000000001, 7.000000000000001, 7),            # one ulp above 7 (ceil would give 8 > floor = 7)
+    (6.999999999999999, 6.999999999999999, 7),            # one ulp below 7
+    ((0.1 + 0.2) * 10, (0.1 + 0.2) * 10, 3),              # 3.0000000000000004
+    (1_000_000_000 + 1e-7, 1_000_000_000 + 1e-7, 1_000_000_000),
+])
+def test_integer_weights_ignore_float_noise_at_interval_ends(solver, options, lb, ub, weight):
+    # Float noise of a few ulps at an interval end is not a fractional bound: 7.000000000000001 is 7, not 8.
+    g = graph(("s", "t", lb, ub))
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=1, optimization_options=options, solver_options=solver)
+    assert model.solve()
+    assert model.get_solution()["weights"] == [weight]
+
+
+def test_integer_rounding_allowance_is_a_few_ulps():
+    from flowpaths.utils import inexactflow as ifl
+    assert ifl._integer_interval(7.000000000000001, 6.999999999999999) == (7, 7)
+    assert ifl._integer_interval(1e-17, 2.9999999999999996) == (0, 3)
+    # fractional parts that are not float noise are rounded as usual
+    assert ifl._integer_interval(7.0000001, 7.9999999) == (8, 7)
+    assert ifl._integer_interval(600_000_000.6, 1_000_000_000.000001) == (600_000_001, 1_000_000_000)
+    # at 1e9 the allowance is far below one unit
+    assert ifl._integer_interval(1_000_000_000 + 1e-5, 2_000_000_000 - 1e-5) == (1_000_000_001, 1_999_999_999)
+    # beyond 2**53 every float is an integer
+    assert ifl._integer_interval(2.0 ** 60, 2.0 ** 61) == (2 ** 60, 2 ** 61)
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
 @pytest.mark.parametrize("lb,ub", [(10_000_000.005, 10_000_000.5), (1_000_000_000.25, 1_000_000_000.75)])
 def test_integer_weights_interval_without_integer(solver, lb, ub):
     g = graph(("s", "a", lb, ub), ("a", "t", 0, INF))

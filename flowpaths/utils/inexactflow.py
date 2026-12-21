@@ -73,9 +73,33 @@ def _relative_eps(value) -> float:
     return 1e-9 * max(1.0, abs(value))
 
 
+# An interval end this close to an integer (in units in the last place, ulps) is that integer: float noise such as
+# 7.000000000000001 must not move an integer interval end by one unit. A relative margin (e.g. 1e-9) cannot be used: at
+# 1e9 it is one whole unit.
+integer_rounding_ulps = 4
+
+
+def _snap_to_integer(value):
+    """The integer `value` is within `integer_rounding_ulps` ulps of (taken at max(1, |value|)), else None."""
+    nearest = round(value)
+    if abs(value - nearest) <= integer_rounding_ulps * math.ulp(max(1.0, abs(float(value)))):
+        return nearest
+    return None
+
+
+def _ceil_integer(value):
+    snapped = _snap_to_integer(value)
+    return math.ceil(value) if snapped is None else snapped
+
+
+def _floor_integer(value):
+    snapped = _snap_to_integer(value)
+    return math.floor(value) if snapped is None else snapped
+
+
 def _integer_interval(lb, ub) -> tuple:
-    """`[ceil(lb), floor(ub)]`, exactly (integer weights give integer sums)."""
-    return math.ceil(lb), (ub if ub == INF else math.floor(ub))
+    """`[ceil(lb), floor(ub)]` for integer weights, up to float noise of a few ulps at the interval ends."""
+    return _ceil_integer(lb), (ub if ub == INF else _floor_integer(ub))
 
 
 class InexactFlowInstance:
@@ -799,7 +823,7 @@ def lower_bound(instance: InexactFlowInstance, options: dict, tolerance: float) 
                 else:
                     g_lower[(u, v)] = 1
             if use_fw and ub != INF:
-                g_upper[(u, v)] = int(math.floor(ub))
+                g_upper[(u, v)] = int(_floor_integer(ub))
         result = mfdbounds.min_flow(stG, g_lower, g_upper)
         if result is not None:
             stats["min_flow"] = result[0]
