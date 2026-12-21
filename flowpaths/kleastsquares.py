@@ -538,10 +538,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         - `"cutoff"`: the solver discards the solutions of objective larger than U (a row of the piecewise-linear
           objective with HiGHS, the parameter `Cutoff` with Gurobi). The optimal solutions of the model that is solved
           have objective at most U, so none is discarded.
-        - `"final_solution"` (not part of `True`): for the piecewise-linear approximation only, if the solution returned
-          by the solver has a larger least-squares objective than the best heuristic solution (the solver minimizes the
-          approximation, and can return a solution that is worse, in the true objective, than its MIP start), the
-          heuristic solution becomes the solution of the model (see `_install_better_heuristic_solution()`).
+        - `"final_solution"` (not part of `True`): for the piecewise-linear approximation only. The solver minimizes the
+          approximation, and can return a solution that is worse, in the true objective, than its MIP start. The
+          solution of the model becomes the best, by the least-squares objective, of: the solution returned by the
+          solver, the same paths with their weights re-fitted by least squares, and the best heuristic solution (see
+          `_install_better_heuristic_solution()`).
 
         The option never changes the breakpoints of the piecewise-linear approximation.
         """
@@ -671,17 +672,33 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if ok:
             self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
 
+    def _refit_of_solver_solution(self):
+        """The solution of the solver with its weights re-fitted by least squares (see `sparseupperbound.refit_solution()`),
+        as `(value, walks, weights)`, or `None`."""
+        try:
+            return sparseupperbound.refit_solution(self, self.get_solution_paths(), self._get_rounded_path_weights())
+        except Exception as e:  # a heuristic only
+            utils.logger.warning(f"{__name__}: the refit of the solution of the solver failed: {type(e).__name__}: {e}")
+            return None
+
     def _install_better_heuristic_solution(self, true_objective_value: float) -> float:
         """
-        The use `"final_solution"` of the sparse upper bound, for the piecewise-linear approximation: if the best
-        heuristic solution has a smaller least-squares objective than the solution returned by the solver (of objective
-        `true_objective_value`), it becomes the solution of the model (`get_solution()`, `get_objective_value()`); the
-        variables of the solver keep the values of the solver's solution, whose objective is in
-        `solve_statistics["solver_solution_true_objective_value"]`. Returns the objective of the solution of the model.
+        The use `"final_solution"` of the sparse upper bound, for the piecewise-linear approximation, whose optimal
+        solution need not have the smallest least-squares objective among the known solutions. Two other solutions are
+        compared with the solution returned by the solver (of least-squares objective `true_objective_value`): the best
+        heuristic solution, and the paths of the solver with their weights re-fitted by least squares. If the better of
+        the two has a smaller least-squares objective, it becomes the solution of the model (`get_solution()`,
+        `get_objective_value()`); the variables of the solver keep the values of the solver's solution, whose objective
+        is in `solve_statistics["solver_solution_true_objective_value"]`, and
+        `solve_statistics["sparse_upper_bound_final_solution"]` is `"heuristic"` or `"solver_refit"`. Returns the
+        objective of the solution of the model.
         """
         if "final_solution" not in self._sparse_upper_bound_uses or self.exact or self.solution_weights_superset is not None:
             return true_objective_value
-        best = self._best_heuristic_solution()
+        best, source = self._best_heuristic_solution(), "heuristic"
+        refit = self._refit_of_solver_solution()
+        if refit is not None and (best is None or refit[0] < best[0]):
+            best, source = refit, "solver_refit"
         if best is None or not best[0] < true_objective_value - 1e-9 * max(1.0, abs(true_objective_value)):
             return true_objective_value
         value, walks, weights = best
@@ -703,9 +720,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                               "weights": weights, "edge_errors": self.edge_errors_sol}
         self._heuristic_solution_installed = True
         self.solve_statistics["solver_solution_true_objective_value"] = true_objective_value
-        self.solve_statistics["sparse_upper_bound_final_solution"] = True
+        self.solve_statistics["sparse_upper_bound_final_solution"] = source
         self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
-        utils.logger.info(f"{__name__}: the heuristic solution (objective {value}) replaces the solution of the solver (objective {true_objective_value})")
+        utils.logger.info(f"{__name__}: the {source} solution (objective {value}) replaces the solution of the solver (objective {true_objective_value})")
         return value
 
     def _solve_without_sparse_upper_bound_cutoff(self) -> bool:

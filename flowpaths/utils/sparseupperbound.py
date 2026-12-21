@@ -410,6 +410,21 @@ def _finish(model, walks: list, weights: list, counted: list):
     return float(value), walks, weights
 
 
+def refit_solution(model, walks: list, weights: list):
+    """
+    Re-fits by least squares the weights of the paths `walks` of a feasible solution of `model` (lists of nodes of
+    `model.G` without its global source and sink; `weights` is the starting point), as for the sparse solution: within
+    the weight bounds, integers for integer weights, the coverage of the constraints kept. Returns
+    `(value, walks, weights)`, evaluated with the model, or `None` (given weights, or not feasible).
+    """
+    if getattr(model, "solution_weights_superset", None) is not None:
+        return None
+    counted = model._objective_bound_counted_edges()
+    if len(counted) == 0 or len(walks) == 0:
+        return None
+    return _finish(model, [list(walk) for walk in walks], [float(w) for w in weights], counted)
+
+
 def sparse_least_squares_upper_bound(model, variants=VARIANTS, other_solutions: dict = None,
                                      max_iterations: int = MAX_ITERATIONS, time_limit: float = None):
     """

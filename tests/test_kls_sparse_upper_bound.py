@@ -288,7 +288,7 @@ def test_piecewise_linear_optimum_and_breakpoints_unchanged(seed):
 def test_final_solution_replaces_a_worse_solution_of_the_approximation():
     # The solver minimizes the approximation: its solution can have a larger least-squares objective than a heuristic
     # solution. Coarse breakpoints make this happen on a small graph.
-    found = False
+    found = set()
     for seed in range(40):
         rng = random.Random(300 + seed)
         G = random_dag(rng, max_flow=40)
@@ -303,14 +303,23 @@ def test_final_solution_replaces_a_worse_solution_of_the_approximation():
         solution = model.get_solution(remove_empty_paths=False)
         assert value == pytest.approx(independent_objective(G, solution["paths"], solution["weights"]))
         assert model.solve_statistics["pwl_objective_value"] <= value + 1e-6
-        if model.solve_statistics.get("sparse_upper_bound_final_solution"):
-            found = True
-            assert value == pytest.approx(bound)
+        source = model.solve_statistics.get("sparse_upper_bound_final_solution")
+        if source:
+            found.add(source)
+            assert source in ("heuristic", "solver_refit")
+            if source == "heuristic":
+                assert value == pytest.approx(bound)
+            else:
+                # the paths of the solver, with other weights
+                assert value < bound
+                solver_paths = model.get_solution_paths() if hasattr(model, "get_solution_paths") else None
+                if solver_paths is not None:
+                    assert sorted(map(tuple, solution["paths"])) == sorted(map(tuple, solver_paths))
             assert model.solve_statistics["solver_solution_true_objective_value"] > value
             assert model.solve_statistics["true_objective_value"] == pytest.approx(value)
             edge_errors = solution["edge_errors"]
             assert sum(error ** 2 for error in edge_errors.values()) == pytest.approx(value)
-    assert found, "no instance where the heuristic solution is better than the solution of the approximation"
+    assert found == {"heuristic", "solver_refit"}, f"sources seen: {found}"
 
 
 # ---------------------------------------------------------------------------------------------- other features
