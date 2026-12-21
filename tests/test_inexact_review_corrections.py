@@ -300,3 +300,35 @@ def test_search_reaches_more_paths_than_edges(solver):
     assert model.solve()
     assert model.get_objective_value() == 32
     assert model.is_valid_solution()
+
+
+# ------------------------------------------------------------------------------- exact flows of float intervals
+# (random instances with two-decimal bounds; the interval tightening makes every interval a single value)
+_TIGHTENED_TO_EXACT = [
+    [("0", "1", 16.18, 24.27), ("0", "3", 15.9, 15.9), ("0", "5", 16.97, 16.97), ("0", "6", 0.0, 0.0),
+     ("1", "2", 0.0, 0.0), ("1", "3", 0.0, 0.0), ("1", "4", 0.0, 0.0), ("1", "5", 20.23, 20.23), ("2", "3", 0.0, 0.0),
+     ("2", "5", 0.0, INF), ("3", "4", 12.72, 19.08), ("4", "5", 12.72, 19.08), ("4", "6", 0.0, 0.0),
+     ("5", "6", 53.1, 53.1)],
+    [("0", "1", 27.9, 34.1), ("0", "2", 11.9, 11.9), ("0", "3", 0.0, 0.0), ("1", "2", 19.3, INF), ("1", "5", 11.7, 11.7),
+     ("2", "3", 28.08, 34.32), ("2", "4", 0.0, 0.0), ("2", "5", 0.0, 0.0), ("3", "4", 24.96, 37.44),
+     ("4", "5", 31.2, 31.2)],
+]
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("case", [0, 1])
+def test_exact_flow_delegation_of_tightened_float_intervals(solver, case):
+    # The tightened single values are float differences, which need not be conserved exactly, and MinFlowDecomp /
+    # kFlowDecomp reject a flow that is not conserved (ValueError). Such an instance is not delegated.
+    g = graph(*_TIGHTENED_TO_EXACT[case])
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=solver)
+    assert model.solve()
+    assert model.is_valid_solution()
+    reference = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=solver,
+                                        optimization_options={"optimize_with_exact_flow_delegation": False})
+    assert reference.solve()
+    assert model.get_objective_value() == reference.get_objective_value()
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=reference.get_objective_value(), weight_type=float,
+                                  optimization_options=NO_HEURISTICS, solver_options=solver)
+    assert model.solve()
+    assert model.is_valid_solution()

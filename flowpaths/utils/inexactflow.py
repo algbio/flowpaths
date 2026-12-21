@@ -28,7 +28,8 @@ with `lb <= f <= ub`, and every such flow is decomposable. All the reductions be
    source-to-sink paths are exactly the possible paths of positive weight; paths of weight 0 can be any path. Skipped
    if a subpath constraint uses a removed edge (then left to the ILP).
 5. **Exact flows.** If every interval is a single value (`lb = ub` everywhere, after tightening), the problem is a
-   flow decomposition (`degenerate`).
+   flow decomposition (`degenerate`), if these values are conserved exactly (tightened float intervals are float
+   differences, which need not be; the exact models reject a flow that is not conserved).
 6. **Heuristic decompositions** (`optimize_with_greedy`, `optimize_with_catfish`): two feasible flows (minimum value,
    minimum total flow) are decomposed by the greedy (maximum bottleneck) and, for
    integral flows, by Catfish. Every such decomposition is a solution (an upper bound on the minimum number of paths).
@@ -85,7 +86,8 @@ class InexactFlowInstance:
     - `G_work`: the graph of the model (a pruned copy of `G_internal`), with the intervals in `LB_ATTR`, `UB_ATTR`;
     - `status`: `FEASIBLE`, `INFEASIBLE` (with `infeasible_reason`) or `TIME_LIMIT` (the feasibility LP reached the
       time limit);
-    - `weight_type`, `integral` (all finite interval ends are integers), `degenerate` (`lb = ub` on every edge);
+    - `weight_type`, `integral` (all finite interval ends are integers), `degenerate` (`lb = ub` on every edge, and
+      `lb` is conserved exactly);
     - `min_flow_value`: the minimum value of a flow within the intervals;
     - `feasible_flow`: such a flow, as a dict over the edges of `G_work`;
     - `decompositions`: list of `(method, paths, weights)` of the heuristics (paths as lists of nodes of `G_work`);
@@ -251,7 +253,10 @@ def prepare_instance(
     else:
         stats["zero_edge_pruning"] = {"decision": f"{prefix}: off"}
 
-    instance.degenerate = all(d[LB_ATTR] == d[UB_ATTR] for _, _, d in G_work.edges(data=True))
+    # (the flow is then lb; tightened float intervals are float differences, whose sums need not conserve it exactly,
+    # and kFlowDecomp / MinFlowDecomp reject a flow that is not conserved: such an instance stays an interval one)
+    instance.degenerate = all(d[LB_ATTR] == d[UB_ATTR] for _, _, d in G_work.edges(data=True)) \
+        and gu.check_flow_conservation(G_work, LB_ATTR)
 
     # 6. Heuristic decompositions
     if compute_decompositions:
