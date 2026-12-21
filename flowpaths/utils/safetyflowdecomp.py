@@ -1,6 +1,7 @@
 import flowpaths.stdag as stdag
 import networkx as nx
 from collections import deque 
+from fractions import Fraction
 import flowpaths.utils as utils
 
 def compute_inexact_flow_decomp_safe_paths(
@@ -120,7 +121,7 @@ def compute_inexact_flow_decomp_safe_paths(
                 assert inexact_excess == 0
 
                 R += 1
-                inexact_excess = G.edges[path[L], path[R]][lowerbound_attr]
+                inexact_excess = _exact(G.edges[path[L], path[R]][lowerbound_attr])
                 safe_path.append(path[R])
                 path_not_suffix_of_previous = True
 
@@ -141,11 +142,11 @@ def compute_inexact_flow_decomp_safe_paths(
                 safe_paths_set.add(tuple(safe_path.copy())) if no_duplicates else safe_paths_list.append(safe_path.copy())
 
             # Remove the left most edge of the safe path
-            inexact_excess -= G.edges[path[L], path[L+1]][lowerbound_attr]
+            inexact_excess -= _exact(G.edges[path[L], path[L+1]][lowerbound_attr])
             if L+1 < R:
                 # (the window was extended past path[L+1], so these upper bounds are finite)
                 inexact_excess += _other_out_upper_bounds(G, path[L+1], path[L+2], upperbound_attr)
-                inexact_excess += G.edges[path[L+1], path[L+2]][lowerbound_attr]
+                inexact_excess += _exact(G.edges[path[L+1], path[L+2]][lowerbound_attr])
             safe_path.popleft()
             L += 1
             path_not_suffix_of_previous = False
@@ -164,6 +165,15 @@ def compute_inexact_flow_decomp_safe_paths(
 
     return safe_paths_list_edges
 
+def _exact(value):
+    # The excess of a window is updated by adding and removing bounds as the window slides, and its sign decides
+    # safety: with float bounds it is computed with exact fractions (a float sum does not return to 0 after removing
+    # what it added, and its rounding can make an excess of 0 positive). Integers and infinite bounds stay as they are.
+    if isinstance(value, float) and value == value and abs(value) != float("inf"):
+        return int(value) if value.is_integer() else Fraction(value)
+    return value
+
+
 def _other_out_upper_bounds(G: nx.DiGraph, u, v, upperbound_attr: str):
     # The sum of the upper bounds of the edges leaving u other than (u, v) (infinite if one of them is). For finite
     # integer bounds, this equals the sum over all the out-edges of u minus the upper bound of (u, v); computing it
@@ -171,7 +181,7 @@ def _other_out_upper_bounds(G: nx.DiGraph, u, v, upperbound_attr: str):
     total = 0
     for x, y in G.out_edges(u):
         if y != v:
-            total += G.edges[x, y][upperbound_attr]
+            total += _exact(G.edges[x, y][upperbound_attr])
     return total
 
 

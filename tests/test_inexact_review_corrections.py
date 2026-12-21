@@ -115,3 +115,65 @@ def test_greedy_decomposition_is_exact():
     # one unit below a lower bound of 1e9 is not a solution
     assert not inexactflow.is_valid_decomposition(instance, [["s", "a", "t"], ["s2", "b", "t"]],
                                                   [1_000_000_000, 1_000_000_000])
+
+
+# -------------------------------------------------------------------------------------- inexact flow-safe paths
+# A path of the decomposition (0, 1, ..., 5) with side edges leaving its internal nodes (ub only)
+_CRASH = [("0", "1", 3.3), ("1", "2", 0.2), ("2", "3", 1.1), ("3", "4", 0.2), ("4", "5", 2.2)], \
+    [("1", "x1", 0.1), ("2", "x2", 2.2), ("2", "y2", 2.2)]
+_NOISE = [("0", "1", 3.3), ("1", "2", 0.4), ("2", "3", 0.3), ("3", "4", 2.2), ("4", "5", 3.3)], \
+    [("1", "x1", 0.3), ("2", "x2", 0.4), ("2", "y2", 0.4), ("2", "z2", 0.7), ("3", "x3", 0.5), ("3", "y3", 0.7),
+     ("4", "x4", 0.3)]
+
+
+def _side_graph(case):
+    path_edges, side_edges = case
+    g = nx.DiGraph()
+    for u, v, lb in path_edges:
+        g.add_edge(u, v, lb=lb, ub=10.0)
+    for u, v, ub in side_edges:
+        g.add_edge(u, v, lb=0.0, ub=ub)
+    return g
+
+
+def _exact_excess(g, nodes):
+    from fractions import Fraction
+
+    excess = Fraction(g.edges[nodes[0], nodes[1]]["lb"])
+    for i in range(1, len(nodes) - 1):
+        excess -= sum(Fraction(g.edges[e]["ub"]) for e in g.out_edges(nodes[i]) if e[1] != nodes[i + 1])
+    return excess
+
+
+@pytest.mark.parametrize("case", [_CRASH, _NOISE], ids=["crash", "noise"])
+def test_inexact_safe_paths_with_float_bounds(case):
+    # The sliding excess was a float sum: it asserted an exact zero after removing the window (AssertionError on 545
+    # of 20000 random paths with one-decimal bounds), and the rounding made windows of excess <= 0 look safe (4 of
+    # 20000; here 3.3 - 0.3 - 1.5 - 1.2 - 0.3).
+    from flowpaths.utils import safetyflowdecomp as sfd
+
+    g = _side_graph(case)
+    path = [str(i) for i in range(6)]
+    safe = sfd.compute_inexact_flow_decomp_safe_paths(g, "lb", "ub", [path])
+    assert safe
+    for safe_path in safe:
+        nodes = [safe_path[0][0]] + [v for _, v in safe_path]
+        assert _exact_excess(g, nodes) > 0
+
+
+# (a random instance with two-decimal bounds; preparing it raised the AssertionError)
+_FRACTIONAL = [("0", "1", 19.47, INF), ("0", "4", 20.24, 30.36), ("1", "2", 4.08, 6.12), ("1", "4", 14.37, 14.37),
+               ("2", "3", 0.0, 0.0), ("2", "4", 4.59, 5.61), ("3", "4", 0.0, INF), ("3", "5", 0.0, 0.0),
+               ("3", "6", 0.0, 0.0), ("4", "5", 30.4, INF), ("4", "6", 12.93, INF), ("5", "6", 30.4, 30.4)]
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_float_weights_with_fractional_bounds(solver):
+    g = graph(*_FRACTIONAL)
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=solver)
+    assert model.solve()
+    assert model.is_valid_solution()
+    reference = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=solver,
+                                        optimization_options={"optimize_with_flow_safe_paths": False})
+    assert reference.solve()
+    assert model.get_objective_value() == reference.get_objective_value()
