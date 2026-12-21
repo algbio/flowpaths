@@ -70,6 +70,11 @@ def _relative_eps(value) -> float:
     return 1e-9 * max(1.0, abs(value))
 
 
+def _integer_interval(lb, ub) -> tuple:
+    """`[ceil(lb), floor(ub)]`, exactly (integer weights give integer sums)."""
+    return math.ceil(lb), (ub if ub == INF else math.floor(ub))
+
+
 class InexactFlowInstance:
     """
     The result of `prepare_instance()`. Attributes:
@@ -178,8 +183,8 @@ def prepare_instance(
                 utils.logger.error(f"{__name__}: edge ({u},{v}) has an empty interval [{lb}, {ub}]")
                 raise ValueError(f"Edge ({u},{v}) has an empty interval [{lb}, {ub}] (lower bound larger than upper bound).")
         if weight_type == int:
-            lb = math.ceil(lb - _relative_eps(lb))
-            ub = ub if ub == INF else math.floor(ub + _relative_eps(ub))
+            # (exactly: a relative rounding margin moves large interval ends, e.g. 1e-9 * 1e9 = 1 unit)
+            lb, ub = _integer_interval(lb, ub)
         G_work.add_edge(u, v, **{LB_ATTR: lb, UB_ATTR: ub})
         if length_attr is not None and length_attr in data:
             G_work.edges[u, v][length_attr] = data[length_attr]
@@ -289,6 +294,9 @@ def _tighten_intervals(G: nx.DiGraph, sources: set, sinks: set, weight_type: typ
             finite -= value
         return INF if infinite > 0 else finite
 
+    # With integer weights the intervals are integers and their sums exact: no rounding margin (a relative margin of
+    # 1e-9 is one unit at 1e9)
+    eps = (lambda value: 0) if weight_type == int else _relative_eps
     tightened = set()
     internal = [v for v in G.nodes() if v not in sources and v not in sinks]
     passes = 0
@@ -310,19 +318,18 @@ def _tighten_intervals(G: nx.DiGraph, sources: set, sinks: set, weight_type: typ
                     new_lb = lb if rest_ub == INF else max(lb, opposite_lb - rest_ub)
                     new_ub = ub if opposite_ub == INF else min(ub, opposite_ub - rest_lb)
                     if weight_type == int:
-                        new_lb = math.ceil(new_lb - _relative_eps(new_lb))
-                        new_ub = new_ub if new_ub == INF else math.floor(new_ub + _relative_eps(new_ub))
+                        new_lb, new_ub = _integer_interval(new_lb, new_ub)
                     update = False
-                    if new_lb > lb + _relative_eps(lb):
+                    if new_lb > lb + eps(lb):
                         G.edges[e][LB_ATTR] = new_lb
                         update = True
-                    if new_ub < ub - (0 if ub == INF else _relative_eps(ub)):
+                    if new_ub < ub - (0 if ub == INF else eps(ub)):
                         G.edges[e][UB_ATTR] = new_ub
                         update = True
                     if update:
                         tightened.add(e)
                         changed = True
-                        if G.edges[e][LB_ATTR] > G.edges[e][UB_ATTR] + _relative_eps(G.edges[e][UB_ATTR]):
+                        if G.edges[e][LB_ATTR] > G.edges[e][UB_ATTR] + eps(G.edges[e][UB_ATTR]):
                             return len(tightened), passes, False
                         if G.edges[e][LB_ATTR] > G.edges[e][UB_ATTR]:
                             # (floating-point noise: the two ends are equal)
@@ -738,7 +745,7 @@ def lower_bound(instance: InexactFlowInstance, options: dict, tolerance: float) 
                 else:
                     g_lower[(u, v)] = 1
             if use_fw and ub != INF:
-                g_upper[(u, v)] = int(math.floor(ub + _relative_eps(ub)))
+                g_upper[(u, v)] = int(math.floor(ub))
         result = mfdbounds.min_flow(stG, g_lower, g_upper)
         if result is not None:
             stats["min_flow"] = result[0]
