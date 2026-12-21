@@ -73,7 +73,7 @@ if kifd_model.is_solved():
     #  'weights': [7, 3, 1]}
 ```
 
-If no flow within the intervals exists, `solve()` returns `False` and `get_model_status()` returns `"kInfeasible"` (`solve_statistics["infeasible_reason"]` says why), without building an (M)ILP. `solve_statistics["kifd_method"]` says which method gave the solution: `"kInexactFlowDecomp"` (the (M)ILP), a heuristic decomposition with at most $k$ paths (`"greedy_min_value"`, `"catfish_total"`, ...), `"kFlowDecomp"` (exact-flow delegation), or `"all_lower_bounds_zero"`. `solve_statistics["inexact_preprocessing"]` records the decision of every optimization of Section 3.
+If no flow within the intervals exists, `solve()` returns `False` and `get_model_status()` returns `"kInfeasible"` (`solve_statistics["infeasible_reason"]` says why), without building an (M)ILP. With fractional intervals and `weight_type=float` this check is an LP, which runs within the time limit of `solver_options`; if it reaches it, `solve()` returns `False` and `get_model_status()` returns `"kTimeLimit"`. `solve_statistics["kifd_method"]` says which method gave the solution: `"kInexactFlowDecomp"` (the (M)ILP), a heuristic decomposition with at most $k$ paths (`"greedy_min_value"`, `"catfish_total"`, ...), `"kFlowDecomp"` (exact-flow delegation), or `"all_lower_bounds_zero"`. `solve_statistics["inexact_preprocessing"]` records the decision of every optimization of Section 3.
 
 ## 3. Optimizations
 

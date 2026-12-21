@@ -163,6 +163,9 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
             self._applied.add("optimize_with_interval_tightening")
         if len(instance.pruned_edges) > 0:
             self._applied.add("optimize_with_zero_edge_pruning")
+        if instance.status == inexactflow.TIME_LIMIT:
+            self.solve_statistics["solve_status"] = "time_limit"
+            return False
         if not instance.is_feasible():
             self.solve_statistics["solve_status"] = "infeasible"
             return False
@@ -292,7 +295,7 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         instance = self.instance
         # The heuristic decompositions (upper bounds), within the time limit of solve()
         inexactflow.compute_heuristic_decompositions(
-            instance, self.optimization_options, self.time_limit,
+            instance, self.optimization_options, self.time_limit - self.solve_time_elapsed,
             tolerance=self.solver_options.get("tolerance", sw.SolverWrapper.tolerance))
         lowerbound = max(1, self.get_lowerbound_k())
         incumbent = self._incumbent()

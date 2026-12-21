@@ -160,10 +160,14 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._lowerbound_k = None
         self._delegate = None
         self._infeasible = False
+        self._timed_out = False
         self._model_pi_vars = {}
         self.path_weights_vars = {}
         self._shortcut_weights = None
 
+        if instance.status == inexactflow.TIME_LIMIT:
+            self._init_time_limit()
+            return
         if not instance.is_feasible():
             self._init_infeasible()
             return
@@ -239,6 +243,14 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.solve_statistics["optimizations_applied"] = set()
         self.solve_statistics["solve_status"] = "infeasible"
         self.solve_statistics["infeasible_reason"] = self.instance.infeasible_reason
+
+    def _init_time_limit(self):
+        # The feasibility LP of the intervals reached the time limit: nothing is known (solve() returns False)
+        self._init_infeasible()
+        self._infeasible = False
+        self._timed_out = True
+        self.solve_statistics["solve_status"] = "time_limit"
+        self.solve_statistics.pop("infeasible_reason", None)
 
     def _init_with_solution(self, paths: list, weights: list, method: str, options: dict):
         # A solution found without the (M)ILP, installed as external solution of the parent class
@@ -421,7 +433,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         `minimize_total_weight`, proven optimal), `False` otherwise (see `get_model_status()`).
         """
         start = time.perf_counter()
-        if self._infeasible:
+        if self._infeasible or self._timed_out:
             self._is_solved = False
             return False
         if self._delegate is not None:
@@ -442,13 +454,16 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     def get_model_status(self, raw: bool = False):
         """
         `sw.SolverWrapper.infeasible_status` ("kInfeasible") if the model was proven infeasible (also by the
-        preprocessing), `"kOptimal"` if solved without a solver, otherwise the status of the solver. With `raw=True`
-        and Gurobi, the native code (as `sw.SolverWrapper.get_model_status`): 3 (infeasible) and 2 (optimal) for the
-        answers found without a solver.
+        preprocessing), `"kTimeLimit"` if the feasibility LP of the preprocessing (fractional intervals with float
+        weights) reached the time limit, `"kOptimal"` if solved without a solver, otherwise the status of the solver.
+        With `raw=True` and Gurobi, the native code (as `sw.SolverWrapper.get_model_status`): 3 (infeasible), 9 (time
+        limit) and 2 (optimal) for the answers found without a solver.
         """
         gurobi = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi"
         if self._infeasible:
             return 3 if raw and gurobi else sw.SolverWrapper.infeasible_status
+        if self._timed_out:
+            return 9 if raw and gurobi else "kTimeLimit"
         solver = self.solver if self._delegate is None else getattr(self._delegate, "solver", None)
         if solver is None:
             if not self.is_solved():

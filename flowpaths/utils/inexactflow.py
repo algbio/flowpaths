@@ -62,6 +62,8 @@ FLOW_ATTR = "_ifd_flow"
 
 FEASIBLE = "feasible"
 INFEASIBLE = "infeasible"
+# the feasibility LP reached its time limit: nothing is known
+TIME_LIMIT = "time_limit"
 
 interval_tightening_max_passes = 50
 
@@ -81,7 +83,8 @@ class InexactFlowInstance:
 
     - `G_internal`: the input graph (node-expanded for node intervals);
     - `G_work`: the graph of the model (a pruned copy of `G_internal`), with the intervals in `LB_ATTR`, `UB_ATTR`;
-    - `status`: `FEASIBLE` or `INFEASIBLE` (with `infeasible_reason`);
+    - `status`: `FEASIBLE`, `INFEASIBLE` (with `infeasible_reason`) or `TIME_LIMIT` (the feasibility LP reached the
+      time limit);
     - `weight_type`, `integral` (all finite interval ends are integers), `degenerate` (`lb = ub` on every edge);
     - `min_flow_value`: the minimum value of a flow within the intervals;
     - `feasible_flow`: such a flow, as a dict over the edges of `G_work`;
@@ -214,8 +217,14 @@ def prepare_instance(
     # 3. Feasibility: a minimum-value flow within the intervals
     start = time.perf_counter()
     stG = stdag.stDAG(G_work)
-    min_flow = interval_flow(stG, instance.integral, cost="value")
+    min_flow = interval_flow(stG, instance.integral, cost="value",
+                             time_limit=solver_options.get("time_limit", sw.SolverWrapper.time_limit))
     stats["feasibility_time"] = time.perf_counter() - start
+    if min_flow is TIME_LIMIT:
+        instance.status = TIME_LIMIT
+        stats["solve_status"] = TIME_LIMIT
+        utils.logger.info(f"{__name__}: the feasibility LP reached the time limit")
+        return instance
     if min_flow is None:
         return _infeasible(instance, "no flow within the intervals")
     # (the flow on the edges of G_work; the pruned edges below have flow 0)
@@ -355,13 +364,14 @@ def _unusable_edges(G: nx.DiGraph, sources: set, sinks: set) -> set:
     return set(G.edges()) - usable
 
 
-def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = 10.0):
+def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = INF):
     """
     A flow from the global source to the global sink of `stG` within the intervals (`LB_ATTR`, `UB_ATTR`; the source
     and sink edges have `[0, inf)`), minimizing `cost`: `"value"` (the flow value), `"total"` (the sum over the edges of
     the input graph) or `"optional"` (the sum over the edges with `lb = 0`). Returns `(cost value, flow dict over the
     edges of stG)`, or `None` if there is no such flow. Integral data: `networkx.network_simplex` (exact, integral
-    flow); otherwise an LP solved with HiGHS.
+    flow); otherwise an LP solved with HiGHS within `time_limit` seconds (`TIME_LIMIT` if it is reached: then nothing
+    is known, in particular not that the intervals are infeasible).
     """
     source, sink = stG.source, stG.sink
 
@@ -405,6 +415,8 @@ def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = 
             return None
         flow = {(u, v): flow_dict[u][v] + int(round(lower[(u, v)])) for (u, v) in stG.edges()}
     else:
+        if time_limit <= 0:
+            return TIME_LIMIT
         solver = sw.SolverWrapper(external_solver="highs", threads=1, time_limit=time_limit, log_to_console="false")
         edges = list(stG.edges())
         index = {e: j for j, e in enumerate(edges)}
@@ -422,10 +434,13 @@ def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = 
                 - solver.quicksum(x[index[(v, w)]] for w in stG.successors(v)) == 0, name=f"c_{v}")
         solver.set_objective(solver.quicksum(costs[e] * x[index[e]] for e in edges), sense="minimize")
         solver.optimize()
-        if solver.get_model_status() != "kOptimal":
-            if solver.get_model_status() == sw.SolverWrapper.infeasible_status:
+        status = solver.get_model_status()
+        if status != "kOptimal":
+            if status == sw.SolverWrapper.infeasible_status:
                 return None
-            utils.logger.warning(f"{__name__}: the interval flow LP ended with status {solver.get_model_status()}")
+            if status == "kTimeLimit":
+                return TIME_LIMIT
+            utils.logger.warning(f"{__name__}: the interval flow LP ended with status {status}")
             return None
         values = solver.get_values(x)
         flow = {e: max(0.0, float(values[index[e]])) for e in edges}
@@ -433,6 +448,8 @@ def interval_flow(stG, integral: bool, cost: str = "value", time_limit: float = 
     return value, flow
 
 
+# The LP of the second feasible flow of the heuristics (fractional data) runs at most this long
+heuristic_lp_time_limit = 10.0
 # Catfish runs within at most this fraction of the time limit (and catfish_time_limit seconds)
 catfish_time_fraction = 0.1
 # The default rule of optimize_with_catfish (see catfish_default): Catfish runs only if the best greedy decomposition
@@ -520,9 +537,11 @@ def _compute_decompositions(instance: InexactFlowInstance, stG, options: dict, t
             return
     flows = [("min_value", instance.feasible_flow)]
     # (the flow minimizing the flow on the optional edges, as Heuristic 1 of the paper, was rarely better)
+    # (the LP of a fractional flow: within the time limit, and at most heuristic_lp_time_limit seconds)
+    lp_time_limit = min(heuristic_lp_time_limit, time_limit)
     for cost in ("total",):
-        result = interval_flow(stG, instance.integral, cost=cost)
-        if result is not None:
+        result = interval_flow(stG, instance.integral, cost=cost, time_limit=lp_time_limit)
+        if result is not None and result is not TIME_LIMIT:
             flows.append((cost, {e: x for e, x in result[1].items()}))
     seen = set()
     graphs = []

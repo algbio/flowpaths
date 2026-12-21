@@ -230,3 +230,48 @@ def test_raw_status_without_a_solver(solver, case):
     assert model.get_model_status() == status
     gurobi = solver["external_solver"] == "gurobi"
     assert model.get_model_status(raw=True) == ((2 if solved else 3) if gurobi else status)
+
+
+# ------------------------------------------------------------------------------------------------------ deadlines
+def _lp_timeout(monkeypatch):
+    # Every SolverWrapper reports a time limit; the time limits given to them are recorded
+    from flowpaths.utils import solverwrapper as sw
+
+    limits = []
+    init = sw.SolverWrapper.__init__
+
+    def recording_init(self, **kwargs):
+        limits.append(kwargs.get("time_limit"))
+        init(self, **kwargs)
+
+    monkeypatch.setattr(sw.SolverWrapper, "__init__", recording_init)
+    monkeypatch.setattr(sw.SolverWrapper, "get_model_status", lambda self, raw=False: 9 if raw else "kTimeLimit")
+    return limits
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_interval_flow_lp_time_limit(solver, monkeypatch):
+    # With fractional bounds and float weights the feasibility of the intervals is an LP. It ran with a fixed time
+    # limit of 10 s whatever the time limit of the model, and a timeout was reported as infeasible intervals
+    # (solve() False, status kInfeasible), a certificate without a proof (as 8a3c7e1 and dee6fd2 for the deadlines).
+    g = graph(("s", "a", 1.5, 2.5), ("a", "t", 0.5, 3.25), ("s", "t", 0.25, 1.0))
+    limits = _lp_timeout(monkeypatch)
+    options = {**solver, "time_limit": 0.5}
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=2, weight_type=float, solver_options=options)
+    assert limits and all(limit is not None and limit <= 0.5 for limit in limits)
+    assert not model.solve()
+    assert model.get_model_status() == "kTimeLimit"
+    assert model.solve_statistics["solve_status"] == "time_limit"
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=options)
+    assert not model.solve()
+    assert model.solve_statistics["solve_status"] == "time_limit"
+    assert all(limit <= 0.5 for limit in limits)
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+def test_interval_flow_lp_within_the_time_limit(solver):
+    g = graph(("s", "a", 1.5, 2.5), ("a", "t", 0.5, 3.25), ("s", "t", 0.25, 1.0))
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options={**solver, "time_limit": 5})
+    assert model.solve()
+    assert model.is_valid_solution()
+    assert model.get_objective_value() == 2
