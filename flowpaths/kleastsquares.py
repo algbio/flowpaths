@@ -695,6 +695,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         """
         if "final_solution" not in self._sparse_upper_bound_uses or self.exact or self.solution_weights_superset is not None:
             return true_objective_value
+        if true_objective_value <= 0:
+            # Nothing is better than a zero error (and no bound is computed just for this)
+            return true_objective_value
         best, source = self._best_heuristic_solution(), "heuristic"
         refit = self._refit_of_solver_solution()
         if refit is not None and (best is None or refit[0] < best[0]):

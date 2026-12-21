@@ -461,6 +461,25 @@ def test_all_zero_flow_and_single_path_get_no_invalid_bound():
         assert solved_objective(model) == pytest.approx(2)
 
 
+def test_final_solution_does_no_work_on_a_zero_error_solution(monkeypatch):
+    # A solution of the solver with zero error cannot be improved: with the use "final_solution" alone, no bound is computed
+    G = nx.DiGraph()
+    G.add_edge("a", "b", flow=4)
+    G.add_edge("b", "c", flow=4)
+    G.add_edge("a", "c", flow=3)
+    calls = []
+    real = sub.sparse_least_squares_upper_bound
+    monkeypatch.setattr(sub, "sparse_least_squares_upper_bound", lambda *args, **kwargs: calls.append(1) or real(*args, **kwargs))
+    model = build(G, 2, ["final_solution"], solver="highs")
+    assert solved_objective(model) == 0
+    assert calls == [] and not model.solve_statistics.get("sparse_upper_bound_final_solution")
+    G["a"]["c"]["flow"] = 3
+    G.add_edge("c", "d", flow=5)
+    model = build(G, 2, ["final_solution"], solver="highs")
+    assert solved_objective(model) > 0
+    assert calls == [1]
+
+
 # ---------------------------------------------------------------------------------------------- fallback, deferral, NPO
 @pytest.mark.parametrize("solver", ["highs", "gurobi"])
 def test_cutoff_fallback_on_an_invalid_bound(solver, monkeypatch):
