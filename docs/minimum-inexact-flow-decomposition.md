@@ -42,7 +42,7 @@ if mifd_model.is_solved():
     #  'weights': [7, 3, 1]}
 ```
 
-`MinInexactFlowDecomp` solves [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md) for $k = L, L+1, \dots$, and returns the first solution, without its paths of weight 0. If no flow within the intervals exists, `solve()` returns `False` (`solve_statistics["solve_status"]` is `"infeasible"`). All the optimizations of [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md#3-optimizations) apply, and in addition (all exact):
+`MinInexactFlowDecomp` solves [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md) for $k = L, L+1, \dots$, and returns the first solution, without its paths of weight 0 (except, with `subpath_constraints_min_weight=0`, a path of weight 0 that is the only witness of a subpath constraint). If no flow within the intervals exists, `solve()` returns `False` (`solve_statistics["solve_status"]` is `"infeasible"`). All the optimizations of [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md#3-optimizations) apply, and in addition (all exact):
 
 | Optimization (option) | Default | Why it is exact for intervals |
 |---|---|---|

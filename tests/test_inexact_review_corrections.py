@@ -177,3 +177,37 @@ def test_float_weights_with_fractional_bounds(solver):
                                         optimization_options={"optimize_with_flow_safe_paths": False})
     assert reference.solve()
     assert model.get_objective_value() == reference.get_objective_value()
+
+
+# ------------------------------------------------------------------------------------------- zero-weight witnesses
+_WITNESS_CASES = {
+    # (edges, constraints, minimum number of paths, sorted weights)
+    "zero_edge": ([("s", "a", 0, 0), ("a", "t", 0, 5), ("s", "t", 0, 3)], [[("s", "a")]], 1, [0]),
+    "all_lb_zero": ([("s", "a", 0, 4), ("a", "t", 0, 5), ("s", "b", 0, 3), ("b", "t", 0, 3)], [[("s", "a")]], 1, [0]),
+    "exact_flow": ([("s", "a", 0, 0), ("a", "t", 0, 0), ("s", "t", 2, 2)], [[("s", "a")]], 2, [0, 2]),
+    "two_components": ([("s", "t", 2, 3), ("s2", "a", 0, 0), ("a", "t2", 0, 4)], [[("s2", "a")]], 2, [0, 2]),
+}
+
+
+@pytest.mark.parametrize("solver", SOLVERS, ids=SOLVER_IDS)
+@pytest.mark.parametrize("options", [{}, NO_HEURISTICS, {"optimize_with_exact_flow_delegation": False,
+                                                          "optimize_with_component_split": False}],
+                         ids=["default", "no_heuristics", "no_delegation_no_split"])
+@pytest.mark.parametrize("case", list(_WITNESS_CASES), ids=list(_WITNESS_CASES))
+def test_zero_weight_witness_of_a_zero_minimum_weight_constraint(solver, options, case):
+    # With subpath_constraints_min_weight=0 a path of weight 0 can be the only witness of a constraint; it was removed
+    # with the other paths of weight 0, and the answer did not cover the constraint (as 0538fff for MinFlowDecomp)
+    edges, constraints, k, weights = _WITNESS_CASES[case]
+    g = graph(*edges)
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", subpath_constraints=constraints, subpath_constraints_min_weight=0,
+                                    optimization_options=options, solver_options=solver)
+    assert model.solve()
+    assert model.get_objective_value() == k
+    assert sorted(model.get_solution()["weights"]) == weights
+    assert model.is_valid_solution()
+    # with the default minimum weight the witness has a positive weight
+    model = fp.MinInexactFlowDecomp(g, "lb", "ub", subpath_constraints=constraints, optimization_options=options,
+                                    solver_options=solver)
+    if model.solve():
+        assert all(w > 0 for w in model.get_solution()["weights"])
+        assert model.is_valid_solution()

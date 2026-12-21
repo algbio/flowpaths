@@ -349,15 +349,24 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
                 self._answer_method = model.solve_statistics.get("kifd_method", "kInexactFlowDecomp")
                 if self._answer_method == "kFlowDecomp":
                     self._answer_method = "kInexactFlowDecomp"
-                return self._accept_solution(model.get_solution(remove_empty_paths=True))
+                return self._accept_solution(model.get_solution())
             if model.get_model_status() != sw.SolverWrapper.infeasible_status:
                 # stopped for another reason (e.g. the time limit): nothing can be concluded
                 return False
         return False
 
+    def _keeps_zero_weight_witnesses(self) -> bool:
+        # With subpath_constraints_min_weight = 0 a path of weight 0 can be the only witness of a subpath constraint
+        # (as in MinFlowDecomp). The search starts at a lower bound on the number of paths of positive weight, so at the
+        # minimum every path of weight 0 of the solution is such a witness (otherwise k - 1 paths would suffice).
+        return len(self.input_subpath_constraints) > 0 and self.subpath_constraints_min_weight == 0
+
     def _accept_solution(self, solution: dict) -> bool:
-        # (solutions in the space of G_internal; zero-weight paths removed)
-        keep = [i for i, w in enumerate(solution["weights"]) if w > 0]
+        # (solutions in the space of G_internal; zero-weight paths removed, except the witnesses of subpath constraints
+        # of minimum weight 0)
+        all_paths = solution.get("_paths_internal", solution["paths"])
+        witnesses = self._keeps_zero_weight_witnesses()
+        keep = [i for i, w in enumerate(solution["weights"]) if w > 0 or (witnesses and len(all_paths[i]) > 0)]
         paths = [solution.get("_paths_internal", solution["paths"])[i] for i in keep]
         weights = [solution["weights"][i] for i in keep]
         if self.flow_attr_origin == "node":
@@ -371,7 +380,9 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # ------------------------------------------------------------------ results
     def get_solution(self):
         """
-        Retrieves the solution: a dict with the paths (key `"paths"`) and their weights (key `"weights"`), all positive.
+        Retrieves the solution: a dict with the paths (key `"paths"`) and their weights (key `"weights"`), all positive,
+        except, with `subpath_constraints_min_weight=0`, paths of weight 0 that are the only witness of a subpath
+        constraint.
 
         Raises
         -------
