@@ -473,8 +473,10 @@ within the weight bounds (integers for integer weights). The coverage of the sub
 solution is evaluated by the model itself; if no feasible solution is obtained (or with given weights), nothing is
 used. Its least-squares objective U is an upper bound on the optimum.
 
-- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `True`): `True` for all the uses below, a list of
-  them, or `False`.
+- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `None`: all the uses below with HiGHS, none with
+  Gurobi): `True` for all the uses below, a list of them, or `False`. With HiGHS it made the held-out kLS instances
+  1.7&times; faster and never worse in the true objective; with Gurobi it was 1.1&times; faster on average but slower on
+  many single instances, so it is off there by default.
     - `"objective_bound"`: U joins the upper bounds of the objective-bound trusted edges (Section 2.5d), and through
       them the bound of R<sub>agg</sub> (Section 2.5g).
     - `"given_weights_safety"`: the solution is the heuristic solution of R<sub>agg</sub> when it is the better one.

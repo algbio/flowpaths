@@ -31,8 +31,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
-    # (see _init_sparse_upper_bound()): on by default
-    optimize_with_sparse_upper_bound = True
+    # (see _init_sparse_upper_bound()). None (default): on with HiGHS, off with the other solvers (with Gurobi it was
+    # faster on average but slower on many instances)
+    optimize_with_sparse_upper_bound = None
+    sparse_upper_bound_default_solvers = ("highs",)
     sparse_upper_bound_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff", "final_solution")
     # The uses of optimize_with_sparse_upper_bound = True: all of them
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
@@ -388,7 +390,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # We copy the dict, since we add entries to it below
         self.optimization_options = dict(optimization_options or {})
         self.cover_every_edge = cover_every_edge
-        self._init_sparse_upper_bound()
+        self._init_sparse_upper_bound(solver_options)
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -515,9 +517,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
     # ------------------------------------------------------------------ sparse upper bound
-    def _init_sparse_upper_bound(self):
+    def _init_sparse_upper_bound(self, solver_options=None):
         """
-        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `True` (default: all uses), `False`, or a
+        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `None` (default: all uses with HiGHS, none
+        with the other solvers, see `sparse_upper_bound_default_solvers`), `True` (all uses), `False`, or a
         list of uses among `sparse_upper_bound_uses`. The bound U is the least-squares objective of a feasible solution
         built from the output of SparseFlowDecomp (see `flowpaths/utils/sparseupperbound.py`); no bound is used if no
         such solution is obtained. Its uses, all valid for the exact model (U >= OPT) and for the piecewise-linear
@@ -547,13 +550,16 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         The option never changes the breakpoints of the piecewise-linear approximation.
         """
         option = self.optimization_options.get("optimize_with_sparse_upper_bound", kLeastSquares.optimize_with_sparse_upper_bound)
-        if option is None or isinstance(option, bool):
+        if option is None:
+            external_solver = (solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver)
+            option = external_solver in kLeastSquares.sparse_upper_bound_default_solvers
+        if isinstance(option, bool):
             uses = kLeastSquares.sparse_upper_bound_default_uses if option else ()
         elif isinstance(option, (list, tuple, set, frozenset)) and all(use in kLeastSquares.sparse_upper_bound_uses for use in option):
             uses = tuple(use for use in kLeastSquares.sparse_upper_bound_uses if use in option)
         else:
-            utils.logger.error(f"{__name__}: optimize_with_sparse_upper_bound must be True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
-            raise ValueError(f"optimize_with_sparse_upper_bound must be True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
+            utils.logger.error(f"{__name__}: optimize_with_sparse_upper_bound must be None, True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
+            raise ValueError(f"optimize_with_sparse_upper_bound must be None, True, False or a list with elements in {kLeastSquares.sparse_upper_bound_uses}, not {option!r}")
         self._sparse_upper_bound_uses = uses
         # None: not computed yet; False: no bound; else the dictionary of sparseupperbound.sparse_least_squares_upper_bound()
         self._sparse_upper_bound_result = None

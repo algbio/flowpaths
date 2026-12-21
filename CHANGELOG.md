@@ -55,7 +55,7 @@
   programs, without the (M)ILP; with k = 1 also with contiguous subpath constraints of full coverage (forced-edge
   reduction, infeasibility proven without the (M)ILP), and for kLAE with k = 2, integer weights and such constraints
   (bounded two-path DP over the 2-colorings of the constraint conflicts).
-- `optimize_with_sparse_upper_bound` (kLS on DAGs; on by default): a feasible solution built from the output of
+- `optimize_with_sparse_upper_bound` (kLS on DAGs; on by default with HiGHS, off with Gurobi): a feasible solution built from the output of
   `SparseFlowDecomp` (least-squares refit of the weights) as objective bound, bound of R<sub>agg</sub>, MIP start,
   objective cutoff, and, with HiGHS, as a candidate for the returned solution (with the refit of the solver's paths).
   The optimum is unchanged (also that of the piecewise-linear approximation, whose breakpoints do not depend on it).
