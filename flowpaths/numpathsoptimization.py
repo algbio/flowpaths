@@ -54,13 +54,15 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
 
         - `stop_on_delta_abs` : float, optional
 
-            The threshold for change (in absolute value) in objective value between iterations to determine stopping the optimization.
+            Stops when the objective value for k + 1 paths/walks is at least the one for k minus `stop_on_delta_abs`
+            (the decrease is at most this value, or the objective does not decrease), and returns the solution for k.
             Default is `None`.
 
         - `stop_on_delta_rel` : float, optional
 
-            The relative threshold for change (in absolute value) in objective value between iterations to determine stopping the optimization. 
-            This is computed as the difference in objective value between iterations divided by the objective value of the previous iteration.
+            Stops when the objective value for k + 1 paths/walks is at least (1 - `stop_on_delta_rel`) times the one
+            for k (the decrease, divided by the previous objective value, is at most this value, or the objective does
+            not decrease), and returns the solution for k.
             Default is `None`.
 
             !!! warning "Pass at least one stopping criterion"
@@ -234,10 +236,10 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         - Applies various stopping criteria including:
 
             - `stop_on_first_feasible`: stops at the first feasible solution.
-            - `stop_on_delta_abs`: stops if the absolute change in the objective value between iterations is
-                less than or equal to the `stop_on_delta_abs` value.
-            - `stop_on_delta_rel`: stops if the relative change in the objective value between iterations is
-                less than or equal to the `stop_on_delta_rel` value.
+            - `stop_on_delta_abs`: stops if the objective value decreases by at most `stop_on_delta_abs` from one
+                iteration to the next (also if it does not decrease).
+            - `stop_on_delta_rel`: stops if the objective value decreases by at most `stop_on_delta_rel` times the
+                previous value (also if it does not decrease).
 
         - Stops if the elapsed time exceeds the designated time limit.
 
@@ -364,7 +366,10 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                     selected_model = model
                     break
                 if previous_solution_objective_value is not None:
-                    abs_delta = abs(previous_solution_objective_value - current_solution_objective_value)
+                    # The rule is one-sided, as with bounds: it stops iff OPT(k) >= tau (see _delta_threshold), so
+                    # also when the objective does not decrease. An approximate model (least squares with HiGHS) or a
+                    # solver gap can return a larger objective for more paths; that is no improvement either.
+                    improvement = previous_solution_objective_value - current_solution_objective_value
                     # Two solutions of equal loss can differ in the last bits of their re-evaluated float losses,
                     # with or without a cutoff. Bound that allowance in absolute units, and keep it out of the cutoff
                     # itself. The rule is then the same whether it is decided with bounds or not.
@@ -372,17 +377,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                     if getattr(model, "weight_type", None) is float:
                         tie = min(64 * math.ulp(previous_solution_objective_value), 1e-9)
                     if self.stop_on_delta_abs is not None:
-                        if abs_delta <= self.stop_on_delta_abs + tie:
+                        if improvement <= self.stop_on_delta_abs + tie:
                             solve_status = NumPathsOptimization.solved_status_name
                             selected_model = previous_feasible_model
                             break
                     if self.stop_on_delta_rel is not None:
-                        if previous_solution_objective_value == 0:
-                            if abs_delta == 0:
-                                solve_status = NumPathsOptimization.solved_status_name
-                                selected_model = previous_feasible_model
-                                break
-                        elif abs_delta <= self.stop_on_delta_rel * abs(previous_solution_objective_value) + tie:
+                        if improvement <= self.stop_on_delta_rel * abs(previous_solution_objective_value) + tie:
                             solve_status = NumPathsOptimization.solved_status_name
                             selected_model = previous_feasible_model
                             break

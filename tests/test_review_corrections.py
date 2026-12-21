@@ -175,3 +175,46 @@ def test_ignored_return_edge_repeats_as_often_as_the_loop(solver, weight_type):
     model = fp.MinFlowDecompCycles(g, "f", weight_type=weight_type, elements_to_ignore=[("b", "a")],
                                    solver_options=options)
     assert model.solve() and len(model.get_solution()["walks"]) == 1
+
+
+class _ScriptedModel:
+    """A model whose optimum for k paths is scripted: an approximate model (least squares with HiGHS) or a solver
+    gap can give a larger objective for more paths."""
+    values = {}
+
+    def __init__(self, G=None, k=1, **kwargs):
+        self.k, self.solve_statistics = k, {}
+
+    def get_lowerbound_k(self):
+        return 1
+
+    def solve(self):
+        return True
+
+    def is_solved(self):
+        return True
+
+    def get_objective_value(self):
+        return self.values[self.k]
+
+    def get_solution(self, remove_empty_paths=False):
+        return {"paths": [["s", "t"]] * self.k, "weights": [1] * self.k}
+
+
+@pytest.mark.parametrize("rule", [{"stop_on_delta_abs": 0}, {"stop_on_delta_abs": 2}, {"stop_on_delta_rel": 0.0}])
+def test_delta_rule_stops_when_the_objective_increases(rule):
+    # OPT(2) = 53233 < OPT(3) = 53236 = OPT(4): k = 3 does not improve on k = 2, so the rule returns k = 2.
+    # (It compared |OPT(k) - OPT(k + 1)|, so the increase of 3 counted as a change, and it returned k = 3, with one more
+    # path and a larger objective; the documentation and the rule with bounds are one-sided.)
+    _ScriptedModel.values = {1: 53329, 2: 53233, 3: 53236, 4: 53236, 5: 50000}
+    model = fp.NumPathsOptimization(_ScriptedModel, G=graph(("s", "t", 1)), max_num_paths=5, **rule)
+    assert model.solve()
+    assert model.model.k == 2 and model.get_objective_value() == 53233
+
+
+@pytest.mark.parametrize("rule,selected", [({"stop_on_delta_abs": 0}, 3), ({"stop_on_delta_abs": 5}, 2),
+                                           ({"stop_on_delta_rel": 0.1}, 1), ({"stop_on_delta_rel": 0.01}, 3)])
+def test_delta_rule_on_decreasing_objectives_is_unchanged(rule, selected):
+    _ScriptedModel.values = {1: 100, 2: 92, 3: 88, 4: 88, 5: 80}
+    model = fp.NumPathsOptimization(_ScriptedModel, G=graph(("s", "t", 1)), max_num_paths=5, **rule)
+    assert model.solve() and model.model.k == selected
