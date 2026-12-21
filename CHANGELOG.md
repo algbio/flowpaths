@@ -55,6 +55,10 @@
   programs, without the (M)ILP; with k = 1 also with contiguous subpath constraints of full coverage (forced-edge
   reduction, infeasibility proven without the (M)ILP), and for kLAE with k = 2, integer weights and such constraints
   (bounded two-path DP over the 2-colorings of the constraint conflicts).
+- `optimize_with_sparse_upper_bound` (kLS on DAGs; off by default): a feasible solution built from the output of
+  `SparseFlowDecomp` (least-squares refit of the weights) as objective bound, bound of R<sub>agg</sub>, MIP start,
+  objective cutoff, and, with HiGHS, as a candidate for the returned solution (with the refit of the solver's paths).
+  The optimum is unchanged (also that of the piecewise-linear approximation, whose breakpoints do not depend on it).
 - `optimize_with_given_weights_safety` (kLAE, kLS with int weights): safe paths of all solutions within the bound U
   (R_agg), with a size gate (`given_weights_safety_min_size`) and deferral behind a short plain solve
   (`given_weights_safety_deferral_time`; kLS with every solver, kLAE with Gurobi).

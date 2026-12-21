@@ -463,9 +463,50 @@ were 10.4&times; (HiGHS), 7.5&times; (Gurobi, kLeastAbsErrors) and 26.5&times; (
 constrained paths (80 RNA graphs with reads, same outcomes), 14.3 &rarr; 7.8 s (HiGHS, 1.83&times;) and 11.0 &rarr;
 6.5 s (Gurobi, 1.70&times;).
 
+### 2.5i Sparse upper bound (kLeastSquares on DAGs)
+
+`kLeastSquares` can build a feasible solution from the output of [SparseFlowDecomp](sparse-least-squares.md) before the
+(M)ILP is solved (`flowpaths/utils/sparseupperbound.py`): SparseFlowDecomp is run on the graph of the model (with the
+error scaling, and without the ignored edges), k of its paths are selected (three selection rules), the paths of the
+greedy heuristics of Section 2.5d are added as further candidates, and the weights are re-fitted by least squares
+within the weight bounds (integers for integer weights). The coverage of the subpath constraints is repaired, and the
+solution is evaluated by the model itself; if no feasible solution is obtained (or with given weights), nothing is
+used. Its least-squares objective U is an upper bound on the optimum.
+
+- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `False`): `True` for all the uses below, or a list of
+  them.
+    - `"objective_bound"`: U joins the upper bounds of the objective-bound trusted edges (Section 2.5d), and through
+      them the bound of R<sub>agg</sub> (Section 2.5g).
+    - `"given_weights_safety"`: the solution is the heuristic solution of R<sub>agg</sub> when it is the better one.
+    - `"mip_start"`: the solution (or a better heuristic one) is the MIP start of the first solve.
+    - `"cutoff"`: objective cutoff U of the solver (a row on the piecewise-linear objective with HiGHS, the parameter
+      `Cutoff` with Gurobi). If the solver then reports the model infeasible, which a valid bound never causes, the
+      model is solved again without the option (`solve_statistics["sparse_upper_bound_cutoff_fallback"]`).
+    - `"final_solution"` (piecewise-linear approximation only): the solver minimizes the approximation, so the solution
+      it returns need not be the best known one in the least-squares objective. The model returns the best of: that
+      solution, its paths with the weights re-fitted by least squares, and the best heuristic solution
+      (`solve_statistics["sparse_upper_bound_final_solution"]` is then `"solver_refit"` or `"heuristic"`, and
+      `"solver_solution_true_objective_value"` is the objective of the solver's solution).
+
+The exact MIQP (Gurobi) keeps its optimum. With the piecewise-linear approximation (HiGHS), U is a true squared error
+and the approximation is a lower bound of it, so every use above is valid, and the optimum of the approximation
+(`"pwl_objective_value"`) is unchanged; the breakpoints of the approximation are never derived from U. The returned
+solution can differ, as with any option that changes the search of the solver; with `"final_solution"` its
+least-squares objective is at most U. Statistics: `"sparse_upper_bound"` (U), `"sparse_upper_bound_time"`,
+`"sparse_upper_bound_variant"`, `"sparse_upper_bound_uses"`, `"sparse_upper_bound_mip_start"`.
+
+On 45 held-out kLeastSquares instances (RNA graphs, k = width, 1 thread, 60 s), U took 0.03 s (median; at most
+0.13 s) and was 1.004&times; the optimum (median; at worst 1.37&times;; equal on 15 of 39), against 1.24&times; (median, on
+the development half) for the heuristics of Section 2.5d. With HiGHS, 38 instead of 37 instances were solved, in a
+shifted geometric mean of 4.47 s instead of 7.49 s (1.68&times;); the returned solution was never worse in the
+least-squares objective, better on 29 of 37, and equal to the exact optimum on 31 of 36 instead of 8 of 35. With Gurobi,
+40 instead of 39 were solved, with the same optimum on all 39, in 4.11 s instead of 4.62 s (1.12&times;). On the
+development half the MIP start alone gave 1.62&times;, the cutoff alone 1.18&times;, the objective bound alone 1.13&times; and
+the bound of R<sub>agg</sub> alone 1.06&times; (HiGHS).
+
 ### 2.6 Internal keys
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) and `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g) and `"sparse_upper_bound_solution"` (the solution of Section 2.5i, passed to the model rebuilt by that deferral). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. Walks with float weights (graphs with cycles)
 
