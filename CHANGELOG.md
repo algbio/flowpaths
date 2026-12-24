@@ -13,9 +13,12 @@
   variable dicts (`edge_vars`, `pi_vars`, `edge_errors_vars`, ...) are empty.
 - `NumPathsOptimization`: `stop_on_delta_abs` / `stop_on_delta_rel` also stop when the objective for k + 1 does not
   decrease (before, an increase larger than the delta did not stop the search).
-- `kLeastSquares` with HiGHS uses `optimize_with_sparse_upper_bound` by default (off with Gurobi).
 
 ### New models
+- `kLeastSquares` (DAGs) and `kLeastSquaresCycles` (graphs with cycles): k weighted paths / walks minimizing the sum of
+  squared differences between the edge (node) weights and the weight of the paths through them. With Gurobi the model
+  is solved exactly (MIQP); with HiGHS, which cannot solve MIQPs, it minimizes a piecewise-linear outer approximation of
+  the squares (documented in the model page).
 - `kInexactFlowDecomp` and `MinInexactFlowDecomp`: decomposition of an *inexact flow* (an interval [lb, ub] on every
   edge or node, ub possibly infinite) into k / a minimum number of weighted paths (Williams, Reynolds and Mumey, BIBM
   2019), with int (default) or float weights, subpath constraints, ignored edges, and the option
