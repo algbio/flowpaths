@@ -19,6 +19,7 @@ from flowpaths.utils import affinemfd
 from flowpaths.utils import splitcutscan
 from flowpaths.utils import junctionrefinement
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import weightorder
 import copy
 import math
 
@@ -321,6 +322,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.length_attr = length_attr
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         splitcutscan.validate_options(self.optimization_options)
+        weightorder.check_options(self.optimization_options)
         self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
@@ -525,6 +527,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 if fd_solver_options.get("time_limit", float("inf")) <= 0:
                     utils.logger.info(f"{__name__}: time limit reached before iteration with k = {i}")
                     return False
+                # (every k' < i was excluded, which the order rules use, see flowpaths/utils/weightorder.py)
                 fd_model = kflowdecomp.kFlowDecomp(
                     G=self.G,
                     flow_attr=self.flow_attr,
@@ -536,7 +539,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                     subpath_constraints_min_weight=self.subpath_constraints_min_weight,
                     length_attr=self.length_attr,
                     elements_to_ignore=self.edges_to_ignore,
-                    optimization_options=self.optimization_options,
+                    optimization_options={**self.optimization_options, "no_solution_with_fewer_paths": True},
                     solver_options=fd_solver_options,
                 )
                 if use_safe_lists_lowerbound and not fd_model.is_solved():

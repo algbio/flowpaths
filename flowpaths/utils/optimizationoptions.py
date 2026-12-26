@@ -42,6 +42,9 @@ OPTIMIZATION_OPTIONS = {
     # kFlowDecomp (and thus MinFlowDecomp)
     "optimize_with_greedy",
     "optimize_with_flow_safe_paths",
+    # kFlowDecomp, kInexactFlowDecomp (and thus MinFlowDecomp, MinInexactFlowDecomp; flowpaths/utils/weightorder.py)
+    "optimize_with_weight_order_rules",
+    "weight_order_rules",
     # MinFlowDecomp
     "optimize_with_component_split",
     "use_flow_width_lowerbound",
@@ -166,6 +169,9 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     "sparse_upper_bound_solution",
     # the preprocessed instance of MinInexactFlowDecomp, passed to its kInexactFlowDecomp models
     "inexact_flow_instance",
+    # set by the loops over k of MinFlowDecomp and MinInexactFlowDecomp for their models with k paths: no solution with
+    # fewer paths exists (see flowpaths/utils/weightorder.py)
+    "no_solution_with_fewer_paths",
 }
 
 # Alternative key names, mapped to the canonical key that the models read.

@@ -8,6 +8,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import weightorder
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
@@ -18,6 +19,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     optimize_with_flow_safe_paths = True
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights
+    optimize_with_weight_order_rules = None
 
     def __init__(
         self,
@@ -206,6 +209,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         
         self.solve_statistics = {}
         self.optimization_options = dict(optimization_options or {})
+        weightorder.check_options(self.optimization_options)
 
         greedy_solution_paths = None
         self.optimize_with_greedy = self.optimization_options.get("optimize_with_greedy", kFlowDecomp.optimize_with_greedy)
@@ -353,6 +357,12 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                     self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
                     name=f"10d_u={u}_v={v}" if index == 0 else f"10d_u={u}_v={v}_{index}",
                 )
+
+        # The layers are interchangeable, except for the fixed safe lists: order them by weight. The equalities above hold in
+        # every solution, so each of the flow values of an edge is the weight of the paths through it
+        flow_values = {edge: self._get_flow_values_of_model_edge(edge) for edge in self.G_model.edges()}
+        weightorder.apply(self, self.optimization_options, {
+            edge: (values[0], values[0]) for edge, values in flow_values.items() if len(values) > 0})
 
     def _get_flow_values_of_model_edge(self, edge) -> list:
         """
