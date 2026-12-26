@@ -329,6 +329,12 @@ def test_min_paths_min_discordant_nodes_rounding(cls, graph):
     assert cls(graph(_half), "flow", round_flow_values_to_int=False).weight_type is float
     assert cls(graph(int), "flow", round_flow_values_to_int=False).weight_type is int
     assert cls(graph(int), "flow", round_flow_values_to_int=False, flow_values_divisor=3).weight_type is float
+    # With a divisor "auto" means float (integer weights would be multiples of it), but int can be asked for
+    model = cls(graph(int), "flow", flow_values_divisor=3)
+    assert model.weight_type is float and "flow_values_divisor" in model.weight_type_reason
+    assert model.solve() and model.solve_statistics["weight_type"] == "float"
+    assert cls(graph(int), "flow", flow_values_divisor=1.0).weight_type is int
+    assert cls(graph(int), "flow", flow_values_divisor=3, weight_type=int).weight_type is int
 
 
 @pytest.mark.parametrize("cls, graph", [(fp.MinPathsMinDiscordantNodes, _node_dag), (fp.MinPathsMinDiscordantNodesCycles, _node_cyclic)])

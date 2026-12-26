@@ -19,6 +19,9 @@ The test is exact, without a tolerance: `5`, `5.0`, `np.int64(5)` and `np.float3
 - error scaling factors, path length factors, penalties, tolerances, lengths and coverages: they scale errors or lengths,
   and do not restrict the weights.
 
+In `MinPathsMinDiscordantNodes(Cycles)` with `flow_values_divisor` different from 1, `"auto"` means `float`: integer weights
+would be multiples of the divisor in the original units.
+
 A flow of 0 is an integer. If there is no relevant value at all, the type is `int`.
 
 Every model states in its class attribute `auto_weight_type_on_integer_data` which type `"auto"` means for integer input
@@ -67,6 +70,7 @@ def resolve_weight_type(
     min_weight: float = None,
     values: list = None,
     model=None,
+    float_reason: str = None,
 ) -> tuple:
     """
     Resolves the parameter `weight_type` of a model: returns `(resolved type, reason)`. The type is `int` or `float` for
@@ -81,6 +85,8 @@ def resolve_weight_type(
     - `given_weights`, `min_weight`: the given path weights and the minimum weight of the constraints (`None`: not given).
     - `values`: other numbers that count (`MinGenSet`, and the node values of `MinPathsMinDiscordantNodes`).
     - `model`: the model (for its class attribute `auto_weight_type_on_integer_data`; `None`: `int`).
+
+    - `float_reason`: if given, `"auto"` means `float` whatever the values are, for this reason.
 
     Raises `ValueError` if `weight_type` is a string other than `"auto"`.
     """
@@ -106,7 +112,9 @@ def resolve_weight_type(
     if fractional is None and min_weight is not None and not is_integer(min_weight):
         fractional = f"the minimum weight {min_weight} of the constraints is not an integer"
 
-    if fractional is not None:
+    if float_reason is not None:
+        resolved, reason = float, f"auto: {float_reason}"
+    elif fractional is not None:
         resolved, reason = float, f"auto: {fractional}"
     else:
         resolved, reason = getattr(model, "auto_weight_type_on_integer_data", int), "auto: all input values are integers"

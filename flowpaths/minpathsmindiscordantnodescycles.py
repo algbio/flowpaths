@@ -127,9 +127,12 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
         )
 
         # The rule of weight_type="auto" is applied to the flow values that the models see (scaled, and rounded by default),
-        # once for the whole graph, so that all components and all numbers of paths use the same type
+        # once for the whole graph, so that all components and all numbers of paths use the same type. With a divisor,
+        # integer weights would be multiples of it in the original units, which is too coarse: then it means float
         weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
-            weight_type, values=[value for _, value in G.nodes(data=flow_attr) if value is not None], model=self)
+            weight_type, values=[value for _, value in G.nodes(data=flow_attr) if value is not None], model=self,
+            float_reason=None if self._flow_values_divisor == 1 else
+            f"flow_values_divisor is {self._flow_values_divisor} (integer weights would be multiples of it)")
         self.weight_type = weight_type
         self._model_init_kwargs["weight_type"] = weight_type
 

@@ -15,7 +15,7 @@
   - **A flow decomposition with subpath constraints can become infeasible**: a path covering a constraint has weight at
     least 1 instead of 0.0001. The error message then suggests `weight_type=float`.
   - `MinPathsMinDiscordantNodes(Cycles)`: with the default `round_flow_values_to_int=True`, the weights are always
-    integers, and multiples of `flow_values_divisor`.
+    integers; with a `flow_values_divisor` different from 1, `"auto"` always means `float`, as before.
   - `kInexactFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles` (default `int` before): real weights if some
     value is fractional. For the inexact models this can give fewer paths, but can be slower; pass `weight_type=int` for the
     previous behaviour.
