@@ -36,7 +36,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
     # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
-    weight_order_rules_default_solvers = ("highs", "gurobi")
+    weight_order_rules_default_solvers = ("highs", "gurobi", "cpsat")
 
     def __init__(
         self,

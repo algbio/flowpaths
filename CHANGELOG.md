@@ -13,8 +13,8 @@
 ### New optimizations
 - Order rules on the path (walk) weights (`optimize_with_weight_order_rules`) in `kFlowDecomp`, `kInexactFlowDecomp`, `kFlowDecompCycles`, and the
   models minimizing the number of paths with them: the path of the (M)ILP that is fixed to contain a safe list is the heaviest one containing
-  it, the paths without a fixed list are sorted by weight, and lower bounds on the weights follow. On by default with integer weights, with HiGHS
-  and Gurobi (for graphs with cycles only with Gurobi). On 50 hard graphs with subpath constraints, `MinFlowDecomp` is 1.5x (HiGHS) and 2.4x
+  it, the paths without a fixed list are sorted by weight, and lower bounds on the weights follow. On by default with integer weights (for
+  graphs with cycles only with Gurobi). On 50 hard graphs with subpath constraints, `MinFlowDecomp` is 1.5x (HiGHS) and 2.4x
   (Gurobi) faster, on 108 without them 1.1x, with more instances solved. The optima do not change, but another optimal decomposition can be
   returned, with its paths in another order. Set the option to `False` if you add constraints to these models that treat their paths
   differently. The rules can be chosen with `weight_order_rules`. See

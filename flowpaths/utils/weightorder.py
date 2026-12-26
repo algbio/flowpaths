@@ -41,6 +41,7 @@ that are the same for every layer are compatible with the rules.
 constants are used: with the products $\pi_{e,l} = w_l x_{e,l}$ of the model,
 $\sum_{e \in D_i} \pi_{e,l} - (|D_i| - 1) w_l \leq w_i$ (if $l$ contains $L_i$, the left side is $w_l$; otherwise at most $|D_i| - 1$ products are
 non-zero, so it is at most 0). (With a big-M form, HiGHS 1.16.1 reported a feasible model infeasible.)
+With CP-SAT and $|D_i| = 1$ (DAGs), the row $w_l \leq w_i$ is enforced by the literal $x_{e,l}$ instead.
 
 **Walks (graphs with cycles).** A layer is the vector of the numbers of traversals $x_{e,l}$ of the edges by a walk (several walks
 can have the same vector). An edge outside the strongly connected components (SCCs) is traversed at most once by a walk. Every
@@ -309,10 +310,20 @@ def _positive_weights_gate(model, optimization_options: dict, flow_bounds: dict)
 def _add_anchor_heaviest(model, anchors: _Anchors, stats: dict) -> int:
     """The rows of the rule `anchor_heaviest`; returns their number."""
     solver, w, pi = model.solver, model.path_weights_vars, model._model_pi_vars
+    is_dag = anchors.cp.is_dag
     p, num_rows, skipped = len(anchors.lists), 0, 0
     if p == model.k:
         return 0
     for i in range(p):
+        if solver.external_solver == "cpsat" and is_dag:
+            # (enforced by the edge variable; it is faster than the row with the product)
+            generators = anchors.generators(i, lambda e: True)
+            if len(generators) == 1:
+                for l in range(p, model.k):
+                    solver.add_indicator_constraint(model._model_edge_vars[(*generators[0], l)], 1, w[i] - w[l] >= 0,
+                                                    name=f"weight_order_anchor_i={i}_l={l}")
+                    num_rows += 1
+                continue
         # (only the edges with a product: not the ignored ones)
         generators = anchors.generators(i, lambda e: (*e, p) in pi)
         if generators is None:
