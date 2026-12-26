@@ -6,6 +6,8 @@ import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import productflowconservation
+from flowpaths.utils import walkmultiplicity
 import copy
 import numpy as np
 import time
@@ -340,14 +342,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
-                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
-                weight_type=self.weight_type,
-                ignored_edges=self.edges_to_ignore,
-                min_weight=self.get_walk_multiplicity_min_weight(
-                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
-                ),
-            ),
+            max_edge_repetition_dict=self._get_traversal_limits(solver_options, subset_constraints_min_weight),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
             subset_constraints_min_weight=subset_constraints_min_weight,
@@ -366,6 +361,62 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self._encode_objective()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    def _get_error_term_flow_values(self) -> dict:
+        """The flow values of the edges with an error term."""
+        return {
+            (u, v): data[self.flow_attr] for (u, v, data) in self.G.edges(data=True)
+            if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges
+        }
+
+    def _get_traversal_limits(self, solver_options: dict, subset_constraints_min_weight: float) -> dict:
+        """
+        The upper bounds on the number of times a walk traverses each edge.
+
+        With integer weights (and slacks) and error scaling factors 0 and 1, some optimal solution satisfies them: a
+        walk of weight w and slack at most w needs an edge of flow value f at most ceil(f / w) times, and the other
+        traversals are bounded by those of the needed edges; but one walk per strongly connected component may be needed
+        for its slack, and then traverses the edges `self._slack_traversals` more times. See
+        `flowpaths/utils/walkmultiplicity.py`. With other error scaling factors this is not proven, and the limits are at
+        least those of the versions up to 0.4.0 (`self._proven_traversal_limits` is `False`).
+
+        With float weights the slacks can be arbitrarily small, with more and more traversals, so there is no such
+        limit: the limits are part of the definition of the problem. They are the largest flow value reachable from or
+        to the edge, as in all previous versions, divided by the smallest walk weight considered.
+        """
+        flow_values = self._get_error_term_flow_values()
+        min_weight = self.get_walk_multiplicity_min_weight(
+            self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options)
+        self._proven_traversal_limits = self.weight_type == int and all(
+            self.edge_error_scaling.get(edge, 1) == 1 for edge in flow_values)
+        self._slack_traversals = {}
+        if self.weight_type != int:
+            return self.get_walk_multiplicity_bounds(
+                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
+                weight_type=self.weight_type, min_weight=min_weight, ignored_edges=self.edges_to_ignore)
+
+        constraint_min_weight = 0
+        if len(self.subset_constraints) > 0:
+            constraint_min_weight = 1 if subset_constraints_min_weight is None else subset_constraints_min_weight
+        self._slack_traversals = walkmultiplicity.slack_walk_extra_traversals(
+            self.G, self.k, flow_values, additional_edges=self.additional_edges,
+            constraint_edges={edge for constraint in self.subset_constraints for edge in constraint},
+            constraint_min_weight=constraint_min_weight)
+        return self.get_error_model_traversal_limits(
+            self.G, flow_values, weight_type=self.weight_type, flow_attr=self.flow_attr, ignored_edges=self.edges_to_ignore,
+            extra=self._slack_traversals, keep_reachable_limits=not self._proven_traversal_limits, min_weight=min_weight)
+
+    def _get_walk_product_limits(self, value_ub: float, family: str) -> dict:
+        """
+        The upper bounds on the products (number of traversals of an edge) x (walk weight, or slack), satisfied by some
+        optimal solution. For a walk that needs the edge, (w + slack) * (traversals - 1) < f, so both products are at
+        most f + value_ub.
+        """
+        if not self._proven_traversal_limits:
+            return {edge: limit * value_ub for edge, limit in self.edge_upper_bounds_model.items()}
+        return self._get_product_limits(
+            value_ub, {edge: f + value_ub for edge, f in self._get_error_term_flow_values().items()},
+            extra=self._slack_traversals, integer=True, family=family)[0]
 
     def _encode_minpatherror_decomposition(self):
 
@@ -395,6 +446,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
         
+        weight_product_ubs = self._get_walk_product_limits(self.path_weights_ub, productflowconservation.WEIGHTS_FAMILY)
+        slack_product_ubs = self._get_walk_product_limits(self.w_max, "slacks")
+
         # We will encode that edge_vars[(u,v,i)] * self.path_weights_vars[(i)] = self._model_pi_vars[(u,v,i)],
         # assuming self.path_weights_ub is a bound for self.path_weights_vars[(i)]; edge_vars[(u,v,i)] (the number of
         # times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
@@ -402,7 +456,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): weight_product_ubs[(u, v)] for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         
@@ -421,7 +475,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             self.edge_indexes,
             name_prefix="gamma",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): slack_product_ubs[(u, v)] for (u, v, i) in self.edge_indexes},
             var_type="continuous",
         )
                 
@@ -445,6 +499,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
+                    product_ub=weight_product_ubs[(u, v)],
                     integer_ub=self.edge_upper_bounds_model[(u, v)],
                 )
 
@@ -457,6 +512,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_var=self.path_slacks_vars[i],
                     weight_ub=self.w_max,
                     name=f"12_u={u}_v={v}_i={i}",
+                    product_ub=slack_product_ubs[(u, v)],
                     integer_ub=self.edge_upper_bounds_model[(u, v)],
                     is_path_weight=False,
                     # gamma = slack_i * x(e, i) exactly: the slacks of walk i are a flow of value slack_i (see

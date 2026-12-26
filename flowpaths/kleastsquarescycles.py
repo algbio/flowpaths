@@ -343,7 +343,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # the explained flow of these edges >= m * W >= f_e, so it does not increase the absolute value of any residual,
         # and changes neither the walks (multiplicities, subset constraints, additional edges) nor the other terms: some
         # optimal solution has all weights <= w_max. This bounds weights only: the products (walk weight) x (edge
-        # multiplicity) are bounded by edge_upper_bounds[e] * w_max (see _encode_leastsquares_decomposition).
+        # multiplicity) can be larger (see _encode_leastsquares_decomposition).
         self.w_max = math.ceil(self.max_flow_value) if self.weight_type is int else self.max_flow_value
         # A walk covering a subset constraint has weight at least subset_constraints_min_weight (C4)
         if self.subset_constraints:
@@ -387,19 +387,15 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self.optimization_options["trusted_edges_for_safety"].update(self.edges_forced_by_objective_upper_bound)
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
+        # Whether the solutions are restricted by edges that the user declared as trusted (not only by those of the constraints)
+        self._has_user_trusted_edges = len(trusted_edges_for_safety_internal) > 0 or trusted_edges_for_safety_percentile is not None
+
         # Call the constructor of the parent class AbstractWalkModelDiGraph
         super().__init__(
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
-                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
-                ignored_edges=self.edges_to_ignore,
-                weight_type=self.weight_type,
-                min_weight=self.get_walk_multiplicity_min_weight(
-                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
-                ),
-            ),
+            max_edge_repetition_dict=self._get_traversal_limits(solver_options),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
             subset_constraints_min_weight=subset_constraints_min_weight,
@@ -411,6 +407,10 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         # Adds to the trusted edges those forced by the objective upper bounds of the heuristics; for the exact model it also
         # bounds the residuals (see utils/objectivebound.py). Before the safety optimizations and the residuals are encoded
         self._apply_least_squares_objective_bound()
+        # An upper bound on the objective value also bounds the explained flows, and so the traversals
+        self._explained_flow_upper_values = self._get_explained_flow_upper_values()
+        if len(self._explained_flow_upper_values) > 0:
+            self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -422,6 +422,31 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._encode_objective()
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
+
+    def _get_traversal_limits(self, solver_options: dict, upper_values: dict = None) -> dict:
+        """
+        The upper bounds on the number of times a walk traverses each edge: some optimal solution satisfies them. They
+        are those of `kLeastAbsErrorsCycles`, since the cost of an edge increases with its absolute error. (Also the
+        piecewise-linear cost: it is convex with minimum at 0, and a removed traversal does not change the sign of the
+        residual, see `flowpaths/utils/walkmultiplicity.py`.)
+        """
+        return self.get_error_model_traversal_limits(
+            self.G, {(u, v): self.G[u][v][self.flow_attr] for (u, v) in self.edge_indexes_basic},
+            weight_type=self.weight_type, flow_attr=self.flow_attr,
+            ignored_edges=self.edges_to_ignore, upper_values=upper_values,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options))
+
+    def _get_explained_flow_upper_values(self) -> dict:
+        """
+        If U = `objective_upper_bound` is set (exact model only), then the explained flow of an edge of flow value f and
+        error scaling c is at most f + sqrt(U / c) in every optimal solution. Not used if the user passed trusted edges:
+        they are not checked, and could exclude all the solutions of value at most U.
+        """
+        if not self.exact or self.objective_upper_bound is None or self._has_user_trusted_edges:
+            return {}
+        upper_bound = lsutils.objective_upper_bound_with_slack(self.objective_upper_bound)
+        return {(u, v): self.G[u][v][self.flow_attr] + math.sqrt(upper_bound / self.edge_error_scaling.get((u, v), 1)) for (u, v) in self.edge_indexes_basic}
 
     def _get_edges_forced_by_objective_upper_bound(self) -> set:
         """
@@ -449,8 +474,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         If `objective_upper_bound` = U is set, then additionally |d| <= sqrt(U / c_e) in every optimal solution.
         """
         f_u_v = self.G[u][v][self.flow_attr]
-        # the explained flow of e is a sum of k products, each at most edge_upper_bounds[e] * w_max (C6)
-        lo, hi = f_u_v - self.k * self.edge_upper_bounds[(u, v)] * self.w_max, f_u_v
+        lo, hi = f_u_v - self._explained_flow_ubs[(u, v)], f_u_v
         if self.objective_upper_bound is not None:
             radius = math.sqrt(lsutils.objective_upper_bound_with_slack(self.objective_upper_bound) / self.edge_error_scaling.get((u, v), 1))
             lo, hi = max(lo, -radius), min(hi, radius)
@@ -461,14 +485,17 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     def _encode_leastsquares_decomposition(self):
 
-        # Upper bound on the explained flow phi_e: k products, each (walk weight) x (multiplicity of e) (C6)
-        self.phi_max = self.k * max(self.edge_upper_bounds.values(), default=0) * self.w_max
-        # pi vars: (walk weight) x (multiplicity of e), at most edge_upper_bounds[e] * w_max (C6)
+        # pi vars: (walk weight) x (multiplicity of e). Some optimal solution satisfies the bounds on these products and on
+        # their sums (the explained flows phi_e): see utils/walkmultiplicity.py
+        product_ubs, self._explained_flow_ubs = self._get_product_limits(
+            self.w_max, integer=self.weight_type == int, upper=self._explained_flow_upper_values,
+            critical_flow={(u, v): self.G[u][v][self.flow_attr] + self.w_max for (u, v) in self.edge_indexes_basic})
+        self.phi_max = max((self._explained_flow_ubs[edge] for edge in self.edge_indexes_basic), default=0)
         self._model_pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max
+            ub={(u, v, i): product_ubs[(u, v)]
                 for (u, v) in self.edge_indexes_basic for i in range(self.k)},
             var_type="integer" if self.weight_type == int else "continuous",
         )
@@ -494,6 +521,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.w_max,
                     name=f"u={u}_v={v}_i={i}_10",
+                    product_ub=product_ubs[(u, v)],
                     integer_ub=self.edge_upper_bounds[(u, v)],
                 )
 

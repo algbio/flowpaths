@@ -542,6 +542,21 @@ the bound of R<sub>agg</sub> alone 1.06&times; (HiGHS).
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g) and `"sparse_upper_bound_solution"` (the solution of Section 2.5i, passed to the model rebuilt by that deferral). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
-## 3. Walks with float weights (graphs with cycles)
+## 3. The number of traversals of an edge by a walk (graphs with cycles)
 
-The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge. With integer weights, a walk traverses an edge at most as many times as the flow value of the edge (for the error models, as the largest flow value reachable from and to the edge). With float weights (the default), a walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives the same bounds as integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.
+The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge.
+
+**Integer weights.** In an exact decomposition, a walk traverses an edge at most as many times as the flow value of the
+edge. In the models that minimize an error, a walk can need more traversals than any flow value: if several cycles share
+an edge, the traversals needed by each of them add up. The bounds are sums over the strongly connected component of the
+edge, and some optimal solution satisfies them (proofs in `flowpaths/utils/walkmultiplicity.py`), so the models are exact.
+(In versions up to 0.4.0 the bound was the largest flow value reachable from and to the edge, which could exclude all the
+optimal solutions.) The exception is `kMinPathErrorCycles` with an error scaling factor strictly between 0 and 1: there a
+walk whose slack is only a little larger than its scaled weight can need arbitrarily many traversals, and such solutions
+are found only within the bounds.
+
+**Float weights (the default).** A walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives bounds at least as large as with integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.
+
+In `kMinPathErrorCycles` with float weights the slacks can also be arbitrarily small, so that more traversals can always
+give a smaller objective value. There the bounds are part of the definition of the problem: they are the largest flow
+value reachable from and to the edge, divided by the smallest walk weight considered.

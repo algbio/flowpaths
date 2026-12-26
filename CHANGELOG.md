@@ -3,6 +3,19 @@
 ## Unreleased
 
 ### Fixes
+- `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`, `kMinPathErrorCycles` and `kMinDiscordantNodesCycles` (and
+  `MinPathsMinDiscordantNodesCycles`, and `NumPathsOptimization` with these models): **the objective value could be larger
+  than the optimum**, with all solvers and in all earlier versions, on graphs in which cycles share nodes or edges. The
+  number of times that a walk traverses an edge was limited to the largest flow value reachable from and to the edge, but
+  the traversals needed by several cycles add up. `kMinDiscordantNodesCycles`, and the other models with subset
+  constraints, could also be reported as infeasible. The new limits are sums over the strongly connected component, and
+  some optimal solution with integer weights is proven to satisfy them (`flowpaths/utils/walkmultiplicity.py`); for
+  `kMinPathErrorCycles` this holds for error scaling factors 0 and 1. With float weights the limits are never smaller than
+  before, so the objective value cannot increase; walks of weight smaller than `walk_multiplicity_min_weight` remain
+  restricted, as documented. `kMinPathErrorCycles` with float weights (its default) is **unchanged**: there more
+  traversals can always give smaller slacks, so the limit is part of the definition of the problem. The bounds on the flow explained by a walk are now linear in the flow values (except in
+  `kMinPathErrorCycles` where a walk can be needed for its slack). `kFlowDecompCycles` and `MinFlowDecompCycles` are not
+  affected.
 - `kMinDiscordantNodesCycles` (and `MinPathsMinDiscordantNodesCycles`) at flow values of the order of 1000 or more: with
   Gurobi the answer could have too many discordant nodes although it was reported as optimal (e.g. 2 or 3 instead of
   1; one in six small random graphs with such flow values, 1 of 80 bacterial graphs), and with HiGHS a node could be reported

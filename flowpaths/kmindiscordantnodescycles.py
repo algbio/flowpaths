@@ -151,14 +151,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         super().__init__(
             G=self.G,
             k=self.k,
-            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
-                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
-                ignored_edges=self.edges_to_ignore,
-                weight_type=self.weight_type,
-                min_weight=self.get_walk_multiplicity_min_weight(
-                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
-                ),
-            ),
+            max_edge_repetition_dict=self._get_traversal_limits(solver_options),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=1.0,
             subset_constraints_min_weight=subsequence_constraints_min_weight,
@@ -197,51 +190,41 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         strict_eps = 1e-6
         return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
 
+    def _get_traversal_limits(self, solver_options: dict) -> dict:
+        """
+        The upper bounds on the number of times a walk traverses each edge: some optimal solution satisfies them. A walk
+        of weight w needs an edge only if it is concordant, and would not be with one traversal less, so if the
+        explained flow is less than concordant_lb + w; then it traverses the edge at most ceil(concordant_lb / w) times.
+        The other traversals are bounded by those of the needed edges. See `flowpaths/utils/walkmultiplicity.py`.
+        """
+        concordant_lbs = {(u, v): self._get_discordance_thresholds(data[self.flow_attr])[0]
+                          for (u, v, data) in self.G.edges(data=True) if (u, v) not in self.edges_to_ignore}
+        return self.get_error_model_traversal_limits(
+            self.G, concordant_lbs, weight_type=self.weight_type, flow_attr=self.flow_attr, ignored_edges=self.edges_to_ignore,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options))
+
     def _get_explained_flow_bounds(self) -> tuple:
         """
-        Returns `(product_bounds, total_bounds)`: upper bounds, for every edge, on the products `pi(u, v, i)` = (weight of
-        walk i) x (its number of traversals of (u, v)), and on their sum over the k walks. Some optimal solution
-        satisfies them.
+        Returns `(product_bounds, total_bounds)`: upper bounds, for every edge, on the products `pi(u, v, i)` = (weight
+        of walk i) x (its number of traversals of (u, v)), and on their sum over the k walks. Some optimal solution
+        satisfies them (see `flowpaths/utils/walkmultiplicity.py`): the explained flow of an edge that some walk needs
+        (see above) is at most its concordant_ub, and less than concordant_lb + (the bound on the weights).
 
         Without these, the products are bounded by (bound on the traversals) x (bound on the weights), both of the order
-        of the maximum flow value F, and the model has coefficients of the order of k * F^2 (10^7 for F = 2000) next to unit
-        coefficients. This is beyond the precision of the MILP solvers: the cuts of Gurobi removed the optimal solutions
-        (a wrong optimum, "proven" by its bound; with indicator constraints and with big-M rows, also with
-        tolerance 1e-9), and HiGHS accepted explained flows several units outside of an interval.
-
-        Proof. Let S be a strongly connected component, ub(f) the upper end of the interval of an edge f of S with a flow
-        value, W the bound on the weights, and take an optimal solution with walks of minimum total length. Let e in S be
-        traversed m times by walk i, of weight w. Mark the first traversal of every edge of the walk. The walk has
-        m - 1 disjoint closed subwalks between the successive traversals of e, each including the second of the two. If one
-        of them contained no mark and no concordant edge, then removing it would give a shorter optimal solution: the walk
-        uses the same edges (it covers the same edges and constraints), and only discordant edges would change their
-        explained flow. So each contains the mark of one of the other |S| - 1 edges of S, or a traversal of a
-        concordant edge f of S, and all the walks together explain at most ub(f) with their traversals of f. Hence
-        w * m <= W * |S| + sum of ub(f) over S, and the sum over the k walks is at most k * W * |S| + sum of ub(f) over S.
-        (With float weights, a changed explained flow could fall between the concordant and the discordant values; this
-        gap is within the tolerance of the solvers.)
+        of the maximum flow value F, and the model has coefficients of the order of k * F^2 (10^7 for F = 2000) next to
+        unit coefficients. This is beyond the precision of the MILP solvers: the cuts of Gurobi removed the optimal
+        solutions (a wrong optimum, "proven" by its bound; with indicator constraints and with big-M rows, also with
+        tolerance 1e-9), and HiGHS accepted explained flows several units outside of an interval. (With float weights, a
+        changed explained flow could fall between the concordant and the discordant values; this gap is within the
+        tolerance of the solvers.)
         """
-        component_of, component_edges, component_flow = {}, {}, {}
-        for u, v in self.G.edges():
-            if not self.G.is_scc_edge(u, v):
-                continue
-            component = component_of[(u, v)] = self.G._edge_to_condensation_node(u, v)
-            component_edges[component] = component_edges.get(component, 0) + 1
+        needed_flow = {}
+        for (u, v, data) in self.G.edges(data=True):
             if (u, v) not in self.edges_to_ignore:
-                _, concordant_ub, _, _ = self._get_discordance_thresholds(self.G.edges[u, v][self.flow_attr])
-                component_flow[component] = component_flow.get(component, 0) + max(0, concordant_ub)
-
-        product_bounds, total_bounds = {}, {}
-        for edge in self.G.edges():
-            product_bounds[edge] = self.edge_upper_bounds[edge] * self.path_weights_ub
-            total_bounds[edge] = self.k * product_bounds[edge]
-            if edge in component_of:
-                component = component_of[edge]
-                weight_bound = component_edges[component] * self.path_weights_ub
-                flow_bound = component_flow.get(component, 0)
-                product_bounds[edge] = min(product_bounds[edge], weight_bound + flow_bound)
-                total_bounds[edge] = min(total_bounds[edge], self.k * weight_bound + flow_bound)
-        return product_bounds, total_bounds
+                concordant_lb, concordant_ub, _, _ = self._get_discordance_thresholds(data[self.flow_attr])
+                needed_flow[(u, v)] = min(concordant_ub, concordant_lb + self.path_weights_ub)
+        return self._get_product_limits(self.path_weights_ub, needed_flow, integer=self.weight_type == int)
 
     def _encode_discordance_decomposition(self):
 

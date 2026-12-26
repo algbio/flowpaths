@@ -6,6 +6,7 @@ from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightproducts
 from flowpaths.utils import productflowconservation
 from flowpaths.utils import contraction
+from flowpaths.utils import walkmultiplicity
 import flowpaths.utils as utils
 import networkx as nx
 import time
@@ -113,6 +114,75 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         if ignored:
             AbstractWalkModelDiGraph._bound_ignored_traversals(result, ignored)
         return result
+
+    @staticmethod
+    def get_error_model_traversal_limits(G: stdigraph.stDiGraph, critical_values: dict, weight_type: type, min_weight: float,
+                                         flow_attr: str, ignored_edges=(), extra: dict = None, upper_values: dict = None,
+                                         keep_reachable_limits: bool = None) -> dict:
+        """
+        Returns the upper bounds on the number of times a walk traverses each edge, for the models that minimize an
+        error, satisfied by some optimal solution. See `flowpaths/utils/walkmultiplicity.py` for the proofs, and for
+        `extra`.
+
+        `critical_values[e]` is such that a walk of weight at least 1 that is critical at `e` traverses it at most
+        `ceil(critical_values[e])` times, and `upper_values[e]` bounds the explained flow of `e` in every optimal
+        solution.
+
+        With float weights, both are divided by `min_weight`, the smallest walk weight considered (see
+        `get_walk_multiplicity_min_weight`). The walks of smaller weight remain allowed; in order not to restrict them
+        more than in the versions up to 0.4.0, no limit is below the one used there (the largest flow value reachable
+        from or to the edge, divided by `min_weight`). `keep_reachable_limits=True` does the same for integer weights.
+        """
+        if weight_type == int:
+            scale = lambda value: value
+        else:
+            # (rounding by 1e-6 so that, e.g., 0.3 / 0.1 gives 3)
+            scale = lambda value: value / min(1.0, min_weight) - 1e-6
+        limits = walkmultiplicity.traversal_limits(
+            G,
+            critical={edge: math.ceil(scale(value)) for edge, value in critical_values.items()},
+            extra=extra,
+            upper={edge: math.floor(scale(value) + 2e-6) for edge, value in (upper_values or {}).items()},
+        )
+        if keep_reachable_limits is None:
+            keep_reachable_limits = weight_type != int
+        if keep_reachable_limits:
+            reachable = AbstractWalkModelDiGraph.get_walk_multiplicity_bounds(
+                G.compute_edge_max_reachable_value(flow_attr=flow_attr),
+                weight_type=weight_type, min_weight=min_weight, ignored_edges=ignored_edges)
+            limits = {edge: max(limit, reachable[edge]) for edge, limit in limits.items()}
+        return limits
+
+    def _set_edge_upper_bounds(self, limits: dict):
+        """Sets the bounds on the number of traversals (1 for the edges outside the strongly connected components)."""
+        self.edge_upper_bounds = {
+            edge: int(limits[edge]) if self.G.is_scc_edge(edge[0], edge[1]) else min(1, int(limits[edge]))
+            for edge in self.G.edges()
+        }
+
+    def _on_model_graph(self, bounds: dict) -> dict:
+        """The upper bounds `bounds` of the edges of `self.G`, on the edges of the model graph (the smallest one of a unitig)."""
+        if self.contraction.is_identity:
+            return bounds
+        return {edge: min(bounds[e] for e in self.contraction.get_unitig_edges(edge)) for edge in self.G_model.edges()}
+
+    def _get_product_limits(self, value_ub: float, critical_flow: dict, upper: dict = None, extra: dict = None,
+                            integer: bool = False, family: str = productflowconservation.WEIGHTS_FAMILY) -> tuple:
+        """
+        Returns `(products, totals)`, keyed by the edges of the model graph: the upper bounds on the products of the
+        walks (walk weight x number of traversals of the edge) and on their sum over the walks, satisfied by some
+        optimal solution. They are linear in the flow values, unlike the product of the bounds of the two factors. See
+        `explained_flow_limits()` in `flowpaths/utils/walkmultiplicity.py`. The bounds on the products are also used for
+        the auxiliary products of the product flow conservation (of the product family `family`).
+        """
+        products, totals = walkmultiplicity.explained_flow_limits(
+            self.G, self.k, value_ub, self.edge_upper_bounds, critical_flow, upper=upper, extra=extra)
+        if integer:
+            products = {edge: math.floor(value + 1e-6) for edge, value in products.items()}
+            totals = {edge: math.floor(value + 1e-6) for edge, value in totals.items()}
+        products, totals = self._on_model_graph(products), self._on_model_graph(totals)
+        self._product_limits_model[family] = products
+        return products, totals
 
     @staticmethod
     def _bound_ignored_traversals(result: dict, ignored: set):
@@ -309,6 +379,8 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         self._model_edge_vars_sol = {}
         # The products weight * edge_vars encoded with _encode_weight_product() (see flowpaths/utils/weightproducts.py)
         self._init_weight_products()
+        # {product family: {model edge: upper bound on its products}}, see _get_product_limits()
+        self._product_limits_model = {}
         self.subset_vars = {}
 
         self.solver_options = solver_options
@@ -419,13 +491,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         self.G_model = self.contraction.graph
 
         # The upper bound on the multiplicity of an edge of the model graph is the smallest one of the edges of its unitig
-        if self.contraction.is_identity:
-            self.edge_upper_bounds_model = self.edge_upper_bounds
-        else:
-            self.edge_upper_bounds_model = {
-                edge: min(self.edge_upper_bounds[e] for e in self.contraction.get_unitig_edges(edge))
-                for edge in self.G_model.edges()
-            }
+        self.edge_upper_bounds_model = self._on_model_graph(self.edge_upper_bounds)
 
         # The trusted edges and the subset constraints, on the model graph
         self._trusted_edges_for_safety_model = self.contraction.map_trusted_edges(self.trusted_edges_for_safety)
@@ -996,6 +1062,10 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         # The products of the walks are at most the weight times the multiplicity bound of the edge
         # (see flowpaths/utils/productflowconservation.py), on the model graph
         return self.edge_upper_bounds_model[(u, v)]
+
+    def _product_family_ub(self, name: str, u, v):
+        # (see _get_product_limits(); the hook of flowpaths/utils/productflowconservation.py)
+        return self._product_limits_model.get(name, {}).get((u, v))
 
     def _encode_edge_multiplicity_product(self, u, v, i, product_var, weight_var, weight_ub, name: str,
                                           product_ub=None, integer_ub=None):

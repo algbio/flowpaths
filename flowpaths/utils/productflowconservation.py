@@ -163,6 +163,11 @@ class ProductFlowConservationMixin:
         """Hook: an upper bound on `edge_vars[(u, v, i)]` (1 for paths; the multiplicity bound of the edge for walks)."""
         return 1
 
+    def _product_family_ub(self, name: str, u, v):
+        """Hook: an upper bound on the products of the family `name` on the edge (u, v), or `None` (the walk models have
+        one that is smaller than `_product_multiplicity_ub(u, v)` times the bound of the value)."""
+        return None
+
     # ------------------------------------------------------------------ the rows
     def _finalize_product_flow_conservation(self):
         """
@@ -189,14 +194,16 @@ class ProductFlowConservationMixin:
             missing = [(u, v, i) for i in layers for (u, v) in G.edges() if (u, v, i) not in fam.products]
             aux = {}
             if len(missing) > 0:
+                product_ubs = {(u, v): self._product_family_ub(name, u, v) for (u, v) in G.edges()}
                 aux = self.solver.add_variables(
                     missing, name_prefix=f"pfc_{tag}_aux", lb=0,
-                    ub={(u, v, i): fam.value_ubs[i] * self._product_multiplicity_ub(u, v) for (u, v, i) in missing},
+                    ub={(u, v, i): fam.value_ubs[i] * self._product_multiplicity_ub(u, v) if product_ubs[(u, v)] is None
+                        else product_ubs[(u, v)] for (u, v, i) in missing},
                     var_type="continuous")
                 for (u, v, i) in missing:
                     self._encode_weight_product(u, v, i, product_var=aux[(u, v, i)], weight_var=fam.values[i],
                                                 weight_ub=fam.value_ubs[i], name=f"pfc_{tag}_aux_u={u}_v={v}_i={i}",
-                                                is_path_weight=False,
+                                                product_ub=product_ubs[(u, v)], is_path_weight=False,
                                                 fixed_name=f"pfc_{tag}_aux_fixed_u={u}_v={v}_i={i}")
 
             def prod(u, v, i):

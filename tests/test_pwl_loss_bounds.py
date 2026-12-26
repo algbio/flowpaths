@@ -42,10 +42,10 @@ EDGES_028 = [
 CONSTRAINTS_028 = [[("0", "1")], [("5216", "1")], [("0", "14667")], [("0", "19606")], [("0", "24545")]]
 
 
-def graph_028():
+def graph_028(factor=1):
     G = nx.DiGraph()
     for u, v, f in EDGES_028:
-        G.add_edge(u, v, flow=float(f))
+        G.add_edge(u, v, flow=float(factor * f))
     return G
 
 
@@ -74,7 +74,8 @@ def test_pwl_model_column_bounds_fit_32_bits(case):
     if case == "dag":
         m = fp.kLeastSquares(large_flow_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=highs_options())
     else:
-        m = fp.kLeastSquaresCycles(graph_028(), flow_attr="flow", k=5, weight_type=int, subset_constraints=CONSTRAINTS_028,
+        # (flow values times 10: the residual ranges are linear in them)
+        m = fp.kLeastSquaresCycles(graph_028(10), flow_attr="flow", k=5, weight_type=int, subset_constraints=CONSTRAINTS_028,
                                    solver_options=highs_options())
     assert m.solve_statistics["least_squares_method"] == "pwl"
     assert_bounds_fit_32_bits(m)

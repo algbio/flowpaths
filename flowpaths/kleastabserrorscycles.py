@@ -324,19 +324,15 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                     self.optimization_options["trusted_edges_for_safety"].update(constraint)
         self.optimization_options["trusted_edges_for_safety"].difference_update(self.additional_edges)
 
+        # Whether the solutions are restricted by edges that the user declared as trusted (not only by those of the constraints)
+        self._has_user_trusted_edges = len(trusted_edges_for_safety_internal) > 0 or trusted_edges_for_safety_percentile is not None
+
         # Call the constructor of the parent class AbstractWalkModelDiGraph
         super().__init__(
             G=self.G,
             k=self.k,
             # max_edge_repetition=self.w_max,
-            max_edge_repetition_dict=self.get_walk_multiplicity_bounds(
-                self.G.compute_edge_max_reachable_value(flow_attr=self.flow_attr),
-                weight_type=self.weight_type,
-                ignored_edges=self.edges_to_ignore,
-                min_weight=self.get_walk_multiplicity_min_weight(
-                    self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options
-                ),
-            ),
+            max_edge_repetition_dict=self._get_traversal_limits(solver_options),
             subset_constraints=self.subset_constraints,
             subset_constraints_coverage=self.subset_constraints_coverage,
             subset_constraints_min_weight=subset_constraints_min_weight,
@@ -348,6 +344,10 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         # Adds to the trusted edges those forced by an upper bound on the objective value (see utils/objectivebound.py),
         # before the safety optimizations are applied in create_solver_and_walks()
         self._apply_objective_bound_trusted_edges()
+        # An upper bound on the objective value also bounds the explained flows, and so the traversals
+        self._explained_flow_upper_values = self._get_explained_flow_upper_values()
+        if len(self._explained_flow_upper_values) > 0:
+            self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -360,6 +360,37 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         utils.logger.info(f"{__name__}: initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
+    def _get_error_term_flow_values(self) -> dict:
+        """The flow values of the edges with an error term."""
+        return {
+            (u, v): data[self.flow_attr] for (u, v, data) in self.G.edges(data=True)
+            if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges
+        }
+
+    def _get_traversal_limits(self, solver_options: dict, upper_values: dict = None) -> dict:
+        """
+        The upper bounds on the number of times a walk traverses each edge: some optimal solution satisfies them. A walk
+        of weight w needs an edge of flow value f only while the explained flow is less than f + w, so at most ceil(f / w)
+        times; the other traversals are bounded by those of the needed edges. See `flowpaths/utils/walkmultiplicity.py`.
+        """
+        return self.get_error_model_traversal_limits(
+            self.G, self._get_error_term_flow_values(), weight_type=self.weight_type, flow_attr=self.flow_attr,
+            ignored_edges=self.edges_to_ignore, upper_values=upper_values,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, solver_options))
+
+    def _get_explained_flow_upper_values(self) -> dict:
+        """
+        If U is an upper bound on the optimal objective value (see `utils/objectivebound.py`), then the explained flow
+        of an edge of flow value f and error scaling c is at most f + U / c in every optimal solution. Not used if the
+        user passed trusted edges: they are not checked, and could exclude all the solutions of value at most U.
+        """
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if upper_bound is None or self._has_user_trusted_edges:
+            return {}
+        upper_bound = objectivebound.objective_upper_bound_with_slack(upper_bound)
+        return {edge: f + upper_bound / self.edge_error_scaling.get(edge, 1) for edge, f in self._get_error_term_flow_values().items()}
+
     def _encode_leastabserrors_decomposition(self):
 
         # Upper bound on the walk weights: with optimize_with_tight_weight_bounds, the maximum flow value of an edge
@@ -369,12 +400,16 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         )
 
         # pi vars: pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
-        # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
+        # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]. Some optimal solution
+        # satisfies the bounds on these products and on their sums (the explained flows): see utils/walkmultiplicity.py
+        product_ubs, explained_flow_ubs = self._get_product_limits(
+            self.path_weights_ub, integer=self.weight_type == int, upper=self._explained_flow_upper_values,
+            critical_flow={edge: f + self.path_weights_ub for edge, f in self._get_error_term_flow_values().items()})
         self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): product_ubs[(u, v)] for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -398,13 +433,13 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             edge_error_groups_of_model_edge.setdefault(group[0], []).append(group)
 
         # The error on the edge (u,v) is at most max(f(u,v), explained flow - f(u,v)), where the explained flow
-        # sum(pi_vars[(u,v,i)] for i) is at most self.k * (multiplicity bound of its model edge) * self.path_weights_ub
+        # sum(pi_vars[(u,v,i)] for i) is at most explained_flow_ubs of its model edge
         self._model_edge_errors_vars = self.solver.add_variables(
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
             ub={
-                representative: max(f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v)
+                representative: max(f_u_v, explained_flow_ubs[model_edge] - f_u_v)
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self._integer_edge_errors() else "continuous",
@@ -424,6 +459,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"u={u}_v={v}_i={i}_10",
+                    product_ub=product_ubs[(u, v)],
                     integer_ub=self.edge_upper_bounds_model[(u, v)],
                 )
 
