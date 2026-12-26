@@ -1,6 +1,7 @@
 from .abstractpathmodeldag import AbstractPathModelDAG
 from .abstractwalkmodeldigraph import AbstractWalkModelDiGraph
 from .minflowdecomp import MinFlowDecomp
+from .minflowdecompsafepaths import MinFlowDecompSafePaths
 from .minflowdecompcycles import MinFlowDecompCycles
 from .kflowdecomp import kFlowDecomp
 from .kflowdecompcycles import kFlowDecompCycles
@@ -34,6 +35,7 @@ __all__ = [
     "AbstractPathModelDAG",
     "AbstractWalkModelDiGraph",
     "MinFlowDecomp",
+    "MinFlowDecompSafePaths",
     "MinFlowDecompCycles",
     "kFlowDecomp",
     "kFlowDecompCycles",
