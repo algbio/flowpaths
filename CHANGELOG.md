@@ -7,6 +7,11 @@
   corrected flow and the reported error could be wrong (error 4 returned, 3 optimal), in every earlier version. The
   error variables are now integer only if the flow values are integral. In addition, the corrected flow of a graph with
   one edge could not exceed a fractional flow value (0.6 was corrected to 0, not to 1).
+- `MinGenSet` with `weight_type=int` truncated the values returned by the solver (2.9999999 became 2), so the generating
+  set could have a wrong sum and not generate the numbers; its size was correct. The values are now rounded.
+  `MinSetCover` could leave a chosen subset out of the cover for the same reason (0.9999999 was not equal to 1).
+  `MinPathsMinDiscordantNodes` with `weight_type=int` and `round_flow_values_to_int=False` truncated the fractional flow
+  value of an isolated node, and could report this node as discordant.
 
 ## 0.4.0 (2026-12-21)
 

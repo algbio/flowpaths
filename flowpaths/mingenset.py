@@ -353,7 +353,9 @@ class MinGenSet():
 
             if self.solver.get_model_status() == "kOptimal":
                 genset_sol = self.solver.get_values(self.genset_vars)
-                self._solution = sorted(self.weight_type(genset_sol[i]) for i in range(k))
+                # The solver returns floats within its tolerance: 2.9999999 is 3 (int() would truncate it to 2)
+                self._solution = sorted(
+                    round(genset_sol[i]) if self.weight_type == int else float(genset_sol[i]) for i in range(k))
                 self._is_solved = True
                 self.solve_statistics = {
                     "solve_time": time.perf_counter() - start_time,
