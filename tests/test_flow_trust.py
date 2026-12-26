@@ -237,6 +237,20 @@ def solve(cls, G, solver, options, **arguments):
     return model
 
 
+def test_certificate_of_the_approximation_is_about_the_squares():
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 20), ("a", "b", 13), ("a", "c", 4), ("b", "t", 13), ("c", "t", 4)]:
+        G.add_edge(u, v, flow=f)
+    options = {**TRUST, "optimize_with_nearest_flow_certificate": True, "optimize_with_sparse_upper_bound": True}
+    model = solve(fp.kLeastSquares, G, "highs", options, k=2, weight_type=int)
+    stats = model.solve_statistics
+    assert stats["nearest_flow_certificate"] is True and stats["approximate"] is False
+    assert "pwl_objective_value" not in stats and stats["true_objective_value"] == model.get_objective_value()
+    # brute force over the weights of the two paths
+    assert model.get_objective_value() == min(
+        (20 - x - y) ** 2 + 2 * (13 - x) ** 2 + 2 * (4 - y) ** 2 for x in range(25) for y in range(25))
+
+
 def solver_objective(model):
     """The optimum of the model that was solved (with the tangents, for the least squares with HiGHS)."""
     return model.solver.get_objective_value()

@@ -1126,7 +1126,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if solved:
             true_objective_value = self._install_better_heuristic_solution(self.get_objective_value())
             self.solve_statistics["true_objective_value"] = true_objective_value
-            if not self.exact:
+            # (a solution proven optimal by the certificate of the nearest flow is not one of the approximation)
+            if self.solve_statistics["approximate"]:
                 pwl_objective_value = self.solver.get_objective_value()
                 self.solve_statistics["pwl_objective_value"] = pwl_objective_value
                 self.solve_statistics["pwl_relative_gap"] = (
