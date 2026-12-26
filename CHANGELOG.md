@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+### New features
 - New class `MinFlowDecompSafePaths`: all maximal *safe paths* of the minimum flow decompositions of a DAG, i.e. the paths
   contained in some path of every decomposition into the minimum number of paths (or into at most a given `k` paths), as
   defined by Dias et al. (Bioinformatics 2023), with int or float weights, subpath constraints, flow values on nodes and

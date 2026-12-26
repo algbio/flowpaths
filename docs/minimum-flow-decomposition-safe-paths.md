@@ -64,7 +64,7 @@ Not every optimization of the models is allowed in the group tests, because the 
 A wrong answer of a solver could make this class return a path that is not safe, so:
 
 - every decomposition returned by a solver is checked exactly, in integer or rational arithmetic (the weights are recomputed from the paths, if needed). If it is not a decomposition, then it is excluded and the test is repeated (`solve_statistics["num_rejected_decompositions"]`), or the status is `"unverified"`. Only if the flow values are fractional floats that are not exactly conserved, the check has a tolerance;
-- the model of a test always has a solution, also when all the paths are safe (it maximizes the number of avoided paths, which can be 0). Therefore, an answer "infeasible" of the solver is known to be wrong, and gives the status `"solver_error"`, never a safe path;
+- the model of a test always has a solution, also when all the paths are safe (it maximizes the number of avoided paths, which can be 0). Therefore, an answer "infeasible" of the solver is known to be wrong, and never makes a path safe. This does happen: HiGHS 1.15.1 and 1.16.1 have an error in the presolve of MIPs. HiGHS is then run again without presolve (`solve_statistics["num_false_infeasible"]`); otherwise the status is `"solver_error"`;
 - the answer "at most 0 paths can be avoided" is trusted, as for any other optimum computed by a solver. To check it with a second solver, use `confirm_solver_options`, for example:
 
 ``` python
