@@ -34,7 +34,8 @@ def auto_additional_edges_lambda(
         max(min_lambda, scale * (Q_quantile(flow_values) / max(1, graph_width)))
 
     - flow_values are edge flows when flow_attr_origin="edge"
-    - flow_values are node flows when flow_attr_origin="node"
+    - flow_values are node flows when flow_attr_origin="node" (if graph_width is not given, the nodes
+      without edges are then added to the width of the graph)
     """
     if not isinstance(G, nx.DiGraph):
         raise ValueError("G must be a networkx.DiGraph")
@@ -74,6 +75,10 @@ def auto_additional_edges_lambda(
                 resolved_width = float(_stdigraph.stDiGraph(G).get_width())
             except Exception:
                 resolved_width = 1.0
+
+        if flow_attr_origin == "node":
+            # a node without edges is not covered by the walks covering the edges
+            resolved_width += nx.number_of_isolates(G)
 
     if not isinstance(resolved_width, numbers.Real) or resolved_width <= 0:
         resolved_width = 1.0

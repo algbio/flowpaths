@@ -112,7 +112,9 @@ class stDAG(AbstractSourceSinkGraph):
         """
         Calculate and return the width of the graph.
         The width is computed as the minimum number of paths needed to cover all the edges of the graph, 
-        except those in the `edges_to_ignore` list. 
+        except those in the `edges_to_ignore` list. The edges from the global source and to the global sink are not
+        edges of the graph, and need not be covered. So a node without edges does not count, nor does an additional
+        start (end) by itself. If there is nothing to cover, the width is 0.
         
         If the width has already been computed and `edges_to_ignore` is empty,
         the stored value is returned.
@@ -171,11 +173,12 @@ class stDAG(AbstractSourceSinkGraph):
         if self.width is not None and (edges_to_ignore is None or len(edges_to_ignore) == 0):
             return self.width
         
-        edges_to_ignore_set = set(edges_to_ignore or [])
+        edges_to_ignore_set = self.source_sink_edges.union(edges_to_ignore or [])
 
         weight_function = {e: 1 for e in self.edges() if e not in edges_to_ignore_set}
-        
-        width = self.compute_max_edge_antichain(get_antichain=False, weight_function=weight_function)
+
+        # (an empty weight function would mean that all the edges have weight 1)
+        width = self.compute_max_edge_antichain(get_antichain=False, weight_function=weight_function) if weight_function else 0
         if (edges_to_ignore is None or len(edges_to_ignore) == 0):
             self.width = width
 

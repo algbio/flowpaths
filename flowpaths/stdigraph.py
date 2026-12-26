@@ -296,6 +296,8 @@ class stDiGraph(AbstractSourceSinkGraph):
     ) -> int:
         """
         Returns the width of the graph, which we define as the minimum number of $s$-$t$ walks needed to cover all edges.
+        The edges from the global source and to the global sink are not edges of the graph, and need not be covered. So a node
+        without edges does not count, nor does an additional start (end) by itself. If there is nothing to cover, the width is 0.
 
         This is computed as the width of the condensation DAGs (minimum number of $s$-$t$ paths to cover all edges), with the following modification.
         Nodes `v` in the condensation corresponding to non-trivial SCCs (i.e. SCCs with more than one node, equivalent to having at least one edge) 
@@ -370,7 +372,7 @@ class stDiGraph(AbstractSourceSinkGraph):
         edge_multiplicity = copy.deepcopy(self._condensation.graph["edge_multiplicity"])
         utils.logger.debug(f"{__name__}: edge_multiplicity for edges in the condensation: {edge_multiplicity}")
 
-        for u, v in (edges_to_ignore or []):
+        for u, v in self.source_sink_edges.union(edges_to_ignore or []):
             # If (u,v) is an edge between different SCCs
             # Then the corresponding edge to ignore is between the two SCCs
             if not self.is_scc_edge(u, v):

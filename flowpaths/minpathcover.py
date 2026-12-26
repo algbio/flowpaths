@@ -303,6 +303,7 @@ class MinPathCover(pathmodel.AbstractPathModelDAG):
 
         if self._lowerbound_k is None:
             stG = stdag.stDAG(self.G)
-            self._lowerbound_k = stG.get_width(edges_to_ignore=self.edges_to_ignore)
+            # (at least one path, also if all the edges are ignored)
+            self._lowerbound_k = max(1, stG.get_width(edges_to_ignore=self.edges_to_ignore))
 
         return self._lowerbound_k

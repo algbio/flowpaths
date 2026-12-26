@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Changes in behaviour
+- `stDAG.get_width()` and `stDiGraph.get_width()` are now the minimum number of paths (walks) covering the edges of the
+  graph, as documented. They also counted the edges of the global source and sink, unless these were passed in
+  `edges_to_ignore`. The value can be smaller than before with additional starts / ends, and for a graph with nodes
+  without edges; it is the same in all other cases. This applies also to `solve_statistics["graph_width"]`, to
+  `G.graph["w"]` of the graphs read from files, and, with edge weights, to the default `additional_edges_lambda`. If
+  there is nothing to cover the width is 0 (`stDAG.get_width()` with all the edges ignored was the width of the whole
+  graph); then `MinPathCover` returns 1 path, and the default `k` (`k=None`) of the models without cycles is 1. In all
+  other cases the default `k` and the lower bounds are unchanged. If you compute `k` with `get_width()` for a model with
+  **node** weights, note that nodes without edges are not counted any more: use `k=None`, or add their number.
+
 ### Fixes
 - `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`, `kMinPathErrorCycles` and `kMinDiscordantNodesCycles` (and
   `MinPathsMinDiscordantNodesCycles`, and `NumPathsOptimization` with these models): **the objective value could be larger
