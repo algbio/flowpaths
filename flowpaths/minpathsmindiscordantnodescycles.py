@@ -7,6 +7,7 @@ import flowpaths.kmindiscordantnodescycles as kmindiscordantnodescycles
 import flowpaths.minpathcovercycles as minpathcovercycles
 import flowpaths.nodeexpandeddigraph as nedg
 import flowpaths.numpathsoptimization as numpathsoptimization
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 
 
@@ -30,11 +31,15 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
     A single global ``time_limit`` is enforced across all component solves.
     """
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         discordance_tolerance: float = 0.1,
         subsequence_constraints: list = None,
         additional_starts: list = None,
@@ -56,8 +61,10 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
             Input graph.
         flow_attr : str
             Node/edge attribute name used by the wrapped discordance model.
-        weight_type : type, default=float
-            Type for walk weights (typically ``int`` or ``float``).
+        weight_type : type or str, default="auto"
+            Type for walk weights: ``int``, ``float`` or ``"auto"``, which means ``int`` if all node flow values are integers
+            after the scaling and rounding below (so always with ``round_flow_values_to_int=True``), and ``float``
+            otherwise.
         discordance_tolerance : float, default=0.1
             Relative tolerance used when deciding if a node is discordant.
         subsequence_constraints : list, optional
@@ -118,6 +125,13 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
             flow_values_divisor=self._flow_values_divisor,
             round_flow_values_to_int=round_flow_values_to_int,
         )
+
+        # The rule of weight_type="auto" is applied to the flow values that the models see (scaled, and rounded by default),
+        # once for the whole graph, so that all components and all numbers of paths use the same type
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, values=[value for _, value in G.nodes(data=flow_attr) if value is not None], model=self)
+        self.weight_type = weight_type
+        self._model_init_kwargs["weight_type"] = weight_type
 
         weak_components = list(nx.weakly_connected_components(G))
         if len(weak_components) > 1:
@@ -384,6 +398,12 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
         For multiple weakly connected components, solves components one by one,
         consuming a shared global time budget and summing objective values.
         """
+        solved = self._solve_components_or_single()
+        self.solve_statistics.update(weighttype.statistics(self.weight_type, self.weight_type_reason))
+        return solved
+
+    def _solve_components_or_single(self) -> bool:
+        """Solve the model (see ``solve()``)."""
         if not self._is_componentized:
             return super().solve()
 
@@ -499,7 +519,11 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
 
         processed_solution = deepcopy(solution)
         weights = processed_solution.get("weights", [])
-        processed_solution["weights"] = [weight * self._flow_values_divisor for weight in weights]
+        divisor = self._flow_values_divisor
+        if self.weight_type == int and divisor.is_integer():
+            # (the divisor is stored as a float; the weights stay integers)
+            divisor = int(divisor)
+        processed_solution["weights"] = [weight * divisor for weight in weights]
         processed_solution["discordant_nodes"] = self._compute_discordant_nodes_for_solution(processed_solution)
         processed_solution["_weights_scaled_to_original"] = True
         return processed_solution

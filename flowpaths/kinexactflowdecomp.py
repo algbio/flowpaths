@@ -4,6 +4,7 @@ import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.kflowdecomp as kflowdecomp
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
@@ -32,6 +33,10 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # (_product_flow_conservation_default): on iff at least this many of the k paths have no safe list fixed to them
     product_flow_conservation_min_free_paths = 2
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -39,7 +44,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         upperbound_attr: str,
         k: int,
         flow_attr_origin: str = "edge",
-        weight_type: type = int,
+        weight_type: type | str = "auto",
         minimize_total_weight: bool = False,
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
@@ -77,10 +82,12 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
             - `"edge"`: the intervals are on the edges of the graph.
             - `"node"`: the intervals are on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type : type`, optional
+        - `weight_type : type | str`, optional
 
-            The type of the path weights (`int` or `float`). Default is `int`, as in the paper. With `int`, an interval
-            $[\\ell, u]$ is the same as $[\\lceil \\ell \\rceil, \\lfloor u \\rfloor]$.
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md). An infinite
+            upper bound does not count. With `int`, an interval $[\\ell, u]$ is the same as
+            $[\\lceil \\ell \\rceil, \\lfloor u \\rfloor]$.
 
         - `minimize_total_weight : bool`, optional
 
@@ -109,7 +116,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         Raises
         ----------
-        - ValueError: If `weight_type` is not int or float, or `k` is not a positive integer.
+        - ValueError: If `weight_type` is not int, float or `"auto"`, or `k` is not a positive integer.
         - ValueError: If some edge (node) that is not ignored lacks one of the interval attributes, or has a negative,
           infinite lower bound, or an empty interval (lower bound larger than upper bound).
         - ValueError: If `flow_attr_origin` is not "node" or "edge", or the graph is not acyclic.
@@ -122,6 +129,9 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.G_internal, subpath_constraints_internal, edges_to_ignore_internal = internal_graph(
             G, flow_attr_origin, lowerbound_attr, length_attr, subpath_constraints, elements_to_ignore)
 
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G_internal, lowerbound_attr, edges_to_ignore_internal, upperbound_attr=upperbound_attr,
+            min_weight=subpath_constraints_min_weight, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -155,7 +165,8 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
                 compute_decompositions=not self.minimize_total_weight, k=k)
         self.instance = instance
 
-        self.solve_statistics = {"inexact_preprocessing": dict(instance.statistics)}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics["inexact_preprocessing"] = dict(instance.statistics)
         self._solution = None
         self._lowerbound_k = None
         self._delegate = None

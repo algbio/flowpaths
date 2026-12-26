@@ -4,6 +4,7 @@ import networkx as nx
 import numpy as np
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 
 
@@ -24,11 +25,15 @@ class SparseFlowDecomp(pathmodel.AbstractPathModelDAG):
     epsilon = 1e-7
     early_stopping = True
 
+    # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
+    # the integer weights of this method are its float weights rounded, which increases the loss.
+    auto_weight_type_on_integer_data = float
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         optimization_options: dict = {},
         solver_options: dict = {},
     ):
@@ -45,9 +50,11 @@ class SparseFlowDecomp(pathmodel.AbstractPathModelDAG):
 
             The attribute name from where to get the flow values on the edges. Flow conservation is not required.
 
-        - `weight_type : type`, optional
+        - `weight_type : type | str`, optional
 
-            The type of weights (`int` or `float`). Default is `float`. With `int`, path weights are rounded.
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model. With
+            `int`, the path weights are rounded after the optimization, which increases the loss. See
+            [weight type](weight-type.md).
 
         - `optimization_options : dict`, optional
 
@@ -64,11 +71,12 @@ class SparseFlowDecomp(pathmodel.AbstractPathModelDAG):
         ------
         `ValueError`
 
-        - If `weight_type` is not `int` or `float`.
+        - If `weight_type` is not `int`, `float` or `"auto"`.
         - If some edge does not have the flow attribute specified as `flow_attr`.
         - If the graph contains edges with negative (<0) flow values, or all flow values are zero.
         - If the graph is not acyclic.
         """
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(weight_type, G, flow_attr, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -99,7 +107,7 @@ class SparseFlowDecomp(pathmodel.AbstractPathModelDAG):
             utils.logger.error(f"{__name__}: All flow values are zero.")
             raise ValueError("All flow values are zero.")
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self._solution = None
         self._is_solved = False
 
@@ -227,6 +235,7 @@ class SparseFlowDecomp(pathmodel.AbstractPathModelDAG):
             "loss": float(np.sum((reconstructed - self._r) ** 2)),
         }
         self.solve_statistics = {
+            **weighttype.statistics(self.weight_type, self.weight_type_reason),
             "solve_time": time.perf_counter() - start_time,
             "iterations": iterations,
             "status": status,

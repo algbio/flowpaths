@@ -4,6 +4,7 @@ import networkx as nx
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.kinexactflowdecomp as kifd
 import flowpaths.minflowdecomp as minflowdecomp
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 from flowpaths.utils import inexactflow
@@ -20,13 +21,17 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     use_safe_lists_lowerbound = True
     optimize_with_exact_flow_delegation = True
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         lowerbound_attr: str,
         upperbound_attr: str,
         flow_attr_origin: str = "edge",
-        weight_type: type = int,
+        weight_type: type | str = "auto",
         minimize_total_weight: bool = False,
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
@@ -44,7 +49,7 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         ----------
         The parameters are those of [kInexactFlowDecomp](k-inexact-flow-decomposition.md), without `k`:
 
-        - `G`, `lowerbound_attr`, `upperbound_attr`, `flow_attr_origin`, `weight_type` (default `int`),
+        - `G`, `lowerbound_attr`, `upperbound_attr`, `flow_attr_origin`, `weight_type` (default `"auto"`),
           `subpath_constraints`, `subpath_constraints_coverage`, `subpath_constraints_coverage_length`,
           `subpath_constraints_min_weight`, `length_attr`, `elements_to_ignore`, `optimization_options`, `solver_options`.
 
@@ -60,6 +65,9 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.flow_attr_origin = flow_attr_origin
         self.G_internal, self.input_subpath_constraints, edges_to_ignore_internal = kifd.internal_graph(
             G, flow_attr_origin, lowerbound_attr, length_attr, subpath_constraints, elements_to_ignore)
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G_internal, lowerbound_attr, edges_to_ignore_internal, upperbound_attr=upperbound_attr,
+            min_weight=subpath_constraints_min_weight, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -79,7 +87,7 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.solver_options = dict(solver_options or {})
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self._solution = None
         self._is_solved = False
         self._lowerbound_k = None
@@ -371,7 +379,8 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         witnesses = self._keeps_zero_weight_witnesses()
         keep = [i for i, w in enumerate(solution["weights"]) if w > 0 or (witnesses and len(all_paths[i]) > 0)]
         paths = [solution.get("_paths_internal", solution["paths"])[i] for i in keep]
-        weights = [solution["weights"][i] for i in keep]
+        # (the heuristic decompositions can have integer weights also if weight_type is float)
+        weights = [round(solution["weights"][i]) if self.weight_type == int else float(solution["weights"][i]) for i in keep]
         if self.flow_attr_origin == "node":
             self._solution = {"_paths_internal": paths, "paths": self.G_internal.get_condensed_paths(paths),
                               "weights": weights}

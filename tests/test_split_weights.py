@@ -394,7 +394,7 @@ def test_split_lower_bound_raises_the_width():
     model = fp.MinFlowDecomp(H, flow_attr="flow", weight_type=int, optimization_options={**ALONE, **weak},
                              solver_options=HIGHS)
     assert model.get_lowerbound_k() == 3
-    assert model.solve_statistics == {} and model._bounds_statistics["split_weights_lowerbound_before"] == 2
+    assert set(model.solve_statistics) == {"weight_type", "weight_type_reason"} and model._bounds_statistics["split_weights_lowerbound_before"] == 2
     model = fp.MinFlowDecomp(H, flow_attr="flow", weight_type=int, optimization_options={**OFF, **weak},
                              solver_options=HIGHS)
     assert model.get_lowerbound_k() == 2
