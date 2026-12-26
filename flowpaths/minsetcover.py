@@ -28,7 +28,7 @@ class MinSetCover():
 
             A list of subsets that can be used to cover the universe.
 
-        - `subset_weights: list`
+        - `subset_weights: list`, optional
 
             The weight of each subset, as a list in the same order that the subsets appear in the list `subsets`. 
             If not provided, each subset is assumed to have a weight of 1.
@@ -40,7 +40,7 @@ class MinSetCover():
         
         self.universe = universe
         self.subsets = subsets
-        self.subset_weights = subset_weights
+        self.subset_weights = [1] * len(subsets) if subset_weights is None else subset_weights
         self.set_cover = []
         self.set_cover_indices = []
         self.set_cover_weights = []

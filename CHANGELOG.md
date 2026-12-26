@@ -48,6 +48,7 @@
 - The (M)ILP of the exact selection of the safe lists (`safe_lists_selection`), which uses HiGHS with 1 thread, returned
   without solving after a HiGHS run with another number of threads in the same process (the default is 4). Then a possibly
   smaller selection was used: only speed was lost.
+- `MinSetCover` without `subset_weights` raised a `TypeError`. Now every subset has weight 1, as documented.
 
 ## 0.4.0 (2026-12-21)
 
