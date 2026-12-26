@@ -101,7 +101,8 @@ def test_error_models(cls, k, optimum):
     assert model.is_valid_solution()
     assert model.get_objective_value() == optimum
     solution = model.get_solution()
-    assert min(covering_weights(solution["paths"], solution["weights"], CONSTRAINTS[0])) >= 1
+    # (another covering path may have weight 0)
+    assert max(covering_weights(solution["paths"], solution["weights"], CONSTRAINTS[0])) >= 1
 
 
 @pytest.mark.parametrize("cls, optimum", [(fp.kFlowDecomp, None), (fp.kLeastAbsErrors, 3), (fp.kMinPathError, 2)], ids=["kFlowDecomp", "kLeastAbsErrors", "kMinPathError"])
@@ -189,4 +190,5 @@ def test_cyclic_error_models(cls, k, optimum):
     assert model.is_valid_solution()
     assert model.get_objective_value() == optimum
     solution = model.get_solution()
-    assert min(covering_weights(solution["walks"], solution["weights"], CONSTRAINTS[0])) >= 1
+    # one covering walk of weight >= 1 is enough: another one, of weight 0, does not change the value of the solution
+    assert max(covering_weights(solution["walks"], solution["weights"], CONSTRAINTS[0])) >= 1

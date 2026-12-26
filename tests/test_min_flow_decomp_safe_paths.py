@@ -485,7 +485,7 @@ def test_optimization_options_do_not_change_the_safe_paths(options):
 def test_infeasible_integer_weights():
     G = nx.DiGraph()
     nx.add_path(G, "sat", flow=1.5)
-    model = _solve(G)
+    model = _solve(G, weight_type=int)
     assert not model.is_solved() and model.solve_statistics["status"] == "infeasible"
     assert model.get_safe_paths() == []
     assert _result(_solve(G, weight_type=float)) == [tuple("sat")]

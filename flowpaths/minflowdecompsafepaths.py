@@ -1,4 +1,6 @@
+import numbers
 import time
+from decimal import Decimal
 from fractions import Fraction
 
 import networkx as nx
@@ -9,10 +11,16 @@ import flowpaths.utils as utils
 import flowpaths.utils.graphutils as gu
 import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils.solverwrapper as sw
+import flowpaths.utils.weighttype as weighttype
 
 
 class _Stop(Exception):
     """Ends the search without a proof; the argument is the value of `solve_statistics["status"]`."""
+
+
+def _fraction(value) -> Fraction:
+    # (Fraction does not accept all numpy types, for example np.float32)
+    return Fraction(value if isinstance(value, (numbers.Rational, float, Decimal)) else float(value))
 
 
 class MinFlowDecompSafePaths:
@@ -21,6 +29,10 @@ class MinFlowDecompSafePaths:
     some path of **every** decomposition of the flow into `k` weighted paths, where `k` is the minimum number of paths
     (or a given number).
     """
+
+    # The type of the weights for weight_type="auto" and integer input values. The parameter is resolved by MinFlowDecomp
+    # (on its graph, see __init__), so this is always the type of that class.
+    auto_weight_type_on_integer_data = minflowdecomp.MinFlowDecomp.auto_weight_type_on_integer_data
 
     SCHEMES = ("pool", "top-down")
     GROUP_TESTS = ("any", "max")
@@ -54,7 +66,7 @@ class MinFlowDecompSafePaths:
         flow_attr: str,
         k: int = None,
         flow_attr_origin: str = "edge",
-        weight_type: type = int,
+        weight_type: type = "auto",
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
@@ -96,8 +108,9 @@ class MinFlowDecompSafePaths:
 
         - `weight_type : type`, optional
 
-            The type of the path weights, `int` (default) or `float`. The two define different sets of decompositions (and possibly
-            different values of `k`), and thus different safe paths.
+            The type of the path weights: `int`, `float`, or `"auto"` (default), which means `int` if all input values are integers
+            and `float` otherwise, see [Weight type](weight-type.md). The two types define different sets of decompositions (and
+            possibly different values of `k`), and thus different safe paths.
 
         - `subpath_constraints`, `subpath_constraints_coverage`, `subpath_constraints_coverage_length`, `subpath_constraints_min_weight`, `length_attr`, optional
 
@@ -191,7 +204,7 @@ class MinFlowDecompSafePaths:
         )
         self.flow_attr = flow_attr
         self.flow_attr_origin = flow_attr_origin
-        self.weight_type = weight_type
+        self.weight_type, self.weight_type_reason = self.mfd_model.weight_type, self.mfd_model.weight_type_reason
         self._G = self.mfd_model.G
         if not nx.is_directed_acyclic_graph(self._G):
             utils.logger.error(f"{__name__}: The input graph is not acyclic.")
@@ -205,7 +218,7 @@ class MinFlowDecompSafePaths:
             utils.logger.error(f"{__name__}: The graph G does not satisfy flow conservation.")
             raise ValueError("The graph G does not satisfy flow conservation.")
         self._flow = {
-            (u, v): Fraction(data[flow_attr])
+            (u, v): _fraction(data[flow_attr])
             for u, v, data in self._G.edges(data=True) if (u, v) not in self._ignored
         }
 
@@ -214,7 +227,7 @@ class MinFlowDecompSafePaths:
         self._weights = None
         self._safe = []        # proven safe paths (tuples of nodes of self._G)
         self._unproven = []    # paths whose safety was not decided
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.model_statistics(self)
 
     # ------------------------------------------------------------------------------------------------ results
     def solve(self) -> bool:
@@ -242,11 +255,13 @@ class MinFlowDecompSafePaths:
         it is then solved again without presolve.
         - `"num_overturned"`: answers "all safe" of the main solver for which the second solver (`confirm_solver_options`)
         found a counterexample.
+        - `"weight_type"`, `"weight_type_reason"`: the type of the weights, and why it was chosen.
         """
         self._start = time.perf_counter()
         stats = self.solve_statistics = {
             "status": None, "k": self._given_k, "mfd_time": None, "safety_time": None, "num_group_tests": 0, "group_tests": [],
             "num_rejected_decompositions": 0, "num_false_infeasible": 0, "num_overturned": 0,
+            **weighttype.model_statistics(self),
         }
         self.k = self._given_k
         self._safe, self._unproven, self._paths, self._weights = [], [], None, None

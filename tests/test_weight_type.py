@@ -106,7 +106,7 @@ MODELS = {
     "kMinDiscordantNodesCycles": (fp.kMinDiscordantNodesCycles, _node_cyclic, {**EDGE, "k": 1}),
     "MinPathsMinDiscordantNodesCycles": (fp.MinPathsMinDiscordantNodesCycles, _node_cyclic, {**EDGE, "round_flow_values_to_int": False}),
 }
-CLASSES = sorted({model[0] for model in MODELS.values()} | {fp.MinGenSet, fp.MinErrorFlow, fp.SparseFlowDecomp}, key=lambda c: c.__name__)
+CLASSES = sorted({model[0] for model in MODELS.values()} | {fp.MinGenSet, fp.MinErrorFlow, fp.SparseFlowDecomp, fp.MinFlowDecompSafePaths}, key=lambda c: c.__name__)
 
 
 # The models in which "auto" means float also for integer input values
@@ -303,6 +303,32 @@ def test_class_setting_in_num_paths_optimization(setting, monkeypatch):
     model = fp.NumPathsOptimization(model_type=fp.kMinPathError, G=_edge_dag_errors(), flow_attr="flow", stop_on_delta_abs=0)
     assert model.solve()
     assert model.model.weight_type is setting and model.solve_statistics["weight_type"] == setting.__name__
+
+
+# ------------------------------------------------------------------ the safe paths of the minimum flow decompositions
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("graph, arguments", [(_edge_dag, EDGE), (_node_dag, NODE)], ids=["edges", "nodes"])
+def test_min_flow_decomp_safe_paths(graph, arguments, solver):
+    options = {"solver_options": _solver_options(solver)}
+    for converters, weight_type, reason in [(CONVERTERS.values(), int, "auto: all input values are integers"),
+                                            ([_half], float, "auto: the value")]:
+        explicit = fp.MinFlowDecompSafePaths(graph(int if weight_type is int else _half), **arguments, weight_type=weight_type, **options)
+        assert explicit.solve()
+        _check(explicit, weight_type, "given")
+        for converter in converters:
+            model = fp.MinFlowDecompSafePaths(graph(converter), **arguments, **options)
+            _check(model, weight_type, reason)
+            assert model.solve()
+            _check(model, weight_type, reason)
+            assert sorted(model.get_safe_paths()) == sorted(explicit.get_safe_paths())
+            assert model.get_solution()["k"] == explicit.get_solution()["k"]
+            assert all(type(weight) is weight_type for weight in model.get_solution()["weights"])
+    ignored = "b" if arguments is NODE else ("a", "b")
+    G = graph(int)
+    (G.nodes if arguments is NODE else G.edges)[ignored]["flow"] = 1.5
+    _check(fp.MinFlowDecompSafePaths(G, **arguments, elements_to_ignore=[ignored]), int, "auto: all input values are integers")
+    with pytest.raises(ValueError):
+        fp.MinFlowDecompSafePaths(graph(int), **arguments, weight_type="integer")
 
 
 # ------------------------------------------------------------------ wrappers

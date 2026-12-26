@@ -38,7 +38,7 @@ print(model.get_solution())     # also k (3), and one decomposition
 
 ## 2. Integer and float weights, and larger $k$
 
-- With `weight_type=int` (default), the decompositions are those with positive **integer** weights; with `weight_type=float`, those with positive real weights. These are different sets of decompositions, and also the minimum number of paths can be different, so the safe paths can be different. With float weights, a path covering a subpath constraint has weight at least `subpath_constraints_min_weight` (default 1e-4), and decompositions that differ from the flow by less than the tolerance of the solver are handled as explained in [Section 4](#4-correctness).
+- With `weight_type=int`, the decompositions are those with positive **integer** weights; with `weight_type=float`, those with positive real weights. The default `"auto"` means `int` if all input values are integers, and `float` otherwise (see [Weight type](weight-type.md)). These are different sets of decompositions, and also the minimum number of paths can be different, so the safe paths can be different. With float weights, a path covering a subpath constraint has weight at least `subpath_constraints_min_weight` (default 1e-4), and decompositions that differ from the flow by less than the tolerance of the solver are handled as explained in [Section 4](#4-correctness).
 - If `k` is given and it is larger than the minimum, the decompositions are those with **at most** `k` paths. There are more of them, so the safe paths are fewer or shorter, but they do not rely on the assumption that the true decomposition has the minimum number of paths. If there is no decomposition into `k` paths, `solve()` returns `False` with the status `"infeasible"`.
 
 ## 3. Time limit
