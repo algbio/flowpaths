@@ -789,7 +789,7 @@ class SolverWrapper:
         if self.external_solver == "highs":
             self._apply_highs_objective_cutoff()
             self._apply_pending_start_values()
-            self._prepare_highs_scheduler()
+            self._prepare_highs_scheduler(self.threads)
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
             self.solver.optimize()
@@ -809,20 +809,22 @@ class SolverWrapper:
         self.solver.addConstr(self._highs_linear_objective <= self.objective_cutoff, name="objective_cutoff")
         self._highs_cutoff_applied_to = self._highs_linear_objective
 
-    def _prepare_highs_scheduler(self):
+    @staticmethod
+    def _prepare_highs_scheduler(threads: int):
         """Reset HiGHS' process-wide scheduler if it was created with a different thread count.
 
         Without this, a HiGHS run requesting a different number of threads than the first run in the
         process returns without solving (model status ``kNotset``). The first flowpaths run in the process also
-        resets it, since the scheduler may have been created by a direct use of highspy.
+        resets it, since the scheduler may have been created by a direct use of highspy. Call it before every HiGHS
+        run, also those without a `SolverWrapper` (`safeselection.max_weight_clique_ilp`).
         """
         previous = SolverWrapper._highs_scheduler_threads
         # previous is None: no flowpaths run yet in this process, but other code may have created the scheduler with
         # another thread count (e.g. a direct use of highspy), so it is reset too (E37f)
-        if previous is None or previous != self.threads:
-            utils.logger.debug(f"{__name__}: resetting the HiGHS scheduler ({previous} -> {self.threads} threads)")
+        if previous is None or previous != threads:
+            utils.logger.debug(f"{__name__}: resetting the HiGHS scheduler ({previous} -> {threads} threads)")
             highspy.Highs.resetGlobalScheduler(True)
-        SolverWrapper._highs_scheduler_threads = self.threads
+        SolverWrapper._highs_scheduler_threads = threads
 
     def write_model(self, filename):
         """Persist model to a file supported by the backend.

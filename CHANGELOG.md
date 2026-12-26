@@ -26,6 +26,9 @@
   graph with cycles and subset constraints (and so the default `k` of the models with `k=None`) uses `MinPathCoverCycles`.
 - `MinSetCover.is_solved()` and `check_is_solved()` raised an `AttributeError` after an infeasible or stopped `solve()`;
   `MinPathsMinDiscordantNodes.is_solved()` did before `solve()` if a subsequence constraint cannot be on a path.
+- The (M)ILP of the exact selection of the safe lists (`safe_lists_selection`), which uses HiGHS with 1 thread, returned
+  without solving after a HiGHS run with another number of threads in the same process (the default is 4). Then a possibly
+  smaller selection was used: only speed was lost.
 
 ## 0.4.0 (2026-12-21)
 

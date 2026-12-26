@@ -401,6 +401,7 @@ def max_weight_clique_ilp(adj: list, weights: list, initial: list = None, deadli
         values = np.zeros(n)
         values[list(initial)] = 1.0
         h.setSolution(n, np.arange(n, dtype=np.int32), values)
+    SolverWrapper._prepare_highs_scheduler(1)
     h.run()
     status = h.getModelStatus()
     info = h.getInfo()
