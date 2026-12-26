@@ -32,8 +32,10 @@ import math
 import numbers
 import time
 from collections import Counter, defaultdict, deque
+from fractions import Fraction
 
 from .logging import logger
+from . import flowtrust
 from . import solverwrapper as sw
 
 # Relative slack added to an upper bound U before comparing c_e * f_e > U, to be robust to floating point rounding
@@ -399,6 +401,12 @@ def any_source_sink_walk(G, avoid_edges: set = frozenset()) -> list:
     return None
 
 
+def any_source_sink_walk_without(G, deleted_edges: set) -> bool:
+    """Whether `G` has a source-to-sink walk, using at least one node, without the `deleted_edges`."""
+    walk = any_source_sink_walk(G, avoid_edges=deleted_edges)
+    return walk is not None and not any(e in deleted_edges for e in walk_edge_counts(G, walk))
+
+
 def min_error_flow_values(
     G,
     flows: dict,
@@ -584,6 +592,16 @@ class ObjectiveBoundTrustedEdgesMixin:
     objective_bound_heuristics = HEURISTICS
     # Time limit of each (M)ILP solved by the heuristics
     objective_bound_heuristics_time_limit = 10
+    # Flow trust (see utils/flowtrust.py). None: on, except with the solvers in flow_trust_off_with_solvers (the models override
+    # it where the held-out benchmark showed no gain)
+    optimize_with_flow_trusted_edges = None
+    optimize_with_flow_intervals = None
+    flow_trust_off_with_solvers = ()
+    optimize_with_flow_safe_paths = True
+    # None: as optimize_with_exact_flow_certificate, the special case of distance 0 (the caller wants the (M)ILP if that is False)
+    optimize_with_nearest_flow_certificate = None
+    # Time limit of each of its steps (at most 5% of the time limit of the model)
+    flow_trust_time_limit = 2.0
 
     # ------------------------------------------------------------------ hooks implemented by the models
     def _objective_bound_is_supported(self) -> bool:
@@ -678,6 +696,12 @@ class ObjectiveBoundTrustedEdgesMixin:
         """Called at the beginning of the constructor of the model."""
         self.objective_upper_bound = check_objective_upper_bound(objective_upper_bound, type(self).__name__)
         self.objective_bound_trusted_edges = set()
+        # Flow trust (see utils/flowtrust.py): the analysis (`None`: not computed yet, `False`: not available), and the intervals of
+        # the explained flow of the edges of self.G
+        self._flow_trust_analysis = None
+        self._flow_trusted_edges = set()
+        self.flow_safe_paths = []
+        self.flow_intervals = {}
         # The best heuristic solution (objective value, walks) and its weights
         self._objective_bound_heuristic_solution = None
         self._objective_bound_heuristic_weights = None
@@ -741,6 +765,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         if isinstance(self.objective_bound_heuristics, str) or not all(h in HEURISTICS for h in self.objective_bound_heuristics):
             logger.error(f"{__name__}: objective_bound_heuristics must be a list with elements in {HEURISTICS}, not {self.objective_bound_heuristics!r}")
             raise ValueError(f"objective_bound_heuristics must be a list with elements in {HEURISTICS}, not {self.objective_bound_heuristics!r}")
+        self._init_flow_trust_options()
 
         stats = self.solve_statistics
         stats["objective_upper_bound"] = None
@@ -804,8 +829,9 @@ class ObjectiveBoundTrustedEdgesMixin:
 
     def _objective_bound_set_upper_bound(self, upper_bound: float, source: str):
         """Adds T(upper_bound) to the trusted edges, and records the statistics."""
-        trusted_edges = self._objective_bound_trusted_edges_for(upper_bound)
-        new_edges = trusted_edges - set(self.trusted_edges_for_safety)
+        given_edges = set(self.trusted_edges_for_safety)
+        trusted_edges = self._objective_bound_all_trusted_edges_for(upper_bound)
+        new_edges = trusted_edges - given_edges
         self.trusted_edges_for_safety |= trusted_edges
         self.objective_bound_trusted_edges = trusted_edges
 
@@ -816,10 +842,192 @@ class ObjectiveBoundTrustedEdgesMixin:
         stats["objective_bound_new_trusted_edges"] = len(new_edges)
         if len(new_edges) > 0:
             stats["optimizations_applied"].add("optimize_with_objective_bound_trusted_edges")
+        self._apply_flow_intervals(upper_bound)
+        # (the walk models apply it after their own limits, see utils/walkmultiplicity.py)
+        self._flow_intervals_bound_multiplicities = (
+            self.weight_type == int and bool(self.flow_intervals) and not self._weight_0_walks_matter(given_edges))
         logger.info(
             f"{__name__}: objective upper bound U = {upper_bound} (source: {source}) trusts {len(trusted_edges)} edges "
             f"({len(new_edges)} new ones)"
         )
+
+    # ------------------------------------------------------------------ flow trust (see utils/flowtrust.py)
+    def _init_flow_trust_options(self):
+        cls = ObjectiveBoundTrustedEdgesMixin
+        on = self._flow_trust_default()
+        self.optimize_with_flow_trusted_edges = self.optimization_options.get(
+            "optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        if self.optimize_with_flow_trusted_edges is None:
+            self.optimize_with_flow_trusted_edges = on
+        self.optimize_with_flow_safe_paths = self.optimization_options.get(
+            "optimize_with_flow_safe_paths", cls.optimize_with_flow_safe_paths)
+        self.optimize_with_flow_intervals = self.optimization_options.get(
+            "optimize_with_flow_intervals", cls.optimize_with_flow_intervals)
+        if self.optimize_with_flow_intervals is None:
+            self.optimize_with_flow_intervals = on
+        self.optimize_with_nearest_flow_certificate = self.optimization_options.get(
+            "optimize_with_nearest_flow_certificate", cls.optimize_with_nearest_flow_certificate)
+        if self.optimize_with_nearest_flow_certificate is None:
+            self.optimize_with_nearest_flow_certificate = bool(getattr(self, "optimize_with_exact_flow_certificate", True))
+        for name in ("optimize_with_flow_trusted_edges", "optimize_with_flow_intervals", "optimize_with_flow_safe_paths",
+                     "optimize_with_nearest_flow_certificate"):
+            value = getattr(self, name)
+            if not isinstance(value, bool):
+                logger.error(f"{__name__}: {name} must be True or False, not {value!r}")
+                raise ValueError(f"{name} must be True or False, not {value!r}")
+        value = self.optimization_options.get("flow_trust_time_limit", cls.flow_trust_time_limit)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+            logger.error(f"{__name__}: flow_trust_time_limit must be a non-negative number, not {value!r}")
+            raise ValueError(f"flow_trust_time_limit must be a non-negative number, not {value!r}")
+        self.flow_trust_time_limit = min(
+            float(value), 0.05 * float((self.solver_options or {}).get("time_limit", sw.SolverWrapper.time_limit)))
+
+    def _flow_trust_default(self) -> bool:
+        """The meaning of the value `None` of `optimize_with_flow_trusted_edges` and `optimize_with_flow_intervals`."""
+        off = type(self).flow_trust_off_with_solvers
+        return len(off) == 0 or (self.solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver) not in off
+
+    def _flow_trust_is_on(self) -> bool:
+        """Whether the options of the models on DAGs turn the flow-trusted edges on (also before `_init_flow_trust_options()`)."""
+        cls = ObjectiveBoundTrustedEdgesMixin
+        option = self.optimization_options.get("optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        return bool((option is None or option)
+                    and self.optimization_options.get("optimize_with_objective_bound_trusted_edges",
+                                                      cls.optimize_with_objective_bound_trusted_edges))
+
+    def _flow_trust_new_analysis(self, flows: dict, factors: dict):
+        """The `flowtrust.FlowTrust` of the model: the cost functions of its edges are the terms of its objective."""
+        # (integer error variables ignore the rounding noise of integral flow values, see `_integer_edge_errors()`)
+        rounded = self._integer_edge_errors()
+        costs = {e: flowtrust.absolute_error(round(f) if rounded else f, factors.get(e, 1)) for e, f in flows.items()}
+        return flowtrust.FlowTrust(self.G.edges, self.G.source, self.G.sink, costs, self.weight_type == int, self.flow_trust_time_limit)
+
+    def _flow_trust_limit(self, upper_bound: float) -> float:
+        """The largest cost of the flows to consider, given an upper bound on the optimum."""
+        return objective_upper_bound_with_slack(upper_bound)
+
+    def _get_flow_trust_analysis(self):
+        """The analysis of the flows of the graph (computed at the first call), or `None` if it is not available."""
+        if self._flow_trust_analysis is None:
+            stats = self.solve_statistics
+            start_time = time.perf_counter()
+            self._flow_trust_analysis = False
+            flows = {e: self.G.edges[e][self.flow_attr] for e in self._objective_bound_counted_edges()}
+            try:
+                if len(flows) > 0:
+                    self._flow_trust_analysis = self._flow_trust_new_analysis(flows, self.edge_error_scaling)
+                    stats["nearest_flow_objective"] = float(self._flow_trust_analysis.network.lower_bound())
+            except flowtrust.OutOfTime:
+                logger.debug(f"{__name__}: the nearest flow was not found within {self.flow_trust_time_limit} s")
+            stats["nearest_flow_time"] = time.perf_counter() - start_time
+        return self._flow_trust_analysis or None
+
+    def _objective_bound_all_trusted_edges_for(self, upper_bound: float) -> set:
+        """T(upper_bound) and, with `optimize_with_flow_trusted_edges`, the edges used by every flow of cost at most `upper_bound`."""
+        trusted_edges = self._objective_bound_trusted_edges_for(upper_bound)
+        stats = self.solve_statistics
+        stats["flow_trusted_edges"] = None
+        if not self.optimize_with_flow_trusted_edges:
+            return trusted_edges
+        analysis = self._get_flow_trust_analysis()
+        if analysis is None:
+            return trusted_edges
+        start_time = time.perf_counter()
+        # (the ignored and the additional edges have no cost, but can be trusted too, if every such flow uses them)
+        self._flow_trusted_edges = analysis.trusted_edges(self._flow_trust_limit(upper_bound), self.flow_trust_time_limit)
+        flow_trusted = {
+            e for e in self._flow_trusted_edges
+            if e[0] != self.G.source and e[1] != self.G.sink and e not in self.additional_edges}
+        stats["flow_trusted_edges"] = len(flow_trusted)
+        stats["flow_trusted_edges_complete"] = analysis.complete
+        stats["flow_trust_time"] = stats.get("flow_trust_time", 0.0) + time.perf_counter() - start_time
+        if len(flow_trusted - trusted_edges) > 0:
+            stats["optimizations_applied"].add("optimize_with_flow_trusted_edges")
+        return trusted_edges | flow_trusted
+
+    def _find_flow_safe_paths(self, upper_bound: float) -> list:
+        """
+        The option `optimize_with_flow_safe_paths` (DAGs): the maximal paths with positive excess in every flow of cost at most
+        `upper_bound`, as lists of edges of `self.G`. They are in a path of positive weight of every optimal solution. The edges trusted
+        by the flows must have been computed for the same bound. They are also kept in `self.flow_safe_paths`.
+        """
+        if not (self.optimize_with_flow_trusted_edges and self.optimize_with_flow_safe_paths) \
+                or len(self._objective_bound_cycle_edges()) > 0:
+            return []
+        analysis = self._get_flow_trust_analysis()
+        if analysis is None:
+            return []
+        stats = self.solve_statistics
+        start_time = time.perf_counter()
+        self.flow_safe_paths = analysis.safe_paths(
+            self._flow_trust_limit(upper_bound), self._flow_trusted_edges, self.flow_trust_time_limit)
+        stats["flow_safe_paths"] = len(self.flow_safe_paths)
+        stats["flow_safe_paths_complete"] = analysis.complete
+        stats["flow_safe_paths_time"] = stats.get("flow_safe_paths_time", 0.0) + time.perf_counter() - start_time
+        if len(self.flow_safe_paths) > 0:
+            stats["optimizations_applied"].add("optimize_with_flow_safe_paths")
+        return self.flow_safe_paths
+
+    def _apply_flow_intervals(self, upper_bound: float):
+        """
+        The option `optimize_with_flow_intervals`: the intervals of the explained flow of the edges in all optimal solutions, which
+        the models use as bounds of the products (weight times edge variable), of the errors and of the residuals.
+        """
+        if not self.optimize_with_flow_intervals:
+            return
+        analysis = self._get_flow_trust_analysis()
+        if analysis is None:
+            return
+        stats = self.solve_statistics
+        start_time = time.perf_counter()
+        intervals = analysis.intervals(self._flow_trust_limit(upper_bound), self.flow_trust_time_limit)
+        stats["flow_trust_time"] = stats.get("flow_trust_time", 0.0) + time.perf_counter() - start_time
+        if len(intervals) > 0:
+            self.flow_intervals = intervals
+            stats["flow_intervals_complete"] = analysis.complete
+            stats["optimizations_applied"].add("optimize_with_flow_intervals")
+
+    def _weight_0_walks_matter(self, given_edges: set) -> str:
+        """
+        Why some optimal solution can need its walks of weight 0, or `""`. Otherwise every walk of weight 0 can be replaced by a copy of
+        a walk of positive weight: this does not change the objective, and all constraints are covered by walks of positive weight.
+        """
+        if len(self._objective_bound_required_sequences()) > 0:
+            return "external safe paths"
+        if len(self._objective_bound_constraint_sequences()) > 0 and not self._objective_bound_min_weight() > 0:
+            return "constraints without minimum weight"
+        constrained = {e for sequence in self._objective_bound_constraint_sequences() for e in sequence}
+        if any(e not in constrained and e not in self.objective_bound_trusted_edges for e in given_edges):
+            return "trusted edges given by the user"
+        return ""
+
+    # ------------------------------------------------------------------ the bounds from the intervals of the flow trust
+    def _flow_interval_product_ub(self, model_edge, default: float):
+        """An upper bound on the flow of one path on `model_edge` smaller than `default`, or `None`."""
+        interval = self.flow_intervals.get(self.contraction.get_expansion(model_edge)[0]) if self.flow_intervals else None
+        if interval is None or interval[1] is None or interval[1] >= default:
+            return None
+        return int(interval[1]) if self.weight_type == int else float(interval[1]) * (1 + 1e-9) + 1e-9
+
+    def _flow_interval_bound(self, model_edge, default: float) -> float:
+        bound = self._flow_interval_product_ub(model_edge, default)
+        return default if bound is None else bound
+
+    def _flow_interval_residual_range(self, edge, residual_range: tuple) -> tuple:
+        """The range of flow value - explained flow on `edge`, cut with the interval of the explained flow."""
+        interval = self.flow_intervals.get(edge) if self.flow_intervals else None
+        if interval is None:
+            return residual_range
+        flow_value, (low, high) = self.G.edges[edge][self.flow_attr], residual_range
+        margin = 1e-9 * max(1.0, flow_value)
+        high = min(high, float(flow_value - interval[0]) + margin)
+        if interval[1] is not None:
+            low = max(low, float(flow_value - interval[1]) - margin)
+        return low, high
+
+    def _flow_interval_error_ub(self, edge, flow_value, default: float) -> float:
+        low, high = self._flow_interval_residual_range(edge, (-default, flow_value))
+        return min(default, max(abs(low), abs(high)))
 
     # ------------------------------------------------------------------ feasibility and objective of a solution
     def _objective_bound_evaluate(self, walks: list, weights: list):
@@ -1141,6 +1349,9 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
     so that the approximation, and thus its optimum, is the same with and without this optimization.
     """
 
+    # Whether the breakpoints of the tangents are known when the flow trust is computed
+    flow_trust_tangents_are_final = True
+
     def get_objective_lowerbound_for_any_k(self):
         # The L1 distance to the nearest flow is not a lower bound of the least-squares objective
         return None
@@ -1150,6 +1361,50 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
 
     def _objective_bound_uncovered_edge_cost(self, edge, flow_value: float) -> float:
         return self.edge_error_scaling.get(edge, 1) * flow_value * flow_value
+
+    def _flow_trust_new_analysis(self, flows: dict, factors: dict):
+        # The model that is solved without Gurobi minimizes the tangents, whose optimal solutions need not be (near-)optimal for the
+        # squares: the flows are then compared by the cost of the tangents. U is valid for both: the cost of a solution with the
+        # tangents is at most the cost with the squares.
+        edges, source, sink, integer = self.G.edges, self.G.source, self.G.sink, self.weight_type == int
+        if self.exact:
+            return flowtrust.square_analysis(edges, source, sink, flows, factors, integer, self.flow_trust_time_limit)
+        costs = {e: flowtrust.tangent_model_of_square(f, factors.get(e, 1), self._get_residual_breakpoints(*e, self._get_residual_range(*e)))
+                 for e, f in flows.items()}
+        self._flow_trust_tangent_costs = costs
+        return flowtrust.FlowTrust(edges, source, sink, costs, integer, self.flow_trust_time_limit)
+
+    def _flow_trust_limit(self, upper_bound: float) -> float:
+        # The cost of the best heuristic solution with the tangents can be smaller than with the squares, and is an upper bound on the
+        # optimum of the model with the tangents, if the solution is feasible: a bound given by the user also bounds the residuals of the
+        # model, which hold for the solutions of (true) objective at most this bound
+        costs = getattr(self, "_flow_trust_tangent_costs", None) \
+            if self.flow_trust_tangents_are_final and self._get_flow_trust_analysis() is not None else None
+        solution, weights = self._objective_bound_heuristic_solution, self._objective_bound_heuristic_weights
+        if costs is not None and solution is not None and weights and len(weights) == len(solution[1]) \
+                and (self.objective_upper_bound is None or solution[0] <= self.objective_upper_bound):
+            explained, used = defaultdict(int), set()
+            for walk, weight in zip(solution[1], weights):
+                for e, multiplicity in walk_edge_counts(self.G, walk).items():
+                    explained[e] += Fraction(weight) * multiplicity
+                    used.add(e)
+            value = sum(flowtrust.evaluate(cost, explained[e]) for e, cost in costs.items())
+            if len(self.additional_edges) > 0:
+                value += Fraction(self.additional_edges_lambda) * len(used & set(self.additional_edges))
+            upper_bound = min(upper_bound, float(value))
+            self.solve_statistics["flow_trust_tangent_upper_bound"] = upper_bound
+        return objective_upper_bound_with_slack(upper_bound)
+
+    def _nearest_flow_certificate_bound(self):
+        # The least-squares distance to the nearest flow, also for the approximation: a solution of this cost is optimal for the squares
+        if self.exact:
+            return super()._nearest_flow_certificate_bound()
+        flows = {e: self.G.edges[e][self.flow_attr] for e in self._objective_bound_counted_edges()}
+        try:
+            return flowtrust.square_analysis(self.G.edges, self.G.source, self.G.sink, flows, self.edge_error_scaling,
+                                             self.weight_type == int, self.flow_trust_time_limit).network.lower_bound()
+        except flowtrust.OutOfTime:
+            return None
 
     def _objective_bound_error_ub(self, edge) -> float:
         # The residual ranges of the model are implied by the bounds on the weights and the products
@@ -1188,19 +1443,31 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
 
     def _given_weights_safety_default(self) -> tuple:
         """
-        The rule of `optimize_with_given_weights_safety = None` (as the auto mode of the development version): on iff
-        the plain greedy U (see `_objective_bound_plain_greedy_upper_bound`) is positive (a gap to the lower bound 0)
-        and the edges it trusts are at most half of the edges (otherwise the safe sequences of T(U) fix most of it).
+        The rule of `optimize_with_given_weights_safety = None`: on iff the plain greedy U (see
+        `_objective_bound_plain_greedy_upper_bound`) is positive (a gap to the lower bound 0). Without the flow-trusted edges, also
+        the edges trusted by this U must be at most half of the edges (otherwise the safe sequences of T(U) fix most of it). With
+        them, no such rule was better than a longer first solve without R_agg (see `_given_weights_safety_deferral_default()`).
         """
         from flowpaths.utils import givenweightssafety as gws
         upper_bound = self._objective_bound_plain_greedy_upper_bound()
         if upper_bound is None or not upper_bound > 0:
             return False, f"plain greedy U = {upper_bound} (no gap)"
+        if self.solve_statistics.get("flow_trusted_edges") is not None:
+            return True, f"plain greedy U = {upper_bound} > 0, with the flow-trusted edges"
         m = sum(1 for e in self.G.edges() if e[0] != self.G.source and e[1] != self.G.sink)
         fraction = len(self._objective_bound_trusted_edges_for(upper_bound)) / max(1, m)
         if fraction > gws.MAX_TRUSTED_FRACTION:
             return False, f"|T(U)|/m = {fraction:.3g} > {gws.MAX_TRUSTED_FRACTION} (plain greedy U = {upper_bound})"
         return True, f"plain greedy U = {upper_bound} > 0, |T(U)|/m = {fraction:.3g} <= {gws.MAX_TRUSTED_FRACTION}"
+
+    # With the flow trust, R_agg is deferred to after a first solve of at most this many seconds without it: most
+    # instances are then solved, and for the others the incumbent gives a better upper bound U also to the flow trust
+    given_weights_safety_deferral_time_flow_trust = 5.0
+
+    def _given_weights_safety_deferral_default(self) -> float:
+        if self._flow_trust_is_on():
+            return ObjectiveBoundPathsMixin.given_weights_safety_deferral_time_flow_trust
+        return super()._given_weights_safety_deferral_default()
 
     def _objective_bound_cover_every_edge(self) -> bool:
         return self.cover_every_edge
@@ -1222,6 +1489,57 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         # The external safe paths are fixed to paths (of any weight)
         return list(self.external_safe_paths or [])
 
+
+    # ------------------------------------------------------------------ the certificate of the nearest flow
+    def _nearest_flow_certificate_bound(self):
+        """A lower bound on the true objective of every solution (see `flowtrust`), exactly, or `None`."""
+        analysis = self._get_flow_trust_analysis()
+        return None if analysis is None else analysis.network.lower_bound()
+
+    def _try_nearest_flow_certificate(self) -> bool:
+        """
+        The option `optimize_with_nearest_flow_certificate`: if the best heuristic solution costs as much as the nearest flow, which
+        is a lower bound for every number of paths, it is optimal, and becomes the solution of the model, without an (M)ILP.
+        The outcome is in `solve_statistics["nearest_flow_certificate"]`.
+        """
+        from flowpaths.utils import exactflow
+        stats = self.solve_statistics
+        stats["nearest_flow_certificate"] = False
+        solution, weights = self._objective_bound_heuristic_solution, self._objective_bound_heuristic_weights
+        if not getattr(self, "optimize_with_nearest_flow_certificate", False) or solution is None or not weights:
+            return False
+        if exactflow.certificate_applies(self) or self._objective_bound_cover_every_edge():
+            return False
+        value, walks = solution
+        for options in (self.solver_options, self.optimization_options):
+            cutoff = (options or {}).get("objective_cutoff", None)
+            if cutoff is not None and value > cutoff:
+                return False
+        if len(walks) != self.k or len(weights) != self.k or any(len(walk) == 0 for walk in walks):
+            return False
+        bound = self._nearest_flow_certificate_bound()
+        if bound is None or value > bound + Fraction(OBJECTIVE_UPPER_BOUND_RELATIVE_SLACK) * max(1, bound):
+            return False
+        explained = defaultdict(int)
+        for walk, weight in zip(walks, weights):
+            for e in walk_edge_counts(self.G, walk):
+                explained[e] += weight
+        # The trusted edges given by the user, or of the constraints, are in every solution of the model
+        given = self.optimization_options.get("trusted_edges_for_safety") or ()
+        if any(e in explained for e in self.additional_edges) or any(e not in explained for e in given):
+            return False
+        errors = {e: self._objective_bound_edge_error(e, self.G.edges[e][self.flow_attr], explained.get(e, 0))
+                  for e in self._objective_bound_counted_edges()}
+        self._install_exact_flow_certificate([list(walk) for walk in walks], list(weights), errors)
+        self._is_solved = True
+        stats["nearest_flow_certificate"] = True
+        stats["optimizations_applied"].add("optimize_with_nearest_flow_certificate")
+        stats[f"milp_solve_time_for_num_paths_{self.k}"] = 0.0
+        stats[f"milp_solver_status_for_num_paths_{self.k}"] = "kOptimal"
+        stats["edge_number"] = self.G.number_of_edges()
+        stats["node_number"] = self.G.number_of_nodes()
+        logger.info(f"{__name__}: the heuristic solution costs as much as the nearest flow ({value}): optimal, no (M)ILP")
+        return True
 
     # ------------------------------------------------------------------ deferral of the given-weights safety
     def _incumbent_walks_and_weights(self):
@@ -1375,6 +1693,21 @@ class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
 
     def _objective_bound_covering_walks(self, walks_edge_counts: list) -> list:
         return covering_walks_of_subset_constraints(self, walks_edge_counts)
+
+    def _apply_flow_interval_multiplicities(self):
+        if getattr(self, "_flow_intervals_bound_multiplicities", False):
+            self._bound_multiplicities_with_flow_intervals()
+
+    def _bound_multiplicities_with_flow_intervals(self):
+        # With integer weights, a walk of positive weight uses an edge at most as often as the flow of the edge, and the walks of
+        # weight 0 can be replaced by copies of the others (see `_weight_0_walks_matter()`)
+        bounds = {e: min(bound, int(self.flow_intervals[e][1])) for e, bound in self.edge_upper_bounds.items()
+                  if e in self.flow_intervals and self.flow_intervals[e][1] is not None}
+        deleted = {e for e, bound in bounds.items() if bound == 0}
+        if len(deleted) == 0 or any_source_sink_walk_without(self.G, deleted):
+            self.solve_statistics["flow_interval_multiplicities"] = sum(
+                bound < self.edge_upper_bounds[e] for e, bound in bounds.items())
+            self.edge_upper_bounds.update(bounds)
 
     def _objective_bound_reachable(self, node) -> set:
         return self.G.nodes_reachable(node)

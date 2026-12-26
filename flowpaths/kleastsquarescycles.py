@@ -17,6 +17,11 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
 
+    # The final breakpoints depend on the upper bound of the objective value (see _get_explained_flow_upper_values()). With the
+    # larger residual ranges before, the tangents are at most the final ones in the final ranges, so the flow trust is valid for the
+    # upper bound U of the squares, but not for the cost of a solution with these tangents
+    flow_trust_tangents_are_final = False
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -406,11 +411,15 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         # Adds to the trusted edges those forced by the objective upper bounds of the heuristics; for the exact model it also
         # bounds the residuals (see utils/objectivebound.py). Before the safety optimizations and the residuals are encoded
+        # (bounds of the explained flows without an upper bound on the objective value, for the residual ranges until the final ones)
+        self._explained_flow_upper_values = {}
+        self._set_explained_flow_limits()
         self._apply_least_squares_objective_bound()
         # An upper bound on the objective value also bounds the explained flows, and so the traversals
         self._explained_flow_upper_values = self._get_explained_flow_upper_values()
         if len(self._explained_flow_upper_values) > 0:
             self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
+        self._apply_flow_interval_multiplicities()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -483,19 +492,38 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 raise ValueError(f"objective_upper_bound = {self.objective_upper_bound} is smaller than the minimum possible error of edge ({u},{v}), so it is smaller than the optimum.")
         return lo, hi
 
+    def _get_residual_breakpoints(self, u, v, residual_range) -> list:
+        """The breakpoints of the piecewise-linear approximation of the square of the residual of edge (u, v)."""
+        spec = self.least_squares_breakpoints
+        if isinstance(spec, dict):
+            spec = spec.get((u, v), None)
+        return lsutils.residual_breakpoints(
+            flow=self.G[u][v][self.flow_attr],
+            lo=residual_range[0],
+            hi=residual_range[1],
+            spec=spec,
+            min_step=lsutils.geometric_min_step(self.weight_type, self.max_flow_value),
+            integer_lattice=self.weight_type == int,
+            caller=__name__,
+        )
+
+    def _set_explained_flow_limits(self) -> dict:
+        products, self._explained_flow_ubs = self._get_product_limits(
+            self.w_max, integer=self.weight_type == int, upper=self._explained_flow_upper_values,
+            critical_flow={(u, v): self.G[u][v][self.flow_attr] + self.w_max for (u, v) in self.edge_indexes_basic})
+        return products
+
     def _encode_leastsquares_decomposition(self):
 
         # pi vars: (walk weight) x (multiplicity of e). Some optimal solution satisfies the bounds on these products and on
         # their sums (the explained flows phi_e): see utils/walkmultiplicity.py
-        product_ubs, self._explained_flow_ubs = self._get_product_limits(
-            self.w_max, integer=self.weight_type == int, upper=self._explained_flow_upper_values,
-            critical_flow={(u, v): self.G[u][v][self.flow_attr] + self.w_max for (u, v) in self.edge_indexes_basic})
+        product_ubs = self._set_explained_flow_limits()
         self.phi_max = max((self._explained_flow_ubs[edge] for edge in self.edge_indexes_basic), default=0)
         self._model_pi_vars = self.solver.add_variables(
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): product_ubs[(u, v)]
+            ub={(u, v, i): self._flow_interval_bound((u, v), product_ubs[(u, v)])
                 for (u, v) in self.edge_indexes_basic for i in range(self.k)},
             var_type="integer" if self.weight_type == int else "continuous",
         )
@@ -531,8 +559,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._model_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="res",
-            lb={edge: residual_ranges[edge][0] for edge in self.edge_indexes_basic},
-            ub={edge: residual_ranges[edge][1] for edge in self.edge_indexes_basic},
+            lb={edge: self._flow_interval_residual_range(edge, residual_ranges[edge])[0] for edge in self.edge_indexes_basic},
+            ub={edge: self._flow_interval_residual_range(edge, residual_ranges[edge])[1] for edge in self.edge_indexes_basic},
             var_type="continuous",
         )
         for (u, v) in self.edge_indexes_basic:
@@ -555,21 +583,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             ub=float("inf"),
             var_type="continuous",
         )
-        min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
         num_tangents = 0
         for (u, v) in self.edge_indexes_basic:
-            spec = self.least_squares_breakpoints
-            if isinstance(spec, dict):
-                spec = spec.get((u, v), None)
-            breakpoints = lsutils.residual_breakpoints(
-                flow=self.G[u][v][self.flow_attr],
-                lo=residual_ranges[(u, v)][0],
-                hi=residual_ranges[(u, v)][1],
-                spec=spec,
-                min_step=min_step,
-                integer_lattice=self.weight_type == int,
-                caller=__name__,
-            )
+            breakpoints = self._get_residual_breakpoints(u, v, residual_ranges[(u, v)])
             num_tangents += self.solver.add_square_outer_approximation_constraints(
                 x=self._model_residual_vars[(u, v)],
                 t=self._model_squared_residual_vars[(u, v)],

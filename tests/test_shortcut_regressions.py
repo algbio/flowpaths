@@ -77,7 +77,9 @@ def test_previous_bound_preserves_pwl_grid():
     model = fp.NumPathsOptimization(
         fp.kLeastSquares, G=g, flow_attr="f", weight_type=int, exact=False,
         stop_on_delta_abs=13, max_num_paths=4, solver_options=SOLVER,
-        optimization_options={"optimize_with_given_weights_safety": False, "optimize_with_sparse_upper_bound": False},
+        # (the approximation has several optimal solutions at k = 1: the flow trust can lead to one of objective 231)
+        optimization_options={"optimize_with_given_weights_safety": False, "optimize_with_sparse_upper_bound": False,
+                              "optimize_with_flow_trusted_edges": False, "optimize_with_flow_intervals": False},
     )
     assert model.solve()
     assert model.model.k == 1

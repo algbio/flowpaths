@@ -213,7 +213,9 @@ def test_option_values():
     # the default: all the uses with HiGHS, none with Gurobi
     assert fp.kLeastSquares.optimize_with_sparse_upper_bound is None
     assert build(G, 3, None, solver="highs")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_uses
-    assert build(G, 3, None, solver="gurobi")._sparse_upper_bound_uses == ()
+    # with Gurobi only for the trusted edges, and only with the flow trust (see flowpaths/utils/flowtrust.py)
+    assert build(G, 3, None, solver="gurobi")._sparse_upper_bound_uses == ("objective_bound",)
+    assert build(G, 3, None, solver="gurobi", optimization_options={"optimize_with_flow_trusted_edges": False})._sparse_upper_bound_uses == ()
     assert build(G, 3, True, solver="gurobi")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_default_uses
     assert build(G, 3, False, solver="highs")._sparse_upper_bound_uses == ()
     assert build(G, 3, True, solver="highs")._sparse_upper_bound_uses == fp.kLeastSquares.sparse_upper_bound_default_uses
@@ -611,7 +613,9 @@ def test_num_paths_optimization_stops_where_the_exact_model_does():
     def answer(solver, option, exact):
         model = fp.NumPathsOptimization(
             model_type=fp.kLeastSquares, stop_on_delta_abs=13, max_num_paths=4, G=G, flow_attr="flow", weight_type=int,
-            exact=exact, optimization_options={OPTION: option, "optimize_with_given_weights_safety": False},
+            # (the approximation has several optimal solutions: without the flow trust, those above are found)
+            exact=exact, optimization_options={OPTION: option, "optimize_with_given_weights_safety": False,
+                                               "optimize_with_flow_trusted_edges": False, "optimize_with_flow_intervals": False},
             solver_options={"external_solver": solver, "threads": 1, "tolerance": 1e-6})
         assert model.solve()
         solution = model.get_solution()

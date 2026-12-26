@@ -21,6 +21,9 @@ TESTS_DIR = os.path.dirname(os.path.abspath(__file__))
 
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 OFF = {"optimize_with_objective_bound_trusted_edges": False, "optimize_with_smallk_loss_dp": False}
+# the certificate of the nearest flow (see test_flow_trust.py) would solve some models before the safety optimizations are applied,
+# and least-squares models without Gurobi exactly
+NO_FLOW_CERTIFICATE = {"optimize_with_nearest_flow_certificate": False}
 NO_SAFETY = {
     "optimize_with_safe_paths": False,
     "optimize_with_safe_sequences": False,
@@ -93,8 +96,10 @@ def check_statistics(model, objective):
     assert stats["objective_upper_bound_source"] in stats["objective_upper_bound_candidates"]
     counted = [e for e in model.G.edges() if e not in model.edges_to_ignore and e not in model.additional_edges]
     expected = {e for e in counted if model.edge_error_scaling.get(e, 1) * model.G.edges[e][model.flow_attr] > U}
-    assert model.objective_bound_trusted_edges == expected
-    assert stats["objective_bound_trusted_edges"] == len(expected)
+    # with the flow-trusted edges (see test_flow_trust.py), T(U) is a subset of the trusted edges
+    assert model.objective_bound_trusted_edges >= expected
+    assert stats["flow_trusted_edges"] is not None or model.objective_bound_trusted_edges == expected
+    assert stats["objective_bound_trusted_edges"] == len(model.objective_bound_trusted_edges)
     assert expected <= set(model.trusted_edges_for_safety)
 
 
@@ -130,7 +135,7 @@ def test_same_optimum_dag(graph, weight_type):
 
 def test_trusted_edges_speed_up_example():
     # The greedy decomposition is optimal (error 0), so every edge with positive flow is trusted, and fixed paths appear
-    model, objective = solve_on_off(fp.kLeastAbsErrors, example_graph(), k=4, weight_type=int)
+    model, objective = solve_on_off(fp.kLeastAbsErrors, example_graph(), k=4, weight_type=int, optimization_options=NO_FLOW_CERTIFICATE)
     assert objective == 0
     stats = model.solve_statistics
     assert stats["objective_upper_bound"] == 0
@@ -378,7 +383,7 @@ LS_SOLVERS = [{"external_solver": "highs"}] + ([{"external_solver": "gurobi"}] i
 def test_least_squares_same_optimum(solver, cls, G, kwargs):
     objectives = []
     # (the exact small-k loss DP would answer k = 1 before the bound is computed)
-    for options in [dict(OFF), {"optimize_with_smallk_loss_dp": False}]:
+    for options in [dict(OFF), {"optimize_with_smallk_loss_dp": False, **NO_FLOW_CERTIFICATE}]:
         model = cls(G, flow_attr="flow", weight_type=int, optimization_options=options,
                     solver_options={**SOLVER_OPTIONS, **solver}, **kwargs)
         model.solve()
@@ -393,7 +398,7 @@ def test_least_squares_same_optimum(solver, cls, G, kwargs):
         assert U >= model.get_objective_value() - 1e-6
         counted = [e for e in model.G.edges() if e not in model.edges_to_ignore and e not in model.additional_edges]
         expected = {e for e in counted if model.edge_error_scaling.get(e, 1) * model.G.edges[e]["flow"] ** 2 > U}
-        assert model.objective_bound_trusted_edges == expected
+        assert model.objective_bound_trusted_edges >= expected
     if G.graph["id"].startswith("greedy_trap"):
         # The greedy solution (error 3 in absolute value) violates the constraints
         walk = [["s", "b", "c", "x", "t"]]
@@ -522,7 +527,7 @@ def test_random_same_optimum(solver, seed):
                            (fp.kLeastSquares, max(1, width - 1), {}), (fp.kLeastSquares, width, {"subpath_constraints": [constraint]})]:
         for weight_type in [int, float]:
             values = []
-            for options in [dict(OFF), {}]:
+            for options in [dict(OFF), dict(NO_FLOW_CERTIFICATE)]:
                 model = cls(G, flow_attr="flow", k=k, weight_type=weight_type, optimization_options=options,
                             solver_options={**SOLVER_OPTIONS, "external_solver": solver}, **kwargs)
                 model.solve()

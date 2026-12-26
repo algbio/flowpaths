@@ -73,6 +73,8 @@ your_model = fp.kMinPathError(
     - in `kLeastAbsErrors` and `kLeastAbsErrorsCycles`, only the edges passed with their parameter `trusted_edges_for_safety` (none by default; `kLeastAbsErrorsCycles` can also use `trusted_edges_for_safety_percentile`);
     - in `kLeastSquares` and `kLeastSquaresCycles`, the edges passed with their parameter `trusted_edges_for_safety`, and, with their parameter `objective_upper_bound` $U$, every non-ignored edge $e$ with $c_e f(e)^2 > U$ (see [k-Least Squares](k-least-squares.md); `kLeastSquaresCycles` can also use `trusted_edges_for_safety_percentile`).
 
+    These four models also find trusted edges themselves (Sections 2.5d and 2.5j).
+
     In `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSquares`, `kLeastSquaresCycles` and `kMinPathErrorCycles`, the edges of the subpath (or subset) constraints that must be covered entirely are also trusted.
 
     If a model has no trusted edges, the safety optimizations have no effect.
@@ -414,14 +416,14 @@ may improve U; its solutions are used only if the model itself evaluates them as
 partial coverage, which R<sub>agg</sub> drops), and the trusted edges of the improved U give more safe sequences. Exact.
 
 - `"optimize_with_given_weights_safety"` (default `None`: on iff the plain greedy decomposition into the k heaviest
-  paths has a positive objective, and the edges it trusts as in Section 2.5d are at most half of the edges; `True` /
-  `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
+  paths has a positive objective, and, without the flow trust of Section 2.5j, the edges it trusts as in Section 2.5d are
+  at most half of the edges; `True` / `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
 - `"given_weights_safety_time_limit"` (default `30`, seconds): its budget, at most a quarter of the solver time limit;
   its time is subtracted from the time limit of the solver.
 - `"given_weights_safety_min_size"` (default `100` for `kLeastAbsErrors`, `0` otherwise): skipped when the model graph
   has fewer than this many edges times k (such models are solved in milliseconds).
-- `"given_weights_safety_deferral_time"` (default `2` seconds for `kLeastSquares` with every solver, and for
-  `kLeastAbsErrors` with Gurobi; `0` = off for `kLeastAbsErrors` with HiGHS): the model is first solved without
+- `"given_weights_safety_deferral_time"` (default `5` seconds with the flow trust of Section 2.5j; without it, `2` seconds for
+  `kLeastSquares`, and for `kLeastAbsErrors` with Gurobi, and `0` = off for `kLeastAbsErrors` with HiGHS): the model is first solved without
   R<sub>agg</sub> for at most this time (and at most 10% of the time limit); only if that does not solve it, it is rebuilt
   with R<sub>agg</sub> within the remaining time (the time limit minus the first solve and the rebuilding), with the
   incumbent as U (if smaller), as heuristic solution and as MIP start. The incumbent is evaluated with the objective of
@@ -505,10 +507,11 @@ within the weight bounds (integers for integer weights). The coverage of the sub
 solution is evaluated by the model itself; if no feasible solution is obtained (or with given weights), nothing is
 used. Its least-squares objective U is an upper bound on the optimum.
 
-- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `None`: all the uses below with HiGHS, none with
-  Gurobi): `True` for all the uses below, a list of them, or `False`. With HiGHS it made the held-out kLS instances
-  1.7&times; faster and never worse in the true objective; with Gurobi it was 1.1&times; faster on average but slower on
-  many single instances, so it is off there by default.
+- `"optimize_with_sparse_upper_bound"` (`kLeastSquares`; default `None`: all the uses below with HiGHS, and only
+  `"objective_bound"` with Gurobi, if the flow trust of Section 2.5j is on): `True` for all the uses below, a list of
+  them, or `False`. With HiGHS it made the held-out kLS instances 1.7&times; faster and never worse in the true objective.
+  With Gurobi it was 1.1&times; faster on average without the flow trust, but slower on many single instances; with the
+  flow trust, the smaller U trusts many more edges.
     - `"objective_bound"`: U joins the upper bounds of the objective-bound trusted edges (Section 2.5d), and through
       them the bound of R<sub>agg</sub> (Section 2.5g).
     - `"given_weights_safety"`: the solution is the heuristic solution of R<sub>agg</sub> when it is the better one.
@@ -537,6 +540,59 @@ least-squares objective, better on 29 of 37, and equal to the exact optimum on 3
 40 instead of 39 were solved, with the same optimum on all 39, in 4.11 s instead of 4.62 s (1.12&times;). On the
 development half the MIP start alone gave 1.62&times;, the cutoff alone 1.18&times;, the objective bound alone 1.13&times; and
 the bound of R<sub>agg</sub> alone 1.06&times; (HiGHS).
+
+### 2.5j Flow trust (error models)
+
+Read by `kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles` and `kLeastSquaresCycles`
+(`flowpaths/utils/flowtrust.py`). The flow explained by k weighted paths (walks) is a flow of the graph, integral if the
+weights are integers. So every optimal solution explains a flow whose error is at most U, the upper bound of Section 2.5d,
+and what all these flows have in common holds in every optimal solution, for every k:
+
+- an edge e is **trusted** if every flow without e has error more than U (that is, the nearest flow without e is farther
+  than U). This contains the edges of Section 2.5d, for which already the error of e alone exceeds U;
+- the flow explained on e is in the **interval** of the values of e in the flows of error at most U;
+- if the best heuristic solution has the same error as the nearest flow, it is optimal (**certificate**).
+
+The nearest flow is a convex minimum-cost flow. It is computed once, and then for every edge the cheapest flow with less
+(more) flow on the edge is found by shortest paths in the residual network, stopping as soon as U is exceeded (a few
+milliseconds for the graph of a gene). All computations are on exact integers, without a solver, so no edge is trusted
+because of rounding. In `kLeastSquares` with HiGHS the flows are compared with the tangents that the model minimizes, not
+with the squares, so that the optimum of the piecewise-linear approximation is unchanged.
+
+- `"optimize_with_flow_trusted_edges"` (default `None`: on, except in `kLeastAbsErrorsCycles` with Gurobi): the trusted edges are added to those of the safety
+  optimizations.
+- `"optimize_with_flow_safe_paths"` (default `True`; DAGs, with the previous option): the maximal paths P such that in every flow
+  of error at most U more flow enters P by its first edge than leaves it before its last edge. P is then in a path of
+  every optimal solution, and joins the safe lists. (`kFlowDecomp` has the option of the same name for exact flows.)
+- `"optimize_with_flow_intervals"` (default `None`, as the first option): the intervals bound the products of weights and edge variables, the
+  errors and the residuals, and, in graphs with cycles and with integer weights, the number of times that a walk can use
+  an edge (not with trusted edges given by the user, which a walk of weight 0 can cover).
+- `"optimize_with_nearest_flow_certificate"` (DAGs; default `None`: on, unless `"optimize_with_exact_flow_certificate"`,
+  Section 2.5e, is `False`): the certificate; no (M)ILP is then built. In
+  `kLeastSquares` with HiGHS it is about the squares, so the solution is then optimal for the squares, and
+  `solve_statistics["approximate"]` is `False`.
+- `"flow_trust_time_limit"` (default `2`, seconds, but at most 5% of the solver time limit): the time limit of each of
+  the steps (nearest flow, trusted edges, intervals). What was proven in time is used.
+
+They need an upper bound U, so they are off when Section 2.5d is (given weights, `cover_every_edge`, or no feasible
+heuristic solution and no `objective_upper_bound`). Ignored edges, additional starts, ends and edges are flow without a cost; subpath
+(subset) constraints, error scaling, node weights, float weights and the unitig contraction are supported.
+Statistics: `"nearest_flow_objective"` (a lower bound on the objective for every k), `"nearest_flow_time"`, `"flow_trusted_edges"`,
+`"flow_trust_time"`, `"nearest_flow_certificate"`. The intervals are in the attribute `flow_intervals` of the model.
+
+Held-out benchmark (instances never used in the development; 1 thread, 60 s, tolerance 1e-6, HiGHS 1.16.1 and Gurobi 13.0.3;
+solved instances without &rarr; with the flow trust, and speed-up of the shifted geometric mean of the times, on all
+instances and on those that take at least 1 s with one of the two versions):
+
+| model | n | HiGHS solved | speed-up | Gurobi solved | speed-up |
+|---|---:|---:|---:|---:|---:|
+| `kLeastAbsErrors` | 509 | 495 &rarr; 504 | 2.95&times; (5.60&times;) | 505 &rarr; 506 | 2.59&times; (5.11&times;) |
+| `kLeastSquares` | 509 | 484 &rarr; 498 | 2.21&times; (4.80&times;) | 489 &rarr; 500 | 2.94&times; (6.21&times;) |
+| `kLeastAbsErrorsCycles` | 206 | 184 &rarr; 185 | 1.16&times; (1.19&times;) | 189 &rarr; 188 | 1.02&times; (1.01&times;) |
+| `kLeastSquaresCycles` | 206 | 93 &rarr; 101 | 1.26&times; (1.28&times;) | 71 &rarr; 80 | 1.25&times; (1.30&times;) |
+
+All optimal objective values agree. In graphs with cycles the heuristic bound U is often far above the optimum, and the gain
+is smaller; it is off by default in the one case without a gain.
 
 ### 2.6 Internal keys
 

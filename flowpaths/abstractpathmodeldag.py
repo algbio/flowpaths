@@ -877,6 +877,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             )
             self.solve_statistics["optimizations_applied"].add("optimize_with_safe_sequences")
 
+            # The paths safe for all flows near the flow values (the error models, see utils/objectivebound.py)
+            if self.solve_statistics.get("flow_trusted_edges"):
+                safe_lists += self._map_safe_paths_to_model(self._find_flow_safe_paths(self.solve_statistics["objective_upper_bound"]))
+
         if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0:
             # (C1: with coverage by length 1, a zero-length constraint edge need not be covered)
             if self._full_coverage_of_constraints():
@@ -889,6 +893,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 self.solve_statistics["optimizations_applied"].add("optimize_with_subpath_constraints_as_safe_sequences")
 
         return safe_lists
+
+    def _map_safe_paths_to_model(self, paths: list) -> list:
+        """The paths (lists of edges of `self.G`) as lists of edges of the model graph (see `_contract_graph()`)."""
+        mapped = [self.contraction.map_edge_sequence(path) for path in paths]
+        return [path for path in mapped if len(path) > 0]
 
     def _compute_safe_lists(self):
         """
@@ -1037,14 +1046,16 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         # If the restricted master improved the upper bound U of the objective-bound trusted edges (see
         # utils/objectivebound.py), the edges trusted by the new U give more safe sequences
         extra_lists = []
-        if st.get("U_source") in gws.HEURISTIC_U_SOURCES and hasattr(self, "_objective_bound_trusted_edges_for") \
+        if st.get("U_source") in gws.HEURISTIC_U_SOURCES and hasattr(self, "_objective_bound_all_trusted_edges_for") \
                 and self.optimize_with_safe_sequences:
             old = set(self.trusted_edges_for_safety or set())
-            trusted = old | self._objective_bound_trusted_edges_for(engine.U)
+            trusted = old | self._objective_bound_all_trusted_edges_for(engine.U)
             if trusted != old:
                 extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
                     G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
                 stats["given_weights_safety_new_trusted_edges"] = len(trusted - old)
+            extra_lists = extra_lists + self._map_safe_paths_to_model(self._find_flow_safe_paths(engine.U))
+            self._apply_flow_intervals(engine.U)
         stats["given_weights_safety_status"] = st["status"]
         stats["given_weights_safety_time"] = time.perf_counter() - start_time
         stats["given_weights_safety_ilp_calls"] = st.get("ilp_calls", 0)

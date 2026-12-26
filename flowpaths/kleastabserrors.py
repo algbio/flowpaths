@@ -416,6 +416,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Adds to the trusted edges those forced by an upper bound on the objective value (see utils/objectivebound.py),
         # before the safety optimizations are applied in create_solver_and_paths()
         self._apply_objective_bound_trusted_edges()
+        if self._try_nearest_flow_certificate():
+            return
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -474,7 +476,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             name_prefix="ee",
             lb=0,
             ub={
-                representative: max(f_u_v, self.k * self.path_weights_ub - f_u_v)
+                representative: self._flow_interval_error_ub(
+                    representative, f_u_v, max(f_u_v, self.k * self.path_weights_ub - f_u_v))
                 for (_, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self._integer_edge_errors() else "continuous",
@@ -494,6 +497,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
+                    product_ub=self._flow_interval_product_ub((u, v), self.path_weights_ub),
                 )
 
             # Encoding the error on the edge (u, v) as the difference between 
@@ -877,6 +881,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         return super().solve()
 
     def _given_weights_safety_deferral_default(self) -> float:
+        if self._flow_trust_is_on():
+            return super()._given_weights_safety_deferral_default()
         # With Gurobi only (with HiGHS the deferral lost an instance in the development benchmarks)
         if self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi":
             return kLeastAbsErrors.given_weights_safety_deferral_time_gurobi

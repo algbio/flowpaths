@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+### Changes in behaviour
+- `optimize_with_given_weights_safety = None`: with the flow trust, this optimization runs only if a first solve of at most
+  5 s without it does not finish (`given_weights_safety_deferral_time`), whatever the share of trusted edges.
+- `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
+  trusted edges only.
+- `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
+  piecewise-linear approximation), and `solve_statistics["approximate"]` is `False`.
+
+### New optimizations
+- Flow trust (`kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`; exact, on by default):
+  the flow explained by an optimal solution is at most as far from the flow values as the best known solution (U). What all these
+  flows have in common holds in every optimal solution: edges that they all use (`optimize_with_flow_trusted_edges`),
+  paths of positive excess in all of them (`optimize_with_flow_safe_paths`, DAGs), and bounds on the flow of every edge
+  (`optimize_with_flow_intervals`). If U is the distance to the nearest flow, the heuristic solution is returned as
+  optimal, without an (M)ILP (`optimize_with_nearest_flow_certificate`, DAGs). It takes milliseconds, with exact
+  arithmetic. On held-out instances (60 s) 2.2–3.0× faster on DAGs, 1.0–1.3× in graphs with cycles, with 35 (DAGs) and
+  17 (cycles) more solved; off by default only in `kLeastAbsErrorsCycles` with Gurobi (no gain). See [Solver options and optimizations](docs/solver-options-optimizations.md), Section 2.5j.
+
 ## 0.4.1 (2026-12-26)
 
 ### Changes in behaviour

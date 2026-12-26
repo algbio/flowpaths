@@ -20,6 +20,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The flow trust (see flowpaths/utils/flowtrust.py) is off by default with Gurobi (1.02x on held-out instances)
+    flow_trust_off_with_solvers = ("gurobi",)
+
     def __init__(
         self,
         G: nx.DiGraph,
@@ -348,6 +351,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self._explained_flow_upper_values = self._get_explained_flow_upper_values()
         if len(self._explained_flow_upper_values) > 0:
             self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
+        self._apply_flow_interval_multiplicities()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -409,7 +413,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): product_ubs[(u, v)] for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): self._flow_interval_bound((u, v), product_ubs[(u, v)]) for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -439,7 +443,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             name_prefix="ee",
             lb=0,
             ub={
-                representative: max(f_u_v, explained_flow_ubs[model_edge] - f_u_v)
+                representative: self._flow_interval_error_ub(representative, f_u_v, max(f_u_v, explained_flow_ubs[model_edge] - f_u_v))
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self._integer_edge_errors() else "continuous",
