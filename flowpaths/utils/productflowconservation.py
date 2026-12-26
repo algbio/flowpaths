@@ -51,7 +51,7 @@ families, e.g. `["weights"]`.
 
 If `optimize_with_product_flow_conservation` is not given (or is `None`), the model decides with
 `_product_flow_conservation_default()`: by default the class attribute `product_flow_conservation_default` (`False`;
-`True` for kLeastAbsErrors, kLeastSquares and their versions with cycles), for kMinPathError `k > width` (see
+`True` for kLeastAbsErrors, kLeastSquares and their versions with cycles), for kMinPathError `k > width`, or CP-SAT (see
 `kMinPathError._product_flow_conservation_default()`), and for kInexactFlowDecomp at least 2 paths without a fixed
 safe list (see `kInexactFlowDecomp._product_flow_conservation_default()`). A given `True` / `False` always overrides it. The decision is
 recorded in `solve_statistics["product_flow_conservation"]`.

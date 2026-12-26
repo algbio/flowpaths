@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### New features
+- CP-SAT (OR-Tools) as an optional solver for the models with integer weights: `pip install flowpaths[cpsat]` and
+  `solver_options={"external_solver": "cpsat"}`. It is exact (no tolerances); data that are not integral (float weights,
+  least squares, fractional edge errors) raise a `ValueError` and are never rounded. See
+  [The CP-SAT solver](docs/solver-options-optimizations.md#11-the-cp-sat-solver). The default solver (HiGHS) does not change.
+- `SolverWrapper.get_objective_bound()`: the bound on the optimum proven by the last solve, for every solver.
+
 ## 0.4.0 (2026-12-21)
 
 ### Changes in behaviour

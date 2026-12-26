@@ -674,6 +674,42 @@ def test_helper_models_solved_by_highs_are_recorded():
 
 
 @needs_ortools
+def test_defaults_of_the_optimizations():
+    """The three defaults that differ with CP-SAT; a given option always wins, and the other solvers keep theirs."""
+    rng = random.Random(4)
+    G = crc.random_dag(rng, 9, 40, 5, 0, True)
+    k = G.graph["width"] = fp.stDAG(G).get_width()
+    decision = {}
+    for name, options in (("cpsat", CPSAT), ("highs", HIGHS)):
+        H = G.copy()
+        for *_, d in H.edges(data=True):
+            d["flow"] += rng.randint(0, 3)
+        model = fp.kMinPathError(H, "flow", k=k, weight_type=int, solver_options=options)
+        model.solve()
+        decision[name] = model.solve_statistics["product_flow_conservation"]
+        mfd = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=options,
+                               optimization_options={"optimize_with_affine_decomposition": False})
+        mfd._heuristic_upper_bound_gate = lambda option, key: None
+        mfd.solve_time_start = time.perf_counter()
+        mfd._solve_with_mfdw()
+        decision[name + "_mfdw"] = mfd._bounds_statistics["mfdw"]
+    assert decision["cpsat"] == "default: kMinPathError: on with CP-SAT" and decision["highs"].startswith("default: kMinPathError: k =")
+    assert decision["cpsat_mfdw"] == "off: default with CP-SAT" != decision["highs_mfdw"]
+    given = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=CPSAT, optimization_options={
+        "optimize_with_mfdw": True, "optimize_with_greedy": False, "optimize_with_affine_decomposition": False, "optimize_with_catfish": False})
+    assert given.solve() and given.is_valid_solution()
+    assert given.solve_statistics["mfdw"].startswith("on")
+    from flowpaths.utils import givenweightssafety
+    for params, level in ((None, 2), ({"linearization_level": 1, "random_seed": 5}, 1)):
+        options = dict(CPSAT) if params is None else {**CPSAT, "cpsat_params": params}
+        D = fp.stDAG(G)
+        engine = givenweightssafety.ModelGivenWeightsSafety(
+            D, k, "lae", {(u, v): [(d["flow"], 1)] for u, v, d in G.edges(data=True)}, t=40, U=5, solver_options=options)
+        assert engine.solver_options["cpsat_params"]["linearization_level"] == level
+        assert params is None or params == {"linearization_level": 1, "random_seed": 5}
+
+
+@needs_ortools
 def test_incumbent_of_a_model_on_timeout():
     rng = random.Random(1)
     G = nx.DiGraph()
