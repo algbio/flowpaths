@@ -87,7 +87,7 @@ def count_bounds(edges: list, source, sink, trusted: set, k: int, time_limit: fl
 
 def apply(model):
     """Adds the rows to `model` (a `kMinPathError` whose edge variables exist), if its options say so."""
-    option = model.optimization_options.get(OPTION, None)
+    option = model.optimization_options.get("optimize_with_path_count_bounds", None)
     if not (option is None or option is True or option is False):
         logger.error(f"{__name__}: {OPTION} must be None, True or False, not {option!r}")
         raise ValueError(f"{OPTION} must be None, True or False, not {option!r}")
