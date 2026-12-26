@@ -20,6 +20,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The flow trust (see flowpaths/utils/flowtrust.py) is off by default with Gurobi (1.02x on held-out instances)
+    flow_trust_off_with_solvers = ("gurobi",)
+
     def __init__(
         self,
         G: nx.DiGraph,

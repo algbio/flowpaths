@@ -386,6 +386,20 @@ def test_unsupported_options_and_statistics():
             solve(fp.kLeastAbsErrors, G, "highs", {**TRUST, name: "yes"}, k=2, weight_type=int)
 
 
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrorsCycles, fp.kLeastSquaresCycles])
+def test_defaults_in_graphs_with_cycles(cls, solver):
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 40), ("a", "b", 42), ("b", "a", 3), ("b", "t", 39)]:
+        G.add_edge(u, v, flow=f)
+    default = solve(cls, G, solver, {}, k=2, weight_type=int)
+    on = cls is fp.kLeastSquaresCycles or solver == "highs"
+    assert default.optimize_with_flow_trusted_edges is on and default.optimize_with_flow_intervals is on
+    forced = solve(cls, G, solver, {"optimize_with_flow_trusted_edges": True, "optimize_with_flow_intervals": True}, k=2, weight_type=int)
+    assert forced.solve_statistics["flow_trusted_edges"] > 0
+    assert forced.get_objective_value() == pytest.approx(default.get_objective_value(), abs=1e-6)
+
+
 @pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
 def test_node_weights_and_num_paths(cls):
     G = nx.DiGraph()

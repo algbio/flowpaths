@@ -592,9 +592,11 @@ class ObjectiveBoundTrustedEdgesMixin:
     objective_bound_heuristics = HEURISTICS
     # Time limit of each (M)ILP solved by the heuristics
     objective_bound_heuristics_time_limit = 10
-    # Flow trust (see utils/flowtrust.py)
-    optimize_with_flow_trusted_edges = True
-    optimize_with_flow_intervals = True
+    # Flow trust (see utils/flowtrust.py). None: on, except with the solvers in flow_trust_off_with_solvers (the models override
+    # it where the held-out benchmark showed no gain)
+    optimize_with_flow_trusted_edges = None
+    optimize_with_flow_intervals = None
+    flow_trust_off_with_solvers = ()
     optimize_with_flow_safe_paths = True
     # None: as optimize_with_exact_flow_certificate, the special case of distance 0 (the caller wants the (M)ILP if that is False)
     optimize_with_nearest_flow_certificate = None
@@ -851,12 +853,17 @@ class ObjectiveBoundTrustedEdgesMixin:
     # ------------------------------------------------------------------ flow trust (see utils/flowtrust.py)
     def _init_flow_trust_options(self):
         cls = ObjectiveBoundTrustedEdgesMixin
+        on = self._flow_trust_default()
         self.optimize_with_flow_trusted_edges = self.optimization_options.get(
             "optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        if self.optimize_with_flow_trusted_edges is None:
+            self.optimize_with_flow_trusted_edges = on
         self.optimize_with_flow_safe_paths = self.optimization_options.get(
             "optimize_with_flow_safe_paths", cls.optimize_with_flow_safe_paths)
         self.optimize_with_flow_intervals = self.optimization_options.get(
             "optimize_with_flow_intervals", cls.optimize_with_flow_intervals)
+        if self.optimize_with_flow_intervals is None:
+            self.optimize_with_flow_intervals = on
         self.optimize_with_nearest_flow_certificate = self.optimization_options.get(
             "optimize_with_nearest_flow_certificate", cls.optimize_with_nearest_flow_certificate)
         if self.optimize_with_nearest_flow_certificate is None:
@@ -874,10 +881,16 @@ class ObjectiveBoundTrustedEdgesMixin:
         self.flow_trust_time_limit = min(
             float(value), 0.05 * float((self.solver_options or {}).get("time_limit", sw.SolverWrapper.time_limit)))
 
+    def _flow_trust_default(self) -> bool:
+        """The meaning of the value `None` of `optimize_with_flow_trusted_edges` and `optimize_with_flow_intervals`."""
+        off = type(self).flow_trust_off_with_solvers
+        return len(off) == 0 or (self.solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver) not in off
+
     def _flow_trust_is_on(self) -> bool:
-        """Whether the options of the model turn the flow-trusted edges on (also before `_init_flow_trust_options()`)."""
+        """Whether the options of the models on DAGs turn the flow-trusted edges on (also before `_init_flow_trust_options()`)."""
         cls = ObjectiveBoundTrustedEdgesMixin
-        return bool(self.optimization_options.get("optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        option = self.optimization_options.get("optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        return bool((option is None or option)
                     and self.optimization_options.get("optimize_with_objective_bound_trusted_edges",
                                                       cls.optimize_with_objective_bound_trusted_edges))
 
