@@ -53,81 +53,67 @@ To check which Python version is used by the `python` command, run:
 python --version   # or python3 --version
 ```
 
-You can also run all examples at once, from the repository root, using:
+All examples also run as part of the test suite: `pytest tests/test_examples.py`.
 
-```bash
-bash examples/runall.sh
-```
+The problems are explained in the [documentation](https://algbio.github.io/flowpaths/). "With cycles" means general directed graphs, where the solutions are *walks*, which can repeat nodes and edges; all other examples are for directed acyclic graphs (DAGs).
 
-If `runall.sh` fails, you may need to edit it to use `python3` instead of `python`.
+## Flow decomposition
 
-## Examples for DAG (Acyclic) Graphs
+The flow values are exact: the weighted paths must explain them without errors.
 
-These examples work with directed acyclic graphs (DAGs) and decompose flows into weighted paths.
+- [**min_flow_decomp.py**](min_flow_decomp.py): minimum flow decomposition, the basic example
+- [**min_flow_decomp_cycles.py**](min_flow_decomp_cycles.py): with cycles: the minimum number of walks, a given number of walks, and subset constraints
+- [**min_flow_decomp_subpaths.py**](min_flow_decomp_subpaths.py): subpath constraints, which must appear in some solution path
+- [**min_flow_decomp_safe_paths.py**](min_flow_decomp_safe_paths.py): the safe paths, i.e. the paths that appear in every minimum flow decomposition
+- [**min_flow_decomp_automatic.py**](min_flow_decomp_automatic.py): finding the number of paths with `NumPathsOptimization`
+- [**inexact_flow_solver.py**](inexact_flow_solver.py): inexact flows, i.e. an interval of allowed values for every edge
 
-### Flow Decomposition
+## Flow values with errors
 
-- [**min_flow_decomp.py**](min_flow_decomp.py) - Basic usage of the Minimum Flow Decomposition solver to find the minimum number of weighted paths
-- [**min_flow_decomp_automatic.py**](min_flow_decomp_automatic.py) - Using `NumPathsOptimization` to automatically find the minimum number of paths needed
-- [**min_flow_decomp_subpaths.py**](min_flow_decomp_subpaths.py) - Setting subpath constraints to require certain edges appear in the solution
-- [**min_flow_decomp_safe_paths.py**](min_flow_decomp_safe_paths.py) - Computing the safe paths: the maximal paths that appear in every minimum flow decomposition
-- [**mfd_demo.py**](mfd_demo.py) - Comprehensive demo showing various optimization options for MFD with file input
-- [**inexact_flow_solver.py**](inexact_flow_solver.py) - Inexact flow decomposition (an interval [lb, ub] on every edge) with `kInexactFlowDecomp` and `MinInexactFlowDecomp`
+### Minimum path error
 
-### Path Error Minimization
+- [**min_path_error.py**](min_path_error.py): *k*-minimum path error, the basic example
+- [**min_path_error_cycles.py**](min_path_error_cycles.py): with cycles
+- [**min_path_error_iterative.py**](min_path_error_iterative.py): increasing the number of paths with `NumPathsOptimization`
+- [**min_path_error_ignore_edges.py**](min_path_error_ignore_edges.py): ignoring the errors of some edges
+- [**min_path_error_extension.py**](min_path_error_extension.py): edge lengths
+- [**min_path_error_additional_starts.py**](min_path_error_additional_starts.py): additional start and end nodes, with flow values on the nodes
+- [**min_path_error_additional_edges.py**](min_path_error_additional_edges.py): additional edges, which the solution paths may use
+- [**kmin_path_error_intron_graphs.py**](kmin_path_error_intron_graphs.py): intron graphs of RNA reads
+- [**cycles_percentile.py**](cycles_percentile.py): with cycles: ignoring the edges of smallest flow values
 
-- [**min_path_error.py**](min_path_error.py) - Basic usage of $k$-Minimum Path Error solver to minimize path errors with a fixed number of paths
-- [**min_path_error_iterative.py**](min_path_error_iterative.py) - Iteratively solving MPE with increasing $k$ using `NumPathsOptimization`
-- [**min_path_error_ignore_edges.py**](min_path_error_ignore_edges.py) - Excluding specific edges from error calculation using `elements_to_ignore`
-- [**min_path_error_extension.py**](min_path_error_extension.py) - Using edge lengths in path error calculation
-- [**min_path_error_additional_starts.py**](min_path_error_additional_starts.py) - Using `additional_starts` and `additional_ends` for node-weighted graphs
+### Least absolute errors and least squares
 
-### Other DAG Solvers
+- [**least_abs_errors.py**](least_abs_errors.py): *k*-least absolute errors, the basic example
+- [**least_abs_errors_cycles.py**](least_abs_errors_cycles.py): with cycles
+- [**least_abs_errors_cover_every_edge.py**](least_abs_errors_cover_every_edge.py): solution paths that cover every edge
+- [**sparse_flow_decomp.py**](sparse_flow_decomp.py): sparse least squares, for large graphs
 
-- [**least_abs_errors.py**](least_abs_errors.py) - Basic usage of $k$-Least Absolute Errors solver to minimize sum of absolute errors
-- [**min_error_flow.py**](min_error_flow.py) - Minimum Error Flow solver for finding minimal flow corrections
-- [**min_path_cover.py**](min_path_cover.py) - Minimum Path Cover solver to cover all edges with minimum paths
-- [**min_set_cover.py**](min_set_cover.py) - Minimum Set Cover problem (selects minimum-weight subsets to cover universe)
-- [**min_gen_set.py**](min_gen_set.py) - Minimum Generating Set solver with partition constraints
+### Correcting the flow values
 
-### Node-Weighted Graphs
+- [**min_error_flow.py**](min_error_flow.py): the flow nearest to the given values
+- [**min_error_flow_cycles.py**](min_error_flow_cycles.py): with cycles
+- [**node_weights_flow_correction.py**](node_weights_flow_correction.py): for values on the nodes
 
-- [**node_weights_mfd.py**](node_weights_mfd.py) - MFD on node-weighted graphs using `NodeExpandedDiGraph`
-- [**node_weights_flow_correction.py**](node_weights_flow_correction.py) - Flow correction for node-weighted graphs
-- [**internal_node_weights.py**](internal_node_weights.py) - Comprehensive examples of decomposition models on node-weighted graphs
+## Flow values on the nodes
 
-### Extending the Package
+- [**node_weights_mfd.py**](node_weights_mfd.py): minimum flow decomposition
+- [**node_weights_least_abs_errors.py**](node_weights_least_abs_errors.py): *k*-least absolute errors
+- [**internal_node_weights.py**](internal_node_weights.py): several models
 
-- [**custom_path_model.py**](custom_path_model.py) - Custom solver example using `AbstractPathModelDAG` to decompose inexact flows (interval flows); a minimal version of the library model `kInexactFlowDecomp`
+## Path covers and related problems
 
-## Examples for General Graphs (with Cycles)
+- [**min_path_cover.py**](min_path_cover.py): minimum path cover
+- [**min_path_cover_cycles.py**](min_path_cover_cycles.py): with cycles
+- [**min_set_cover.py**](min_set_cover.py): minimum set cover
+- [**min_gen_set.py**](min_gen_set.py): minimum generating set
 
-These examples work with general directed graphs that may contain cycles and decompose flows into weighted walks (paths that can revisit nodes/edges).
+## Your own model
 
-### Flow Decomposition with Cycles
+- [**custom_path_model.py**](custom_path_model.py): a model built from `AbstractPathModelDAG`
+- [**avoid_subpaths.py**](avoid_subpaths.py): another one, a path that avoids given subpaths
 
-- [**min_flow_decomp_cycles.py**](min_flow_decomp_cycles.py) - Basic Minimum Flow Decomposition on graphs with cycles
-- [**mfd_cycles.py**](mfd_cycles.py) - Multiple MFD examples on graphs with cycles
-- [**mfd_cycles_mingenset.py**](mfd_cycles_mingenset.py) - MFD with cycles using minimum generating set optimizations
-- [**kfd_cycles.py**](kfd_cycles.py) - $k$-Flow Decomposition on graphs with cycles
-- [**cycles_demo.py**](cycles_demo.py) - Comprehensive demo of MFD on graphs with cycles, including subset constraints
+## Drawing
 
-### Walk Error Minimization
-
-- [**min_path_error_cycles.py**](min_path_error_cycles.py) - $k$-Minimum Path Error solver on graphs with cycles
-- [**least_abs_errors_cycles.py**](least_abs_errors_cycles.py) - $k$-Least Absolute Errors solver on graphs with cycles
-- [**min_error_flow_cycles.py**](min_error_flow_cycles.py) - Minimum Error Flow on graphs with cycles
-
-### Other Cycle Solvers
-
-- [**min_path_cover_cycles.py**](min_path_cover_cycles.py) - Minimum Path Cover for graphs with cycles
-- [**cycles_percentile.py**](cycles_percentile.py) - Using percentile-based trusted edges for safety optimizations
-- [**safe_seq_cycles.py**](safe_seq_cycles.py) - Computing safe sequences via dominators on graphs with cycles
-
-## Utility and Advanced Examples
-
-- [**sankey_demo.py**](sankey_demo.py) - Interactive Sankey diagram visualization (generates both HTML and static images)
-- [**sankey_demo.ipynb**](sankey_demo.ipynb) - Jupyter notebook demonstrating interactive Sankey diagrams with inline display
-- [**condensation.py**](condensation.py) - Working with strongly connected components and graph condensation
-- [**timeout.py**](timeout.py) - Utility for running solvers with time limits using signals/multiprocessing
-- [**utils.py**](utils.py) - Helper functions used across examples
+- [**sankey_demo.py**](sankey_demo.py): Sankey diagrams, as HTML pages and images
+- [**sankey_demo.ipynb**](sankey_demo.ipynb): the same in a Jupyter notebook

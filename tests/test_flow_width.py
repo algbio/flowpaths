@@ -6,7 +6,7 @@ import pytest
 
 import flowpaths as fp
 
-DATASET = pathlib.Path(__file__).parent.parent / "benchmarks" / "datasets" / "esa2025" / "Mouse.PacBio_reads_5_perwidth.flow_corrected.grp.gz"
+DATASET = pathlib.Path(__file__).parent / "data" / "Mouse.PacBio_reads_5_perwidth.flow_corrected.grp.gz"
 # Small graphs of this dataset, of various widths; Graphs 48, 113, 341 and 15511 have edges with flow value 0
 REAL_GRAPH_IDS = ["Graph 22", "Graph 48", "Graph 113", "Graph 126", "Graph 341", "Graph 2102", "Graph 15511"]
 REAL_GRAPHS_WITH_ZERO_FLOW_EDGES = ["Graph 48", "Graph 113", "Graph 341", "Graph 15511"]
