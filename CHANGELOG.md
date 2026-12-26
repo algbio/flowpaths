@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.1 (2026-12-26)
 
 ### Changes in behaviour
 - `stDAG.get_width()` and `stDiGraph.get_width()` are now the minimum number of paths (walks) covering the edges of the
