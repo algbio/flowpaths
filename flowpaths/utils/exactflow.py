@@ -577,7 +577,7 @@ def certificate_applies(model) -> str:
 
 # The solver options with which a certificate (no solver is built) has the same outcome as the solver
 _ORDINARY_SOLVER_OPTIONS = {"external_solver", "time_limit", "threads", "tolerance", "log_to_console", "presolve",
-                            "highs_run_rens", "objective_cutoff"}
+                            "highs_run_rens", "objective_cutoff", "cpsat_params"}
 
 
 def _solver_options_reason(model) -> str:
