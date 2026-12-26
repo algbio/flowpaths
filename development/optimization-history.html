@@ -1,0 +1,3194 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="../minimum-set-cover.html">
+      
+      
+      
+        
+      
+      
+      <link rel="icon" href="../flowpaths-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Optimization history - flowpaths</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="https://unpkg.com/katex@0/dist/katex.min.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#optimization-history-for-developers" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="flowpaths" class="md-header__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="../flowpaths-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flowpaths
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Optimization history
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 2C5.13 2 2 5.13 2 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.87-3.13-7-7-7M6 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H6zm13-8h-2l-3.2 9h1.9l.7-2h3.2l.7 2h1.9zm-2.15 5.65L18 15l1.15 3.65z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../index.html" class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../minimum-flow-decomposition.html" class="md-tabs__link">
+          
+  
+  
+  Acyclic Decomposition Models
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../minimum-flow-decomposition-cycles.html" class="md-tabs__link">
+          
+  
+  
+  Decomposition Models with Cycles
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../node-expanded-digraph.html" class="md-tabs__link">
+          
+  
+  
+  Advanced Options
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../solver-wrapper.html" class="md-tabs__link">
+          
+  
+  
+  Developing New Models
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="flowpaths" class="md-nav__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="../flowpaths-logo.svg" alt="logo">
+
+    </a>
+    flowpaths
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../faq.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../benchmarks.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../references.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Acyclic Decomposition Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Acyclic Decomposition Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-least-absolute-errors.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sparse-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sparse Least-Squares Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-min-path-error.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../min-paths-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-path-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../numpathsoptimization.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimizing $k$
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decomposition Models with Cycles
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decomposition Models with Cycles
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-least-absolute-errors-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-least-squares-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-min-path-error-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../k-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../min-paths-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-path-cover-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced Options
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Advanced Options
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../node-expanded-digraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flows/weights on nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../subpath-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subpath constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../subset-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subset constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ignoring-edges.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ignoring edges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../additional-edges-penalty.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional edges penalty
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../additional-start-end-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional start/end nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-error-flow.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Correcting weights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solver-options-optimizations.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver options and optimizations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../utils.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Various utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing New Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developing New Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../solver-wrapper.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver Wrapper
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../abstract-path-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Path Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stdag.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../abstract-walk-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Walk Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../stdigraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDiGraph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../abstractsourcesinkgraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Source Sink Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-generating-set.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Generating Set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../minimum-set-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Set Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization history
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="optimization-history.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-purpose-and-how-to-read-this-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Purpose and how to read this page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Purpose and how to read this page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-the-research-code-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the research code lives
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-optimizations-on-main" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Optimizations on main
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Optimizations on main">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-before-the-batch-port-portsimple-auto-portpfc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Before the batch port (port/simple-auto, port/pfc)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-the-batch-port-portauto-batch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 The batch port (port/auto-batch)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-measured-effect-of-the-batch-on-the-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Measured effect of the batch on the port
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-optimizations-not-on-main" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Optimizations not on main
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-bugs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Bugs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Bugs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-still-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Still open
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-fixed-during-the-ports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Fixed during the ports
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-solver-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Solver notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-how-to-evaluate-a-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. How to evaluate a change
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-purpose-and-how-to-read-this-page" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Purpose and how to read this page
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Purpose and how to read this page">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#where-the-research-code-lives" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Where the research code lives
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-optimizations-on-main" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Optimizations on main
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Optimizations on main">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-before-the-batch-port-portsimple-auto-portpfc" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 Before the batch port (port/simple-auto, port/pfc)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-the-batch-port-portauto-batch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 The batch port (port/auto-batch)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-measured-effect-of-the-batch-on-the-port" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Measured effect of the batch on the port
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-optimizations-not-on-main" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. Optimizations not on main
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#4-bugs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4. Bugs
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="4. Bugs">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#41-still-open" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.1 Still open
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#42-fixed-during-the-ports" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        4.2 Fixed during the ports
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#5-solver-notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        5. Solver notes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#6-how-to-evaluate-a-change" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        6. How to evaluate a change
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="optimization-history-for-developers">Optimization history (for developers)</h1>
+<p>This page is the starting point for anyone who continues the work on the speed of the flowpaths models. It lists
+what was ported to <code>main</code>, what was left out and why, which bugs are still open, and how a change should be
+evaluated.</p>
+<h2 id="1-purpose-and-how-to-read-this-page">1. Purpose and how to read this page</h2>
+<p>Most optimizations below were first developed on a research branch with an <em>auto mode</em>. The auto mode computed
+features of each instance and switched rules on or off. That branch grew far beyond <code>main</code> (about 450 commits,
++78k lines), so it was not merged. Instead, each rule that paid off was ported to <code>main</code> as a plain option of the
+model:</p>
+<ul>
+<li>the option is registered in <code>flowpaths/utils/optimizationoptions.py</code>;</li>
+<li>its default is &ldquo;on where the auto mode turned it on&rdquo;, with the gate hard-coded from what the model already knows
+  (weight type, constraints, greedy bound, width, &hellip;); most of these options take <code>None</code> (= the gate),
+  <code>True</code> or <code>False</code> (= force);</li>
+<li>the decision is recorded in <code>solve_statistics</code> under the option&rsquo;s name;</li>
+<li>it is documented in <a href="../solver-options-optimizations.html">Solver options and optimizations</a> and tested in
+  <code>tests/test_&lt;feature&gt;.py</code>, including &ldquo;option on vs off gives the same optimum&rdquo; with HiGHS and Gurobi.</li>
+</ul>
+<p>Read section 2 to see what is on <code>main</code> today, section 3 before reviving an idea, and section 6 before
+measuring anything.</p>
+<h3 id="where-the-research-code-lives">Where the research code lives</h3>
+<p>The research branches are kept as git tags <code>archive/&lt;branch&gt;</code> on <code>origin</code>. They are not maintained and do not
+build on top of current <code>main</code>; use them as a source to copy from.</p>
+<table>
+<thead>
+<tr>
+<th>theme</th>
+<th>tags</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>research integration branch with the auto mode (source of almost every port)</td>
+<td><code>archive/dev/all</code> (<code>flowpaths/utils/automode.py</code>); <code>archive/opt/auto-mode</code>, <code>archive/research/auto-selection</code>, <code>archive/research/auto-depth</code>, <code>archive/research/presets</code></td>
+</tr>
+<tr>
+<td>port branches</td>
+<td><code>archive/port/simple-auto</code>, <code>archive/port/pfc</code>, <code>archive/port/bounds-fixes</code></td>
+</tr>
+<tr>
+<td>MFD bounds and heuristics</td>
+<td><code>archive/opt/mfd-bounds-mfdw</code>, <code>archive/research/catfish-ub</code>, <code>archive/research/restricted-weights</code>, <code>archive/research/split-weights</code>, <code>archive/research/mfd-loop</code>, <code>archive/research/nov22-*</code> (affine, junction, quotient, loss DPs)</td>
+</tr>
+<tr>
+<td>safety</td>
+<td><code>archive/opt/safety-cuts</code>, <code>archive/research/safe-selection</code>, <code>archive/research/flow-safe-sequences</code>, <code>archive/research/fss-budget</code>, <code>archive/opt/flowtigs</code>, <code>archive/research/safety-propagation</code>, <code>archive/research/safety-producers</code></td>
+</tr>
+<tr>
+<td>given-weights safety and objective bounds</td>
+<td><code>archive/research/given-weights-safety</code>, <code>archive/research/given-weights-safety-fixes</code>, <code>archive/opt/objective-bound-trust</code>, <code>archive/research/cover-weights</code>, <code>archive/research/exact-flow-shortcut</code></td>
+</tr>
+<tr>
+<td>model tightening and reductions</td>
+<td><code>archive/opt/model-tightening</code>, <code>archive/opt/contraction</code>, <code>archive/opt/components-caching</code>, <code>archive/opt/antichain-weights</code>, <code>archive/research/pfc-ext</code></td>
+</tr>
+<tr>
+<td>experiments that were not adopted</td>
+<td><code>archive/exp/int-product-bits</code>, <code>archive/exp/weight-symbreak</code>, <code>archive/research/better-model</code>, <code>archive/research/highs-configs</code></td>
+</tr>
+<tr>
+<td>least squares</td>
+<td><code>archive/feat/least-squares</code>, <code>archive/feat/least-squares-fixes</code>, <code>archive/feat/sparse-ls</code></td>
+</tr>
+<tr>
+<td>correctness reviews and fixes</td>
+<td><code>archive/review/astra-correctness</code>, <code>archive/review/highs-infeasible-guard</code>, <code>archive/dev/fixes</code>, <code>archive/fix/*</code></td>
+</tr>
+<tr>
+<td>fixed points of older code</td>
+<td><code>archive/detached/v0.2.12-f99e1cf</code>, <code>archive/detached/pre-antichain-fix-b4cd0be</code>, <code>archive/detached/esa25-era-0b4ffc0</code></td>
+</tr>
+</tbody>
+</table>
+<p>Run <code>git tag -l 'archive/*'</code> for the full list. The detailed notes (evidence, proofs, per-rule studies, bug
+reproductions, benchmark scripts and summary tables) are in a separate private repository,
+<strong>flowpaths-paper-notes</strong>, under the owner&rsquo;s account. Paths such as <code>notes/64_auto_port_inventory.md</code> below refer
+to that repository. The most useful files there:</p>
+<ul>
+<li><code>notes/64_auto_port_inventory.md</code>: all rules r1–r35 of the auto mode (what, models, evidence, size, risks);</li>
+<li><code>notes/65_batch_port_brief.md</code>: one log entry per port (commits, defaults, gates, what was left out, open risks);</li>
+<li><code>notes/REPORT.md</code> §5: the bug list (E1, E2, &hellip;); <code>notes/56_*.md</code>: the second review (C1, C2, &hellip;);</li>
+<li><code>results/feeling/pfc_port/tables.md</code>, <code>results/feeling/batch_port/tables.md</code>: measured gains of the ports.</li>
+</ul>
+<p>Rule numbers r1–r35 below are those of <code>notes/64</code>.</p>
+<h2 id="2-optimizations-on-main">2. Optimizations on main</h2>
+<p>&ldquo;Effect&rdquo; is measured on the port itself where we have a number (&ldquo;port&rdquo;); otherwise it is the study on the
+research branch (&ldquo;dev&rdquo;, one run, 1 thread, 60 s, HiGHS unless stated, mostly no held-out data). Speed-ups are
+shifted geometric means (SGM, shift 1 s) of &ldquo;off&rdquo; over &ldquo;on&rdquo;. Solved counts are &ldquo;off → on&rdquo;.</p>
+<p>Correctness types:</p>
+<ul>
+<li><strong>exact</strong>: an exact reduction; the optimum is the same, the model is smaller or not needed;</li>
+<li><strong>valid inequality</strong>: rows satisfied by every optimal solution;</li>
+<li><strong>safe fixing</strong>: fixes variables that every optimal solution (or one of them) agrees with;</li>
+<li><strong>lower bound</strong>: lets the loop over k skip values of k, or stop early;</li>
+<li><strong>heuristic</strong>: an upper bound, start or schedule; it cannot change the optimum.</li>
+</ul>
+<h3 id="21-before-the-batch-port-portsimple-auto-portpfc">2.1 Before the batch port (<code>port/simple-auto</code>, <code>port/pfc</code>)</h3>
+<table>
+<thead>
+<tr>
+<th>rule</th>
+<th>option (default / gate)</th>
+<th>models</th>
+<th>idea</th>
+<th>type</th>
+<th>effect</th>
+<th>commit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>r7 tight weight bounds</td>
+<td><code>optimize_with_tight_weight_bounds</code> (True)</td>
+<td>all weighted models</td>
+<td>bound path weights and big-M by the max edge flow F, not k·F</td>
+<td>valid inequality</td>
+<td>dev: MFD 1.08×, kMPE 1.03×, kLAE 1.01×</td>
+<td>2be04ec</td>
+</tr>
+<tr>
+<td>r17 min flow cover</td>
+<td><code>optimize_with_min_flow_cover</code> (True)</td>
+<td>kPathCover, MinPathCover</td>
+<td>a minimum path cover is one minimum flow; no ILP</td>
+<td>exact</td>
+<td>port: 120 graphs, same optima, 3.7×</td>
+<td>a2f4a33</td>
+</tr>
+<tr>
+<td>r1 component split</td>
+<td><code>optimize_with_component_split</code> (True)</td>
+<td>MinFlowDecomp</td>
+<td>solve each weakly connected component separately</td>
+<td>exact</td>
+<td>port: 160 IsoQuant graphs, 149 → 152 solved, 1.66×</td>
+<td>adcbb1d</td>
+</tr>
+<tr>
+<td>r5 flow-width and weighted-cut LB</td>
+<td><code>use_flow_width_lowerbound</code>, <code>use_weighted_cut_lowerbound</code> (True)</td>
+<td>MinFlowDecomp</td>
+<td>lower bound on k from one minimum flow</td>
+<td>lower bound</td>
+<td>port: 295 graphs, 279 → 279, 1.02×</td>
+<td>9ed0e9b</td>
+</tr>
+<tr>
+<td>r10 product flow conservation</td>
+<td><code>optimize_with_product_flow_conservation</code> (None: on for kLAE, kLS and their cycle versions; kMPE only if k &gt; width)</td>
+<td>kLAE(C), kLS(C), kMPE</td>
+<td>rows &ldquo;w_i · x(·, i) is a flow of value w_i&rdquo;; the LP bound becomes the distance to the nearest flow</td>
+<td>valid inequality</td>
+<td>port, 581 error-model instances: HiGHS 248 → 369 (1.86×), Gurobi 410 → 473 (1.64×); kMPE at k = width + 2 HiGHS 8 → 81</td>
+<td>2c2955d, d177833</td>
+</tr>
+</tbody>
+</table>
+<p><code>kLeastSquares</code> and <code>kLeastSquaresCycles</code> were added in the same period (43361af, 931d807, bd6001e, 0e48c6c).</p>
+<h3 id="22-the-batch-port-portauto-batch">2.2 The batch port (<code>port/auto-batch</code>)</h3>
+<p>&ldquo;Hard gate&rdquo; (MFD) = integer weights, no constraints, no ignored edges, width ≥ 10, greedy − lower bound ≥ 2,
+at most 1,200 edges.</p>
+<table>
+<thead>
+<tr>
+<th>rule</th>
+<th>option (default / gate)</th>
+<th>models</th>
+<th>idea</th>
+<th>type</th>
+<th>effect</th>
+<th>commit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>r26 constraint closure</td>
+<td><code>optimize_with_constraint_closure</code> (&ldquo;close&rdquo;; with subsequence constraints, acyclic, no extra starts/ends)</td>
+<td>MinPathsMinDiscordantNodes</td>
+<td>replace constraints by their dominator closure; drop implied ones</td>
+<td>exact</td>
+<td>dev: 95 → 98 of 104 (300 s), 1.26×</td>
+<td>d804233</td>
+</tr>
+<tr>
+<td>r20 gap filling</td>
+<td><code>optimize_with_constraint_gap_filling</code> (True; constraints with a gap and full coverage)</td>
+<td>all DAG models</td>
+<td>fill a constraint gap that has a unique bridge</td>
+<td>exact</td>
+<td>dev: kLAE 1.7–1.8× on one thesis dataset (partly from code not ported)</td>
+<td>1b789c9</td>
+</tr>
+<tr>
+<td>r12 safe-list selection</td>
+<td><code>safe_lists_selection</code> (&ldquo;incompatible_lex&rdquo; for kFD/MFD, kLAE, kMPE, kMDN/MPMDN, MFD-cycles; &ldquo;antichain&rdquo; otherwise), <code>safe_lists_selection_time_limit</code> (5 s)</td>
+<td>as listed</td>
+<td>fix the largest set of pairwise-incompatible safe lists, ties by most fixed variables</td>
+<td>safe fixing</td>
+<td>dev: hard MFD 103 → 116 (1.46×), kMPE 76 → 91</td>
+<td>d51ad8a</td>
+</tr>
+<tr>
+<td>r13 safe-lists LB</td>
+<td><code>use_safe_lists_lowerbound</code> (True)</td>
+<td>MinFlowDecomp</td>
+<td>c pairwise-incompatible lists give k ≥ c</td>
+<td>lower bound</td>
+<td>dev: about 1.00–1.04×</td>
+<td>d51ad8a</td>
+</tr>
+<tr>
+<td>r3 unitig contraction</td>
+<td><code>optimize_with_unitig_contraction</code> (None: on if it removes an edge and the kept fraction ≤ <code>unitig_contraction_max_kept_fraction</code>, 0.99; kLS 0.6)</td>
+<td>kFD/MFD, kLAE, kMPE, kLS; kFD/MFD, kLAE, kMPE with cycles</td>
+<td>one variable per chain (unitig)</td>
+<td>exact</td>
+<td>dev: 1.09–1.14×, up to 1.9× on contractible graphs; port: neutral on cyclic error models</td>
+<td>a101ef9, da9c23b</td>
+</tr>
+<tr>
+<td>r4 MFDW</td>
+<td><code>optimize_with_mfdw</code> (None: int weights, no constraints, integral flows, greedy &gt; LB), <code>mfdw_time_limit</code> (10 s)</td>
+<td>MinFlowDecomp</td>
+<td>linear model with weights from a fixed set gives an upper bound; the loop accepts it when k reaches it</td>
+<td>heuristic</td>
+<td>dev: 1.53–1.77× when the gap is ≥ 2</td>
+<td>ea8516a</td>
+</tr>
+<tr>
+<td>r16 Catfish</td>
+<td><code>optimize_with_catfish</code> (None: as r4, no ignored edges), <code>catfish_time_limit</code> (5 s)</td>
+<td>MinFlowDecomp</td>
+<td>Python Catfish decomposition = upper bound; its weights join MFDW&rsquo;s set</td>
+<td>heuristic</td>
+<td>dev: 370 hard, 156 → 167 (1.32×)</td>
+<td>9f0bffe</td>
+</tr>
+<tr>
+<td>r14 restricted-weights probe</td>
+<td><code>optimize_with_restricted_weights_probe</code> (None: as r4)</td>
+<td>MinFlowDecomp</td>
+<td>at each k, MFDW with exactly k paths over the flow values (and differences)</td>
+<td>heuristic</td>
+<td>dev: 1.00–1.14×</td>
+<td>b26709d</td>
+</tr>
+<tr>
+<td>r18 split weights</td>
+<td><code>use_split_weights_lowerbound</code>, <code>optimize_with_split_weights</code> (None: as r4, int)</td>
+<td>MinFlowDecomp</td>
+<td>at k = w..w+2 the weights must refine every one-crossing cut: combinatorial LB and exact decision</td>
+<td>lower bound + exact</td>
+<td>dev: 370 hard, 164 → 172 (1.22×)</td>
+<td>ab8e8a2</td>
+</tr>
+<tr>
+<td>r18b anchored split</td>
+<td><code>use_mandatory_free_lowerbound</code>, <code>optimize_with_anchored_split</code> (None: as r18)</td>
+<td>MinFlowDecomp</td>
+<td>paths split across a mandatory antichain give k ≥ t + ⌈W/2⌉; cut-anchored exact model at saturation</td>
+<td>lower bound + exact</td>
+<td>dev, held out: hard half 3 → 8 (HiGHS), 1 → 10 (Gurobi)</td>
+<td>0575aa9</td>
+</tr>
+<tr>
+<td>r22 FDSC heuristic</td>
+<td><code>optimize_with_fdsc_heuristic</code> (None: subpath constraints, int, full coverage, no ignored edges)</td>
+<td>MinFlowDecomp</td>
+<td>bridge reduction (Williams et al.) + greedy/Catfish = upper bound that satisfies the constraints</td>
+<td>heuristic</td>
+<td>dev: 1.10–1.37×</td>
+<td>ceae7c6</td>
+</tr>
+<tr>
+<td>r31 affine decomposition</td>
+<td><code>optimize_with_affine_decomposition</code> (None: int, ≤ 256 edges, ≤ 128 routes, dimension ≤ 8)</td>
+<td>MinFlowDecomp</td>
+<td>route-exchange lattice; small blocks solved arithmetically, result checked independently</td>
+<td>exact</td>
+<td>dev: no solved change, 929 graphs 7.4 → 4.2 s total</td>
+<td>c4eb8ad</td>
+</tr>
+<tr>
+<td>r32+r33 cut scan, weight classes</td>
+<td><code>use_split_cut_scan_lowerbound</code>, <code>optimize_with_split_weight_classes</code> (None: hard gate)</td>
+<td>MinFlowDecomp</td>
+<td>pairings at more one-crossing cuts; exact routing of integral weight classes at a saturated cut</td>
+<td>lower bound + exact</td>
+<td>port: one simulated graph HiGHS 28.2 → 0.58 s, Gurobi time-out → 0.58 s</td>
+<td>f02713b</td>
+</tr>
+<tr>
+<td>r34 junction refinement</td>
+<td><code>optimize_with_junction_refinement</code> (None: hard gate), 0.4 s</td>
+<td>MinFlowDecomp</td>
+<td>reassign path segments at 1–2 junctions of the Catfish solution</td>
+<td>heuristic</td>
+<td>dev: better bound on 113 of 143 hard graphs</td>
+<td>c8fa079</td>
+</tr>
+<tr>
+<td>r35 junction MFDW rescue</td>
+<td><code>optimize_with_junction_mfdw_rescue</code> (None: hard gate)</td>
+<td>MinFlowDecomp</td>
+<td>one MFDW retry if r34 leaves gap one with a new weight</td>
+<td>heuristic</td>
+<td>dev: +2 Gurobi certificates</td>
+<td>fbb9d74</td>
+</tr>
+<tr>
+<td>r6 objective-bound trusted edges</td>
+<td><code>optimize_with_objective_bound_trusted_edges</code> (True), <code>objective_bound_heuristics</code>; new parameter <code>objective_upper_bound</code></td>
+<td>kLAE(C), kLS(C)</td>
+<td>an edge whose error alone exceeds a heuristic upper bound U is used by every optimum, so it is trusted</td>
+<td>safe fixing</td>
+<td>dev: kLAE 1.03×, kLS 216 → 229 solved; port: neutral on cyclic</td>
+<td>02b56e3, c30b616</td>
+</tr>
+<tr>
+<td>r24 exact-flow certificate</td>
+<td><code>optimize_with_exact_flow_certificate</code> (True), <code>exact_flow_mfd_time_limit</code> (2 s)</td>
+<td>kLAE, kLS, kMPE (DAGs)</td>
+<td>on exact flows, optimum 0 iff a decomposition into ≤ k paths exists (heuristic or short kFD)</td>
+<td>exact</td>
+<td>dev: kLAE 1.2–11× on exact-flow sets</td>
+<td>4f94bae</td>
+</tr>
+<tr>
+<td>r25 PFC gate on exact flows</td>
+<td><code>exact_flow_pfc_gate</code> (True; no constraints)</td>
+<td>kLAE, kLS</td>
+<td>drop the r10 rows when the flows are a flow (their LP bound is 0)</td>
+<td>heuristic</td>
+<td>dev: kLAE HiGHS 50 → 75 on one dataset</td>
+<td>f3cf615</td>
+</tr>
+<tr>
+<td>r21 NPO delta bounds</td>
+<td><code>optimize_with_delta_bounds</code> (True); previous-k optimum as upper bound</td>
+<td>NumPathsOptimization with kLAE(C)</td>
+<td>decide the stopping rule at k+1 by a k-independent lower bound or an objective cutoff</td>
+<td>lower bound</td>
+<td>dev: thesis set Gurobi 4 → 11, HiGHS 0 → 10</td>
+<td>8079728</td>
+</tr>
+<tr>
+<td>r19 heuristic MIP start</td>
+<td><code>optimize_with_heuristic_mip_start</code> (None: with subpath constraints)</td>
+<td>kLAE</td>
+<td>best heuristic solution as MIP start</td>
+<td>heuristic</td>
+<td>dev: HiGHS 31 → 33 (1.38×)</td>
+<td>ad5eef8</td>
+</tr>
+<tr>
+<td>r9 given-weights safety (R_agg)</td>
+<td><code>optimize_with_given_weights_safety</code> (None: int weights, greedy U &gt; 0, at most half the edges trusted by U), <code>given_weights_safety_time_limit</code> (30 s, ≤ 25% of the limit)</td>
+<td>kLAE, kLS (DAGs)</td>
+<td>a class-flow relaxation of all solutions of objective ≤ U; paths in all of them are fixed</td>
+<td>safe fixing</td>
+<td>port (kLS, with r23): HiGHS 67 → 74 (0.97×), Gurobi 73 → 80 (1.14×)</td>
+<td>04b9d22</td>
+</tr>
+<tr>
+<td>r15 size gate</td>
+<td><code>given_weights_safety_min_size</code> (100 for kLAE, else 0)</td>
+<td>kLAE</td>
+<td>skip R_agg when edges × k &lt; 100</td>
+<td>heuristic</td>
+<td>dev: 73 → 75, 1.34×</td>
+<td>dfa8c2e</td>
+</tr>
+<tr>
+<td>r23 deferral</td>
+<td><code>given_weights_safety_deferral_time</code> (2 s: kLAE with Gurobi; kLS with every solver)</td>
+<td>kLAE, kLS</td>
+<td>solve 2 s without R_agg first; then rebuild with the incumbent as U and MIP start</td>
+<td>heuristic</td>
+<td>port: see r9; before the kLS deferral HiGHS 0.85×</td>
+<td>cdabfa7, d46115a</td>
+</tr>
+<tr>
+<td>r17 with constraints</td>
+<td><code>optimize_with_min_flow_cover</code> (True; contiguous constraints of full coverage after gap filling)</td>
+<td>kPathCover, MinPathCover</td>
+<td>the constrained cover as one minimum flow on a line-graph network</td>
+<td>exact</td>
+<td>dev: 4.8× / 6.7× on 400 graphs</td>
+<td>7d92219</td>
+</tr>
+<tr>
+<td>r28 small-k loss DP</td>
+<td><code>optimize_with_smallk_loss_dp</code> (None: int, integral flows, no constraints; kLAE k ≤ 2, kLS k = 1 with Gurobi), <code>smallk_loss_dp_time_limit</code> (5 s, ≤ 10%)</td>
+<td>kLAE, kLS</td>
+<td>exact dynamic program instead of the (M)ILP</td>
+<td>exact</td>
+<td>dev, held out: 5.35× HiGHS, 4.51× Gurobi on eligible instances</td>
+<td>0deede9</td>
+</tr>
+<tr>
+<td>r29 one-path DP with constraints</td>
+<td>same option (k = 1, contiguous full-count constraints)</td>
+<td>kLAE, kLS</td>
+<td>forced-edge reduction + one-path DP</td>
+<td>exact</td>
+<td>dev: 10.4× HiGHS, 7.5× Gurobi</td>
+<td>845db81</td>
+</tr>
+<tr>
+<td>r30 two-path DP with constraints</td>
+<td>same option (kLAE k = 2, small instances)</td>
+<td>kLAE</td>
+<td>bounded two-path DP with conflict orientation</td>
+<td>exact</td>
+<td>dev: 1.83× / 1.70×</td>
+<td>942ba6a</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-measured-effect-of-the-batch-on-the-port">2.3 Measured effect of the batch on the port</h3>
+<p><code>archive/port/pfc</code> (d177833) vs <code>port/auto-batch</code> at cdabfa7, both with default options: 764 instances, 1 thread,
+60 s, HiGHS 1.16.1, Gurobi 13.0.3 (<code>results/feeling/batch_port/tables.md</code>). The later commits (r17 with
+constraints, r28–r30, the kLS deferral, the NumPy fix) are not in this table.</p>
+<table>
+<thead>
+<tr>
+<th>model</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">HiGHS solved</th>
+<th style="text-align: right;">HiGHS speed-up</th>
+<th style="text-align: right;">Gurobi solved</th>
+<th style="text-align: right;">Gurobi speed-up</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>all</td>
+<td style="text-align: right;">764</td>
+<td style="text-align: right;">455 → 566</td>
+<td style="text-align: right;">1.59×</td>
+<td style="text-align: right;">549 → 638</td>
+<td style="text-align: right;">1.48×</td>
+</tr>
+<tr>
+<td>MFD</td>
+<td style="text-align: right;">108</td>
+<td style="text-align: right;">33 → 71</td>
+<td style="text-align: right;">2.67×</td>
+<td style="text-align: right;">29 → 73</td>
+<td style="text-align: right;">3.85×</td>
+</tr>
+<tr>
+<td>MFD with subpath constraints</td>
+<td style="text-align: right;">50</td>
+<td style="text-align: right;">31 → 39</td>
+<td style="text-align: right;">2.18×</td>
+<td style="text-align: right;">30 → 36</td>
+<td style="text-align: right;">1.83×</td>
+</tr>
+<tr>
+<td>MFD with cycles</td>
+<td style="text-align: right;">25</td>
+<td style="text-align: right;">14 → 16</td>
+<td style="text-align: right;">1.28×</td>
+<td style="text-align: right;">16 → 17</td>
+<td style="text-align: right;">1.22×</td>
+</tr>
+<tr>
+<td>kLAE</td>
+<td style="text-align: right;">89</td>
+<td style="text-align: right;">49 → 73</td>
+<td style="text-align: right;">3.22×</td>
+<td style="text-align: right;">70 → 85</td>
+<td style="text-align: right;">1.55×</td>
+</tr>
+<tr>
+<td>kLS</td>
+<td style="text-align: right;">89</td>
+<td style="text-align: right;">49 → 73</td>
+<td style="text-align: right;">1.56×</td>
+<td style="text-align: right;">63 → 73</td>
+<td style="text-align: right;">1.41×</td>
+</tr>
+<tr>
+<td>kLS with cycles</td>
+<td style="text-align: right;">31</td>
+<td style="text-align: right;">17 → 22</td>
+<td style="text-align: right;">2.29×</td>
+<td style="text-align: right;">12 → 16</td>
+<td style="text-align: right;">1.47×</td>
+</tr>
+<tr>
+<td>kMPE</td>
+<td style="text-align: right;">200</td>
+<td style="text-align: right;">115 → 127</td>
+<td style="text-align: right;">1.25×</td>
+<td style="text-align: right;">174 → 183</td>
+<td style="text-align: right;">1.20×</td>
+</tr>
+<tr>
+<td>kLAE / kMPE with cycles</td>
+<td style="text-align: right;">172</td>
+<td style="text-align: right;">neutral (1.00× on a rerun without load)</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;">neutral</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>0 invalid solutions. All 20 objective differences are HiGHS kLS, whose objective is an approximation (section 5);
+Gurobi had none. Golden suite on that commit: HiGHS 865 passed, Gurobi 316 passed, 0 failed.</p>
+<h2 id="3-optimizations-not-on-main">3. Optimizations not on main</h2>
+<table>
+<thead>
+<tr>
+<th>rule</th>
+<th>idea</th>
+<th>evidence (dev)</th>
+<th>why not ported</th>
+<th>where</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>auto mode</td>
+<td>per-instance features (<code>compute_features</code>) choose the rules</td>
+<td>held-out half: 1.15× overall</td>
+<td>a framework of its own; the ports hard-code the gates instead</td>
+<td><code>archive/dev/all</code>, <code>flowpaths/utils/automode.py</code></td>
+</tr>
+<tr>
+<td>r2 component DP</td>
+<td>min-sum DP over per-component error models, for every q ≤ k</td>
+<td>kLAE 1.13×; kMPE at k = w+2 1.45× (8 → 12); kLS lost graphs</td>
+<td>needs the component split for error models (about 1,200 lines with adapters); kLS regressions</td>
+<td><code>archive/dev/all</code>, <code>flowpaths/utils/componentsplit.py</code></td>
+</tr>
+<tr>
+<td>r8 antichain weights</td>
+<td>at k = width every path crosses one edge of a maximum antichain, so the weights are its flow values; two such antichains with different values give LB width + 1</td>
+<td>hard MFD 34 → 36, 1.41× (1.07× vs level cuts)</td>
+<td>overlaps with MFDW and split weights; touches the given-weights path where bug E5 was</td>
+<td><code>archive/opt/antichain-weights</code>; <code>archive/dev/all</code>, <code>flowpaths/utils/antichains.py</code></td>
+</tr>
+<tr>
+<td>r11 flow-safe sequences</td>
+<td>extend safe lists to maximal sequences of positive excess</td>
+<td>alone 87 → 101 / 112 → 117; with r12 1.04× / 0.90×</td>
+<td>largely redundant with r12; harmful with the antichain selection (E40)</td>
+<td><code>archive/research/flow-safe-sequences</code>; <code>archive/dev/all</code>, <code>flowpaths/research/flowsafesequences.py</code>, <code>flowpaths/utils/flowtigs.py</code></td>
+</tr>
+<tr>
+<td>integer weights for integral flows</td>
+<td>use int weights in MFD when all flows are integral</td>
+<td>never enabled</td>
+<td>can change the optimum (a float decomposition may need fewer paths)</td>
+<td><code>archive/dev/all</code>, <code>automode.py</code> (<code>optimize_with_integer_weights_for_integral_flows</code>)</td>
+</tr>
+<tr>
+<td>r9 for kMPE, discordant nodes</td>
+<td>R_agg for the other error models</td>
+<td>kMPE 2.5–3.6× slower</td>
+<td>not worth it</td>
+<td><code>archive/research/given-weights-safety</code>; <code>archive/dev/all</code>, <code>flowpaths/research/givenweightssafety.py</code></td>
+</tr>
+<tr>
+<td>r1 with constraints / error models</td>
+<td>component split beyond plain MFD</td>
+<td>see r2</td>
+<td>larger code</td>
+<td><code>archive/dev/all</code>, <code>componentsplit.py</code></td>
+</tr>
+<tr>
+<td>r3 Y-to-V contraction</td>
+<td>contract Y-shaped junctions too</td>
+<td>not used by the auto mode</td>
+<td>not part of r3</td>
+<td><code>archive/opt/contraction</code></td>
+</tr>
+<tr>
+<td>r13 for path covers</td>
+<td>safe-lists LB for MinPathCover with constraints; &ldquo;LB first from the pool&rdquo;</td>
+<td>394 → 400</td>
+<td>small gain, more code</td>
+<td><code>archive/dev/all</code>, <code>safeselection.py</code></td>
+</tr>
+<tr>
+<td>r14 layered engine</td>
+<td>probe on the layered kFD weight encodings; &ldquo;long and narrow&rdquo; gate with constraints, forced weights</td>
+<td>Huizenga 267 → 276 (1.14×)</td>
+<td>large engine</td>
+<td><code>archive/research/restricted-weights</code>, <code>archive/research/long-narrow</code></td>
+</tr>
+<tr>
+<td>r16 extras</td>
+<td>Catfish second run, heuristic weights in MFDW&rsquo;s set</td>
+<td>–</td>
+<td>small, research-only</td>
+<td><code>archive/research/catfish-ub</code></td>
+</tr>
+<tr>
+<td>r18 extras</td>
+<td>split path LP, cut-order symmetry breaking, path-count bounds, standalone mandatory-free cover bound, <code>anchored_split_*</code> tuning options</td>
+<td>–</td>
+<td>research-only</td>
+<td><code>archive/research/split-weights</code>; <code>archive/dev/all</code>, <code>splitweights.py</code></td>
+</tr>
+<tr>
+<td>r31 exchange ILP</td>
+<td>native exchange ILP for larger route blocks (<code>affine_use_ilp</code>)</td>
+<td>off in the auto mode</td>
+<td>not used</td>
+<td><code>archive/dev/all</code>, <code>flowpaths/utils/affinemfd.py</code></td>
+</tr>
+<tr>
+<td>objective-bound extras</td>
+<td>incumbent phase, rebuild and safety restarts; sequences trusted by U; cover-weights / anchored MIP start; preprocessing cache across k</td>
+<td>–</td>
+<td>infrastructure (time budgets, restarts)</td>
+<td><code>archive/opt/objective-bound-trust</code>, <code>archive/research/cover-weights</code>; <code>archive/dev/all</code>, <code>objectivebound.py</code>, <code>coverweights.py</code></td>
+</tr>
+<tr>
+<td>r24 extras</td>
+<td>MFD method of the certificate and its re-completion step</td>
+<td>–</td>
+<td>larger, little gain</td>
+<td><code>archive/research/exact-flow-shortcut</code></td>
+</tr>
+<tr>
+<td>NPO extras</td>
+<td>lower bound k from the constraint cover; MIP start from the previous k</td>
+<td>–</td>
+<td>small</td>
+<td><code>archive/dev/all</code>, <code>numpathsoptimization.py</code></td>
+</tr>
+<tr>
+<td>time budgets</td>
+<td>one shared budget per solve, build time limits</td>
+<td>fixed overruns (E48, E56)</td>
+<td>the ports use the remaining time per call instead</td>
+<td><code>archive/dev/all</code>, <code>flowpaths/utils/timebudget.py</code></td>
+</tr>
+<tr>
+<td>HiGHS infeasibility guard</td>
+<td>re-solve once with presolve off before trusting &ldquo;infeasible&rdquo;</td>
+<td>0 of 319 verdicts overturned; +8.5% wall time</td>
+<td>cost; see section 5</td>
+<td><code>archive/review/highs-infeasible-guard</code></td>
+</tr>
+<tr>
+<td>cyclic domains (C2)</td>
+<td>opt-in walk multiplicity cap and positive weight floor</td>
+<td>–</td>
+<td>design decision pending</td>
+<td><code>archive/review/astra-correctness</code> (521fe19)</td>
+</tr>
+<tr>
+<td>exact lexicographic MPMDN (E32)</td>
+<td>minimize discordant nodes over all k, then paths</td>
+<td>2 graphs fixed</td>
+<td>new algorithm (830 lines), decision pending</td>
+<td><code>archive/research/discordant-auto</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="4-bugs">4. Bugs</h2>
+<h3 id="41-still-open">4.1 Still open</h3>
+<table>
+<thead>
+<tr>
+<th>issue</th>
+<th>effect</th>
+<th>notes</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HiGHS false infeasibility (section 5)</td>
+<td>a non-minimal k (MFD) or a wrong &ldquo;infeasible&rdquo; can be reported as optimal</td>
+<td>no guard on <code>main</code>; see section 3</td>
+</tr>
+<tr>
+<td>HiGHS numerically invalid solutions on large flows (E29, E42, E46, E50, E64)</td>
+<td>a decomposition off by 1–3 on a few edges, from integrality slack amplified by big-M</td>
+<td>the library does not reject them; benchmarks must call <code>is_valid_solution()</code></td>
+</tr>
+<tr>
+<td>solver wrong optima (E41, E53 HiGHS; E52 Gurobi)</td>
+<td>&ldquo;optimal&rdquo; values that are not optimal, on large flows</td>
+<td>always cross-check objectives across solvers</td>
+</tr>
+<tr>
+<td>C2: cyclic models with float weights</td>
+<td>a walk of weight &lt; 1 around a cycle is infeasible with the default multiplicity bounds</td>
+<td>opt-in fix archived; decision pending</td>
+</tr>
+<tr>
+<td>C3: ignored edges in cyclic models</td>
+<td>kFD-cycles infeasible at k = 1 on small cases</td>
+<td>fixed in <code>archive/review/astra-correctness</code> (5e7e947), not ported</td>
+</tr>
+<tr>
+<td>E27: <code>k=None</code> with constraints</td>
+<td>the constrained width is itself a hard ILP; on time-out the model cannot be built</td>
+<td>fixed on a research branch, not ported</td>
+</tr>
+<tr>
+<td>E32: MinPathsMinDiscordantNodes</td>
+<td>stops at the first k where discordance stops improving; may miss a later decrease</td>
+<td>design; see section 3</td>
+</tr>
+<tr>
+<td>E33, E34, E54</td>
+<td>SparsestLeastSquares incumbent weights; MinErrorFlow l2_normalized with Gurobi; HiGHS QP cycling in MinErrorFlow l2</td>
+<td>found on research branches; not re-checked on <code>main</code></td>
+</tr>
+<tr>
+<td>kMPE with k &lt; width, or non-flow values at small k</td>
+<td>infeasible</td>
+<td>by design, but surprising</td>
+</tr>
+<tr>
+<td><code>MinPathsMinDiscordantNodes.get_objective_value()</code></td>
+<td>re-evaluates on unrounded flows; equal MILP optima can show different values</td>
+<td>pre-existing</td>
+</tr>
+</tbody>
+</table>
+<p>Open risks of the ports (from the port log):</p>
+<ul>
+<li><code>MinFlowDecomp.fd_model</code> can now be an <code>MFDWModel</code>, <code>SplitMFDWModel</code>, <code>CatfishModel</code>, FDSC or affine model, or
+  <code>None</code> after a component split. Only <code>get_solution</code>, <code>is_solved</code>, <code>is_valid_solution</code> and <code>solve_statistics</code>
+  (keys <code>MinFlowDecomp.MFD_STATISTICS_KEYS</code>) are guaranteed.</li>
+<li>With contraction, <code>edge_vars</code> and the other per-edge attributes are read-only views keyed by the input edges;
+  each access costs a Python call. Library code uses the <code>_model_*</code> dicts.</li>
+<li>The safe-list selection is recomputed for every k of the MFD loop (≤ 5 s each in the worst case).</li>
+<li>R_agg can use up to 25% of the time limit on easy kLAE / kLS graphs; the deferral swaps the model&rsquo;s <code>__dict__</code>,
+  so references to the old solver become stale.</li>
+<li>The objective-bound heuristics cost up to 10 s per model on large graphs; the certificate adds up to 2 s per model
+  on undecided exact flows, also inside NumPathsOptimization loops.</li>
+<li>In NumPathsOptimization loops the loss DPs answer only k = 1 (later k get an upper bound or cutoff); a DP that falls
+  back does not subtract its time (≤ 10%).</li>
+<li>The constrained min flow cover has no time limit; its line graph is Σ indeg·outdeg (large on hubs).</li>
+<li>The MFD hard gate is evaluated per component; the research branch decided on the whole graph. That policy was
+  about 3% slower on standard graphs.</li>
+<li>The anchored-split decision may use the whole remaining time at saturation.</li>
+</ul>
+<h3 id="42-fixed-during-the-ports">4.2 Fixed during the ports</h3>
+<table>
+<thead>
+<tr>
+<th>bug</th>
+<th>fix</th>
+<th>commit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>C4, C6: unsound weight, slack and error bounds in the error models</td>
+<td>sound bounds</td>
+<td>44cd192, bd6001e</td>
+</tr>
+<tr>
+<td>kLAE without tight bounds: error cap k·F made some instances infeasible</td>
+<td>always max(f, k·W − f); same in the objective-bound check</td>
+<td>ea3765c, b329ce0</td>
+</tr>
+<tr>
+<td>C1: zero-length constraint edges under length coverage 1 were forced</td>
+<td>full-coverage check at three gates</td>
+<td>c467dc8</td>
+</tr>
+<tr>
+<td>C5: kLAE(C) with int weights and fractional flows (integer errors rounded up, or infeasible)</td>
+<td>continuous errors unless all data is integral</td>
+<td>4d23ac3</td>
+</tr>
+<tr>
+<td>NumPy scalar flows: a NumPy bound silently became 1 (wrong optima); HiGHS rejected NumPy numbers</td>
+<td><code>numbers.Real</code> check; NumPy values converted in the internal graph</td>
+<td>f3b3722</td>
+</tr>
+<tr>
+<td>HiGHS MIP starts were a no-op</td>
+<td><code>setSolution</code> before optimizing</td>
+<td>ad5eef8</td>
+</tr>
+<tr>
+<td>E60, E35: R_agg unsound with partial coverage; its budget outside the time limit</td>
+<td>heuristic solutions checked by the model; time subtracted</td>
+<td>04b9d22</td>
+</tr>
+<tr>
+<td>E49, E51: split weights (HiGHS false infeasible; <code>StopIteration</code> crash)</td>
+<td>fixed in the port</td>
+<td>ab8e8a2</td>
+</tr>
+<tr>
+<td>MinPathCover loop range empty when the minimum exceeds the edge count</td>
+<td>upper bound ≥ start + 1</td>
+<td>7d92219</td>
+</tr>
+<tr>
+<td><code>safetypathcoverscycles.find_idom</code> IndexError once an edge is trusted</td>
+<td>returns None</td>
+<td>c30b616</td>
+</tr>
+<tr>
+<td>per-edge model attributes keyed by contracted edges</td>
+<td>views keyed by input edges</td>
+<td>da9c23b</td>
+</tr>
+<tr>
+<td>MFD <code>solve_statistics</code> depended on which model answered</td>
+<td>fixed set of keys</td>
+<td>9098eb6</td>
+</tr>
+</tbody>
+</table>
+<p>Research-branch bugs fixed before the port (closure and selection crashes on empty constraints / lists, the cutoff
+bypass f79c73c, the auxiliary-objective exclusion ac81c57) are part of the ported code.</p>
+<h2 id="5-solver-notes">5. Solver notes</h2>
+<ul>
+<li><strong>HiGHS 1.16.1 vs 1.15.1.</strong> <code>main</code> requires <code>highspy&gt;=1.16.1</code>. On 644 instances with the 0.3.1 defaults,
+  1.16.1 solved 260 → 307 (1.31×), with large gains on kLAE-cycles and kMPE. The older reproducers (two presolve
+  false infeasibilities, a reduced-cost hang) are fixed in 1.16.1. <strong>New in 1.16.1:</strong> presolve declares one
+  MFD-with-constraints model infeasible at k = 24 (feasible with presolve off, with 1.15.1 and with Gurobi), so
+  0.3.1 reported 25 paths as optimal. The port branch gives 24 on that instance thanks to the new bounds, but the
+  solver issue remains. Reproducer (MPS + script): <code>results/feeling/highs_1161/repro_mfd_sc_47/</code> in the notes
+  repository.</li>
+<li><strong>No MIQP in HiGHS.</strong> HiGHS solves only continuous convex QPs. So <code>kLeastSquares</code> with HiGHS uses a piecewise-linear
+  tangent approximation of the squared residuals; Gurobi solves the exact MIQP. HiGHS kLS objectives are therefore
+  not exact (they are above Gurobi&rsquo;s optimum), and options can change which approximate optimum is returned. Compare
+  kLS objectives only with Gurobi.</li>
+<li><strong>HiGHS MIP starts now take effect</strong> (they were silently ignored before ad5eef8). Any timing of HiGHS before that
+  commit ran without starts.</li>
+<li><strong>Tolerance.</strong> Keep <code>tolerance</code> ≥ 1e-6 (the default). With 1e-9, HiGHS reported non-optimal solutions as optimal
+  (bug E1), and integrality slack multiplied by large coefficients gives invalid solutions (E21, E29).</li>
+<li><strong>Threads.</strong> HiGHS builds a process-wide scheduler with the thread count of its first run; flowpaths resets it
+  when the count changes (E12, E37). Run benchmarks with a fixed thread count (we use 1).</li>
+</ul>
+<h2 id="6-how-to-evaluate-a-change">6. How to evaluate a change</h2>
+<ol>
+<li>
+<p><strong>Unit suite</strong>, from the repository root (the tests open <code>./tests/*.graph</code>):</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>-n<span class="w"> </span><span class="m">8</span><span class="w"> </span>tests
+</span></code></pre></div>
+<p>At f3b3722: 6,927 passed, 74 skipped. A new option needs its own <code>tests/test_&lt;feature&gt;.py</code> with a brute-force
+oracle where possible, and &ldquo;on vs off vs default give the same optimum&rdquo; on random small instances with HiGHS
+and Gurobi. Check that the tests fail when the key lines of the change are reverted (mutation check).</p>
+</li>
+<li>
+<p><strong>Golden suite</strong> on real graphs (<code>tests_real/</code> in the notes repository): reference optima computed with the plain
+   ILPs (all optimizations off, Gurobi). Run the file, not the folder, from outside the workspace:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nv">FP_ROOT</span><span class="o">=</span>&lt;flowpaths<span class="w"> </span>tree&gt;<span class="w"> </span><span class="nv">FP_FIXED</span><span class="o">=</span><span class="m">1</span><span class="w"> </span><span class="nv">FP_SOLVERS</span><span class="o">=</span>highs<span class="w"> </span><span class="nv">FP_CONFIGS</span><span class="o">=</span>none,paper,default<span class="w"> </span><span class="nv">FP_TL</span><span class="o">=</span><span class="m">60</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span>python<span class="w"> </span>-m<span class="w"> </span>pytest<span class="w"> </span>&lt;notes&gt;/tests_real/test_golden.py<span class="w"> </span>-q<span class="w"> </span>-n<span class="w"> </span><span class="m">16</span>
+</span></code></pre></div>
+<p>Repeat with <code>FP_SOLVERS=gurobi FP_CONFIGS=default</code>. It must have 0 failures; skips are time limits.</p>
+</li>
+<li>
+<p><strong>A/B run</strong> of one option (<code>scripts/benchmark/</code> in the notes repository):</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nv">FP_ROOT</span><span class="o">=</span>&lt;tree&gt;<span class="w"> </span><span class="nv">AB_CONFIGS</span><span class="o">=</span><span class="s1">'{"off": {"&lt;option&gt;": false}, "default": {}}'</span><span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span>python<span class="w"> </span>run_option_ab.py<span class="w"> </span>run<span class="w"> </span>--list<span class="w"> </span>&lt;list.txt&gt;<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>--configs<span class="w"> </span>highs:off<span class="w"> </span>highs:default<span class="w"> </span>gurobi:off<span class="w"> </span>gurobi:default<span class="w"> </span>--jobs<span class="w"> </span><span class="m">10</span><span class="w"> </span>--out<span class="w"> </span>raw/ab.jsonl
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>python<span class="w"> </span>summarize_option_ab.py<span class="w"> </span>off<span class="w"> </span>default<span class="w"> </span>raw/ab.jsonl
+</span></code></pre></div>
+<p>Instance lists are in <code>results/feeling/*/list.txt</code>. Use 1 thread and 60 s. Do not run other heavy jobs at the
+same time: load changed timings by about 10% in our runs.</p>
+</li>
+<li>
+<p><strong>What to report.</strong></p>
+<ul>
+<li>The exact flowpaths commit, HiGHS and Gurobi versions, threads, time limit, number of parallel jobs.</li>
+<li>Solved counts per model and solver, as &ldquo;A → B&rdquo; with the instances gained and lost (+/−).</li>
+<li>Speed-up as the shifted geometric mean of the times (shift 1 s, unsolved counted as the time limit), also on
+  the subset where the slower arm took ≥ 1 s.</li>
+<li>Objective differences between the arms and across solvers, and the number of invalid solutions
+  (<code>is_valid_solution()</code> and an independent check). Every difference must be explained (HiGHS kLS
+  approximation, a time-out) or treated as a bug.</li>
+<li>Whether the evidence is on held-out data. Most research-branch numbers above are on development data only;
+  timing noise is about ±5–10%.</li>
+</ul>
+</li>
+</ol>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["content.code.copy", "navigation.tabs", "navigation.tabs.sticky", "navigation.expand", "navigation.path", "search.highlight"], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="../javascripts/katex.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/katex.min.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>

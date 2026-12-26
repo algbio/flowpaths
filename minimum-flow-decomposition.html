@@ -1,0 +1,3111 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="references.html">
+      
+      
+        <link rel="next" href="k-flow-decomposition.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="flowpaths-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Minimum Flow Decomposition - flowpaths</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="https://unpkg.com/katex@0/dist/katex.min.css">
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#minimum-flow-decomposition" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="." title="flowpaths" class="md-header__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="flowpaths-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flowpaths
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Minimum Flow Decomposition
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 2C5.13 2 2 5.13 2 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.87-3.13-7-7-7M6 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H6zm13-8h-2l-3.2 9h1.9l.7-2h3.2l.7 2h1.9zm-2.15 5.65L18 15l1.15 3.65z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="index.html" class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="minimum-flow-decomposition.html" class="md-tabs__link">
+          
+  
+  
+  Acyclic Decomposition Models
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="minimum-flow-decomposition-cycles.html" class="md-tabs__link">
+          
+  
+  
+  Decomposition Models with Cycles
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="node-expanded-digraph.html" class="md-tabs__link">
+          
+  
+  
+  Advanced Options
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="solver-wrapper.html" class="md-tabs__link">
+          
+  
+  
+  Developing New Models
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="." title="flowpaths" class="md-nav__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="flowpaths-logo.svg" alt="logo">
+
+    </a>
+    flowpaths
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="faq.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="benchmarks.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Benchmarks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="references.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Acyclic Decomposition Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Acyclic Decomposition Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="minimum-flow-decomposition.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-definition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Definition
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-solving-the-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Solving the problem
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. References
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. References">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp--parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp--raises" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raises
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        get_solution
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="get_solution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution--returns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution--raises" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raises
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        solve
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-absolute-errors.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="sparse-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sparse Least-Squares Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-path-error.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="min-paths-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-path-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="numpathsoptimization.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimizing $k$
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decomposition Models with Cycles
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decomposition Models with Cycles
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-absolute-errors-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-squares-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-path-error-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="min-paths-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-path-cover-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced Options
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Advanced Options
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="node-expanded-digraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flows/weights on nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="subpath-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subpath constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="subset-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subset constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="ignoring-edges.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ignoring edges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="additional-edges-penalty.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional edges penalty
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="additional-start-end-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional start/end nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-error-flow.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Correcting weights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="solver-options-optimizations.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver options and optimizations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="utils.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Various utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing New Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developing New Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="solver-wrapper.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver Wrapper
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstract-path-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Path Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="stdag.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstract-walk-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Walk Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="stdigraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDiGraph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstractsourcesinkgraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Source Sink Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-generating-set.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Generating Set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-set-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Set Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="development/optimization-history.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-definition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Definition
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-solving-the-problem" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Solving the problem
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-references" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. References
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="3. References">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp--parameters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Parameters
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp--raises" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raises
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        get_solution
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="get_solution">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution--returns" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returns
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.get_solution--raises" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Raises
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#flowpaths.MinFlowDecomp.solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        solve
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<div class="admonition info inline end">
+<p class="admonition-title">See also</p>
+<ul>
+<li><a href="k-flow-decomposition.html">k-Flow Decomposition</a></li>
+<li><a href="minimum-flow-decomposition-cycles.html">Minimum Flow Decomposition with Cycles</a></li>
+</ul>
+</div>
+<h1 id="minimum-flow-decomposition">Minimum Flow Decomposition</h1>
+<h2 id="1-definition">1. Definition</h2>
+<p>The Minimum Flow Decomposition problem on a directed <strong>acyclic</strong> graph (<em>DAG</em>) is defined as follows:</p>
+<ul>
+<li>
+<p><strong>INPUT</strong>: A directed graph <span class="arithmatex">\(G = (V,E)\)</span>, and a <em>flow</em> on <span class="arithmatex">\(G\)</span>, namely weights <span class="arithmatex">\(f(u,v)\)</span> for every edge <span class="arithmatex">\((u,v)\)</span> of <span class="arithmatex">\(G\)</span>, such that for every node <span class="arithmatex">\(v\)</span> that is not a source or sink of <span class="arithmatex">\(G\)</span>, it holds that the sum of the flow values entering <span class="arithmatex">\(v\)</span> equals the sum of the flow values exiting <span class="arithmatex">\(v\)</span>. This property is called <em>flow conservation</em>. </p>
+</li>
+<li>
+<p><strong>OUTPUT</strong>: A minimum number <span class="arithmatex">\(k\)</span> of source-to-sink paths, <span class="arithmatex">\(P_1,\dots,P_k\)</span>, with a weight <span class="arithmatex">\(w_i\)</span> associated to each <span class="arithmatex">\(P_i\)</span>, such that for every edge it holds that its flow value equals the sum of the weights of the paths going through the edge. Formally, 
+$$
+f(u,v) = \sum_{i \in \{1,\dots,k\} : (u,v) \in P_i }w_i, ~~\forall (u,v) \in E.
+$$</p>
+</li>
+</ul>
+<div class="admonition success">
+<p class="admonition-title">Note</p>
+<ul>
+<li>This class support also graphs with <strong>flow values on nodes</strong>. Set the parameter <code>flow_attr_origin = "node"</code>. For details on how these are handled internally, see <a href="node-expanded-digraph.html">Handling graphs with flows / weights on nodes</a>.</li>
+<li>The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.</li>
+</ul>
+</div>
+<p>For example, the directed graph below satisfies the flow conservation property:
+<pre class="mermaid"><code>flowchart LR
+    s((s))
+    a((a))
+    b((b))
+    c((c))
+    d((d))
+    t((t))
+    s --&gt;|6| a
+    a --&gt;|2| b
+    s --&gt;|7| b
+    a --&gt;|4| c
+    b --&gt;|9| c
+    c --&gt;|6| d
+    d --&gt;|6| t
+    c --&gt;|7| t</code></pre></p>
+<p>A decomposition into 3 paths, in red, orange and blue, of weights 4, 2 and 7, respectively is shown below. There is no decomposition into a smaller number of paths, and thus this decomposition is also a minimum flow decomposition.
+<pre class="mermaid"><code>flowchart LR
+    s((s))
+    a((a))
+    b((b))
+    c((c))
+    d((d))
+    t((t))
+    s --&gt;|4| a
+    a --&gt;|4| c
+    c --&gt;|4| d
+    d --&gt;|4| t
+    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
+    s --&gt;|2| a
+    a --&gt;|2| b
+    b --&gt;|2| c
+    c --&gt;|2| d
+    d --&gt;|2| t
+    linkStyle 4,5,6,7,8 stroke:orange,stroke-width:3;
+    s --&gt;|7| b
+    b --&gt;|7| c
+    c --&gt;|7| t
+    linkStyle 9,10,11 stroke:blue,stroke-width:3;</code></pre></p>
+<h2 id="2-solving-the-problem">2. Solving the problem</h2>
+<p>We create the graph as a <a href="https://networkx.org/documentation/stable/reference/classes/digraph.html">networkx DiGraph</a>. In real project, you will likely have a method that transforms your graph to a DiGraph. We also give an attribute <code>flow</code> for every edge storing its flow value.</p>
+<p><div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">flowpaths</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">fp</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">networkx</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">nx</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="n">graph</span> <span class="o">=</span> <span class="n">nx</span><span class="o">.</span><span class="n">DiGraph</span><span class="p">()</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"s"</span><span class="p">,</span> <span class="s2">"a"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">6</span><span class="p">)</span>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"s"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">7</span><span class="p">)</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">2</span><span class="p">)</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"a"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">4</span><span class="p">)</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"b"</span><span class="p">,</span> <span class="s2">"c"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">9</span><span class="p">)</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"c"</span><span class="p">,</span> <span class="s2">"d"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">6</span><span class="p">)</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"c"</span><span class="p">,</span> <span class="s2">"t"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">7</span><span class="p">)</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="n">graph</span><span class="o">.</span><span class="n">add_edge</span><span class="p">(</span><span class="s2">"d"</span><span class="p">,</span> <span class="s2">"t"</span><span class="p">,</span> <span class="n">flow</span><span class="o">=</span><span class="mi">6</span><span class="p">)</span>
+</span></code></pre></div>
+We now create a Minimum Flow Decomposition solver with default settings, by specifying that the flow value of each edge is in the attribute <code>flow</code> of the edges. Note that <code>MinFlowDecomp</code> just creates the model. You need to call <code>solve()</code> to solve it.</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">mfd_model</span> <span class="o">=</span> <span class="n">fp</span><span class="o">.</span><span class="n">MinFlowDecomp</span><span class="p">(</span><span class="n">graph</span><span class="p">,</span> <span class="n">flow_attr</span><span class="o">=</span><span class="s2">"flow"</span><span class="p">)</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">mfd_model</span><span class="o">.</span><span class="n">solve</span><span class="p">()</span>
+</span></code></pre></div>
+<p>The model might not be solved because the MILP solver couldn&rsquo;t do it in the time it had allocated, or other problems. Thus, you need to check if it was solved, and then get its solution. The solution of <code>MinFlowDecomp</code> is a dictionary, with an key <code>'paths'</code>, and a key <code>'weights'</code>:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">if</span> <span class="n">mfd_model</span><span class="o">.</span><span class="n">is_solved</span><span class="p">():</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="n">solution</span> <span class="o">=</span> <span class="n">mfd_model</span><span class="o">.</span><span class="n">get_solution</span><span class="p">()</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">solution</span><span class="p">)</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>    <span class="c1"># {'paths': [</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>    <span class="c1">#   ['s', 'b', 'c', 't'], </span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>    <span class="c1">#   ['s', 'a', 'c', 'd', 't'], </span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="c1">#   ['s', 'a', 'b', 'c', 'd', 't']], </span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="c1"># 'weights': [7, 4, 2]} </span>
+</span></code></pre></div>
+<div class="admonition info">
+<p class="admonition-title">Lower bounds on the number of paths</p>
+<p><code>MinFlowDecomp</code> solves the <a href="k-flow-decomposition.html">k-Flow Decomposition</a> problem for <span class="arithmatex">\(k = L, L+1, \dots\)</span>, and returns the first solution found. The lower bound <span class="arithmatex">\(L\)</span> is the maximum of the edge width of the graph (the minimum number of paths covering all edges; Vatinlen et al. 2008, Proposition 12) and <span class="arithmatex">\(\lceil \log_2 D \rceil\)</span>, where <span class="arithmatex">\(D\)</span> is the number of distinct flow values, since <span class="arithmatex">\(k\)</span> paths can generate at most <span class="arithmatex">\(2^k\)</span> distinct sums of weights (Vatinlen et al. 2008, Proposition 16). Further lower bounds can be enabled with the <a href="solver-options-optimizations.html">optimization options</a>. With integer weights, a decomposition found before the search by the linear MFD-with-given-weights model (MFDW; Grigorjew et al., SEA 2024) is an upper bound: it is returned as soon as <span class="arithmatex">\(k\)</span> reaches its number of paths (option <code>"optimize_with_mfdw"</code>), and so is the decomposition of the catfish heuristic (Shao and Kingsford, TCBB 2019; option <code>"optimize_with_catfish"</code>), whose path weights are also given to MFDW. At every <span class="arithmatex">\(k\)</span>, before the kFlowDecomp model, MFDW with exactly <span class="arithmatex">\(k\)</span> paths and weights among the flow values (and their differences at a node) may already find a decomposition, which is then optimal (option <code>"optimize_with_restricted_weights_probe"</code>). With integer weights, <span class="arithmatex">\(k\)</span> paths must split the flow values of every one-crossing cut (e.g. a maximum antichain) into <span class="arithmatex">\(k\)</span> parts: for <span class="arithmatex">\(k\)</span> up to the width plus 2, this excludes <span class="arithmatex">\(k\)</span> combinatorially or decides it with a compact exact model (options <code>"use_split_weights_lowerbound"</code>, <code>"optimize_with_split_weights"</code>). An antichain whose edges need extra <em>free</em> paths (their flow value is not a sum of other parts) raises the lower bound and, when the gap to the best known decomposition is one path, anchors an exact decision at that antichain (options <code>"use_mandatory_free_lowerbound"</code>, <code>"optimize_with_anchored_split"</code>). With contiguous subpath constraints of full coverage and integer weights, the bridge reduction of Williams, Tomescu and Mumey (TCBB 2023) gives a decomposition satisfying the constraints, likewise an upper bound (option <code>"optimize_with_fdsc_heuristic"</code>). With integer weights and few source-to-sink routes, a minimum decomposition is often found before the search, without an ILP, by optimizing over the integer exchanges between routes (option <code>"optimize_with_affine_decomposition"</code>). On hard integer instances (width at least 10 and a greedy decomposition at least 2 paths above the lower bound), the antichain bound is also checked at every one-crossing cut, with exact pairing exclusions, and k is decided at a saturated cut by routing the complete finite domains of the free path weights (options <code>"use_split_cut_scan_lowerbound"</code>, <code>"optimize_with_split_weight_classes"</code>). On these instances, the catfish decomposition is also improved by re-coupling path segments at one or two junctions (option <code>"optimize_with_junction_refinement"</code>), and, when this leaves a gap of one path and brings a new path weight, MFDW is retried once with it (option <code>"optimize_with_junction_mfdw_rescue"</code>).</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">Which method answered: <code>solve_statistics</code> and <code>fd_model</code></p>
+<p>Because of these methods, the answer of <code>MinFlowDecomp</code> may come from different models. After <code>solve()</code>,
+<code>solve_statistics</code> always has the following keys (<code>MinFlowDecomp.MFD_STATISTICS_KEYS</code>), whatever answered:</p>
+<ul>
+<li><code>"mfd_method"</code>: which method answered: <code>"kFlowDecomp"</code> (the <a href="k-flow-decomposition.html">k-Flow Decomposition</a> model
+  at <span class="arithmatex">\(k\)</span>), <code>"affine_decomposition"</code>, <code>"component_split"</code>, <code>"given_weights"</code>, a decomposition known before the search
+  and accepted at <span class="arithmatex">\(k\)</span> (<code>"mfdw"</code>, <code>"catfish"</code> (possibly improved by the junction refinement), <code>"fdsc_heuristic"</code>,
+  <code>"junction_mfdw_rescue"</code>), <code>"restricted_weights_probe"</code>, <code>"split_weight_classes"</code>, <code>"anchored_split"</code> or
+  <code>"split_weights"</code>; <code>None</code> if not solved;</li>
+<li><code>"mfd_model"</code>: the class name of <code>fd_model</code>;</li>
+<li><code>"mfd_k"</code>: the number of paths of the solution;</li>
+<li><code>"mfd_lowerbound_k"</code> and <code>"mfd_upperbound_k"</code>: lower and upper bounds on the minimum number of paths (both equal
+  to <code>"mfd_k"</code> when solved; otherwise every <span class="arithmatex">\(k\)</span> below the lower bound was proven infeasible, and the upper bound
+  is the fewest paths of a known decomposition, or <code>None</code>);</li>
+<li><code>"optimizations_applied"</code>: the set of optimizations applied by the answering model (if it records them, as
+  <code>kFlowDecomp</code> does; with the component split, those of the component models), plus the option of the method
+  that answered (e.g. <code>"optimize_with_mfdw"</code>);</li>
+<li><code>"mfd_solve_time"</code>: the time of <code>solve()</code>, in seconds.</li>
+</ul>
+<p>The other keys depend on the method. The attribute <code>fd_model</code> is the model whose solution was accepted: a
+<code>kFlowDecomp</code>, or one of the models of the methods above (<code>MFDWModel</code>, <code>CatfishModel</code>, <code>FDSCHeuristicModel</code>,
+<code>AffineDecomposition</code>, <code>SplitMFDWModel</code>, or a plain validated solution for the weight classes); with the component split it is <code>None</code> (the solution is the union of
+those of the components). Only <code>fd_model.get_solution(remove_empty_paths=True)</code>, <code>fd_model.is_solved()</code>,
+<code>fd_model.is_valid_solution()</code> and <code>fd_model.solve_statistics</code> are guaranteed: attributes of <code>kFlowDecomp</code> such
+as <code>solver</code>, <code>edge_vars</code> or <code>path_weights_vars</code> exist only when <code>"mfd_method"</code> is <code>"kFlowDecomp"</code> or
+<code>"given_weights"</code>. To always get a <code>kFlowDecomp</code> model, switch the other methods off (see
+<a href="solver-options-optimizations.html">optimization options</a>).</p>
+</div>
+<h2 id="3-references">3. References</h2>
+<p>There are several works on this problem, for example.</p>
+<ol>
+<li>
+<p>Vatinlen, Benedicte, et al. <a href="https://fc.isima.fr/~mahey/ejor_2008.pdf"><strong>Simple bounds and greedy algorithms for decomposing a flow into a minimal set of paths</strong></a>. European Journal of Operational Research 185.3 (2008): 1390-1401.</p>
+</li>
+<li>
+<p>Shao, Mingfu, and Carl Kingsford. <a href="https://ieeexplore.ieee.org/iel7/8857/4359833/08126870.pdf"><strong>Theory and a heuristic for the minimum path flow decomposition problem</strong></a>. IEEE/ACM Transactions on Computational Biology and Bioinformatics 16.2 (2017): 658-670.</p>
+</li>
+<li>
+<p>Kloster, Kyle, et al. <a href="https://epubs.siam.org/doi/pdf/10.1137/1.9781611975055.7"><strong>A practical fpt algorithm for flow decomposition and transcript assembly</strong></a> 2018 Proceedings of the Twentieth Workshop on Algorithm Engineering and Experiments (ALENEX). Society for Industrial and Applied Mathematics, 2018.</p>
+</li>
+<li>
+<p>See also flowpaths <a href="references.html">References</a>, and the other papers cited by these works.</p>
+</li>
+</ol>
+
+
+<div class="doc doc-object doc-class">
+
+
+
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><a class="autorefs autorefs-internal" title="AbstractPathModelDAG (flowpaths.abstractpathmodeldag.AbstractPathModelDAG)" href="abstract-path-model.html#flowpaths.abstractpathmodeldag.AbstractPathModelDAG">AbstractPathModelDAG</a></code></p>
+
+
+
+        <p>A class to decompose a network flow if a directed acyclic graph into a minimum number of weighted paths.</p>
+
+        <p>Initialize the Minimum Flow Decomposition model, minimizing the number of paths.</p>
+<h3 id="flowpaths.MinFlowDecomp--parameters">Parameters</h3>
+<ul>
+<li>
+<p><code>G : nx.DiGraph</code></p>
+<p>The input directed acyclic graph, as <a href="https://networkx.org/documentation/stable/reference/classes/digraph.html">networkx DiGraph</a>.</p>
+</li>
+<li>
+<p><code>flow_attr : str</code></p>
+<p>The attribute name from where to get the flow values on the edges.</p>
+</li>
+<li>
+<p><code>flow_attr_origin : str</code>, optional</p>
+<p>The origin of the flow attribute. Default is <code>"edge"</code>. Options:</p>
+<ul>
+<li><code>"edge"</code>: the flow attribute is assumed to be on the edges of the graph.</li>
+<li><code>"node"</code>: the flow attribute is assumed to be on the nodes of the graph. See <a href="node-expanded-digraph.html">the documentation</a> on how node-weighted graphs are handled.</li>
+</ul>
+</li>
+<li>
+<p><code>weight_type : type</code>, optional</p>
+<p>The type of weights (<code>int</code> or <code>float</code>). Default is <code>float</code>.</p>
+</li>
+<li>
+<p><code>subpath_constraints : list</code>, optional</p>
+<p>List of subpath constraints. Default is an empty list. 
+Each subpath constraint is a list of edges that must be covered by some solution path, according 
+to the <code>subpath_constraints_coverage</code> or <code>subpath_constraints_coverage_length</code> parameters (see below).</p>
+</li>
+<li>
+<p><code>subpath_constraints_coverage: float</code>, optional</p>
+<p>Coverage fraction of the subpath constraints that must be covered by some solution paths. </p>
+<p>Defaults to <code>1.0</code>, meaning that 100% of the edges (or nodes, if <code>flow_attr_origin</code> is <code>"node"</code>) of 
+the constraint need to be covered by some solution path). 
+See <a href="subpath-constraints.html#3-relaxing-the-constraint-coverage">subpath constraints documentation</a></p>
+</li>
+<li>
+<p><code>subpath_constraints_coverage_length : float</code>, optional</p>
+<p>Coverage length of the subpath constraints. Default is <code>None</code>. If set, this overrides <code>subpath_constraints_coverage</code>, 
+and the coverage constraint is expressed in terms of the subpath constraint length. 
+<code>subpath_constraints_coverage_length</code> is then the fraction of the total length of the constraint (specified via <code>length_attr</code>) needs to appear in some solution path.
+See <a href="subpath-constraints.html#3-relaxing-the-constraint-coverage">subpath constraints documentation</a></p>
+</li>
+<li>
+<p><code>subpath_constraints_min_weight: float</code>, optional</p>
+<p>The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).
+Default is <code>None</code>, meaning 1 if <code>weight_type</code> is <code>int</code>, and 100 times the solver tolerance (1e-4 by default) if <code>weight_type</code> is <code>float</code>.</p>
+</li>
+<li>
+<p><code>length_attr: str</code>, optional</p>
+<p>The attribute name from where to get the edge lengths (or node length, if <code>flow_attr_origin</code> is <code>"node"</code>). Defaults to <code>None</code>.</p>
+<ul>
+<li>If set, then the subpath lengths (above) are in terms of the edge/node lengths specified in the <code>length_attr</code> field of each edge/node.</li>
+<li>If set, and an edge/node has a missing edge length, then it gets length 1.</li>
+</ul>
+</li>
+<li>
+<p><code>elements_to_ignore : list</code>, optional</p>
+<p>List of edges (or nodes, if <code>flow_attr_origin</code> is <code>"node"</code>) to ignore when adding constrains on flow explanation by the weighted paths. 
+Default is an empty list. See <a href="ignoring-edges.html">ignoring edges documentation</a></p>
+</li>
+<li>
+<p><code>additional_starts: list</code>, optional</p>
+<p>List of additional start nodes of the paths. Default is an empty list. See <a href="additional-start-end-nodes.html">additional start/end nodes documentation</a>. <strong>You can set this only if <code>flow_attr_origin</code> is <code>"node"</code></strong>.</p>
+</li>
+<li>
+<p><code>additional_ends: list</code>, optional</p>
+<p>List of additional end nodes of the paths. Default is an empty list. See <a href="additional-start-end-nodes.html">additional start/end nodes documentation</a>. <strong>You can set this only if <code>flow_attr_origin</code> is <code>"node"</code></strong>.</p>
+</li>
+<li>
+<p><code>optimization_options : dict</code>, optional</p>
+<p>Dictionary with the optimization options. Default is an empty dict. See <a href="solver-options-optimizations.html">optimization options documentation</a>.
+This class also supports the optimization <code>"optimize_with_greedy": True</code> (this is the default value). This
+will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,
+then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,
+meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in <code>elements_to_ignore</code>). This is a correct lowerbound 
+because the paths of positive weight of any flow decomposition must cover all these edges.</p>
+</li>
+<li>
+<p><code>solver_options : dict</code>, optional</p>
+<p>Dictionary with the solver options. Default is <code>{}</code>. See <a href="solver-options-optimizations.html">solver options documentation</a>.</p>
+</li>
+</ul>
+<h3 id="flowpaths.MinFlowDecomp--raises">Raises</h3>
+<p><code>ValueError</code></p>
+<ul>
+<li>If <code>weight_type</code> is not <code>int</code> or <code>float</code>.</li>
+<li>If some edge does not have the flow attribute specified as <code>flow_attr</code>.</li>
+<li>If the graph does not satisfy flow conservation on nodes different from source or sink.</li>
+<li>If the graph contains edges with negative (&lt;0) flow values.</li>
+<li>If the graph is not acyclic.</li>
+<li>If <code>flow_attr_origin</code> is not &ldquo;node&rdquo; or &ldquo;edge&rdquo;.</li>
+</ul>
+
+
+
+
+
+
+
+
+                  <details class="mkdocstrings-source">
+                    <summary>Source code in <code>flowpaths/minflowdecomp.py</code></summary>
+                    <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-149">149</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-150">150</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-151">151</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-152">152</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-153">153</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-154">154</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-155">155</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-156">156</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-157">157</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-158">158</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-159">159</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-160">160</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-161">161</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-162">162</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-163">163</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-164">164</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-165">165</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-166">166</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-167">167</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-168">168</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-169">169</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-170">170</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-171">171</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-172">172</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-173">173</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-174">174</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-175">175</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-176">176</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-177">177</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-178">178</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-179">179</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-180">180</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-181">181</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-182">182</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-183">183</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-184">184</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-185">185</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-186">186</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-187">187</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-188">188</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-189">189</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-190">190</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-191">191</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-192">192</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-193">193</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-194">194</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-195">195</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-196">196</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-197">197</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-198">198</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-199">199</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-200">200</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-201">201</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-202">202</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-203">203</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-204">204</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-205">205</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-206">206</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-207">207</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-208">208</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-209">209</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-210">210</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-211">211</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-212">212</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-213">213</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-214">214</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-215">215</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-216">216</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-217">217</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-218">218</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-219">219</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-220">220</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-221">221</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-222">222</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-223">223</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-224">224</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-225">225</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-226">226</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-227">227</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-228">228</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-229">229</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-230">230</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-231">231</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-232">232</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-233">233</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-234">234</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-235">235</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-236">236</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-237">237</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-238">238</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-239">239</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-240">240</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-241">241</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-242">242</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-243">243</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-244">244</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-245">245</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-246">246</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-247">247</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-248">248</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-249">249</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-250">250</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-251">251</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-252">252</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-253">253</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-254">254</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-255">255</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-256">256</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-257">257</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-258">258</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-259">259</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-260">260</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-261">261</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-262">262</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-263">263</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-264">264</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-265">265</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-266">266</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-267">267</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-268">268</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-269">269</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-270">270</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-271">271</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-272">272</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-273">273</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-274">274</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-275">275</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-276">276</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-277">277</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-278">278</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-279">279</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-280">280</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-281">281</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-282">282</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-283">283</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-284">284</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-285">285</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-286">286</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-287">287</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-288">288</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-289">289</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-290">290</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-291">291</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-292">292</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-293">293</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-294">294</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-295">295</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-296">296</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-297">297</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-298">298</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-299">299</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-300">300</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-301">301</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-302">302</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-303">303</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-304">304</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-305">305</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-306">306</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-307">307</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-308">308</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-309">309</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-310">310</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-311">311</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-312">312</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-313">313</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-314">314</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-315">315</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-316">316</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-317">317</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-318">318</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-319">319</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-320">320</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-321">321</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-322">322</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-323">323</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-324">324</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-325">325</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-326">326</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-327">327</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-328">328</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-329">329</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-330">330</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-331">331</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-332">332</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-333">333</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-334">334</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-335">335</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-336">336</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-337">337</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-338">338</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-339">339</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-340">340</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-341">341</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-342">342</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-343">343</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-344">344</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-345">345</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-346">346</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-347">347</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-348">348</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-349">349</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-350">350</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-351">351</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-352">352</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-353">353</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-354">354</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-355">355</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-356">356</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-357">357</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-358">358</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-359">359</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp--source--__codelineno-0-360">360</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="flowpaths.MinFlowDecomp--source--__span-0-149"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-149" name="flowpaths.MinFlowDecomp--source--__codelineno-0-149"></a><span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-150"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-150" name="flowpaths.MinFlowDecomp--source--__codelineno-0-150"></a>    <span class="bp">self</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-151"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-151" name="flowpaths.MinFlowDecomp--source--__codelineno-0-151"></a>    <span class="n">G</span><span class="p">:</span> <span class="n">nx</span><span class="o">.</span><span class="n">DiGraph</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-152"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-152" name="flowpaths.MinFlowDecomp--source--__codelineno-0-152"></a>    <span class="n">flow_attr</span><span class="p">:</span> <span class="nb">str</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-153"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-153" name="flowpaths.MinFlowDecomp--source--__codelineno-0-153"></a>    <span class="n">flow_attr_origin</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="s2">"edge"</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-154"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-154" name="flowpaths.MinFlowDecomp--source--__codelineno-0-154"></a>    <span class="n">weight_type</span><span class="p">:</span> <span class="nb">type</span> <span class="o">=</span> <span class="nb">float</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-155"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-155" name="flowpaths.MinFlowDecomp--source--__codelineno-0-155"></a>    <span class="n">subpath_constraints</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="p">[],</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-156"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-156" name="flowpaths.MinFlowDecomp--source--__codelineno-0-156"></a>    <span class="n">subpath_constraints_coverage</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="mf">1.0</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-157"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-157" name="flowpaths.MinFlowDecomp--source--__codelineno-0-157"></a>    <span class="n">subpath_constraints_coverage_length</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-158"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-158" name="flowpaths.MinFlowDecomp--source--__codelineno-0-158"></a>    <span class="n">subpath_constraints_min_weight</span><span class="p">:</span> <span class="nb">float</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-159"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-159" name="flowpaths.MinFlowDecomp--source--__codelineno-0-159"></a>    <span class="n">length_attr</span><span class="p">:</span> <span class="nb">str</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-160"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-160" name="flowpaths.MinFlowDecomp--source--__codelineno-0-160"></a>    <span class="n">elements_to_ignore</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="p">[],</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-161"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-161" name="flowpaths.MinFlowDecomp--source--__codelineno-0-161"></a>    <span class="n">additional_starts</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="p">[],</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-162"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-162" name="flowpaths.MinFlowDecomp--source--__codelineno-0-162"></a>    <span class="n">additional_ends</span><span class="p">:</span> <span class="nb">list</span> <span class="o">=</span> <span class="p">[],</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-163"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-163" name="flowpaths.MinFlowDecomp--source--__codelineno-0-163"></a>    <span class="n">optimization_options</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="p">{},</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-164"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-164" name="flowpaths.MinFlowDecomp--source--__codelineno-0-164"></a>    <span class="n">solver_options</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="p">{},</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-165"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-165" name="flowpaths.MinFlowDecomp--source--__codelineno-0-165"></a><span class="p">):</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-166"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-166" name="flowpaths.MinFlowDecomp--source--__codelineno-0-166"></a><span class="w">    </span><span class="sd">"""</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-167"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-167" name="flowpaths.MinFlowDecomp--source--__codelineno-0-167"></a><span class="sd">    Initialize the Minimum Flow Decomposition model, minimizing the number of paths.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-168"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-168" name="flowpaths.MinFlowDecomp--source--__codelineno-0-168"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-169"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-169" name="flowpaths.MinFlowDecomp--source--__codelineno-0-169"></a><span class="sd">    Parameters</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-170"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-170" name="flowpaths.MinFlowDecomp--source--__codelineno-0-170"></a><span class="sd">    ----------</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-171"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-171" name="flowpaths.MinFlowDecomp--source--__codelineno-0-171"></a><span class="sd">    - `G : nx.DiGraph`</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-172"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-172" name="flowpaths.MinFlowDecomp--source--__codelineno-0-172"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-173"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-173" name="flowpaths.MinFlowDecomp--source--__codelineno-0-173"></a><span class="sd">        The input directed acyclic graph, as [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html).</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-174"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-174" name="flowpaths.MinFlowDecomp--source--__codelineno-0-174"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-175"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-175" name="flowpaths.MinFlowDecomp--source--__codelineno-0-175"></a><span class="sd">    - `flow_attr : str`</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-176"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-176" name="flowpaths.MinFlowDecomp--source--__codelineno-0-176"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-177"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-177" name="flowpaths.MinFlowDecomp--source--__codelineno-0-177"></a><span class="sd">        The attribute name from where to get the flow values on the edges.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-178"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-178" name="flowpaths.MinFlowDecomp--source--__codelineno-0-178"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-179"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-179" name="flowpaths.MinFlowDecomp--source--__codelineno-0-179"></a><span class="sd">    - `flow_attr_origin : str`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-180"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-180" name="flowpaths.MinFlowDecomp--source--__codelineno-0-180"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-181"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-181" name="flowpaths.MinFlowDecomp--source--__codelineno-0-181"></a><span class="sd">        The origin of the flow attribute. Default is `"edge"`. Options:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-182"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-182" name="flowpaths.MinFlowDecomp--source--__codelineno-0-182"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-183"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-183" name="flowpaths.MinFlowDecomp--source--__codelineno-0-183"></a><span class="sd">        - `"edge"`: the flow attribute is assumed to be on the edges of the graph.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-184"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-184" name="flowpaths.MinFlowDecomp--source--__codelineno-0-184"></a><span class="sd">        - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-185"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-185" name="flowpaths.MinFlowDecomp--source--__codelineno-0-185"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-186"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-186" name="flowpaths.MinFlowDecomp--source--__codelineno-0-186"></a><span class="sd">    - `weight_type : type`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-187"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-187" name="flowpaths.MinFlowDecomp--source--__codelineno-0-187"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-188"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-188" name="flowpaths.MinFlowDecomp--source--__codelineno-0-188"></a><span class="sd">        The type of weights (`int` or `float`). Default is `float`.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-189"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-189" name="flowpaths.MinFlowDecomp--source--__codelineno-0-189"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-190"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-190" name="flowpaths.MinFlowDecomp--source--__codelineno-0-190"></a><span class="sd">    - `subpath_constraints : list`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-191"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-191" name="flowpaths.MinFlowDecomp--source--__codelineno-0-191"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-192"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-192" name="flowpaths.MinFlowDecomp--source--__codelineno-0-192"></a><span class="sd">        List of subpath constraints. Default is an empty list. </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-193"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-193" name="flowpaths.MinFlowDecomp--source--__codelineno-0-193"></a><span class="sd">        Each subpath constraint is a list of edges that must be covered by some solution path, according </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-194"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-194" name="flowpaths.MinFlowDecomp--source--__codelineno-0-194"></a><span class="sd">        to the `subpath_constraints_coverage` or `subpath_constraints_coverage_length` parameters (see below).</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-195"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-195" name="flowpaths.MinFlowDecomp--source--__codelineno-0-195"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-196"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-196" name="flowpaths.MinFlowDecomp--source--__codelineno-0-196"></a><span class="sd">    - `subpath_constraints_coverage: float`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-197"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-197" name="flowpaths.MinFlowDecomp--source--__codelineno-0-197"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-198"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-198" name="flowpaths.MinFlowDecomp--source--__codelineno-0-198"></a><span class="sd">        Coverage fraction of the subpath constraints that must be covered by some solution paths. </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-199"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-199" name="flowpaths.MinFlowDecomp--source--__codelineno-0-199"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-200"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-200" name="flowpaths.MinFlowDecomp--source--__codelineno-0-200"></a><span class="sd">        Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-201"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-201" name="flowpaths.MinFlowDecomp--source--__codelineno-0-201"></a><span class="sd">        the constraint need to be covered by some solution path). </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-202"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-202" name="flowpaths.MinFlowDecomp--source--__codelineno-0-202"></a><span class="sd">        See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-203"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-203" name="flowpaths.MinFlowDecomp--source--__codelineno-0-203"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-204"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-204" name="flowpaths.MinFlowDecomp--source--__codelineno-0-204"></a><span class="sd">    - `subpath_constraints_coverage_length : float`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-205"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-205" name="flowpaths.MinFlowDecomp--source--__codelineno-0-205"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-206"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-206" name="flowpaths.MinFlowDecomp--source--__codelineno-0-206"></a><span class="sd">        Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`, </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-207"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-207" name="flowpaths.MinFlowDecomp--source--__codelineno-0-207"></a><span class="sd">        and the coverage constraint is expressed in terms of the subpath constraint length. </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-208"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-208" name="flowpaths.MinFlowDecomp--source--__codelineno-0-208"></a><span class="sd">        `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-209"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-209" name="flowpaths.MinFlowDecomp--source--__codelineno-0-209"></a><span class="sd">        See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-210"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-210" name="flowpaths.MinFlowDecomp--source--__codelineno-0-210"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-211"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-211" name="flowpaths.MinFlowDecomp--source--__codelineno-0-211"></a><span class="sd">    - `subpath_constraints_min_weight: float`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-212"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-212" name="flowpaths.MinFlowDecomp--source--__codelineno-0-212"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-213"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-213" name="flowpaths.MinFlowDecomp--source--__codelineno-0-213"></a><span class="sd">        The minimum weight of a solution path covering a subpath constraint (so that a path of weight 0 cannot cover it).</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-214"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-214" name="flowpaths.MinFlowDecomp--source--__codelineno-0-214"></a><span class="sd">        Default is `None`, meaning 1 if `weight_type` is `int`, and 100 times the solver tolerance (1e-4 by default) if `weight_type` is `float`.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-215"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-215" name="flowpaths.MinFlowDecomp--source--__codelineno-0-215"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-216"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-216" name="flowpaths.MinFlowDecomp--source--__codelineno-0-216"></a><span class="sd">    - `length_attr: str`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-217"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-217" name="flowpaths.MinFlowDecomp--source--__codelineno-0-217"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-218"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-218" name="flowpaths.MinFlowDecomp--source--__codelineno-0-218"></a><span class="sd">        The attribute name from where to get the edge lengths (or node length, if `flow_attr_origin` is `"node"`). Defaults to `None`.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-219"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-219" name="flowpaths.MinFlowDecomp--source--__codelineno-0-219"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-220"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-220" name="flowpaths.MinFlowDecomp--source--__codelineno-0-220"></a><span class="sd">        - If set, then the subpath lengths (above) are in terms of the edge/node lengths specified in the `length_attr` field of each edge/node.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-221"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-221" name="flowpaths.MinFlowDecomp--source--__codelineno-0-221"></a><span class="sd">        - If set, and an edge/node has a missing edge length, then it gets length 1.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-222"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-222" name="flowpaths.MinFlowDecomp--source--__codelineno-0-222"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-223"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-223" name="flowpaths.MinFlowDecomp--source--__codelineno-0-223"></a><span class="sd">    - `elements_to_ignore : list`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-224"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-224" name="flowpaths.MinFlowDecomp--source--__codelineno-0-224"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-225"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-225" name="flowpaths.MinFlowDecomp--source--__codelineno-0-225"></a><span class="sd">        List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-226"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-226" name="flowpaths.MinFlowDecomp--source--__codelineno-0-226"></a><span class="sd">        Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-227"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-227" name="flowpaths.MinFlowDecomp--source--__codelineno-0-227"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-228"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-228" name="flowpaths.MinFlowDecomp--source--__codelineno-0-228"></a><span class="sd">    - `additional_starts: list`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-229"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-229" name="flowpaths.MinFlowDecomp--source--__codelineno-0-229"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-230"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-230" name="flowpaths.MinFlowDecomp--source--__codelineno-0-230"></a><span class="sd">        List of additional start nodes of the paths. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md). **You can set this only if `flow_attr_origin` is `"node"`**.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-231"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-231" name="flowpaths.MinFlowDecomp--source--__codelineno-0-231"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-232"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-232" name="flowpaths.MinFlowDecomp--source--__codelineno-0-232"></a><span class="sd">    - `additional_ends: list`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-233"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-233" name="flowpaths.MinFlowDecomp--source--__codelineno-0-233"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-234"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-234" name="flowpaths.MinFlowDecomp--source--__codelineno-0-234"></a><span class="sd">        List of additional end nodes of the paths. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md). **You can set this only if `flow_attr_origin` is `"node"`**.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-235"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-235" name="flowpaths.MinFlowDecomp--source--__codelineno-0-235"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-236"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-236" name="flowpaths.MinFlowDecomp--source--__codelineno-0-236"></a><span class="sd">    - `optimization_options : dict`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-237"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-237" name="flowpaths.MinFlowDecomp--source--__codelineno-0-237"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-238"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-238" name="flowpaths.MinFlowDecomp--source--__codelineno-0-238"></a><span class="sd">        Dictionary with the optimization options. Default is an empty dict. See [optimization options documentation](solver-options-optimizations.md).</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-239"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-239" name="flowpaths.MinFlowDecomp--source--__codelineno-0-239"></a><span class="sd">        This class also supports the optimization `"optimize_with_greedy": True` (this is the default value). This</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-240"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-240" name="flowpaths.MinFlowDecomp--source--__codelineno-0-240"></a><span class="sd">        will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-241"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-241" name="flowpaths.MinFlowDecomp--source--__codelineno-0-241"></a><span class="sd">        then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-242"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-242" name="flowpaths.MinFlowDecomp--source--__codelineno-0-242"></a><span class="sd">        meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in `elements_to_ignore`). This is a correct lowerbound </span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-243"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-243" name="flowpaths.MinFlowDecomp--source--__codelineno-0-243"></a><span class="sd">        because the paths of positive weight of any flow decomposition must cover all these edges.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-244"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-244" name="flowpaths.MinFlowDecomp--source--__codelineno-0-244"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-245"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-245" name="flowpaths.MinFlowDecomp--source--__codelineno-0-245"></a><span class="sd">    - `solver_options : dict`, optional</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-246"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-246" name="flowpaths.MinFlowDecomp--source--__codelineno-0-246"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-247"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-247" name="flowpaths.MinFlowDecomp--source--__codelineno-0-247"></a><span class="sd">        Dictionary with the solver options. Default is `{}`. See [solver options documentation](solver-options-optimizations.md).</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-248"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-248" name="flowpaths.MinFlowDecomp--source--__codelineno-0-248"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-249"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-249" name="flowpaths.MinFlowDecomp--source--__codelineno-0-249"></a><span class="sd">    Raises</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-250"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-250" name="flowpaths.MinFlowDecomp--source--__codelineno-0-250"></a><span class="sd">    ------</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-251"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-251" name="flowpaths.MinFlowDecomp--source--__codelineno-0-251"></a><span class="sd">    `ValueError`</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-252"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-252" name="flowpaths.MinFlowDecomp--source--__codelineno-0-252"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-253"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-253" name="flowpaths.MinFlowDecomp--source--__codelineno-0-253"></a><span class="sd">    - If `weight_type` is not `int` or `float`.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-254"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-254" name="flowpaths.MinFlowDecomp--source--__codelineno-0-254"></a><span class="sd">    - If some edge does not have the flow attribute specified as `flow_attr`.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-255"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-255" name="flowpaths.MinFlowDecomp--source--__codelineno-0-255"></a><span class="sd">    - If the graph does not satisfy flow conservation on nodes different from source or sink.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-256"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-256" name="flowpaths.MinFlowDecomp--source--__codelineno-0-256"></a><span class="sd">    - If the graph contains edges with negative (&lt;0) flow values.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-257"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-257" name="flowpaths.MinFlowDecomp--source--__codelineno-0-257"></a><span class="sd">    - If the graph is not acyclic.</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-258"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-258" name="flowpaths.MinFlowDecomp--source--__codelineno-0-258"></a><span class="sd">    - If `flow_attr_origin` is not "node" or "edge".</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-259"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-259" name="flowpaths.MinFlowDecomp--source--__codelineno-0-259"></a><span class="sd">    """</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-260"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-260" name="flowpaths.MinFlowDecomp--source--__codelineno-0-260"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-261"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-261" name="flowpaths.MinFlowDecomp--source--__codelineno-0-261"></a>    <span class="c1"># Handling node-weighted graphs</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-262"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-262" name="flowpaths.MinFlowDecomp--source--__codelineno-0-262"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">flow_attr_origin</span> <span class="o">=</span> <span class="n">flow_attr_origin</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-263"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-263" name="flowpaths.MinFlowDecomp--source--__codelineno-0-263"></a>    <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">flow_attr_origin</span> <span class="o">==</span> <span class="s2">"node"</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-264"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-264" name="flowpaths.MinFlowDecomp--source--__codelineno-0-264"></a>        <span class="k">if</span> <span class="n">G</span><span class="o">.</span><span class="n">number_of_nodes</span><span class="p">()</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-265"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-265" name="flowpaths.MinFlowDecomp--source--__codelineno-0-265"></a>            <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: The input graph G has no nodes. Please provide a graph with at least one node."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-266"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-266" name="flowpaths.MinFlowDecomp--source--__codelineno-0-266"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"The input graph G has no nodes. Please provide a graph with at least one node."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-267"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-267" name="flowpaths.MinFlowDecomp--source--__codelineno-0-267"></a>        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_starts</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_ends</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-268"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-268" name="flowpaths.MinFlowDecomp--source--__codelineno-0-268"></a>            <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span> <span class="o">=</span> <span class="n">nedg</span><span class="o">.</span><span class="n">NodeExpandedDiGraph</span><span class="p">(</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-269"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-269" name="flowpaths.MinFlowDecomp--source--__codelineno-0-269"></a>                <span class="n">G</span><span class="o">=</span><span class="n">G</span><span class="p">,</span> 
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-270"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-270" name="flowpaths.MinFlowDecomp--source--__codelineno-0-270"></a>                <span class="n">node_flow_attr</span><span class="o">=</span><span class="n">flow_attr</span><span class="p">,</span> 
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-271"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-271" name="flowpaths.MinFlowDecomp--source--__codelineno-0-271"></a>                <span class="n">node_length_attr</span><span class="o">=</span><span class="n">length_attr</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-272"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-272" name="flowpaths.MinFlowDecomp--source--__codelineno-0-272"></a>        <span class="k">else</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-273"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-273" name="flowpaths.MinFlowDecomp--source--__codelineno-0-273"></a>            <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span> <span class="o">=</span> <span class="n">nedg</span><span class="o">.</span><span class="n">NodeExpandedDiGraph</span><span class="p">(</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-274"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-274" name="flowpaths.MinFlowDecomp--source--__codelineno-0-274"></a>                <span class="n">G</span><span class="o">=</span><span class="n">G</span><span class="p">,</span> 
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-275"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-275" name="flowpaths.MinFlowDecomp--source--__codelineno-0-275"></a>                <span class="n">node_flow_attr</span><span class="o">=</span><span class="n">flow_attr</span><span class="p">,</span> 
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-276"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-276" name="flowpaths.MinFlowDecomp--source--__codelineno-0-276"></a>                <span class="n">node_length_attr</span><span class="o">=</span><span class="n">length_attr</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-277"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-277" name="flowpaths.MinFlowDecomp--source--__codelineno-0-277"></a>                <span class="n">try_filling_in_missing_flow_attr</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-278"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-278" name="flowpaths.MinFlowDecomp--source--__codelineno-0-278"></a>                <span class="n">additional_starts</span><span class="o">=</span><span class="n">additional_starts</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-279"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-279" name="flowpaths.MinFlowDecomp--source--__codelineno-0-279"></a>                <span class="n">additional_ends</span><span class="o">=</span><span class="n">additional_ends</span><span class="p">,</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-280"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-280" name="flowpaths.MinFlowDecomp--source--__codelineno-0-280"></a>            <span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-281"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-281" name="flowpaths.MinFlowDecomp--source--__codelineno-0-281"></a>        <span class="n">subpath_constraints_internal</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span><span class="o">.</span><span class="n">get_expanded_subpath_constraints</span><span class="p">(</span><span class="n">subpath_constraints</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-282"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-282" name="flowpaths.MinFlowDecomp--source--__codelineno-0-282"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-283"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-283" name="flowpaths.MinFlowDecomp--source--__codelineno-0-283"></a>        <span class="n">edges_to_ignore_internal</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span><span class="o">.</span><span class="n">edges_to_ignore</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-284"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-284" name="flowpaths.MinFlowDecomp--source--__codelineno-0-284"></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">element_to_ignore</span><span class="p">,</span> <span class="nb">str</span><span class="p">)</span> <span class="k">for</span> <span class="n">element_to_ignore</span> <span class="ow">in</span> <span class="n">elements_to_ignore</span><span class="p">):</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-285"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-285" name="flowpaths.MinFlowDecomp--source--__codelineno-0-285"></a>            <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"elements_to_ignore must be a list of nodes (i.e strings), not </span><span class="si">{</span><span class="n">elements_to_ignore</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-286"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-286" name="flowpaths.MinFlowDecomp--source--__codelineno-0-286"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"elements_to_ignore must be a list of nodes (i.e strings), not </span><span class="si">{</span><span class="n">elements_to_ignore</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-287"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-287" name="flowpaths.MinFlowDecomp--source--__codelineno-0-287"></a>        <span class="n">edges_to_ignore_internal</span> <span class="o">+=</span> <span class="p">[</span><span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span><span class="o">.</span><span class="n">get_expanded_edge</span><span class="p">(</span><span class="n">node</span><span class="p">)</span> <span class="k">for</span> <span class="n">node</span> <span class="ow">in</span> <span class="n">elements_to_ignore</span><span class="p">]</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-288"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-288" name="flowpaths.MinFlowDecomp--source--__codelineno-0-288"></a>        <span class="n">edges_to_ignore_internal</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">set</span><span class="p">(</span><span class="n">edges_to_ignore_internal</span><span class="p">))</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-289"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-289" name="flowpaths.MinFlowDecomp--source--__codelineno-0-289"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-290"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-290" name="flowpaths.MinFlowDecomp--source--__codelineno-0-290"></a>    <span class="k">elif</span> <span class="bp">self</span><span class="o">.</span><span class="n">flow_attr_origin</span> <span class="o">==</span> <span class="s2">"edge"</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-291"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-291" name="flowpaths.MinFlowDecomp--source--__codelineno-0-291"></a>        <span class="k">if</span> <span class="n">G</span><span class="o">.</span><span class="n">number_of_edges</span><span class="p">()</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-292"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-292" name="flowpaths.MinFlowDecomp--source--__codelineno-0-292"></a>            <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: The input graph G has no edges. Please provide a graph with at least one edge."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-293"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-293" name="flowpaths.MinFlowDecomp--source--__codelineno-0-293"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"The input graph G has no edges. Please provide a graph with at least one edge."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-294"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-294" name="flowpaths.MinFlowDecomp--source--__codelineno-0-294"></a>        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_starts</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_ends</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-295"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-295" name="flowpaths.MinFlowDecomp--source--__codelineno-0-295"></a>            <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"additional_starts and additional_ends are not supported when flow_attr_origin is 'edge'."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-296"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-296" name="flowpaths.MinFlowDecomp--source--__codelineno-0-296"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"additional_starts and additional_ends are not supported when flow_attr_origin is 'edge'."</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-297"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-297" name="flowpaths.MinFlowDecomp--source--__codelineno-0-297"></a>        <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span> <span class="o">=</span> <span class="n">G</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-298"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-298" name="flowpaths.MinFlowDecomp--source--__codelineno-0-298"></a>        <span class="n">subpath_constraints_internal</span> <span class="o">=</span> <span class="n">subpath_constraints</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-299"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-299" name="flowpaths.MinFlowDecomp--source--__codelineno-0-299"></a>        <span class="k">if</span> <span class="ow">not</span> <span class="nb">all</span><span class="p">(</span><span class="nb">isinstance</span><span class="p">(</span><span class="n">edge</span><span class="p">,</span> <span class="nb">tuple</span><span class="p">)</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">edge</span><span class="p">)</span> <span class="o">==</span> <span class="mi">2</span> <span class="k">for</span> <span class="n">edge</span> <span class="ow">in</span> <span class="n">elements_to_ignore</span><span class="p">):</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-300"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-300" name="flowpaths.MinFlowDecomp--source--__codelineno-0-300"></a>            <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"elements_to_ignore must be a list of edges (i.e. tuples of nodes), not </span><span class="si">{</span><span class="n">elements_to_ignore</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-301"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-301" name="flowpaths.MinFlowDecomp--source--__codelineno-0-301"></a>            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"elements_to_ignore must be a list of edges (i.e. tuples of nodes), not </span><span class="si">{</span><span class="n">elements_to_ignore</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-302"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-302" name="flowpaths.MinFlowDecomp--source--__codelineno-0-302"></a>        <span class="n">edges_to_ignore_internal</span> <span class="o">=</span> <span class="n">elements_to_ignore</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-303"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-303" name="flowpaths.MinFlowDecomp--source--__codelineno-0-303"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-304"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-304" name="flowpaths.MinFlowDecomp--source--__codelineno-0-304"></a>    <span class="k">else</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-305"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-305" name="flowpaths.MinFlowDecomp--source--__codelineno-0-305"></a>        <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">error</span><span class="p">(</span><span class="sa">f</span><span class="s2">"flow_attr_origin must be either 'node' or 'edge', not </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">flow_attr_origin</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-306"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-306" name="flowpaths.MinFlowDecomp--source--__codelineno-0-306"></a>        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"flow_attr_origin must be either 'node' or 'edge', not </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">flow_attr_origin</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-307"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-307" name="flowpaths.MinFlowDecomp--source--__codelineno-0-307"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-308"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-308" name="flowpaths.MinFlowDecomp--source--__codelineno-0-308"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_has_additional_starts_ends</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_starts</span><span class="p">)</span> <span class="o">+</span> <span class="nb">len</span><span class="p">(</span><span class="n">additional_ends</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-309"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-309" name="flowpaths.MinFlowDecomp--source--__codelineno-0-309"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">G</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">G_internal</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-310"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-310" name="flowpaths.MinFlowDecomp--source--__codelineno-0-310"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">subpath_constraints</span> <span class="o">=</span> <span class="n">subpath_constraints_internal</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-311"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-311" name="flowpaths.MinFlowDecomp--source--__codelineno-0-311"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">edges_to_ignore</span> <span class="o">=</span> <span class="n">edges_to_ignore_internal</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-312"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-312" name="flowpaths.MinFlowDecomp--source--__codelineno-0-312"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-313"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-313" name="flowpaths.MinFlowDecomp--source--__codelineno-0-313"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">flow_attr</span> <span class="o">=</span> <span class="n">flow_attr</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-314"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-314" name="flowpaths.MinFlowDecomp--source--__codelineno-0-314"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">weight_type</span> <span class="o">=</span> <span class="n">weight_type</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-315"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-315" name="flowpaths.MinFlowDecomp--source--__codelineno-0-315"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">subpath_constraints_coverage</span> <span class="o">=</span> <span class="n">subpath_constraints_coverage</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-316"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-316" name="flowpaths.MinFlowDecomp--source--__codelineno-0-316"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">subpath_constraints_coverage_length</span> <span class="o">=</span> <span class="n">subpath_constraints_coverage_length</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-317"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-317" name="flowpaths.MinFlowDecomp--source--__codelineno-0-317"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">subpath_constraints_min_weight</span> <span class="o">=</span> <span class="n">subpath_constraints_min_weight</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-318"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-318" name="flowpaths.MinFlowDecomp--source--__codelineno-0-318"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">length_attr</span> <span class="o">=</span> <span class="n">length_attr</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-319"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-319" name="flowpaths.MinFlowDecomp--source--__codelineno-0-319"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">optimization_options</span> <span class="o">=</span> <span class="n">optimizationoptions</span><span class="o">.</span><span class="n">process_optimization_options</span><span class="p">(</span><span class="n">optimization_options</span><span class="p">,</span> <span class="n">caller</span><span class="o">=</span><span class="nb">type</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-320"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-320" name="flowpaths.MinFlowDecomp--source--__codelineno-0-320"></a>    <span class="n">splitcutscan</span><span class="o">.</span><span class="n">validate_options</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">optimization_options</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-321"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-321" name="flowpaths.MinFlowDecomp--source--__codelineno-0-321"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">solver_options</span> <span class="o">=</span> <span class="n">solver_options</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-322"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-322" name="flowpaths.MinFlowDecomp--source--__codelineno-0-322"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">time_limit</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">solver_options</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"time_limit"</span><span class="p">,</span> <span class="n">sw</span><span class="o">.</span><span class="n">SolverWrapper</span><span class="o">.</span><span class="n">time_limit</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-323"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-323" name="flowpaths.MinFlowDecomp--source--__codelineno-0-323"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">solve_time_start</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-324"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-324" name="flowpaths.MinFlowDecomp--source--__codelineno-0-324"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-325"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-325" name="flowpaths.MinFlowDecomp--source--__codelineno-0-325"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">solve_statistics</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-326"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-326" name="flowpaths.MinFlowDecomp--source--__codelineno-0-326"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_solution</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-327"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-327" name="flowpaths.MinFlowDecomp--source--__codelineno-0-327"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_lowerbound_k</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-328"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-328" name="flowpaths.MinFlowDecomp--source--__codelineno-0-328"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_is_solved</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-329"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-329" name="flowpaths.MinFlowDecomp--source--__codelineno-0-329"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-330"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-330" name="flowpaths.MinFlowDecomp--source--__codelineno-0-330"></a>    <span class="c1"># Internal variables</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-331"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-331" name="flowpaths.MinFlowDecomp--source--__codelineno-0-331"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_generating_set</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-332"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-332" name="flowpaths.MinFlowDecomp--source--__codelineno-0-332"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_all_subgraph_weights</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-333"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-333" name="flowpaths.MinFlowDecomp--source--__codelineno-0-333"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_given_weights_model</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-334"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-334" name="flowpaths.MinFlowDecomp--source--__codelineno-0-334"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_source_flow</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-335"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-335" name="flowpaths.MinFlowDecomp--source--__codelineno-0-335"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_component_models</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-336"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-336" name="flowpaths.MinFlowDecomp--source--__codelineno-0-336"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_bounds_statistics</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-337"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-337" name="flowpaths.MinFlowDecomp--source--__codelineno-0-337"></a>    <span class="c1"># The decompositions registered by the upper-bound providers (name -&gt; solved model with get_solution())</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-338"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-338" name="flowpaths.MinFlowDecomp--source--__codelineno-0-338"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_incumbents</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-339"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-339" name="flowpaths.MinFlowDecomp--source--__codelineno-0-339"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_mfdw_model</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-340"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-340" name="flowpaths.MinFlowDecomp--source--__codelineno-0-340"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_catfish_model</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-341"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-341" name="flowpaths.MinFlowDecomp--source--__codelineno-0-341"></a>    <span class="c1"># The MFDW run before the loop: its weights and the largest number of paths searched (see _mfdw_decides)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-342"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-342" name="flowpaths.MinFlowDecomp--source--__codelineno-0-342"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_mfdw_run</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-343"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-343" name="flowpaths.MinFlowDecomp--source--__codelineno-0-343"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_mfdw_lowerbound</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-344"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-344" name="flowpaths.MinFlowDecomp--source--__codelineno-0-344"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_junction_rescue_used</span> <span class="o">=</span> <span class="kc">False</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-345"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-345" name="flowpaths.MinFlowDecomp--source--__codelineno-0-345"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_restricted_weights</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-346"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-346" name="flowpaths.MinFlowDecomp--source--__codelineno-0-346"></a>    <span class="c1"># The split weights: the one-crossing cuts, the candidates at every k, the lower bound before them</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-347"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-347" name="flowpaths.MinFlowDecomp--source--__codelineno-0-347"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_split_cuts</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-348"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-348" name="flowpaths.MinFlowDecomp--source--__codelineno-0-348"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_split_results</span> <span class="o">=</span> <span class="p">{}</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-349"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-349" name="flowpaths.MinFlowDecomp--source--__codelineno-0-349"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_lowerbound_before_new_bounds</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-350"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-350" name="flowpaths.MinFlowDecomp--source--__codelineno-0-350"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_positive_width</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-351"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-351" name="flowpaths.MinFlowDecomp--source--__codelineno-0-351"></a>    <span class="c1"># The best known number of paths before the junction refinement (None: not run)</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-352"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-352" name="flowpaths.MinFlowDecomp--source--__codelineno-0-352"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_upper_before_refinement</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-353"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-353" name="flowpaths.MinFlowDecomp--source--__codelineno-0-353"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_st_graph_value</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-354"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-354" name="flowpaths.MinFlowDecomp--source--__codelineno-0-354"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_greedy_num_paths_value</span> <span class="o">=</span> <span class="kc">False</span>  <span class="c1"># not computed yet</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-355"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-355" name="flowpaths.MinFlowDecomp--source--__codelineno-0-355"></a>    <span class="c1"># Which method answered (see solve_statistics["mfd_method"]), and the last one of the split stages</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-356"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-356" name="flowpaths.MinFlowDecomp--source--__codelineno-0-356"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_answer_method</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-357"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-357" name="flowpaths.MinFlowDecomp--source--__codelineno-0-357"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_split_answer</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-358"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-358" name="flowpaths.MinFlowDecomp--source--__codelineno-0-358"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_proven_lowerbound_k</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-359"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-359" name="flowpaths.MinFlowDecomp--source--__codelineno-0-359"></a>
+</span><span id="flowpaths.MinFlowDecomp--source--__span-0-360"><a id="flowpaths.MinFlowDecomp--source--__codelineno-0-360" name="flowpaths.MinFlowDecomp--source--__codelineno-0-360"></a>    <span class="n">utils</span><span class="o">.</span><span class="n">logger</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">: initialized with graph id = </span><span class="si">{</span><span class="n">utils</span><span class="o">.</span><span class="n">fpid</span><span class="p">(</span><span class="n">G</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+</span></code></pre></div></td></tr></table></div>
+                  </details>
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="flowpaths.MinFlowDecomp.get_solution" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">get_solution</span>
+
+
+</h2>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">get_solution</span><span class="p">()</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Retrieves the solution for the flow decomposition problem.</p>
+<h4 id="flowpaths.MinFlowDecomp.get_solution--returns">Returns</h4>
+<ul>
+<li>
+<p><code>solution: dict</code></p>
+<p>A dictionary containing the solution paths (key <code>"paths"</code>) and their corresponding weights (key <code>"weights"</code>).</p>
+</li>
+</ul>
+<h4 id="flowpaths.MinFlowDecomp.get_solution--raises">Raises</h4>
+<ul>
+<li><code>exception</code> If model is not solved.</li>
+</ul>
+
+
+            <details class="mkdocstrings-source">
+              <summary>Source code in <code>flowpaths/minflowdecomp.py</code></summary>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1479">1479</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1480">1480</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1481">1481</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1482">1482</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1483">1483</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1484">1484</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1485">1485</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1486">1486</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1487">1487</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1488">1488</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1489">1489</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1490">1490</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1491">1491</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1492">1492</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1493">1493</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1494">1494</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1479"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1479" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1479"></a><span class="k">def</span><span class="w"> </span><span class="nf">get_solution</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1480"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1480" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1480"></a><span class="w">    </span><span class="sd">"""</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1481"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1481" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1481"></a><span class="sd">    Retrieves the solution for the flow decomposition problem.</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1482"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1482" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1482"></a>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1483"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1483" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1483"></a><span class="sd">    Returns</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1484"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1484" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1484"></a><span class="sd">    -------</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1485"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1485" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1485"></a><span class="sd">    - `solution: dict`</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1486"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1486" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1486"></a>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1487"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1487" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1487"></a><span class="sd">        A dictionary containing the solution paths (key `"paths"`) and their corresponding weights (key `"weights"`).</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1488"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1488" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1488"></a>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1489"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1489" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1489"></a><span class="sd">    Raises</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1490"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1490" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1490"></a><span class="sd">    -------</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1491"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1491" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1491"></a><span class="sd">    - `exception` If model is not solved.</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1492"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1492" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1492"></a><span class="sd">    """</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1493"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1493" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1493"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">check_is_solved</span><span class="p">()</span>
+</span><span id="flowpaths.MinFlowDecomp.get_solution--source--__span-0-1494"><a id="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1494" name="flowpaths.MinFlowDecomp.get_solution--source--__codelineno-0-1494"></a>    <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">_solution</span>
+</span></code></pre></div></td></tr></table></div>
+            </details>
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-function">
+
+
+<h2 id="flowpaths.MinFlowDecomp.solve" class="doc doc-heading">
+            <span class="doc doc-object-name doc-function-name">solve</span>
+
+
+</h2>
+<div class="language-python doc-signature highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">solve</span><span class="p">()</span> <span class="o">-&gt;</span> <span class="nb">bool</span>
+</span></code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Attempts to solve the flow decomposition problem using a model with varying number of paths.</p>
+<p>This method iterates over a range of possible path numbers, creating and solving a flow decomposition model for each count.
+If a solution is found, it stores the solution and relevant statistics, and returns True. If no solution is found after
+iterating through all possible path counts, it returns False.</p>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+<th>Name</th>          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+<td><code>bool</code></td>            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>True if a solution is found, False otherwise.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<details class="note" open>
+  <summary>Note</summary>
+  <p>This overloads the <code>solve()</code> method from <code>AbstractPathModelDAG</code> class.</p>
+</details>        <p>Whatever method answered, <code>solve_statistics</code> has the keys of <code>MFD_STATISTICS_KEYS</code> (see
+<code>_fill_mfd_statistics()</code>), and <code>fd_model</code> is the model whose solution was accepted.</p>
+
+
+            <details class="mkdocstrings-source">
+              <summary>Source code in <code>flowpaths/minflowdecomp.py</code></summary>
+              <div class="language-python highlight"><table class="highlighttable"><tr><td class="linenos"><div class="linenodiv"><pre><span></span><span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-362">362</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-363">363</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-364">364</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-365">365</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-366">366</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-367">367</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-368">368</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-369">369</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-370">370</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-371">371</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-372">372</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-373">373</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-374">374</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-375">375</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-376">376</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-377">377</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-378">378</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-379">379</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-380">380</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-381">381</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-382">382</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-383">383</a></span>
+<span class="normal"><a href="#flowpaths.MinFlowDecomp.solve--source--__codelineno-0-384">384</a></span></pre></div></td><td class="code"><div><pre><span></span><code><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-362"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-362" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-362"></a><span class="k">def</span><span class="w"> </span><span class="nf">solve</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">bool</span><span class="p">:</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-363"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-363" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-363"></a><span class="w">    </span><span class="sd">"""</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-364"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-364" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-364"></a><span class="sd">    Attempts to solve the flow decomposition problem using a model with varying number of paths.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-365"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-365" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-365"></a>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-366"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-366" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-366"></a><span class="sd">    This method iterates over a range of possible path numbers, creating and solving a flow decomposition model for each count.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-367"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-367" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-367"></a><span class="sd">    If a solution is found, it stores the solution and relevant statistics, and returns True. If no solution is found after</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-368"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-368" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-368"></a><span class="sd">    iterating through all possible path counts, it returns False.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-369"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-369" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-369"></a>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-370"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-370" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-370"></a><span class="sd">    Returns:</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-371"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-371" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-371"></a><span class="sd">        bool: True if a solution is found, False otherwise.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-372"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-372" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-372"></a>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-373"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-373" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-373"></a><span class="sd">    Note:</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-374"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-374" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-374"></a><span class="sd">        This overloads the `solve()` method from `AbstractPathModelDAG` class.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-375"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-375" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-375"></a>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-376"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-376" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-376"></a><span class="sd">    Whatever method answered, `solve_statistics` has the keys of `MFD_STATISTICS_KEYS` (see</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-377"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-377" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-377"></a><span class="sd">    `_fill_mfd_statistics()`), and `fd_model` is the model whose solution was accepted.</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-378"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-378" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-378"></a><span class="sd">    """</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-379"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-379" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-379"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">solve_time_start</span> <span class="o">=</span> <span class="n">time</span><span class="o">.</span><span class="n">perf_counter</span><span class="p">()</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-380"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-380" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-380"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_answer_method</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-381"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-381" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-381"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_proven_lowerbound_k</span> <span class="o">=</span> <span class="kc">None</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-382"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-382" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-382"></a>    <span class="n">solved</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_solve_search</span><span class="p">()</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-383"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-383" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-383"></a>    <span class="bp">self</span><span class="o">.</span><span class="n">_fill_mfd_statistics</span><span class="p">(</span><span class="n">solved</span><span class="p">)</span>
+</span><span id="flowpaths.MinFlowDecomp.solve--source--__span-0-384"><a id="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-384" name="flowpaths.MinFlowDecomp.solve--source--__codelineno-0-384"></a>    <span class="k">return</span> <span class="n">solved</span>
+</span></code></pre></div></td></tr></table></div>
+            </details>
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["content.code.copy", "navigation.tabs", "navigation.tabs.sticky", "navigation.expand", "navigation.path", "search.highlight"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="javascripts/katex.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/katex.min.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>
