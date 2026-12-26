@@ -236,14 +236,17 @@ class MinFlowDecompSafePaths:
         - `"k"`: the number of paths; `"mfd_time"`, `"safety_time"`: the time in seconds for the first decomposition, and for the rest.
         - `"num_group_tests"`, and `"group_tests"`: for every (M)ILP solved, a dict with the number of paths tested, whether a
         decomposition avoiding some of them was found (`None` if undecided), and the time in seconds.
+        - `"unexpected_solver_status"`: the status of the solver, only if `"status"` is `"solver_error"`.
         - `"num_rejected_decompositions"`: solutions of the solver that were proven not to be decompositions, and then excluded.
+        - `"num_false_infeasible"`: how many times HiGHS reported the model of a test as infeasible, although it has a solution;
+        it is then solved again without presolve.
         - `"num_overturned"`: answers "all safe" of the main solver for which the second solver (`confirm_solver_options`)
         found a counterexample.
         """
         self._start = time.perf_counter()
         stats = self.solve_statistics = {
             "status": None, "k": self._given_k, "mfd_time": None, "safety_time": None, "num_group_tests": 0, "group_tests": [],
-            "num_rejected_decompositions": 0, "num_overturned": 0,
+            "num_rejected_decompositions": 0, "num_false_infeasible": 0, "num_overturned": 0,
         }
         self.k = self._given_k
         self._safe, self._unproven, self._paths, self._weights = [], [], None, None
@@ -342,15 +345,24 @@ class MinFlowDecompSafePaths:
             model = self.mfd_model
             model.time_limit = self._time_left()
             if not model.solve():
-                raise _Stop("time_limit" if self._time_is_over() else "infeasible" if self._mfd_is_infeasible() else "solver_error")
+                if not self._time_is_over() and not self._mfd_is_infeasible():
+                    last_model = getattr(model, "fd_model", None)
+                    self.solve_statistics["unexpected_solver_status"] = (
+                        None if getattr(last_model, "solver", None) is None else last_model.solver.get_model_status())
+                    raise _Stop("solver_error")
+                raise _Stop("time_limit" if self._time_is_over() else "infeasible")
             # (the paths in the expanded graph, for flow values on nodes)
             solution = model.get_solution()
         else:
             model = self._build_model(self._given_k, dict(self.optimization_options), self.solver_options)
             if not model.is_solved() and not model.solve():
                 status = model.solver.get_model_status()
-                raise _Stop("infeasible" if status == sw.SolverWrapper.infeasible_status
-                            else "time_limit" if status == "kTimeLimit" else "solver_error")
+                if status == sw.SolverWrapper.infeasible_status:
+                    raise _Stop("infeasible")
+                if status == "kTimeLimit":
+                    raise _Stop("time_limit")
+                self.solve_statistics["unexpected_solver_status"] = status
+                raise _Stop("solver_error")
             solution = model.get_solution(remove_empty_paths=True)
         paths = [tuple(path) for path in solution.get("_paths_internal", solution["paths"])]
         paths, weights, _ = self._verify(paths, solution["weights"])
@@ -577,7 +589,8 @@ class _GroupTester:
     For every path P under test, a binary variable `avoided[P]` can be 1 only if no solution path contains P:
     `sum(x[e, i] for e in P) <= |P| - avoided[P]` for all i. The test maximizes either their number, or a binary variable that
     is at most their sum. In both cases the model always has a solution (any decomposition), so a solver that reports
-    "infeasible" has made an error, which is detected; it is never taken as a proof of safety. The model is built once: after a
+    "infeasible" has made an error, which is detected; it is never taken as a proof of safety. (HiGHS is then run once more
+    without presolve.) The model is built once: after a
     test, its variables `avoided` are fixed to 0, which makes its rows redundant.
 
     Paths of weight 0 (possible if k is not minimum) do not matter: a decomposition that avoids P has a solution in which they
@@ -594,6 +607,8 @@ class _GroupTester:
         self.solver = self.model.solver
         self.num_tests = 0
         self.num_cuts = 0
+        self.without_presolve = False
+        self.solver_options = solver_options
 
     def test(self, windows: list):
         owner = self.owner
@@ -642,7 +657,18 @@ class _GroupTester:
             solver.set_time_limit(left)
         solver.optimize()
         status = solver.get_model_status()
+        without_presolve, self.without_presolve = self.without_presolve, False
+        if without_presolve:
+            solver.solver.setOptionValue("presolve", self.solver_options.get("presolve", sw.SolverWrapper.presolve))
+        elif status == sw.SolverWrapper.infeasible_status and solver.external_solver == "highs":
+            # A known error of the MIP presolve of HiGHS (seen with 1.15.1 and 1.16.1): the model has a solution
+            utils.logger.warning(f"{__name__}: HiGHS reported a feasible model as infeasible; it is solved again without presolve")
+            owner.solve_statistics["num_false_infeasible"] += 1
+            self.without_presolve = True
+            solver.solver.setOptionValue("presolve", "off")
+            return None, True
         if status not in ("kOptimal", "kTimeLimit"):
+            owner.solve_statistics["unexpected_solver_status"] = status
             utils.logger.error(f"{__name__}: unexpected solver status {status} in a group test (the model has a solution)")
             raise _Stop("solver_error")
         if status == "kTimeLimit" and not solver.has_feasible_solution():

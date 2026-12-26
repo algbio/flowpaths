@@ -335,6 +335,24 @@ def test_false_infeasible_is_never_a_proof(solver, monkeypatch):
     assert model.solve() is False
     assert tests and model.solve_statistics["status"] == "solver_error"
     assert sorted(map(tuple, model.get_safe_paths())) == model._flow_safe
+    assert model.solve_statistics["unexpected_solver_status"] == "kInfeasible"
+    assert model.solve_statistics["num_false_infeasible"] == (1 if solver == "highs" else 0)
+
+
+def test_highs_false_infeasible_is_repaired_without_presolve(monkeypatch):
+    G = _ambiguous_graph()
+    safe = _result(_solve(G))
+    original, wrong = sw.SolverWrapper.get_model_status, [True]
+    model = fp.MinFlowDecompSafePaths(G, "flow", solver_options={"external_solver": "highs", "threads": 1})
+    solve_once = module._GroupTester._solve_once
+
+    def first_wrong(self, windows):
+        monkeypatch.setattr(sw.SolverWrapper, "get_model_status",
+                            lambda self, raw=False: "kInfeasible" if wrong and wrong.pop() else original(self, raw))
+        return solve_once(self, windows)
+    monkeypatch.setattr(module._GroupTester, "_solve_once", first_wrong)
+    assert model.solve() and model.solve_statistics["num_false_infeasible"] == 1
+    assert _result(model) == safe
 
 
 def test_confirmation_by_a_second_solver(monkeypatch):

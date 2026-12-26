@@ -9,6 +9,7 @@ nav:
     - References: references.md
   - Acyclic Decomposition Models:
     - Minimum Flow Decomposition: minimum-flow-decomposition.md
+    - Safe Paths of Minimum Flow Decompositions: minimum-flow-decomposition-safe-paths.md
     - $k$-Flow Decomposition: k-flow-decomposition.md
     - Minimum Inexact Flow Decomposition: minimum-inexact-flow-decomposition.md
     - $k$-Inexact Flow Decomposition: k-inexact-flow-decomposition.md

@@ -8,6 +8,11 @@
   least squares, fractional edge errors) raise a `ValueError` and are never rounded. See
   [The CP-SAT solver](docs/solver-options-optimizations.md#11-the-cp-sat-solver). The default solver (HiGHS) does not change.
 - `SolverWrapper.get_objective_bound()`: the bound on the optimum proven by the last solve, for every solver.
+- New class `MinFlowDecompSafePaths`: all maximal *safe paths* of the minimum flow decompositions of a DAG, i.e. the paths
+  contained in some path of every decomposition into the minimum number of paths (or into at most a given `k` paths), as
+  defined by Dias et al. (Bioinformatics 2023), with int or float weights, subpath constraints, flow values on nodes and
+  ignored edges. On a time limit it returns only the paths proven to be safe. See
+  [its page](docs/minimum-flow-decomposition-safe-paths.md).
 
 ## 0.4.0 (2026-12-21)
 
