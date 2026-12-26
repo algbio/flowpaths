@@ -74,7 +74,7 @@ model = fp.MinFlowDecompSafePaths(
     confirm_solver_options={"external_solver": "gurobi"})
 ```
 
-The minimality of $k$ is also an answer of the solver (that there is no decomposition into $k-1$ paths). If it were wrong, the output would be the safe paths for the $k$ that is returned.
+The minimality of $k$ is also an answer of the solver (that there is no decomposition into $k-1$ paths). If it were wrong, the paths returned would still be contained in every minimum decomposition, because the test considers all decompositions into *at most* $k$ paths, but they might not be maximal.
 
 ## 5. References
 

@@ -91,6 +91,8 @@ if mfd_solver.is_solved():
 ### Models currently implemented
 - [**Minimum Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-flow-decomposition.html): Given a graph with flow values on its edges (i.e. at every node different from source or sink the flow entering the node is equal to the flow exiting the node), find the minimum number of weighted paths / walks such that, for every edge, the sum of the weights of the paths going through the edge equals the flow value of the edge.
     
+- [**Safe Paths of Minimum Flow Decompositions**](https://algbio.github.io/flowpaths/minimum-flow-decomposition-safe-paths.html): Find all maximal paths that are contained in some path of *every* minimum flow decomposition (or of every decomposition into at most $k$ paths), i.e. the parts of the solution that do not depend on which optimal solution is returned (on DAGs).
+
 - [**Inexact Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-inexact-flow-decomposition.html): Given a graph with an interval [lb, ub] on every edge (an *inexact flow*), find a minimum number (or a given number $k$) of weighted paths such that, for every edge, the sum of the weights of the paths going through the edge lies in its interval.
 
 - [**_k_-Least Absolute Errors**](https://algbio.github.io/flowpaths/k-least-absolute-errors.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of each edge is minimized. 
