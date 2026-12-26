@@ -388,7 +388,7 @@ def test_infeasible_intervals():
     G = nx.DiGraph()
     G.add_edge("s", "a", lb=1.2, ub=1.8)
     G.add_edge("a", "t", lb=1.0, ub=2.0)
-    assert not fp.MinInexactFlowDecomp(G, "lb", "ub").solve()
+    assert not fp.MinInexactFlowDecomp(G, "lb", "ub", weight_type=int).solve()
     model = fp.MinInexactFlowDecomp(G, "lb", "ub", weight_type=float)
     assert model.solve() and len(model.get_solution()["paths"]) == 1 and model.is_valid_solution()
     # malformed intervals raise

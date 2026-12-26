@@ -46,8 +46,8 @@ def test_integer_weights_round_the_interval_exactly(solver, options, lb, ub, wei
     # With integer weights, [lb, ub] is [ceil(lb), floor(ub)]; a relative rounding margin of 1e-9 moved large interval
     # ends by one unit (600000000.6 became 600000000, and every integer lower bound above 1e9 lost one unit).
     g = graph(("s", "t", lb, ub))
-    for model in (fp.MinInexactFlowDecomp(g, "lb", "ub", optimization_options=options, solver_options=solver),
-                  fp.kInexactFlowDecomp(g, "lb", "ub", k=1, optimization_options=options, solver_options=solver)):
+    for model in (fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=int, optimization_options=options, solver_options=solver),
+                  fp.kInexactFlowDecomp(g, "lb", "ub", weight_type=int, k=1, optimization_options=options, solver_options=solver)):
         assert model.solve()
         assert model.get_solution()["weights"] == [weight]
         assert model.is_valid_solution(tolerance=1e-9)
@@ -64,7 +64,7 @@ def test_integer_weights_round_the_interval_exactly(solver, options, lb, ub, wei
 def test_integer_weights_ignore_float_noise_at_interval_ends(solver, options, lb, ub, weight):
     # Float noise of a few ulps at an interval end is not a fractional bound: 7.000000000000001 is 7, not 8.
     g = graph(("s", "t", lb, ub))
-    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=1, optimization_options=options, solver_options=solver)
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", weight_type=int, k=1, optimization_options=options, solver_options=solver)
     assert model.solve()
     assert model.get_solution()["weights"] == [weight]
 
@@ -86,10 +86,10 @@ def test_integer_rounding_allowance_is_a_few_ulps():
 @pytest.mark.parametrize("lb,ub", [(10_000_000.005, 10_000_000.5), (1_000_000_000.25, 1_000_000_000.75)])
 def test_integer_weights_interval_without_integer(solver, lb, ub):
     g = graph(("s", "a", lb, ub), ("a", "t", 0, INF))
-    model = fp.kInexactFlowDecomp(g, "lb", "ub", k=1, solver_options=solver)
+    model = fp.kInexactFlowDecomp(g, "lb", "ub", weight_type=int, k=1, solver_options=solver)
     assert not model.solve()
     assert model.get_model_status() == "kInfeasible"
-    assert not fp.MinInexactFlowDecomp(g, "lb", "ub", solver_options=solver).solve()
+    assert not fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=int, solver_options=solver).solve()
     # with float weights the interval is not empty
     model = fp.MinInexactFlowDecomp(g, "lb", "ub", weight_type=float, solver_options=solver)
     assert model.solve()

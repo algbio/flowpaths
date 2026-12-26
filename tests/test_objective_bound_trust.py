@@ -277,7 +277,7 @@ def test_invalid_objective_upper_bound(value):
                                      {"optimize_with_objective_bound_trusted_edges": 1}])
 def test_invalid_options(options):
     with pytest.raises(ValueError):
-        fp.kLeastAbsErrors(example_graph(), flow_attr="flow", k=2, optimization_options=options)
+        fp.kLeastAbsErrors(example_graph(), flow_attr="flow", k=2, weight_type=float, optimization_options=options)
 
 
 def test_given_weights_do_not_use_the_optimization():

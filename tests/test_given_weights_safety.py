@@ -284,8 +284,8 @@ def test_default_rule():
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
     m = make("ls", G, 3, {})
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
-    # float weights (the default of the models)
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, optimization_options={"given_weights_safety_min_size": 0})
+    # float weights
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, weight_type=float, optimization_options={"given_weights_safety_min_size": 0})
     assert m.solve_statistics["given_weights_safety"] == "off: requires integer weights (weight_type=int)"
     # kMinPathError: not supported
     m = fp.kMinPathError(G, flow_attr="flow", k=3, weight_type=int, optimization_options={"optimize_with_given_weights_safety": True})
