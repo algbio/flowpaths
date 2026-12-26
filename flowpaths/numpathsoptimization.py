@@ -465,7 +465,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         """
         Removes empty paths/walks from a solution dictionary.
 
-        A path/walk is considered non-empty if it has at least two nodes.
+        A path/walk is considered non-empty if it has at least two nodes, or at least one if the weights are on the nodes.
         Lists aligned with the sequence list (for example, "weights" and
         "slacks")
         are filtered consistently.
@@ -484,10 +484,12 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             return solution
 
         solution_copy = copy.deepcopy(solution)
+        # With node weights, a path of a single node is not empty: it is an edge of the node-expanded graph
+        internal_sequences = solution_copy.get(f"_{sequence_key}_internal", solution_copy[sequence_key])
         keep_indices = [
             idx
             for idx, seq in enumerate(solution_copy[sequence_key])
-            if len(seq) > 1
+            if len(internal_sequences[idx]) > 1
         ]
 
         solution_copy[sequence_key] = [solution_copy[sequence_key][idx] for idx in keep_indices]

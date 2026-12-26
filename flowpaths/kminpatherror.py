@@ -750,7 +750,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def _remove_empty_paths(self, solution):
         """
-        Removes empty paths from the solution. Empty paths are those with 0 or 1 nodes.
+        Removes empty paths from the solution. Empty paths are those without edges: with 0 or 1 nodes, or with
+        0 nodes if the weights are on the nodes.
 
         Parameters
         ----------
@@ -766,18 +767,22 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         """
         solution_copy = copy.deepcopy(solution)
+        # With node weights, a path of a single node is not empty: it is an edge of the node-expanded graph
+        internal_paths = solution.get("_paths_internal", solution["paths"])
         non_empty_paths = []
         non_empty_weights = []
         non_empty_slacks = []
         non_empty_scaled_slacks = []
-        for path, weight, slack, scaled_slack in zip(solution["paths"], solution["weights"], solution["slacks"], solution.get("scaled_slacks", solution["slacks"])):
-            if len(path) > 1:
+        for path, weight, slack, scaled_slack, internal_path in zip(solution["paths"], solution["weights"], solution["slacks"], solution.get("scaled_slacks", solution["slacks"]), internal_paths):
+            if len(internal_path) > 1:
                 non_empty_paths.append(path)
                 non_empty_weights.append(weight)
                 non_empty_slacks.append(slack)
                 non_empty_scaled_slacks.append(scaled_slack)
 
         solution_copy["paths"] = non_empty_paths
+        if "_paths_internal" in solution_copy:
+            solution_copy["_paths_internal"] = [path for path in internal_paths if len(path) > 1]
         solution_copy["weights"] = non_empty_weights
         solution_copy["slacks"] = non_empty_slacks
         if "scaled_slacks" in solution_copy:

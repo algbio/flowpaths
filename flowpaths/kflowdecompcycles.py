@@ -352,7 +352,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def _remove_empty_walks(self, solution):
         """
-        Removes empty walks from the solution. Empty walks are those with 0 or 1 nodes.
+        Removes empty walks from the solution. Empty walks are those without edges: with 0 or 1 nodes, or with
+        0 nodes if the weights are on the nodes.
 
         Parameters
         ----------
@@ -368,14 +369,18 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         """
         solution_copy = copy.deepcopy(solution)
+        # With node weights, a walk of a single node is not empty: it is an edge of the node-expanded graph
+        internal_walks = solution.get("_walks_internal", solution["walks"])
         non_empty_walks = []
         non_empty_weights = []
-        for walk, weight in zip(solution["walks"], solution["weights"]):
-            if len(walk) > 1:
+        for walk, weight, internal_walk in zip(solution["walks"], solution["weights"], internal_walks):
+            if len(internal_walk) > 1:
                 non_empty_walks.append(walk)
                 non_empty_weights.append(weight)
 
         solution_copy["walks"] = non_empty_walks
+        if "_walks_internal" in solution_copy:
+            solution_copy["_walks_internal"] = [walk for walk in internal_walks if len(walk) > 1]
         solution_copy["weights"] = non_empty_weights
         return solution_copy
 

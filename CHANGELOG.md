@@ -14,6 +14,12 @@
   **node** weights, note that nodes without edges are not counted any more: use `k=None`, or add their number.
 
 ### Fixes
+- **With weights on the nodes, `get_solution()` silently left out the paths (walks) consisting of a single node**, e.g. a
+  transcript with a single exon, as if they were empty. The objective value was right, and `is_valid_solution()` was
+  `True`. Affected: `kLeastAbsErrors`, `kLeastSquares`, `kMinPathError`, `kMinDiscordantNodes` and their versions with
+  cycles, `kFlowDecompCycles`, `MinPathsMinDiscordantNodes(Cycles)`, `NumPathsOptimization` with these models, and
+  `kFlowDecomp` with `remove_empty_paths=True`; not `MinFlowDecomp(Cycles)`. Such paths can appear for nodes without
+  edges, and for nodes that are an additional start and end. Paths without nodes are still removed.
 - `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`, `kMinPathErrorCycles` and `kMinDiscordantNodesCycles` (and
   `MinPathsMinDiscordantNodesCycles`, and `NumPathsOptimization` with these models): **the objective value could be larger
   than the optimum**, with all solvers and in all earlier versions, on graphs in which cycles share nodes or edges. The

@@ -341,6 +341,8 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             return None
 
         return {
+            # (its edge in the node-expanded graph, as in the solutions of the models)
+            "_paths_internal": [[f"{node}.0", f"{node}.1"]],
             "paths": [[node]],
             # with int weights, the integer nearest to a fractional flow value (int() would truncate 2.9 to 2)
             "weights": [round(node_flow) if self.weight_type == int else float(node_flow)],
