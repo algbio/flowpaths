@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+- `MinErrorFlow` with `weight_type=int` and fractional flow values: the errors were rounded up to integers, so the
+  corrected flow and the reported error could be wrong (error 4 returned, 3 optimal), in every earlier version. The
+  error variables are now integer only if the flow values are integral. In addition, the corrected flow of a graph with
+  one edge could not exceed a fractional flow value (0.6 was corrected to 0, not to 1).
+
 ## 0.4.0 (2026-12-21)
 
 ### Changes in behaviour

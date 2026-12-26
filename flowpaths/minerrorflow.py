@@ -5,6 +5,7 @@ from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 import networkx as nx
 from copy import deepcopy
+import math
 import time
 
 class MinErrorFlow():
@@ -192,7 +193,8 @@ class MinErrorFlow():
                 for (u, v) in self.G.edges() 
             ]
         )
-        self.ub = self.w_max * self.G.number_of_edges()
+        # With int weights, a fractional largest flow value is rounded up (a corrected flow of 1 may be the best for 0.6)
+        self.ub = (math.ceil(self.w_max) if self.weight_type == int else self.w_max) * self.G.number_of_edges()
 
         self._create_solver()
 
@@ -222,7 +224,7 @@ class MinErrorFlow():
             name_prefix="edge_error_vars", 
             lb=0, 
             ub=self.ub, 
-            var_type="integer" if self.weight_type == int else "continuous",
+            var_type="integer" if self._integer_edge_errors() else "continuous",
         )
 
         # Adding flow conservation constraints
@@ -273,6 +275,17 @@ class MinErrorFlow():
                 self.edge_vars[(u, v)] - f_u_v <= self.edge_error_vars[(u, v)],
                 name=f"edge_error_u={u}_v={v}",
             )
+
+    def _integer_edge_errors(self) -> bool:
+        """
+        Whether the edge error variables are integer: only with int weights and integral flow values on all the edges
+        with an error term (then the errors |f - x| are integral). With a fractional flow value, integer error variables
+        would round the errors up, and the optimum would be wrong (as in `kLeastAbsErrors._integer_edge_errors`).
+        """
+        return self.weight_type == int and all(
+            abs(f - round(f)) <= 1e-9
+            for (u, v, f) in self.G.edges(data=self.flow_attr)
+            if (u, v) not in self.edges_to_ignore and f is not None)
 
     def _encode_min_sum_errors_objective(self):
         
