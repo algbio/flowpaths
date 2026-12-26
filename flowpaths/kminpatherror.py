@@ -3,6 +3,7 @@ import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 from flowpaths.utils import weighttype
+from flowpaths.utils import pathcounts
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
@@ -21,6 +22,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float
+    # Bounds on the number of paths through every edge (option optimize_with_path_count_bounds, see
+    # flowpaths/utils/pathcounts.py). None: with these solvers (no gain with Gurobi on held-out instances)
+    path_count_bounds_default_solvers = ("highs",)
+    path_count_bounds_time_limit = 1.0
 
     def __init__(
         self,
@@ -403,6 +408,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         # This method is called from the current class to add the objective function
         self._encode_objective()
+
+        pathcounts.apply(self)
 
         utils.logger.info(f"{__name__}: END initialized with graph id = {utils.fpid(G)}, k = {self.k}")
 
