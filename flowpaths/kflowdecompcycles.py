@@ -3,12 +3,16 @@ import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import weightorder
 import copy
 import time
 
 class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
+
+    # The order rules on the walk weights (see flowpaths/utils/weightorder.py). None: applied with integer weights
+    optimize_with_weight_order_rules = None
 
     def __init__(
         self,
@@ -153,6 +157,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.k = k
         # We copy the optimization options, since we change some of them below (e.g. for given weights)
         self.optimization_options = dict(optimization_options) if optimization_options else {}
+        weightorder.check_options(self.optimization_options)
 
         # Walks with given weights (see _encode_given_weights) are not interchangeable, so the safe walks cannot be
         # assigned to specific walks, and we cannot fix to zero the edges incompatible with such an assignment.
@@ -301,6 +306,12 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)) == f_u_v,
                     name=f"i={i}_u={u}_v={v}_10d" if index == 0 else f"i={i}_u={u}_v={v}_10d_{index}",
                 )
+
+        # The layers are interchangeable, except for the fixed safe lists: order them by weight. The equalities above hold in
+        # every solution, so each of the flow values of an edge is the weight of the traversals of the edge
+        flow_values = {edge: self._get_flow_values_of_model_edge(edge) for edge in self.G_model.edges()}
+        weightorder.apply(self, self.optimization_options, {
+            edge: (values[0], values[0]) for edge, values in flow_values.items() if len(values) > 0})
 
     def _get_flow_values_of_model_edge(self, edge) -> list:
         """

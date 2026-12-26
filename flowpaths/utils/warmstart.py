@@ -74,6 +74,11 @@ def set_mip_start_from_smaller_solution(model, paths: list, weights: list) -> bo
     for (u, v, i) in getattr(model, "edges_set_to_zero", {}):
         zeros[i].add((u, v))
 
+    # With the order rules on the weights (flowpaths/utils/weightorder.py), a fixed layer gets the heaviest path containing
+    # its safe list, and the free layers the other paths by non-increasing weight
+    if getattr(model, "_weight_order_rules_applied", False):
+        candidates.sort(key=lambda candidate: -candidate[1])
+
     # Assign the candidates to the layers: first the fixed layers, then the free ones
     assignment = [None] * model.k
     used = [False] * len(candidates)
