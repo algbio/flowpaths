@@ -1001,12 +1001,10 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
                                           product_ub=None, integer_ub=None):
         # edge_vars are multiplicities, at most integer_ub (by default, the bound of the edge): a bit-wise McCormick
         # product (see flowpaths/utils/weightproducts.py)
-        if product_ub is not None:
-            raise ValueError("product_ub is not supported for the products of the walks")
         self.solver.add_integer_continuous_product_constraint(
             integer_var=self._model_edge_vars[(u, v, i)],
             integer_ub=self.edge_upper_bounds_model[(u, v)] if integer_ub is None else integer_ub,
-            continuous_var=weight_var, product_var=product_var, lb=0, ub=weight_ub, name=name)
+            continuous_var=weight_var, product_var=product_var, lb=0, ub=weight_ub, name=name, product_ub=product_ub)
 
 
     def solve(self) -> bool:

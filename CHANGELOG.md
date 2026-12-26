@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Fixes
+- `kMinDiscordantNodesCycles` (and `MinPathsMinDiscordantNodesCycles`) at flow values of the order of 1000 or more: with
+  Gurobi the answer could have too many discordant nodes although it was reported as optimal (e.g. 2 or 3 instead of
+  1; one in six small random graphs with such flow values, 1 of 80 bacterial graphs), and with HiGHS a node could be reported
+  as concordant although its explained flow is outside of its interval (then `is_valid_solution()` is `False`).
+  The cause was a very loose bound on the flow explained by a walk, quadratic in the flow values, which made the model
+  numerically unreliable. The new bound is linear in them. The models without cycles are not affected.
 - `MinErrorFlow` with `weight_type=int` and fractional flow values: the errors were rounded up to integers, so the
   corrected flow and the reported error could be wrong (error 4 returned, 3 optimal), in every earlier version. The
   error variables are now integer only if the flow values are integral. In addition, the corrected flow of a graph with

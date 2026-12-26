@@ -197,6 +197,52 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         strict_eps = 1e-6
         return interval_lb, interval_ub, interval_lb - strict_eps, interval_ub + strict_eps
 
+    def _get_explained_flow_bounds(self) -> tuple:
+        """
+        Returns `(product_bounds, total_bounds)`: upper bounds, for every edge, on the products `pi(u, v, i)` = (weight of
+        walk i) x (its number of traversals of (u, v)), and on their sum over the k walks. Some optimal solution
+        satisfies them.
+
+        Without these, the products are bounded by (bound on the traversals) x (bound on the weights), both of the order
+        of the maximum flow value F, and the model has coefficients of the order of k * F^2 (10^7 for F = 2000) next to unit
+        coefficients. This is beyond the precision of the MILP solvers: the cuts of Gurobi removed the optimal solutions
+        (a wrong optimum, "proven" by its bound; with indicator constraints and with big-M rows, also with
+        tolerance 1e-9), and HiGHS accepted explained flows several units outside of an interval.
+
+        Proof. Let S be a strongly connected component, ub(f) the upper end of the interval of an edge f of S with a flow
+        value, W the bound on the weights, and take an optimal solution with walks of minimum total length. Let e in S be
+        traversed m times by walk i, of weight w. Mark the first traversal of every edge of the walk. The walk has
+        m - 1 disjoint closed subwalks between the successive traversals of e, each including the second of the two. If one
+        of them contained no mark and no concordant edge, then removing it would give a shorter optimal solution: the walk
+        uses the same edges (it covers the same edges and constraints), and only discordant edges would change their
+        explained flow. So each contains the mark of one of the other |S| - 1 edges of S, or a traversal of a
+        concordant edge f of S, and all the walks together explain at most ub(f) with their traversals of f. Hence
+        w * m <= W * |S| + sum of ub(f) over S, and the sum over the k walks is at most k * W * |S| + sum of ub(f) over S.
+        (With float weights, a changed explained flow could fall between the concordant and the discordant values; this
+        gap is within the tolerance of the solvers.)
+        """
+        component_of, component_edges, component_flow = {}, {}, {}
+        for u, v in self.G.edges():
+            if not self.G.is_scc_edge(u, v):
+                continue
+            component = component_of[(u, v)] = self.G._edge_to_condensation_node(u, v)
+            component_edges[component] = component_edges.get(component, 0) + 1
+            if (u, v) not in self.edges_to_ignore:
+                _, concordant_ub, _, _ = self._get_discordance_thresholds(self.G.edges[u, v][self.flow_attr])
+                component_flow[component] = component_flow.get(component, 0) + max(0, concordant_ub)
+
+        product_bounds, total_bounds = {}, {}
+        for edge in self.G.edges():
+            product_bounds[edge] = self.edge_upper_bounds[edge] * self.path_weights_ub
+            total_bounds[edge] = self.k * product_bounds[edge]
+            if edge in component_of:
+                component = component_of[edge]
+                weight_bound = component_edges[component] * self.path_weights_ub
+                flow_bound = component_flow.get(component, 0)
+                product_bounds[edge] = min(product_bounds[edge], weight_bound + flow_bound)
+                total_bounds[edge] = min(total_bounds[edge], self.k * weight_bound + flow_bound)
+        return product_bounds, total_bounds
+
     def _encode_discordance_decomposition(self):
 
         # The margin between the largest concordant and the smallest discordant (above) explained flow (see _get_discordance_thresholds)
@@ -219,11 +265,12 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
         # pi_vars[(u,v,i)] = edge_vars[(u,v,i)] * self.path_weights_vars[(i)], where edge_vars[(u,v,i)]
         # (the number of times walk i uses the edge (u,v)) can be up to self.edge_upper_bounds[(u,v)]
+        product_bounds, total_bounds = self._get_explained_flow_bounds()
         self._model_pi_vars = self.solver.add_variables(
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): product_bounds[(u, v)] for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -263,9 +310,8 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             f_u_v = data[self.flow_attr]
             concordant_lb, concordant_ub, discordant_low_ub, discordant_high_lb = self._get_discordance_thresholds(f_u_v)
             total_pi_u_v = self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k))
-            # Upper bound on total_pi_u_v (every walk can use the edge up to self.edge_upper_bounds[(u, v)] times),
-            # from which we get the big-M constants below
-            max_total_pi_u_v = self.k * self.edge_upper_bounds[(u, v)] * self.path_weights_ub
+            # Upper bound on total_pi_u_v, from which we get the big-M constants below
+            max_total_pi_u_v = total_bounds[(u, v)]
 
             # (core helper, flowpaths/utils/weightproducts.py: it handles the edges fixed by safety)
             for i in range(self.k):
@@ -275,6 +321,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.path_weights_ub,
                     name=f"10_u={u}_v={v}_i={i}",
+                    product_ub=product_bounds[(u, v)],
                     integer_ub=self.edge_upper_bounds[(u, v)],
                 )
 

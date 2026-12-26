@@ -46,7 +46,7 @@ class WeightProductMixin:
           `self.edges_set_to_one` (constraint name `fixed_name`, by default `i={i}_u={u}_v={v}_10b`);
         - otherwise the binary (DAG) or bit-wise (walks, `integer_ub` bits, by default the multiplicity bound
           `self.edge_upper_bounds[(u, v)]` of the edge) McCormick encoding of the product, with the constraint name
-          `name`, and the bound `product_ub` on `product_var` if given (DAGs only);
+          `name`, and the bound `product_ub` on `product_var` if given;
         - if `is_path_weight` (the default; pass `False` for other multipliers, e.g. the slacks of kMinPathError), the
           product is recorded in `self._core_weight_products`, and `weight_var` (with its upper bound `weight_ub`) in
           `self._core_path_weights` (`self._core_path_weight_ubs`); it is then in the family `"weights"` of the product
