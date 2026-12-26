@@ -134,6 +134,11 @@ class SolverWrapper:
     threads = 4
     time_limit = float('inf')
     presolve = "choose"
+    # The aggregator of the presolve of HiGHS (seen with 1.15.1 and 1.16.1) can turn a feasible model into an infeasible one, and
+    # then the loops over k, the lower bounds and the safety tests get a false proof. So it is off by default.
+    highs_presolve_aggregator = False
+    # Its bit in the HiGHS option presolve_rule_off (kPresolveRuleAggregator of HiGHS)
+    HIGHS_PRESOLVE_RULE_AGGREGATOR = 1 << 12
     log_to_console = "false"
     external_solver = "highs"
     tolerance = 1e-6
@@ -208,6 +213,8 @@ class SolverWrapper:
             self.solver.setOptionValue("threads", self.threads)
             self.solver.setOptionValue("time_limit", kwargs.get("time_limit", SolverWrapper.time_limit))
             self.solver.setOptionValue("presolve", kwargs.get("presolve", SolverWrapper.presolve))
+            if not kwargs.get("highs_presolve_aggregator", SolverWrapper.highs_presolve_aggregator):
+                self.solver.setOptionValue("presolve_rule_off", SolverWrapper.HIGHS_PRESOLVE_RULE_AGGREGATOR)
             self.solver.setOptionValue("log_to_console", kwargs.get("log_to_console", SolverWrapper.log_to_console))
             self.solver.setOptionValue("mip_rel_gap", self.tolerance)
             self.solver.setOptionValue("mip_feasibility_tolerance", self.tolerance)
