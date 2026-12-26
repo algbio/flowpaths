@@ -58,6 +58,9 @@
   in another order. Set the option to `False` if you add constraints to these models that treat their paths
   differently. The rules can be chosen with `weight_order_rules`. See [Section
   2.1b](docs/solver-options-optimizations.md#21b-order-rules-on-the-path-weights-flow-decomposition-models-integer-weights).
+- `kMinPathError`: bounds on the number of solution paths through every edge (`optimize_with_path_count_bounds`, exact, on by
+  default with HiGHS). With HiGHS and k = width, 1.31x faster on 200 hard instances (130 -> 141 solved within 60 s), and 1.11x on
+  509 held-out ones, most of them easy (497 -> 502).
 
 ### Fixes
 - The weights returned by `get_solution()` always have the type of the weights: `kFlowDecomp` and `MinFlowDecomp` returned

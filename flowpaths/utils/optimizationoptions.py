@@ -45,6 +45,8 @@ OPTIMIZATION_OPTIONS = {
     # kFlowDecomp, kInexactFlowDecomp (and thus MinFlowDecomp, MinInexactFlowDecomp; flowpaths/utils/weightorder.py)
     "optimize_with_weight_order_rules",
     "weight_order_rules",
+    # kMinPathError (flowpaths/utils/pathcounts.py)
+    "optimize_with_path_count_bounds",
     # MinFlowDecomp
     "optimize_with_component_split",
     "use_flow_width_lowerbound",
