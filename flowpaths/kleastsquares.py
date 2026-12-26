@@ -558,8 +558,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if option is None:
             external_solver = (solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver)
             option = external_solver in kLeastSquares.sparse_upper_bound_default_solvers
-            if not option and self.optimization_options.get("optimize_with_flow_trusted_edges", type(self).optimize_with_flow_trusted_edges) \
-                    and self.optimization_options.get("optimize_with_objective_bound_trusted_edges", type(self).optimize_with_objective_bound_trusted_edges):
+            if not option and self._flow_trust_is_on():
                 option = ("objective_bound",)
         if isinstance(option, bool):
             uses = kLeastSquares.sparse_upper_bound_default_uses if option else ()

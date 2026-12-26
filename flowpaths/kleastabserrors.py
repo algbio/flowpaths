@@ -876,6 +876,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         return super().solve()
 
     def _given_weights_safety_deferral_default(self) -> float:
+        if self._flow_trust_is_on():
+            return super()._given_weights_safety_deferral_default()
         # With Gurobi only (with HiGHS the deferral lost an instance in the development benchmarks)
         if self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi":
             return kLeastAbsErrors.given_weights_safety_deferral_time_gurobi

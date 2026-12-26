@@ -874,6 +874,13 @@ class ObjectiveBoundTrustedEdgesMixin:
         self.flow_trust_time_limit = min(
             float(value), 0.05 * float((self.solver_options or {}).get("time_limit", sw.SolverWrapper.time_limit)))
 
+    def _flow_trust_is_on(self) -> bool:
+        """Whether the options of the model turn the flow-trusted edges on (also before `_init_flow_trust_options()`)."""
+        cls = ObjectiveBoundTrustedEdgesMixin
+        return bool(self.optimization_options.get("optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+                    and self.optimization_options.get("optimize_with_objective_bound_trusted_edges",
+                                                      cls.optimize_with_objective_bound_trusted_edges))
+
     def _flow_trust_new_analysis(self, flows: dict, factors: dict):
         """The `flowtrust.FlowTrust` of the model: the cost functions of its edges are the terms of its objective."""
         # (integer error variables ignore the rounding noise of integral flow values, see `_integer_edge_errors()`)
@@ -1422,25 +1429,30 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
     def _given_weights_safety_default(self) -> tuple:
         """
         The rule of `optimize_with_given_weights_safety = None`: on iff the plain greedy U (see
-        `_objective_bound_plain_greedy_upper_bound`) is positive (a gap to the lower bound 0) and the trusted edges are at most
-        half of the edges (otherwise the safe sequences of the trusted edges fix most of it). These are the edges trusted by
-        the upper bound of the model, with the flow-trusted edges, or, without these, T(U) for the plain greedy U.
+        `_objective_bound_plain_greedy_upper_bound`) is positive (a gap to the lower bound 0). Without the flow-trusted edges, also
+        the edges trusted by this U must be at most half of the edges (otherwise the safe sequences of T(U) fix most of it). With
+        them, no such rule was better than a longer first solve without R_agg (see `_given_weights_safety_deferral_default()`).
         """
         from flowpaths.utils import givenweightssafety as gws
         upper_bound = self._objective_bound_plain_greedy_upper_bound()
         if upper_bound is None or not upper_bound > 0:
             return False, f"plain greedy U = {upper_bound} (no gap)"
         if self.solve_statistics.get("flow_trusted_edges") is not None:
-            # With the flow-trusted edges, few instances have untrusted edges enough for R_agg to pay off
-            counted = self._objective_bound_counted_edges()
-            fraction = len(self.objective_bound_trusted_edges.intersection(counted)) / max(1, len(counted))
-            on = fraction <= gws.MAX_TRUSTED_FRACTION
-            return on, f"trusted fraction of the edges (with flow trust) = {fraction:.3g} {'<=' if on else '>'} {gws.MAX_TRUSTED_FRACTION}"
+            return True, f"plain greedy U = {upper_bound} > 0, with the flow-trusted edges"
         m = sum(1 for e in self.G.edges() if e[0] != self.G.source and e[1] != self.G.sink)
         fraction = len(self._objective_bound_trusted_edges_for(upper_bound)) / max(1, m)
         if fraction > gws.MAX_TRUSTED_FRACTION:
             return False, f"|T(U)|/m = {fraction:.3g} > {gws.MAX_TRUSTED_FRACTION} (plain greedy U = {upper_bound})"
         return True, f"plain greedy U = {upper_bound} > 0, |T(U)|/m = {fraction:.3g} <= {gws.MAX_TRUSTED_FRACTION}"
+
+    # With the flow trust, R_agg is deferred to after a first solve of at most this many seconds without it: most
+    # instances are then solved, and for the others the incumbent gives a better upper bound U also to the flow trust
+    given_weights_safety_deferral_time_flow_trust = 5.0
+
+    def _given_weights_safety_deferral_default(self) -> float:
+        if self._flow_trust_is_on():
+            return ObjectiveBoundPathsMixin.given_weights_safety_deferral_time_flow_trust
+        return super()._given_weights_safety_deferral_default()
 
     def _objective_bound_cover_every_edge(self) -> bool:
         return self.cover_every_edge

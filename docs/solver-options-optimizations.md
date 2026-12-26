@@ -416,14 +416,14 @@ may improve U; its solutions are used only if the model itself evaluates them as
 partial coverage, which R<sub>agg</sub> drops), and the trusted edges of the improved U give more safe sequences. Exact.
 
 - `"optimize_with_given_weights_safety"` (default `None`: on iff the plain greedy decomposition into the k heaviest
-  paths has a positive objective, and at most half of the edges are trusted by U (Sections 2.5d and 2.5j); `True` /
-  `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
+  paths has a positive objective, and, without the flow trust of Section 2.5j, the edges it trusts as in Section 2.5d are
+  at most half of the edges; `True` / `False` force it). It needs U (Section 2.5d), no given weights, and not `"optimize_with_safety_as_subpath_constraints"`.
 - `"given_weights_safety_time_limit"` (default `30`, seconds): its budget, at most a quarter of the solver time limit;
   its time is subtracted from the time limit of the solver.
 - `"given_weights_safety_min_size"` (default `100` for `kLeastAbsErrors`, `0` otherwise): skipped when the model graph
   has fewer than this many edges times k (such models are solved in milliseconds).
-- `"given_weights_safety_deferral_time"` (default `2` seconds for `kLeastSquares` with every solver, and for
-  `kLeastAbsErrors` with Gurobi; `0` = off for `kLeastAbsErrors` with HiGHS): the model is first solved without
+- `"given_weights_safety_deferral_time"` (default `5` seconds with the flow trust of Section 2.5j; without it, `2` seconds for
+  `kLeastSquares`, and for `kLeastAbsErrors` with Gurobi, and `0` = off for `kLeastAbsErrors` with HiGHS): the model is first solved without
   R<sub>agg</sub> for at most this time (and at most 10% of the time limit); only if that does not solve it, it is rebuilt
   with R<sub>agg</sub> within the remaining time (the time limit minus the first solve and the rebuilding), with the
   incumbent as U (if smaller), as heuristic solution and as MIP start. The incumbent is evaluated with the objective of

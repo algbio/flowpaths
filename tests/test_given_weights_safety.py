@@ -285,11 +285,13 @@ def test_default_rule():
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
     m = make("ls", G, 3, dict(without))
     assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
-    # with the flow-trusted edges, their share decides
-    m = make("lae", G, 3, {"given_weights_safety_min_size": 0})
-    counted = m._objective_bound_counted_edges()
-    fraction = len(m.objective_bound_trusted_edges.intersection(counted)) / len(counted)
-    assert m.solve_statistics["given_weights_safety"].startswith("on" if fraction <= 0.5 else "off: trusted fraction of the edges")
+    # with the flow-trusted edges: only the gap, and a longer deferral
+    for kind in ("lae", "ls"):
+        m = fp.__dict__["kLeastAbsErrors" if kind == "lae" else "kLeastSquares"](
+            G, flow_attr="flow", k=3, weight_type=int, optimization_options={"given_weights_safety_min_size": 0})
+        assert m.given_weights_safety_deferral_time == 5
+        assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
+        assert "deferred" in m.solve_statistics["given_weights_safety"]
     # float weights (the default of the models)
     m = fp.kLeastAbsErrors(G, flow_attr="flow", k=3, optimization_options={"given_weights_safety_min_size": 0})
     assert m.solve_statistics["given_weights_safety"] == "off: requires integer weights (weight_type=int)"
@@ -306,8 +308,6 @@ def test_default_rule_off_when_most_edges_trusted():
     options = {"given_weights_safety_min_size": 0, "optimize_with_exact_flow_certificate": False, "optimize_with_smallk_loss_dp": False}
     m = make("lae", G, 1, {**options, "optimize_with_flow_trusted_edges": False})
     assert m.solve_statistics["given_weights_safety"].startswith("off: |T(U)|/m")
-    m = make("lae", G, 1, options)
-    assert m.solve_statistics["given_weights_safety"].startswith("off: trusted fraction of the edges")
 
 
 def test_default_rule_off_without_gap():
@@ -364,7 +364,10 @@ def test_deferral_defaults():
     for (model, solver), value in expected.items():
         if solver not in solvers():
             continue
-        m = make(model, G, 3, {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0}, solver)
+        options = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0}
+        # (with the flow trust, 5 s for all)
+        assert make(model, G, 3, options, solver).given_weights_safety_deferral_time == 5
+        m = make(model, G, 3, {**options, "optimize_with_flow_trusted_edges": False}, solver)
         assert m.given_weights_safety_deferral_time == value, (model, solver)
         decision = m.solve_statistics["given_weights_safety"]
         if value > 0:

@@ -12,8 +12,8 @@
   arithmetic. See [Solver options and optimizations](docs/solver-options-optimizations.md), Section 2.5j.
 
 ### Changes in behaviour
-- `optimize_with_given_weights_safety = None`: the rule "at most half of the edges are trusted" now counts the edges trusted
-  by the flow trust, so this optimization runs on fewer instances.
+- `optimize_with_given_weights_safety = None`: with the flow trust, this optimization runs only if a first solve of at most
+  5 s without it does not finish (`given_weights_safety_deferral_time`), whatever the share of trusted edges.
 - `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
   trusted edges only.
 - `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
