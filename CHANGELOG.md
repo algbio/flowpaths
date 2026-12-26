@@ -53,6 +53,9 @@
   graph with several weakly connected components, divided (and rounded) the flow values of the components twice. The
   weights could be wrong, with too many discordant nodes (e.g. 6 instead of 0) or a wrong number of paths. Graphs with
   one component were not affected.
+- `kMinPathError.is_valid_solution()` and `kMinPathErrorCycles.is_valid_solution()` raised a `ValueError` if a path of the
+  solution is a single node (with edge weights: an additional start that is also an additional end, or a node without
+  edges). Such a path covers no edge and is allowed. The solutions were right.
 
 ## 0.4.0 (2026-12-21)
 
