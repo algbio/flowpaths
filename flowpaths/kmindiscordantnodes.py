@@ -691,6 +691,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         if self._lowerbound_k != None:
             return self._lowerbound_k
 
-        self._lowerbound_k = self.G.get_width()
+        # The paths cover all nodes and edges of the graph, but not the edges of the global source and sink: with
+        # additional starts (ends), a path through such a node need not start (end) there
+        self._lowerbound_k = max(1, self.G.get_width(edges_to_ignore=self.G.source_sink_edges))
 
         return self._lowerbound_k

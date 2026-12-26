@@ -150,9 +150,10 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self.solve_time_start = time.perf_counter()
         self._proven_lowerbound_k = self.get_lowerbound_k()
         
-        # A minimum path cover has at most as many walks as edges (e.g. exactly one per edge in a star),
-        # so we try also k = number of edges.
-        for i in range(self.get_lowerbound_k(), self.G.number_of_edges() + 1):
+        # From any cover, keep one walk per edge (exactly one per edge is needed e.g. in a star) and one per constraint
+        # (as in MinPathCover: incompatible constraints can outnumber the edges)
+        max_k = self.G.number_of_edges() + len(self.subset_constraints)
+        for i in range(self.get_lowerbound_k(), max_k + 1):
             # Every smaller k was proven infeasible (or is below the lower bound)
             self._proven_lowerbound_k = i
             utils.logger.info(f"{__name__}: iteration with k = {i}")
@@ -236,7 +237,9 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
     def get_lowerbound_k(self):
 
         if self._lowerbound_k is None:
-            stG = stdigraph.stDiGraph(self.G)
-            self._lowerbound_k = stG.get_width(edges_to_ignore=self.edges_to_ignore)
+            # The walks can start (end) also at the additional starts (ends), and they need not cover the edges of the
+            # global source and sink (a source all of whose edges are ignored need not be covered)
+            stG = stdigraph.stDiGraph(self.G, additional_starts=self.additional_starts, additional_ends=self.additional_ends)
+            self._lowerbound_k = max(1, stG.get_width(edges_to_ignore=stG.source_sink_edges.union(self.edges_to_ignore)))
 
         return self._lowerbound_k

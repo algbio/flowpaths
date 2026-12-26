@@ -18,6 +18,12 @@
   default); with fewer numbers this bound was weaker, but valid. With `weight_type=float`, however, the bound could exceed
   the minimum number of walks, so that a decomposition with too many walks could be returned, and a maximum flow value
   below 1 raised a `ValueError`. `MinFlowDecomp` was not affected.
+- `MinPathsMinDiscordantNodes` with `additional_starts` / `additional_ends` could return more paths than needed (3
+  instead of 2, with the same number of discordant nodes): the lower bound on the number of paths counted the edges of
+  the global source and sink. `MinPathCoverCycles` had the same mistake, with ignored edges also without additional starts
+  or ends (2 walks instead of 1); it also raised a `ValueError` if walks can start (end) only in additional starts (ends),
+  and did not try more walks than edges, which many incompatible subset constraints can need. The width of a
+  graph with cycles and subset constraints (and so the default `k` of the models with `k=None`) uses `MinPathCoverCycles`.
 
 ## 0.4.0 (2026-12-21)
 
