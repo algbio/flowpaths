@@ -40,11 +40,7 @@ your_model = fp.kMinPathError(
 
 ### 1.1. The CP-SAT solver
 
-[CP-SAT](https://developers.google.com/optimization/cp/cp_solver) is the open-source solver of Google's OR-Tools, based on clause learning and linear programming. It is an optional dependency:
-
-``` bash
-pip install flowpaths[cpsat]
-```
+[CP-SAT](https://developers.google.com/optimization/cp/cp_solver) is the open-source solver of Google's OR-Tools, based on clause learning and linear programming. It is installed together with flowpaths, except where OR-Tools has no package (Python 3.15 at the time of writing, 32-bit systems, Windows on ARM). There, flowpaths works with the other solvers.
 
 ``` python
 model = fp.MinFlowDecomp(

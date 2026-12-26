@@ -19,7 +19,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 - No. By default flowpaths uses the open-source HiGHS solver via highspy.
 - If you have Gurobi, install gurobipy and set `solver_options={"external_solver": "gurobi"}` for potential speed-ups. Academic users can obtain a free academic license—see the Gurobi website for details.
-- For integer weights there is also the open-source solver CP-SAT: `pip install flowpaths[cpsat]` and `solver_options={"external_solver": "cpsat"}`, see [its documentation](solver-options-optimizations.md#11-the-cp-sat-solver).
+- For integer weights there is also the open-source solver CP-SAT, installed with flowpaths: `solver_options={"external_solver": "cpsat"}`, see [its documentation](solver-options-optimizations.md#11-the-cp-sat-solver).
 
 ## What does a solution look like?
 

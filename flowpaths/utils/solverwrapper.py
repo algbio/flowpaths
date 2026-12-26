@@ -86,7 +86,7 @@ class SolverWrapper:
         Flexible configuration. Recognised keys (all optional):
 
     - ``external_solver`` (str): ``"highs"`` (default), ``"gurobi"`` or
-        ``"cpsat"`` (optional package OR-Tools).
+        ``"cpsat"`` (integer weights only; needs OR-Tools).
     - ``threads`` (int): Thread limit for solver (default: ``4``).
     - ``time_limit`` (float): Internal solver time limit in seconds
         (default: ``inf`` = no limit).

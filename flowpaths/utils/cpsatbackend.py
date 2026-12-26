@@ -1,6 +1,6 @@
 """
 The CP-SAT (OR-Tools) backend of [`SolverWrapper`](solver-wrapper.md), used with
-`solver_options={"external_solver": "cpsat"}` (optional dependency: `pip install flowpaths[cpsat]`).
+`solver_options={"external_solver": "cpsat"}` (OR-Tools is installed with flowpaths, except on platforms without a package of it).
 
 CP-SAT is an exact solver over **integer** variables with 64-bit integer data. This module holds the model
 (`CpSatModel`: variables, linear rows, objective, solution) and the linear expressions that the flowpaths models build
@@ -23,6 +23,7 @@ with the usual Python operators. It never rounds a model silently:
 OR-Tools is imported only when a model is created.
 """
 
+import importlib.util
 import math
 import numbers
 import time
@@ -49,8 +50,9 @@ def import_cp_model():
     try:
         from ortools.sat.python import cp_model
     except ImportError as error:
-        message = ("external_solver='cpsat' needs the optional package OR-Tools, which could not be imported "
-                   f"({error}). Install it with: pip install flowpaths[cpsat]")
+        message = ("external_solver='cpsat' needs the package OR-Tools, which could not be imported "
+                   f"({error}). Install it with: pip install ortools. It has no "
+                   "package for some platforms and for very recent Python versions; use then external_solver 'highs'.")
         utils.logger.error(f"{__name__}: {message}")
         raise ImportError(message) from error
     return cp_model
@@ -629,8 +631,15 @@ def is_cpsat(solver_options: dict) -> bool:
 
 
 def check_weight_type(weight_type: type, solver_options: dict, caller: str):
-    """Raises `ValueError` if a model with weights of type `weight_type` cannot be solved by CP-SAT, when asked for."""
-    if is_cpsat(solver_options) and weight_type is not int:
+    """
+    When CP-SAT is asked for: raises `ImportError` if OR-Tools is not installed (also for an instance that no solver would
+    need to see), and `ValueError` if a model with weights of type `weight_type` cannot be solved by CP-SAT.
+    """
+    if not is_cpsat(solver_options):
+        return
+    if importlib.util.find_spec("ortools") is None:
+        import_cp_model()
+    if weight_type is not int:
         name = getattr(weight_type, "__name__", weight_type)
         raise _error(f"{caller}: weight_type={name} is not supported with external_solver='cpsat'. {_ALTERNATIVES}")
 

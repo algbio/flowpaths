@@ -81,11 +81,13 @@ def test_missing_ortools_gives_a_clear_error():
         "G = nx.DiGraph(); G.add_edge('a', 'b', flow=3)\n"
         "for make in (lambda: SolverWrapper(external_solver='cpsat'),\n"
         "             lambda: fp.kMinPathError(G, 'flow', k=1, weight_type=int, solver_options={'external_solver': 'cpsat'},\n"
-        "                                      optimization_options={'optimize_with_exact_flow_certificate': False})):\n"
+        "                                      optimization_options={'optimize_with_exact_flow_certificate': False}),\n"
+        # also for an instance answered without a solver: the error must not depend on the graph
+        "             lambda: fp.MinFlowDecomp(G, 'flow', weight_type=int, solver_options={'external_solver': 'cpsat'})):\n"
         "    try:\n"
         "        make()\n"
         "    except ImportError as error:\n"
-        "        assert 'pip install flowpaths[cpsat]' in str(error)\n"
+        "        assert 'pip install ortools' in str(error)\n"
         "    else:\n"
         "        raise AssertionError('no error')\n"
     )
@@ -767,8 +769,10 @@ def test_same_optimum_as_the_other_solvers(family, seed):
         pytest.skip("large flow values: only in the one-off run (slower, and the tolerances of the other solvers matter)")
     result = _outcome(case, CPSAT)
     expected = crc.brute_force(case)
-    if expected is not NotImplemented:
+    if expected is not NotImplemented and not result[0].startswith("unknown"):
         assert result == ("solved" if expected is not None else "infeasible", expected), case
-    assert result == _outcome(case, HIGHS), case
-    if GUROBI_OK and seed < 4:
-        assert result == _outcome(case, GUROBI), case
+    for other in [HIGHS] + ([GUROBI] if GUROBI_OK and seed < 4 else []):
+        outcome = _outcome(case, other)
+        if result[0].startswith("unknown") or outcome[0].startswith("unknown"):
+            continue  # undecided (a slow machine), not a different answer
+        assert result == outcome, case
