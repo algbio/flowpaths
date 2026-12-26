@@ -18,9 +18,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
 
-    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
-    # float). See flowpaths/utils/weighttype.py.
-    auto_weight_type_on_integer_data = int
+    # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
+    # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
+    auto_weight_type_on_integer_data = float
 
     def __init__(
         self,
@@ -85,8 +85,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         - `weight_type : type | str`, optional
 
-            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
-            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
+            all input values are integers: integer weights are slower here, and can increase the minimum error. See
+            [weight type](weight-type.md).
 
          - `subset_constraints: list`, optional
 

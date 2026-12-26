@@ -23,7 +23,8 @@ A flow of 0 is an integer. If there is no relevant value at all, the type is `in
 
 Every model states in its class attribute `auto_weight_type_on_integer_data` which type `"auto"` means for integer input
 values: `int` (the rule above), or `float`, with which `"auto"` always means `float` in this model. To change the default of
-a model, change this line of its class.
+a model, change this line of its class. It is `float` in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`, where integer
+weights are slower and give a worse optimum (see docs/weight-type.md), and in `SparseFlowDecomp`, which only rounds them.
 """
 import math
 

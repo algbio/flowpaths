@@ -1,4 +1,5 @@
-"""weight_type="auto" (the default): integer weights iff all relevant input values are integers (flowpaths/utils/weighttype.py)."""
+"""weight_type="auto" (the default): integer weights iff all relevant input values are integers, except in the models
+in which it always means float (flowpaths/utils/weighttype.py)."""
 import inspect
 import math
 from decimal import Decimal
@@ -108,6 +109,17 @@ MODELS = {
 CLASSES = sorted({model[0] for model in MODELS.values()} | {fp.MinGenSet, fp.MinErrorFlow, fp.SparseFlowDecomp}, key=lambda c: c.__name__)
 
 
+# The models in which "auto" means float also for integer input values
+FLOAT_CLASSES = {fp.kMinPathError, fp.kMinPathErrorCycles, fp.kLeastSquares, fp.kLeastSquaresCycles, fp.SparseFlowDecomp}
+
+
+def _on_integer_data(cls):
+    """The type that "auto" means for integer input values, and its reason."""
+    if cls in FLOAT_CLASSES:
+        return float, f"auto: all input values are integers, but the default of {cls.__name__} is float"
+    return int, "auto: all input values are integers"
+
+
 def _half(value):
     return value / 2
 
@@ -174,18 +186,19 @@ def test_every_model_with_a_weight_type_is_tested():
 def test_integral_inputs(name, solver):
     cls, graph, arguments = MODELS[name]
     options = {"solver_options": _solver_options(solver)}
-    explicit = cls(graph(int), **arguments, weight_type=int, **options)
-    _check(explicit, int, "given") if explicit.solve_statistics is not None else None
+    weight_type, reason = _on_integer_data(cls)
+    explicit = cls(graph(int), **arguments, weight_type=weight_type, **options)
     explicit.solve()
-    _check(explicit, int, "given")
+    _check(explicit, weight_type, "given")
     assert explicit.is_solved()
     for converter in CONVERTERS.values():
         model = cls(graph(converter), **arguments, **options)
+        assert model.weight_type is weight_type and model.weight_type_reason == reason
         model.solve()
-        _check(model, int, "auto: all input values are integers")
+        _check(model, weight_type, reason)
         assert model.is_solved() and model.is_valid_solution()
         assert model.get_objective_value() == pytest.approx(explicit.get_objective_value())
-        assert all(type(weight) is int for weight in model.get_solution()["weights"]), (converter, model.get_solution())
+        assert all(type(weight) is weight_type for weight in model.get_solution()["weights"]), (converter, model.get_solution())
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
@@ -209,6 +222,7 @@ def test_fractional_inputs(name, solver):
                                   if "elements_to_ignore" in inspect.signature(model[0].__init__).parameters])
 def test_ignored_fractional_element(name):
     cls, graph, arguments = MODELS[name]
+    weight_type, reason = _on_integer_data(cls)
     G = graph(int)
     if arguments.get("flow_attr_origin") == "node":
         element = "b"
@@ -217,16 +231,15 @@ def test_ignored_fractional_element(name):
         element = ("a", "b")
         G.edges[element].update(flow=1.5, lb=1.5, ub=1.7)
     if cls not in (fp.kFlowDecomp, fp.MinFlowDecomp, fp.kFlowDecompCycles, fp.MinFlowDecompCycles):
-        assert cls(G, **arguments).weight_type is float
+        _check(cls(G, **arguments), float, "auto: the value 1.5")
     model = cls(G, **arguments, elements_to_ignore=[element])
-    assert model.weight_type is int
     model.solve()
-    _check(model, int, "auto")
+    _check(model, weight_type, reason)
     assert model.is_solved() and model.is_valid_solution()
     if "error_scaling" in inspect.signature(cls.__init__).parameters:
         # factor 0: the element is ignored; other factors do not restrict the weights
-        assert cls(G, **arguments, error_scaling={element: 0}).weight_type is int
-        assert cls(graph(int), **arguments, error_scaling={element: 0.5}).weight_type is int
+        _check(cls(G, **arguments, error_scaling={element: 0}), weight_type, reason)
+        _check(cls(graph(int), **arguments, error_scaling={element: 0.5}), weight_type, reason)
 
 
 @pytest.mark.parametrize("cls", [fp.kFlowDecomp, fp.kMinPathError, fp.kLeastAbsErrors, fp.kLeastSquares])
@@ -234,8 +247,8 @@ def test_given_weights(cls):
     G = _edge_dag()
     # a decomposition of the flow: s-a-b-c-d-t 2, s-a-c-d-t 4, s-b-c-t 7
     model = cls(G, "flow", k=3, solution_weights_superset=[2.0, 4, 7, np.int64(1)])
-    assert model.weight_type is int
     model.solve()
+    _check(model, *_on_integer_data(cls))
     assert model.is_solved() and model.is_valid_solution()
     solution = model.get_solution()
     assert sorted(w for p, w in zip(solution["paths"], solution["weights"]) if len(p) > 1 and w > 0) == [2, 4, 7]
@@ -248,7 +261,7 @@ def test_given_weights(cls):
 def test_constraint_min_weight(name):
     cls, graph, arguments = MODELS[name]
     parameter = next(p for p in inspect.signature(cls.__init__).parameters if p.endswith("constraints_min_weight"))
-    assert cls(graph(int), **arguments, **{parameter: 2.0}).weight_type is int
+    _check(cls(graph(int), **arguments, **{parameter: 2.0}), *_on_integer_data(cls))
     _check(cls(graph(int), **arguments, **{parameter: 0.5}), float, "auto: the minimum weight 0.5")
 
 
@@ -263,7 +276,7 @@ def test_invalid_weight_type(name):
 def test_class_settings():
     # Every class states the type itself. To change the default of a model, change the line in its class and here.
     settings = {cls: vars(cls)["auto_weight_type_on_integer_data"] for cls in CLASSES}
-    assert settings == {cls: float if cls is fp.SparseFlowDecomp else int for cls in CLASSES}
+    assert settings == {cls: float if cls in FLOAT_CLASSES else int for cls in CLASSES}
 
 
 @pytest.mark.parametrize("name", MODELS)
@@ -298,6 +311,8 @@ def test_class_setting_in_num_paths_optimization(setting, monkeypatch):
     (fp.kLeastAbsErrors, {"stop_on_delta_rel": 0.05})])
 @pytest.mark.parametrize("convert, weight_type", [(int, int), (_half, float)])
 def test_num_paths_optimization(model_type, stop, convert, weight_type):
+    if convert is int:
+        weight_type = _on_integer_data(model_type)[0]
     model = fp.NumPathsOptimization(model_type=model_type, G=_edge_dag(convert), flow_attr="flow", **stop)
     explicit = fp.NumPathsOptimization(model_type=model_type, G=_edge_dag(convert), flow_attr="flow", weight_type=weight_type, **stop)
     assert model.solve() and explicit.solve()
@@ -400,13 +415,21 @@ def test_infeasible_with_integer_weights(solver):
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_larger_error_with_integer_weights(solver):
+def test_min_path_error_auto_is_float(solver):
     # One path, edge values 1 and 2: slack 1/2 with weight 3/2, slack 1 with integer weights
     G = nx.DiGraph()
     G.add_edge("s", "a", flow=1)
     G.add_edge("a", "t", flow=2)
     options = {"solver_options": _solver_options(solver)}
-    for weight_type, objective in (("auto", 1), (int, 1), (float, 0.5)):
+    for weight_type, objective in (("auto", 0.5), (int, 1), (float, 0.5)):
         model = fp.kMinPathError(G, "flow", k=1, weight_type=weight_type, **options)
         assert model.solve() and model.is_valid_solution()
         assert model.get_objective_value() == pytest.approx(objective)
+
+
+def test_min_path_error_path_length_factors():
+    # The path length factors need integer weights, so weight_type=int must be given
+    arguments = {"flow_attr": "flow", "k": 3, "path_length_ranges": [[0, 100]], "path_length_factors": [1]}
+    with pytest.raises(ValueError):
+        fp.kMinPathError(_edge_dag_errors(), **arguments)
+    assert fp.kMinPathError(_edge_dag_errors(), **arguments, weight_type=int).solve()

@@ -75,10 +75,10 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
   - Using additional start/end nodes with `flow_attr_origin='edge'` in cycle models (unsupported in some APIs).
   - A decomposition with subpath constraints that has no solution in integer weights: see the next question.
 
-## Why are the weights integers, and why is the error larger than before?
+## Why are the weights integers, and why is the optimum worse than before?
 
-- By default (`weight_type="auto"`), the models look for integer weights if all input values are integers (`5.0` is one too), and for real weights otherwise. Up to version 0.4.0, the default of most models was `weight_type=float`.
-- Integer weights are faster in Minimum Flow Decomposition and k-Least Absolute Errors, but the optimum can be worse: a larger error (typically in k-Minimum Path Error and k-Least Squares), or no solution (a flow decomposition with subpath constraints through edges of small flow value).
+- By default (`weight_type="auto"`), the models look for integer weights if all input values are integers (`5.0` is one too), and for real weights otherwise. In k-Minimum Path Error and k-Least Squares (also with cycles) they always look for real weights. Up to version 0.4.0, the default of most models was `weight_type=float`.
+- Integer weights are faster in Minimum Flow Decomposition and k-Least Absolute Errors, but the optimum can be worse: a larger error (mainly with constraints or cycles), more discordant nodes, or no solution (a flow decomposition with subpath constraints through edges of small flow value).
 - To get the previous behaviour, pass `weight_type=float`. The type used, and why, is in `model.solve_statistics["weight_type"]` and `["weight_type_reason"]`.
 - See “[Weight type](weight-type.md)”.
 

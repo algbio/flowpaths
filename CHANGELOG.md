@@ -8,20 +8,19 @@
   [Weight type](docs/weight-type.md). **To get the previous behaviour, pass `weight_type=float`.** In short:
   - The weights of the solutions are `int` instead of `float` if all flow values (that are not ignored), given weights
     and constraint minimum weights are integers. `5.0` and NumPy integers count as integers; the test is exact.
-  - **The optimum can be worse than before**: the error of `kMinPathError(Cycles)` and `kLeastSquares(Cycles)` is often
-    larger (the best weights are often fractional), the one of `kLeastAbsErrors(Cycles)` sometimes, mainly with
+  - **Not in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`: there `"auto"` always means `float`, as before**, since
+    integer weights are slower and give a larger error (measurements in the page above).
+  - **The optimum can be worse than before**: the error of `kLeastAbsErrors(Cycles)` is sometimes larger, mainly with
     constraints or cycles, and `kMinDiscordantNodes(Cycles)` can have more discordant nodes.
   - **A flow decomposition with subpath constraints can become infeasible**: a path covering a constraint has weight at
     least 1 instead of 0.0001. The error message then suggests `weight_type=float`.
   - `MinPathsMinDiscordantNodes(Cycles)`: with the default `round_flow_values_to_int=True`, the weights are always
     integers, and multiples of `flow_values_divisor`.
   - `kInexactFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles` (default `int` before): real weights if some
-    value is fractional. For the inexact models this can give fewer paths, but is slower; pass `weight_type=int` for the
+    value is fractional. For the inexact models this can give fewer paths, but can be slower; pass `weight_type=int` for the
     previous behaviour.
   - `MinErrorFlow`: the corrected flow is integral for integer values (the minimum error does not change).
     `MinGenSet`: an integer generating set for integer numbers, which can be larger.
-  - Integer weights are faster for minimum flow decomposition and least absolute errors, but slower for `kMinPathError` and
-    `kLeastSquares` (measurements in the page above).
   - `SparseFlowDecomp`: `"auto"` always means `float`, as before.
   - The class attribute `auto_weight_type_on_integer_data` of every model says what `"auto"` means for integer data.
 - `solve_statistics` has the new keys `weight_type` (`"int"` or `"float"`, the type used) and `weight_type_reason`, from

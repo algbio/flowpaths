@@ -4,19 +4,19 @@ The decomposition models have a parameter `weight_type`, the type of the weights
 
 | `weight_type` | The weights are |
 |---|---|
-| `"auto"` (default) | integers if all input values are integers, and real numbers otherwise |
+| `"auto"` (default) | integers if all input values are integers, and real numbers otherwise; always real numbers in [*k*-Minimum Path Error](k-min-path-error.md) and [*k*-Least Squares](k-least-squares.md) (also with cycles) |
 | `int` | integers |
 | `float` | real numbers |
 
 !!! warning "Changed after version 0.4.0"
 
-    Before, the default was `float` in most models, and `int` in `MinFlowDecompCycles`, `kInexactFlowDecomp` and `MinInexactFlowDecomp`. **With integer input values, most models now return integer weights by default, and their optimal value can be worse than with real weights** (see [below](#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for the previous behaviour.
+    Before, the default was `float` in most models, and `int` in `MinFlowDecompCycles`, `kInexactFlowDecomp` and `MinInexactFlowDecomp`. **With integer input values, the models for flow decomposition, least absolute errors and discordant nodes now return integer weights by default, and their optimal value can be worse than with real weights** (see [below](#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for the previous behaviour. Nothing changes in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`.
 
 ```python
 import flowpaths as fp
 
-model = fp.kMinPathError(graph, flow_attr="flow", k=3)                    # integer weights iff the flow values are integers
-model = fp.kMinPathError(graph, flow_attr="flow", k=3, weight_type=float) # real weights
+model = fp.kLeastAbsErrors(graph, flow_attr="flow", k=3)                    # integer weights iff the flow values are integers
+model = fp.kLeastAbsErrors(graph, flow_attr="flow", k=3, weight_type=float) # real weights
 
 model.weight_type                             # the type used: int or float, never "auto"
 model.solve_statistics["weight_type"]         # its name: "int" or "float"
@@ -47,20 +47,22 @@ A value of 0 is an integer. If no value counts (all elements are ignored), the t
 
 ## 2. The models
 
-The rule is the same in all models, with these remarks:
+In `kMinPathError`, `kMinPathErrorCycles`, `kLeastSquares` and `kLeastSquaresCycles`, `"auto"` always means `float`, also for integer input values: there, integer weights are slower and give a larger error (see [the measurements](#3-when-integer-weights-change-the-answer)). Pass `weight_type=int` if you need integer weights, for example with `path_length_factors` in `kMinPathError`, or with the CP-SAT solver (in versions of flowpaths that support it), which has only integer variables.
+
+The rule is the same in all other models, with these remarks:
 
 - **Models that call other models** decide once and pass the type on: `MinFlowDecomp` to its `kFlowDecomp` models and to its weakly connected components, for example. In [NumPathsOptimization](numpathsoptimization.md) the type is the same for every number of paths, since the rule depends only on the input values.
 - **[MinPathsMinDiscordantNodes](min-paths-min-discordant-nodes.md) and its version with cycles** first divide the flow values by `flow_values_divisor` and round them (`round_flow_values_to_int=True`, the default). The rule sees the values after this step, so by default the weights are always integers, *before* they are multiplied by the divisor again. With a divisor $d$ the returned weights are thus multiples of $d$.
 - **[MinErrorFlow](minimum-error-flow.md)**: the type of the corrected flow values. For integer input values the minimum error is the same for both types, because some optimal flow is integral. So the corrected flow is integral, and a model decomposing it also uses integer weights. (With `few_flow_values_epsilon`, the number of distinct flow values can be larger with integers.)
 - **[MinGenSet](minimum-generating-set.md)**: the type of the generating set. The numbers, the total and the numbers of the partition constraints count.
-- **[SparseFlowDecomp](sparse-least-squares.md)** is the exception: `"auto"` always means `float`. It is a numerical method, and its integer weights are its real weights rounded, which only increases the error. Pass `weight_type=int` to round them.
+- **[SparseFlowDecomp](sparse-least-squares.md)** is also an exception: `"auto"` always means `float`. It is a numerical method, and its integer weights are its real weights rounded, which only increases the error. Pass `weight_type=int` to round them.
 
 ## 3. When integer weights change the answer
 
 Integer weights are a restriction, so the optimum can only get worse. How often this happens depends on the model:
 
-- **[Minimum Path Error](k-min-path-error.md): often.** Already with one path and two edges of values 1 and 2, the best weight is 1.5, with slack 0.5, and with integer weights the slack is 1. With integer weights the *slacks* are integers too, also when the errors are multiplied by fractional error scaling factors.
-- **[Least Squares](k-least-squares.md): almost always**, since the best weights are averages.
+- **[Minimum Path Error](k-min-path-error.md): often** (so `"auto"` means `float`). Already with one path and two edges of values 1 and 2, the best weight is 1.5, with slack 0.5, and with integer weights the slack is 1. With integer weights the *slacks* are integers too, also when the errors are multiplied by fractional error scaling factors.
+- **[Least Squares](k-least-squares.md): almost always** (so `"auto"` means `float`), since the best weights are averages.
 - **[Least Absolute Errors](k-least-absolute-errors.md): rarely**, and in our tests only with constraints (below) or cycles.
 - **[Minimum Discordant Nodes](k-min-discordant-nodes.md): sometimes**, for small flow values: the interval $[0.9 \cdot 4, 1.1 \cdot 4]$ contains only the integer 4.
 - **[Minimum Flow Decomposition](minimum-flow-decomposition.md) without constraints: we know of no example.** An integer flow always has a decomposition into paths with integer weights, but we have no proof that the minimum number of paths is the same for both types.
@@ -78,7 +80,7 @@ The table compares both types on graphs from RNA data and simulations with integ
 | | Gurobi | 40 | 38 / 37 | 0.84 | 30 of 35 (median 1.23%, at most 6.5%) |
 | *k*-Least Squares | Gurobi | 30 | 27 / 23 | 0.71 | 17 of 22 (median 0.20%, at most 12.0%) |
 
-So for *k*-Minimum Path Error and *k*-Least Squares, consider `weight_type=float` unless you need integer weights.
+This is why `"auto"` means `float` in *k*-Minimum Path Error and *k*-Least Squares. We did not measure the speed of the models for graphs with cycles, discordant nodes, inexact flows and Minimum Error Flow; they follow the general rule, except the versions of these two models with cycles.
 
 !!! tip "Which type should I use?"
 
@@ -88,11 +90,11 @@ So for *k*-Minimum Path Error and *k*-Least Squares, consider `weight_type=float
 
 If some value is fractional, `"auto"` means `float`. For most models this was already the default. It is new for:
 
-- **[kInexactFlowDecomp](k-inexact-flow-decomposition.md) and [MinInexactFlowDecomp](minimum-inexact-flow-decomposition.md)**: with fractional interval ends, for example $[0.9 f, 1.1 f]$, the weights are now real numbers. This allows more solutions (an interval such as $[1.2, 1.8]$ contains no integer), so fewer paths can suffice, but the models are slower, because the optimizations for integer weights do not apply. For integer weights, pass `weight_type=int`: an interval $[\ell, u]$ is then replaced by $[\lceil \ell \rceil, \lfloor u \rfloor]$, as before.
+- **[kInexactFlowDecomp](k-inexact-flow-decomposition.md) and [MinInexactFlowDecomp](minimum-inexact-flow-decomposition.md)**: with fractional interval ends, for example $[0.9 f, 1.1 f]$, the weights are now real numbers. This allows more solutions (an interval such as $[1.2, 1.8]$ contains no integer), so fewer paths can suffice, but the models can be slower, because the optimizations for integer weights do not apply. For integer weights, pass `weight_type=int`: an interval $[\ell, u]$ is then replaced by $[\lceil \ell \rceil, \lfloor u \rfloor]$, as before.
 - **[MinFlowDecompCycles](minimum-flow-decomposition-cycles.md)**: a fractional flow has no decomposition into integer weights, so it could not be solved with the previous default `int`. See also [walks with float weights](solver-options-optimizations.md#3-walks-with-float-weights-graphs-with-cycles).
 
 ## 5. Developers
 
 The rule is implemented once, in `flowpaths/utils/weighttype.py`. A model calls `resolve_weight_type()` in its constructor, before anything depends on the type, and stores the result: `self.weight_type` is always `int` or `float`.
 
-Every model states in its class attribute `auto_weight_type_on_integer_data` what `"auto"` means for integer input values: `int`, or `float`, with which `"auto"` always means `float` in this model (so far only in `SparseFlowDecomp`).
+Every model states in its class attribute `auto_weight_type_on_integer_data` what `"auto"` means for integer input values: `int`, or `float`, with which `"auto"` always means `float` in this model (as in `kMinPathError`, `kLeastSquares`, their versions with cycles, and `SparseFlowDecomp`).
