@@ -374,7 +374,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             self.edge_indexes,
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub for (u, v, i) in self.edge_indexes},
+            ub={(u, v, i): self._flow_interval_bound((u, v), self.edge_upper_bounds_model[(u, v)] * self.path_weights_ub)
+                for (u, v, i) in self.edge_indexes},
             var_type="integer" if self.weight_type == int else "continuous",
         )
         self.path_weights_vars = self.solver.add_variables(
@@ -404,7 +405,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             name_prefix="ee",
             lb=0,
             ub={
-                representative: max(f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v)
+                representative: self._flow_interval_error_ub(representative, f_u_v, max(
+                    f_u_v, self.k * self.edge_upper_bounds_model[model_edge] * self.path_weights_ub - f_u_v))
                 for (model_edge, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self._integer_edge_errors() else "continuous",

@@ -108,6 +108,11 @@ OPTIMIZATION_OPTIONS = {
     # kLeastAbsErrors, kLeastSquares and their versions with cycles (flowpaths/utils/objectivebound.py)
     "optimize_with_objective_bound_trusted_edges",
     "objective_bound_heuristics",
+    # the same models: what all flows of cost at most the upper bound have in common (flowpaths/utils/flowtrust.py)
+    "optimize_with_flow_trusted_edges",
+    "optimize_with_flow_intervals",
+    "optimize_with_nearest_flow_certificate",
+    "flow_trust_time_limit",
     # kLeastAbsErrors, kLeastSquares, kMinPathError on DAGs: zero-error certificate on exact flows (utils/exactflow.py)
     "optimize_with_exact_flow_certificate",
     "exact_flow_mfd_time_limit",

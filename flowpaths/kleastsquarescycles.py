@@ -459,6 +459,21 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 raise ValueError(f"objective_upper_bound = {self.objective_upper_bound} is smaller than the minimum possible error of edge ({u},{v}), so it is smaller than the optimum.")
         return lo, hi
 
+    def _get_residual_breakpoints(self, u, v, residual_range) -> list:
+        """The breakpoints of the piecewise-linear approximation of the square of the residual of edge (u, v)."""
+        spec = self.least_squares_breakpoints
+        if isinstance(spec, dict):
+            spec = spec.get((u, v), None)
+        return lsutils.residual_breakpoints(
+            flow=self.G[u][v][self.flow_attr],
+            lo=residual_range[0],
+            hi=residual_range[1],
+            spec=spec,
+            min_step=lsutils.geometric_min_step(self.weight_type, self.max_flow_value),
+            integer_lattice=self.weight_type == int,
+            caller=__name__,
+        )
+
     def _encode_leastsquares_decomposition(self):
 
         # Upper bound on the explained flow phi_e: k products, each (walk weight) x (multiplicity of e) (C6)
@@ -468,7 +483,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             [(u, v, i) for (u, v) in self.edge_indexes_basic for i in range(self.k)],
             name_prefix="pi",
             lb=0,
-            ub={(u, v, i): self.edge_upper_bounds[(u, v)] * self.w_max
+            ub={(u, v, i): self._flow_interval_bound((u, v), self.edge_upper_bounds[(u, v)] * self.w_max)
                 for (u, v) in self.edge_indexes_basic for i in range(self.k)},
             var_type="integer" if self.weight_type == int else "continuous",
         )
@@ -503,8 +518,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._model_residual_vars = self.solver.add_variables(
             self.edge_indexes_basic,
             name_prefix="res",
-            lb={edge: residual_ranges[edge][0] for edge in self.edge_indexes_basic},
-            ub={edge: residual_ranges[edge][1] for edge in self.edge_indexes_basic},
+            lb={edge: self._flow_interval_residual_range(edge, residual_ranges[edge])[0] for edge in self.edge_indexes_basic},
+            ub={edge: self._flow_interval_residual_range(edge, residual_ranges[edge])[1] for edge in self.edge_indexes_basic},
             var_type="continuous",
         )
         for (u, v) in self.edge_indexes_basic:
@@ -527,21 +542,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             ub=float("inf"),
             var_type="continuous",
         )
-        min_step = lsutils.geometric_min_step(self.weight_type, self.max_flow_value)
         num_tangents = 0
         for (u, v) in self.edge_indexes_basic:
-            spec = self.least_squares_breakpoints
-            if isinstance(spec, dict):
-                spec = spec.get((u, v), None)
-            breakpoints = lsutils.residual_breakpoints(
-                flow=self.G[u][v][self.flow_attr],
-                lo=residual_ranges[(u, v)][0],
-                hi=residual_ranges[(u, v)][1],
-                spec=spec,
-                min_step=min_step,
-                integer_lattice=self.weight_type == int,
-                caller=__name__,
-            )
+            breakpoints = self._get_residual_breakpoints(u, v, residual_ranges[(u, v)])
             num_tangents += self.solver.add_square_outer_approximation_constraints(
                 x=self._model_residual_vars[(u, v)],
                 t=self._model_squared_residual_vars[(u, v)],

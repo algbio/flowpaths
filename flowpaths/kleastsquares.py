@@ -31,8 +31,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
-    # (see _init_sparse_upper_bound()). None (default): on with HiGHS, off with the other solvers (with Gurobi it was
-    # faster on average but slower on many instances)
+    # (see _init_sparse_upper_bound()). None (default): all uses with HiGHS; with the other solvers only the use
+    # "objective_bound", and only together with the flow-trusted edges (see flowpaths/utils/flowtrust.py): the smaller upper bound
+    # trusts many more edges, while without them it was faster on average but slower on many instances
     optimize_with_sparse_upper_bound = None
     sparse_upper_bound_default_solvers = ("highs",)
     sparse_upper_bound_uses = ("objective_bound", "given_weights_safety", "mip_start", "cutoff", "final_solution")
@@ -493,6 +494,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # Adds to the trusted edges those forced by the objective upper bounds of the heuristics; for the exact model it also
         # bounds the residuals (see utils/objectivebound.py). Before the safety optimizations and the residuals are encoded
         self._apply_least_squares_objective_bound()
+        if self._try_nearest_flow_certificate():
+            self.solve_statistics["approximate"] = False
+            return
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -519,8 +523,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # ------------------------------------------------------------------ sparse upper bound
     def _init_sparse_upper_bound(self, solver_options=None):
         """
-        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `None` (default: all uses with HiGHS, none
-        with the other solvers, see `sparse_upper_bound_default_solvers`), `True` (all uses), `False`, or a
+        Reads the optimization option `"optimize_with_sparse_upper_bound"`: `None` (default: all uses with HiGHS (see
+        `sparse_upper_bound_default_solvers`); with the other solvers `"objective_bound"` if `optimize_with_flow_trusted_edges`
+        is on, and none otherwise), `True` (all uses), `False`, or a
         list of uses among `sparse_upper_bound_uses`. The bound U is the least-squares objective of a feasible solution
         built from the output of SparseFlowDecomp (see `flowpaths/utils/sparseupperbound.py`); no bound is used if no
         such solution is obtained. Its uses, all valid for the exact model (U >= OPT) and for the piecewise-linear
@@ -553,6 +558,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if option is None:
             external_solver = (solver_options or {}).get("external_solver", sw.SolverWrapper.external_solver)
             option = external_solver in kLeastSquares.sparse_upper_bound_default_solvers
+            if not option and self.optimization_options.get("optimize_with_flow_trusted_edges", type(self).optimize_with_flow_trusted_edges) \
+                    and self.optimization_options.get("optimize_with_objective_bound_trusted_edges", type(self).optimize_with_objective_bound_trusted_edges):
+                option = ("objective_bound",)
         if isinstance(option, bool):
             uses = kLeastSquares.sparse_upper_bound_default_uses if option else ()
         elif isinstance(option, (list, tuple, set, frozenset)) and all(use in kLeastSquares.sparse_upper_bound_uses for use in option):
@@ -871,6 +879,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                     weight_var=self.path_weights_vars[(i)],
                     weight_ub=self.w_max,
                     name=f"10_u={u}_v={v}_i={i}",
+                    product_ub=self._flow_interval_product_ub((u, v), self.w_max),
                 )
 
         # The explained flow of (u,v) is the sum of the weights of the paths that go through it (pi variables)
@@ -918,11 +927,13 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         representatives = [representative for (_, representative, _) in self._residual_groups]
         residual_ranges = {(u, v): self._get_residual_range(u, v) for (u, v) in representatives}
 
+        # (the intervals of the flow trust are tighter bounds, but the breakpoints do not depend on them)
+        bounds = {edge: self._flow_interval_residual_range(edge, residual_ranges[edge]) for edge in representatives}
         self._model_residual_vars = self.solver.add_variables(
             representatives,
             name_prefix="res",
-            lb={edge: residual_ranges[edge][0] for edge in representatives},
-            ub={edge: residual_ranges[edge][1] for edge in representatives},
+            lb={edge: bounds[edge][0] for edge in representatives},
+            ub={edge: bounds[edge][1] for edge in representatives},
             var_type="continuous",
         )
 
