@@ -33,8 +33,10 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The product flow conservation rows are valid inequalities here too (exact). Default rule
     # (_product_flow_conservation_default): on iff at least this many of the k paths have no safe list fixed to them
     product_flow_conservation_min_free_paths = 2
-    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights
+    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
+    # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
+    weight_order_rules_default_solvers = ("highs", "gurobi")
 
     def __init__(
         self,

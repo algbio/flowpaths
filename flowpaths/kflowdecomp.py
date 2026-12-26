@@ -19,8 +19,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     optimize_with_flow_safe_paths = True
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
-    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights
+    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
+    # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
+    weight_order_rules_default_solvers = ("highs", "gurobi")
 
     def __init__(
         self,
