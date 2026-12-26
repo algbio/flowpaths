@@ -24,6 +24,8 @@
   or ends (2 walks instead of 1); it also raised a `ValueError` if walks can start (end) only in additional starts (ends),
   and did not try more walks than edges, which many incompatible subset constraints can need. The width of a
   graph with cycles and subset constraints (and so the default `k` of the models with `k=None`) uses `MinPathCoverCycles`.
+- `MinSetCover.is_solved()` and `check_is_solved()` raised an `AttributeError` after an infeasible or stopped `solve()`;
+  `MinPathsMinDiscordantNodes.is_solved()` did before `solve()` if a subsequence constraint cannot be on a path.
 
 ## 0.4.0 (2026-12-21)
 

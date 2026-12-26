@@ -129,7 +129,9 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             graph=G,
             constraints=self._model_init_kwargs["subsequence_constraints"],
         ):
+            # (the constructor of the parent class, which defines the solution status, is not called)
             self._constraint_reachability_infeasible = True
+            self._is_solved = False
             return
 
         # The closure of the subsequence constraints, and the removal of the implied ones (exact; see
