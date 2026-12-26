@@ -649,6 +649,12 @@ class ModelGivenWeightsSafety:
         self.solution_value = solution_value
         self.solver_options = {key: value for key, value in (solver_options or {}).items()
                                if key not in ("time_limit", "objective_cutoff")}
+        if cpsatbackend.is_cpsat(self.solver_options):
+            # R_agg is a set of integer flows with one coupling budget: CP-SAT needs the full linear relaxation there
+            # (with its default level 1, many group tests ran until the time limit; see
+            # docs/solver-options-optimizations.md)
+            self.solver_options["cpsat_params"] = {
+                "linearization_level": 2, **(self.solver_options.get("cpsat_params") or {})}
         self.time_limit = float(time_limit)
 
         self.st_edges = list(D.edges())

@@ -48,7 +48,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # MFD-with-given-weights model gives a decomposition with U paths, which the loop accepts at k = U (see
     # _solve_with_mfdw). None: applied iff the weights are integers, there are no subpath constraints, the flow values
     # are integers, and the greedy decomposition does not already meet the lower bound; True: also with float weights
-    # (if the flow values are integers); False: never. mfdw_time_limit: seconds for MFDW (within the time limit).
+    # (if the flow values are integers); False: never. With CP-SAT, None is False. mfdw_time_limit: seconds for MFDW
+    # (within the time limit).
     optimize_with_mfdw = None
     mfdw_time_limit = 10
     # The catfish heuristic (Shao and Kingsford, TCBB 2019; our Python version, flowpaths/utils/catfishheuristic.py)
@@ -1058,6 +1059,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             return decide("off: subpath constraints")
         if option is None and self.weight_type is not int:
             return decide("off: weight_type is not int")
+        if option is None and cpsatbackend.is_cpsat(self.solver_options):
+            # CP-SAT is slow on this minimization over integer flows: it often used the whole mfdw_time_limit, while the
+            # models of the loop are fast (see docs/solver-options-optimizations.md, Section 1.1)
+            return decide("off: default with CP-SAT")
         flows = mfdbounds.get_constrained_flows(stdag.stDAG(self.G), self.flow_attr, self.edges_to_ignore)
         if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
             return decide("off: non-integer flow values")

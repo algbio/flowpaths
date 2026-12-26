@@ -1035,7 +1035,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     def _product_flow_conservation_default(self) -> tuple:
         # The default of optimize_with_product_flow_conservation (see flowpaths/utils/productflowconservation.py): on
         # only if k > width, the width of the edges that the paths must cover (not ignored, non-zero flow; without the
-        # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off.
+        # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off, except with
+        # CP-SAT (see docs/solver-options-optimizations.md, Section 1.1).
+        if cpsatbackend.is_cpsat(self.solver_options):
+            return True, "kMinPathError: on with CP-SAT"
         width = self.G.get_width(edges_to_ignore=list(self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr)))
         on = self.original_k > width
         return on, f"kMinPathError: k = {self.original_k} {'>' if on else '<='} width = {width}"
