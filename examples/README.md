@@ -70,6 +70,7 @@ These examples work with directed acyclic graphs (DAGs) and decompose flows into
 - [**min_flow_decomp.py**](min_flow_decomp.py) - Basic usage of the Minimum Flow Decomposition solver to find the minimum number of weighted paths
 - [**min_flow_decomp_automatic.py**](min_flow_decomp_automatic.py) - Using `NumPathsOptimization` to automatically find the minimum number of paths needed
 - [**min_flow_decomp_subpaths.py**](min_flow_decomp_subpaths.py) - Setting subpath constraints to require certain edges appear in the solution
+- [**min_flow_decomp_safe_paths.py**](min_flow_decomp_safe_paths.py) - Computing the safe paths: the maximal paths that appear in every minimum flow decomposition
 - [**mfd_demo.py**](mfd_demo.py) - Comprehensive demo showing various optimization options for MFD with file input
 - [**inexact_flow_solver.py**](inexact_flow_solver.py) - Inexact flow decomposition (an interval [lb, ub] on every edge) with `kInexactFlowDecomp` and `MinInexactFlowDecomp`
 

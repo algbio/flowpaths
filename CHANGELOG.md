@@ -32,6 +32,13 @@
 - `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
   piecewise-linear approximation), and `solve_statistics["approximate"]` is `False`.
 
+### New features
+- New class `MinFlowDecompSafePaths`: all maximal *safe paths* of the minimum flow decompositions of a DAG, i.e. the paths
+  contained in some path of every decomposition into the minimum number of paths (or into at most a given `k` paths), as
+  defined by Dias et al. (Bioinformatics 2023), with int or float weights, subpath constraints, flow values on nodes and
+  ignored edges. On a time limit it returns only the paths proven to be safe. See
+  [its page](docs/minimum-flow-decomposition-safe-paths.md).
+
 ### New optimizations
 - Flow trust (`kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`; exact, on by default):
   the flow explained by an optimal solution is at most as far from the flow values as the best known solution (U). What all these
