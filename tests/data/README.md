@@ -1,0 +1,1 @@
+- `Mouse.PacBio_reads_5_perwidth.flow_corrected.grp.gz`: splice graphs of mouse PacBio reads, the first 5 graphs of every width. From `Mouse.PacBio_reads.grp.gz` of the [Zenodo dataset](https://doi.org/10.5281/zenodo.13987687) by Andrey Prjibelski ([arXiv:2411.03871](https://doi.org/10.48550/arXiv.2411.03871)), with the flow values corrected by `MinErrorFlow`.

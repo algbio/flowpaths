@@ -45,5 +45,6 @@ tests/cyclic_graphs/gt5.kmer27.(630000.660000).V111.E154.mincyc100.graph.pdf
 .coverage
 WARP.md
 
-# Benchmark results
-benchmarks/results/
+# Drawings of the examples
+examples/*_sankey.html
+least-abs_errors_cycles_example.pdf
