@@ -596,7 +596,8 @@ class ObjectiveBoundTrustedEdgesMixin:
     optimize_with_flow_trusted_edges = True
     optimize_with_flow_intervals = True
     optimize_with_flow_safe_paths = True
-    optimize_with_nearest_flow_certificate = True
+    # None: as optimize_with_exact_flow_certificate, the special case of distance 0 (the caller wants the (M)ILP if that is False)
+    optimize_with_nearest_flow_certificate = None
     # Time limit of each of its steps (at most 5% of the time limit of the model)
     flow_trust_time_limit = 2.0
 
@@ -850,13 +851,22 @@ class ObjectiveBoundTrustedEdgesMixin:
     # ------------------------------------------------------------------ flow trust (see utils/flowtrust.py)
     def _init_flow_trust_options(self):
         cls = ObjectiveBoundTrustedEdgesMixin
+        self.optimize_with_flow_trusted_edges = self.optimization_options.get(
+            "optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
+        self.optimize_with_flow_safe_paths = self.optimization_options.get(
+            "optimize_with_flow_safe_paths", cls.optimize_with_flow_safe_paths)
+        self.optimize_with_flow_intervals = self.optimization_options.get(
+            "optimize_with_flow_intervals", cls.optimize_with_flow_intervals)
+        self.optimize_with_nearest_flow_certificate = self.optimization_options.get(
+            "optimize_with_nearest_flow_certificate", cls.optimize_with_nearest_flow_certificate)
+        if self.optimize_with_nearest_flow_certificate is None:
+            self.optimize_with_nearest_flow_certificate = bool(getattr(self, "optimize_with_exact_flow_certificate", True))
         for name in ("optimize_with_flow_trusted_edges", "optimize_with_flow_intervals", "optimize_with_flow_safe_paths",
                      "optimize_with_nearest_flow_certificate"):
-            value = self.optimization_options.get(name, getattr(cls, name))
+            value = getattr(self, name)
             if not isinstance(value, bool):
                 logger.error(f"{__name__}: {name} must be True or False, not {value!r}")
                 raise ValueError(f"{name} must be True or False, not {value!r}")
-            setattr(self, name, value)
         value = self.optimization_options.get("flow_trust_time_limit", cls.flow_trust_time_limit)
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
             logger.error(f"{__name__}: flow_trust_time_limit must be a non-negative number, not {value!r}")
@@ -1345,10 +1355,12 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
 
     def _flow_trust_limit(self, upper_bound: float) -> float:
         # The cost of the best heuristic solution with the tangents can be smaller than with the squares, and is an upper bound on the
-        # optimum of the model with the tangents
+        # optimum of the model with the tangents, if the solution is feasible: a bound given by the user also bounds the residuals of the
+        # model, which hold for the solutions of (true) objective at most this bound
         costs = getattr(self, "_flow_trust_tangent_costs", None) if self._get_flow_trust_analysis() is not None else None
         solution, weights = self._objective_bound_heuristic_solution, self._objective_bound_heuristic_weights
-        if costs is not None and solution is not None and weights and len(weights) == len(solution[1]):
+        if costs is not None and solution is not None and weights and len(weights) == len(solution[1]) \
+                and (self.objective_upper_bound is None or solution[0] <= self.objective_upper_bound):
             explained, used = defaultdict(int), set()
             for walk, weight in zip(solution[1], weights):
                 for e, multiplicity in walk_edge_counts(self.G, walk).items():
@@ -1662,9 +1674,8 @@ class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
                   if e in self.flow_intervals and self.flow_intervals[e][1] is not None}
         deleted = {e for e, bound in bounds.items() if bound == 0}
         if len(deleted) == 0 or any_source_sink_walk_without(self.G, deleted):
-            self.solve_statistics["flow_interval_multiplicities"] = (
-                sum(math.log2(bound + 1) for bound in self.edge_upper_bounds.values()),
-                sum(math.log2(bounds.get(e, bound) + 1) for e, bound in self.edge_upper_bounds.items()))
+            self.solve_statistics["flow_interval_multiplicities"] = sum(
+                bound < self.edge_upper_bounds[e] for e, bound in bounds.items())
             self.edge_upper_bounds.update(bounds)
 
     def _objective_bound_reachable(self, node) -> set:

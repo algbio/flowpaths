@@ -71,11 +71,14 @@ def assert_bounds_fit_32_bits(model):
 
 @pytest.mark.parametrize("case", ["dag", "cycles_028"])
 def test_pwl_model_column_bounds_fit_32_bits(case):
+    # (the intervals of the flow trust would make the residual ranges small)
+    options = {"optimize_with_flow_intervals": False}
     if case == "dag":
-        m = fp.kLeastSquares(large_flow_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=highs_options())
+        m = fp.kLeastSquares(large_flow_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=highs_options(),
+                             optimization_options=options)
     else:
         m = fp.kLeastSquaresCycles(graph_028(), flow_attr="flow", k=5, weight_type=int, subset_constraints=CONSTRAINTS_028,
-                                   solver_options=highs_options())
+                                   solver_options=highs_options(), optimization_options=options)
     assert m.solve_statistics["least_squares_method"] == "pwl"
     assert_bounds_fit_32_bits(m)
 

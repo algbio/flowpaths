@@ -1,6 +1,7 @@
 """
 Flow trust: what every optimal solution of an error model must do, read off the flows of cost at most U
-(options `optimize_with_flow_trusted_edges` and `optimize_with_flow_trust_deletion` of
+(options `optimize_with_flow_trusted_edges`, `optimize_with_flow_safe_paths`, `optimize_with_flow_intervals` and
+`optimize_with_nearest_flow_certificate` of
 [k-Least Absolute Errors](k-least-absolute-errors.md), [k-Least Squares](k-least-squares.md) and their versions with cycles).
 
 **Relaxation.** The flow $x$ explained by $k$ weighted paths (walks) is a non-negative flow of the graph $G$ (conserved at every
@@ -11,9 +12,11 @@ flow of every optimal solution is in $F(U)$ = the set of the flows (integral, if
 $\\sum_e \\psi_e(x_e) \\leq U$. Therefore, for every edge $e$:
 
 - *trusted edge*: if $x_e > 0$ for all $x \\in F(U)$, then every optimal solution uses $e$ with a path of positive weight;
-- *deleted edge* (integer weights): if $x_e < 1$ for all $x \\in F(U)$, then no path of positive weight of an optimal
-  solution uses $e$;
-- *interval*: the explained flow of $e$ is in $[\\min x_e, \\max x_e]$ over $F(U)$.
+- *safe path* (acyclic graphs): the excess of a path $P$ is the flow of its first edge minus the flow leaving $P$ at its internal
+  nodes. A flow of positive excess on $P$ has $P$ in some path of every decomposition. So if the excess is positive for
+  all $x \\in F(U)$, then $P$ is contained in a path of positive weight of every optimal solution;
+- *interval*: the explained flow of $e$ is in $[\\min x_e, \\max x_e]$ over $F(U)$;
+- *certificate*: if $U = \\min_x \\sum_e \\psi_e(x_e)$ over all flows, then a solution of objective $U$ is optimal, for every $k$.
 
 Neither $k$ nor the constraints of the model are used: they only remove solutions.
 
@@ -22,13 +25,16 @@ the residual network. For an edge $e = (u, v)$ with $x_e > 0$, the cheapest flow
 the flow of $e$, by shortest paths from $u$ to $v$ in the residual network without $e$. The lengths $d_1 \\leq d_2 \\leq \\dots$ of the
 successive shortest paths do not decrease, so after re-routing a part of the flow, (cost so far) + (rest) $\\cdot d_i$ is a lower
 bound of the final cost: usually the first path already exceeds the budget $U$ and proves that $e$ is trusted, and
-Dijkstra's algorithm can stop as soon as its radius exceeds the budget. Adding flow to $e$ (deletion, upper end of the
-interval) is symmetric, with shortest paths from $v$ to $u$.
+Dijkstra's algorithm can stop as soon as its radius exceeds the budget. Adding flow to $e$ (upper end of the interval) is
+symmetric, with shortest paths from $v$ to $u$. For a path $P$, the condition excess$(P) \\leq 0$ is moved to the cost with a
+penalty $p \\geq 0$, which again gives a convex minimum-cost flow, whose minimum is a lower bound for every $p$ (see
+`NearestFlow.path_is_safe()`).
 
 **Numerical safety.** All computations are on Python integers: the flow values, scaling factors and breakpoints are finite
 floating-point numbers, thus rationals whose denominator is a power of two, and are multiplied by a common denominator. The
-minimum cost, the distances and the comparisons with $U$ are exact, no solver is called, and no edge can be trusted because of
-rounding. Only $U$ itself is computed in floating point; it is enlarged by a relative slack before the comparison (see
+minimum cost, the distances and the comparisons with $U$ are exact, and no edge can be trusted because of rounding. (HiGHS is
+called only for a start of the nearest flow of functions with many breakpoints; the result is exact from any start.) Only $U$
+itself is computed in floating point; it is enlarged by a relative slack before the comparison (see
 `objectivebound.objective_upper_bound_with_slack`).
 
 **Time.** Every answer is proven separately, so the computation can stop at any time (`deadline`): the edges already decided stay valid.
@@ -809,17 +815,22 @@ def square_analysis(edges, source, sink, flows: dict, factors: dict, integer: bo
     for integer weights). The pieces are first fine around the flow values. After a first nearest flow, they are also fine around the
     flow of every edge in it, since the flows of interest are near it.
     """
-    start_time = time.perf_counter()
+    deadline = time.perf_counter() + time_limit
     edges = list(edges)
     max_value = 2 * math.ceil(max(flows.values(), default=0)) + 2
     use_chords = integer and all(_exact(f).denominator == 1 for f in flows.values())
     square = square_at_integers if use_chords else square_with_tangents
-    first = FlowTrust(edges, source, sink,
-                      {e: square(f, factors.get(e, 1), [f], SQUARE_RATIOS[0], max_value) for e, f in flows.items()}, integer, time_limit)
-    costs = {e: square(f, factors.get(e, 1), [f, min(max_value, first.flow_value(e))], SQUARE_RATIOS[1], max_value)
-             for e, f in flows.items()}
-    remaining = time_limit - (time.perf_counter() - start_time)
+
+    def analysis(centers, ratio):
+        costs = {}
+        for e, f in flows.items():
+            if time.perf_counter() > deadline:
+                raise OutOfTime
+            costs[e] = square(f, factors.get(e, 1), centers(e, f), ratio, max_value)
+        return FlowTrust(edges, source, sink, costs, integer, deadline - time.perf_counter())
+
+    first = analysis(lambda e, f: [f], SQUARE_RATIOS[0])
     try:
-        return FlowTrust(edges, source, sink, costs, integer, remaining)
+        return analysis(lambda e, f: [f, min(max_value, first.flow_value(e))], SQUARE_RATIOS[1])
     except OutOfTime:
         return first

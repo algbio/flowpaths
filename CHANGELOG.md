@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased
+
+### New optimizations
+- Flow trust (`kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles`, `kLeastSquaresCycles`; on by default, exact):
+  the flow explained by an optimal solution is at most as far from the flow values as the best known solution (U). What all these
+  flows have in common holds in every optimal solution: edges that they all use (`optimize_with_flow_trusted_edges`),
+  paths of positive excess in all of them (`optimize_with_flow_safe_paths`, DAGs), and bounds on the flow of every edge
+  (`optimize_with_flow_intervals`). If U is the distance to the nearest flow, the heuristic solution is returned as
+  optimal, without an (M)ILP (`optimize_with_nearest_flow_certificate`, DAGs). It takes milliseconds, with exact
+  arithmetic. See [Solver options and optimizations](docs/solver-options-optimizations.md), Section 2.5j.
+
+### Changes in behaviour
+- `optimize_with_given_weights_safety = None`: the rule "at most half of the edges are trusted" now counts the edges trusted
+  by the flow trust, so this optimization runs on fewer instances.
+- `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
+  trusted edges only.
+- `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
+  piecewise-linear approximation), and `solve_statistics["approximate"]` is `False`.
+
 ## 0.4.0 (2026-12-21)
 
 ### Changes in behaviour

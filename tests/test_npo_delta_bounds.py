@@ -117,8 +117,9 @@ def test_same_k_on_exact_flows_with_the_certificate(solver, seed):
 @pytest.mark.parametrize("seed", range(4))
 def test_same_k_cycles(solver, seed):
     G, truth = random_noisy_dag(seed + 500)
-    exact = run_npo(G, solver, False, 0.1, None, float, model_type=fp.kLeastAbsErrorsCycles)
-    bounded = run_npo(G, solver, True, 0.1, None, float, model_type=fp.kLeastAbsErrorsCycles)
+    # (not 0.1: for seed 0 the objectives 10 and 9 at k = 3 and 4 differ by exactly 10%, so rounding would decide)
+    exact = run_npo(G, solver, False, 0.12, None, float, model_type=fp.kLeastAbsErrorsCycles)
+    bounded = run_npo(G, solver, True, 0.12, None, float, model_type=fp.kLeastAbsErrorsCycles)
     assert bounded.solve_statistics["delta_bounds"]["enabled"]
     assert exact.is_solved() == bounded.is_solved()
     if exact.is_solved():
