@@ -185,14 +185,14 @@ class GraphContraction:
                 edge: model_edge for model_edge, terms in self._terms.items() for edge in terms}
         return self._terms_model_edge_of.get(original_edge)
 
-    def get_edge_length(self, model_edge, length_attr: str = None):
+    def get_edge_length(self, model_edge, length_attr: str = None, number=lambda value: value):
         """
         The length of the model edge: the sum of the lengths (attribute `length_attr`, 1 if missing) of the original
-        edges of its expansion.
+        edges of its expansion, each converted by `number` (that of the solver, see `SolverWrapper.number`).
         """
         if self.is_identity:
-            return self.original.edges[model_edge].get(length_attr, 1)
-        return sum(self.original.edges[edge].get(length_attr, 1) for edge in self._expansions[model_edge])
+            return number(self.original.edges[model_edge].get(length_attr, 1))
+        return sum(number(self.original.edges[edge].get(length_attr, 1)) for edge in self._expansions[model_edge])
 
     def map_trusted_edges(self, edges):
         """
@@ -223,12 +223,13 @@ class GraphContraction:
                 model_edges.append(model_edge)
         return model_edges
 
-    def map_edge_multiset(self, edges: list, length_attr: str = None) -> list:
+    def map_edge_multiset(self, edges: list, length_attr: str = None, number=lambda value: value) -> list:
         """
         Maps a list of original edges (for example, a subpath or subset constraint) to a list of triples
         `(model edge, count, length)`, one per model edge containing some of them (in order of first appearance),
         where `count` is the number of original edges in the list (with repetitions) contained in the model edge, and
-        `length` is the sum of their lengths (attribute `length_attr`, 1 if missing).
+        `length` is the sum of their lengths (attribute `length_attr`, 1 if missing), each converted by `number` (that
+        of the solver, see `SolverWrapper.number`).
 
         A path (walk) uses all these original edges if and only if it uses the model edge, so a coverage constraint
         on the original edges becomes a constraint on the model edges with coefficients `count` (or `length`).
@@ -243,7 +244,7 @@ class GraphContraction:
                 utils.logger.error(f"{__name__}: The edge {edge} is not contained in a unique contracted edge.")
                 raise ValueError(f"The edge {edge} is not contained in a unique contracted edge.")
             count, length = triples.get(model_edge, (0, 0))
-            triples[model_edge] = (count + 1, length + self.original.edges[edge].get(length_attr, 1))
+            triples[model_edge] = (count + 1, length + number(self.original.edges[edge].get(length_attr, 1)))
         return [(model_edge, count, length) for model_edge, (count, length) in triples.items()]
 
     def expand_path(self, nodes: list) -> list:

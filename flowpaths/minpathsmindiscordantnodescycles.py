@@ -8,6 +8,7 @@ import flowpaths.minpathcovercycles as minpathcovercycles
 import flowpaths.nodeexpandeddigraph as nedg
 import flowpaths.numpathsoptimization as numpathsoptimization
 import flowpaths.utils as utils
+from flowpaths.utils import cpsatbackend
 
 
 class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization):

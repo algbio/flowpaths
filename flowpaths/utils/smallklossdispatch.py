@@ -67,6 +67,8 @@ class InfeasibleSolver(exactflow.CertifiedSolver):
     def get_model_status(self, raw=False):
         if raw and self.external_solver == "gurobi":
             return 3
+        if raw and self.external_solver == "cpsat":
+            return "INFEASIBLE"
         return "kInfeasible"
 
     def has_feasible_solution(self):

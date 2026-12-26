@@ -192,7 +192,9 @@ class ProductFlowConservationMixin:
                 aux = self.solver.add_variables(
                     missing, name_prefix=f"pfc_{tag}_aux", lb=0,
                     ub={(u, v, i): fam.value_ubs[i] * self._product_multiplicity_ub(u, v) for (u, v, i) in missing},
-                    var_type="continuous")
+                    var_type="continuous",
+                    # aux = value * edge variable in every solution. With CP-SAT, the value variables are integers
+                    implied_integer=True)
                 for (u, v, i) in missing:
                     self._encode_weight_product(u, v, i, product_var=aux[(u, v, i)], weight_var=fam.values[i],
                                                 weight_ub=fam.value_ubs[i], name=f"pfc_{tag}_aux_u={u}_v={v}_i={i}",

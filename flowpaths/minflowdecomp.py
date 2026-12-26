@@ -18,6 +18,7 @@ from flowpaths.utils import fdscheuristic
 from flowpaths.utils import affinemfd
 from flowpaths.utils import splitcutscan
 from flowpaths.utils import junctionrefinement
+from flowpaths.utils import cpsatbackend
 import copy
 import math
 
@@ -312,6 +313,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         
         self.flow_attr = flow_attr
         self.weight_type = weight_type
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.subpath_constraints_min_weight = subpath_constraints_min_weight

@@ -6,6 +6,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import cpsatbackend
 import copy
 import numpy as np
 import time
@@ -265,6 +266,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         self.k = k
@@ -423,6 +425,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             lb=0,
             ub={(u, v, i): self.edge_upper_bounds_model[(u, v)] * self.w_max for (u, v, i) in self.edge_indexes},
             var_type="continuous",
+            # gamma = multiplicity * slack in every solution, and with integer weights the slacks are integer variables
+            implied_integer=self.weight_type == int,
         )
                 
         for u, v in self.G_model.edges():
