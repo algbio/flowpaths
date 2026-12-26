@@ -326,11 +326,20 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 utils.logger.info(f"{__name__}: time limit reached, not computing the min gen set lower bound")
                 return None
 
+        # A walk of weight w uses an edge of flow f at most f / w times: at most f times with integer weights; with float
+        # weights, the bound of the kFlowDecompCycles models (whose walks the generating set must not exclude)
+        max_multiplicity = max(self.get_walk_multiplicity_bounds(
+            {"max": self.w_max},
+            weight_type=self.weight_type,
+            min_weight=self.get_walk_multiplicity_min_weight(
+                self.G, self.flow_attr, self.edges_to_ignore, self.optimization_options, self.solver_options),
+        ).values())
+
         self._mingenset_model = mgs.MinGenSet(
             numbers = all_weights, 
             total = source_flow, 
             weight_type = self.weight_type,
-            max_multiplicity=self.w_max,
+            max_multiplicity=max_multiplicity,
             lowerbound = current_lowerbound_k,
             remove_complement_values=True,
             remove_sums_of_two=True,

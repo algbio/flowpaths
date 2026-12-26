@@ -12,6 +12,12 @@
   `MinSetCover` could leave a chosen subset out of the cover for the same reason (0.9999999 was not equal to 1).
   `MinPathsMinDiscordantNodes` with `weight_type=int` and `round_flow_values_to_int=False` truncated the fractional flow
   value of an isolated node, and could report this node as discordant.
+- `MinGenSet` with `max_multiplicity > 1`: the default `remove_complement_values=True` removed numbers that must still be
+  generated, so the generating set could be too small. Complements are now removed only if `max_multiplicity` is 1.
+  `MinFlowDecompCycles` uses `max_multiplicity > 1` for its lower bound (`use_min_gen_set_lowerbound=True`, off by
+  default); with fewer numbers this bound was weaker, but valid. With `weight_type=float`, however, the bound could exceed
+  the minimum number of walks, so that a decomposition with too many walks could be returned, and a maximum flow value
+  below 1 raised a `ValueError`. `MinFlowDecomp` was not affected.
 
 ## 0.4.0 (2026-12-21)
 

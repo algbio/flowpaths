@@ -63,8 +63,11 @@ class MinGenSet():
         - `remove_complement_values` : bool
 
             If `True`, if `a` contains both `x` and `total - x`, it keeps only the smallest of them. Default is `True`.
-            This is always correct to do. If say the generating set is $g_1, g_2, g_3, g_4$, with $g_1 + g_2 + g_3 + g_4 = total$.
+            This is always correct to do if `max_multiplicity` is 1. If say the generating set is $g_1, g_2, g_3, g_4$, with $g_1 + g_2 + g_3 + g_4 = total$.
             If $x = g_1 + g_3$, then $total - x = g_2 + g_4$. So $total - x$ is expressed as a sum of values in the generating set.
+
+            If `max_multiplicity > 1`, this does not hold (with total 11, the set $\{1, 10\}$ generates $2 = 1 + 1$, but not $11 - 2 = 9$),
+            so the complements are kept, also if this is `True`.
         
         - `remove_sums_of_two` : bool
 
@@ -134,7 +137,8 @@ class MinGenSet():
         if remove_complement_values:
             elements_to_remove = set()
             for val in self.numbers:
-                if total - val in self.numbers and total - val > val:
+                # The complement of a number is generated too only if no element is used more than once
+                if self.max_multiplicity == 1 and total - val in self.numbers and total - val > val:
                     elements_to_remove.add(total - val)
                 if val == total or val == 0:
                     elements_to_remove.add(val)
