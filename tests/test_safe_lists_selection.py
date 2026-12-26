@@ -410,7 +410,7 @@ def test_defaults_per_model():
     for model in [fp.kLeastSquares(G, flow_attr="flow", k=k), fp.kPathCover(G, k=k)]:
         assert model.safe_lists_selection == "antichain"
         assert "safe_lists_selection_incompatible_lex" not in model.solve_statistics["optimizations_applied"]
-    m = fp.MinFlowDecomp(G, flow_attr="flow", optimization_options=no_greedy)
+    m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=float, optimization_options=no_greedy)
     m.solve()
     assert m.solve_statistics["safe_lists_selection"] == "default of kFlowDecomp: incompatible_lex"
     # walks: MinFlowDecompCycles passes incompatible_lex to its kFlowDecompCycles models; the others keep antichain

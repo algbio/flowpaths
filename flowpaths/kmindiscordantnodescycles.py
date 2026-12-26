@@ -7,16 +7,21 @@ import networkx as nx
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.nodeexpandeddigraph as nedg
 import flowpaths.stdigraph as stdigraph
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 
 
 class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         k: int,
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         discordance_tolerance: float = 0.1,
         subsequence_constraints: list = [],
         subsequence_constraints_min_weight: float = None,
@@ -48,9 +53,10 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
             The number of walks to decompose in.
 
-        - `weight_type: int | float`, optional
+        - `weight_type : type | str`, optional
 
-            The type of the weights (`int` or `float`). Default is `float`.
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
         - `subsequence_constraints: list`, optional
 
@@ -83,7 +89,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         ------
         - `ValueError`
 
-            - If `weight_type` is not `int` or `float`.
+            - If `weight_type` is not `int`, `float` or `"auto"`.
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
         """
@@ -111,6 +117,9 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         # Nodes/edges are required to be covered, so all expanded-graph edges are safe to trust.
         self.trusted_edges_for_safety = self.G_internal.edges()
 
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subsequence_constraints_min_weight,
+            model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -143,7 +152,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.solve_time_start = time.perf_counter()
 
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety)

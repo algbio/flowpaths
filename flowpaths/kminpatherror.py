@@ -2,6 +2,7 @@ import math
 import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
@@ -17,13 +18,17 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
+    # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
+    auto_weight_type_on_integer_data = float
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         k: int = None,
         flow_attr_origin: str = "edge",
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
@@ -77,9 +82,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type: int | float`, optional
-            
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
+            all input values are integers: integer weights are slower here, and can increase the minimum error. See
+            [weight type](weight-type.md).
 
          - `subpath_constraints: list`, optional
             
@@ -184,7 +191,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         ----------
         - `ValueError`
             
-            - If `weight_type` is not int or float.
+            - If `weight_type` is not int, float or `"auto"`.
             - If some edge does not have the flow attribute specified as `flow_attr`.
             - If `path_length_factors` is not empty and `weight_type` is float.
             - If the number of path length ranges is not equal to the number of error scale factors.
@@ -287,6 +294,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 utils.logger.error(f"{__name__}: Error scaling factor for {key} must be between 0 and 1.")
                 raise ValueError(f"Error scaling factor for {key} must be between 0 and 1.")
 
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, given_weights=solution_weights_superset,
+            min_weight=subpath_constraints_min_weight, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -353,7 +363,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
 
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore

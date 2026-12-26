@@ -2,6 +2,7 @@ import math
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
@@ -16,13 +17,17 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
+    # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
+    auto_weight_type_on_integer_data = float
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         k: int = None,
         flow_attr_origin: str = "edge",
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
         subset_constraints_min_weight: float = None,
@@ -66,9 +71,11 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type: int | float`, optional
-            
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
+            all input values are integers: integer weights are slower here, and can increase the minimum error. See
+            [weight type](weight-type.md).
 
          - `subset_constraints: list`, optional
             
@@ -147,7 +154,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         ------
         - `ValueError`
             
-            - If `weight_type` is not `int` or `float`.
+            - If `weight_type` is not `int`, `float` or `"auto"`.
             - If the edge error scaling factor is not in [0,1].
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
@@ -264,6 +271,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                 utils.logger.error(f"{__name__}: Error scaling factor for {key} must be between 0 and 1.")
                 raise ValueError(f"Error scaling factor for {key} must be between 0 and 1.")
 
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subset_constraints_min_weight,
+            model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -302,7 +312,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.solve_time_start = time.perf_counter()
 
         if trusted_edges_for_safety_percentile is not None:

@@ -1,14 +1,20 @@
 import flowpaths.utils.solverwrapper as sw
+from flowpaths.utils import weighttype
+from flowpaths.utils import nativenumbers
 import flowpaths.utils as utils
 import time
 from typing import Union, Type, Optional
 
 class MinGenSet():
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
             self, 
             numbers: list,
             total: Union[int, float],
-            weight_type: Type[Union[int, float]] = float,
+            weight_type: Type[Union[int, float]] | str = "auto",
             max_multiplicity: int = 1,
             lowerbound: int = 1,
             partition_constraints: Optional[list] = None,
@@ -39,7 +45,9 @@ class MinGenSet():
             
         - `weight_type` : type
 
-            The type of the numbers in `generating_set`. Default is `float`. The other option is `int`.
+            The type of the numbers in `generating_set`: `int`, `float`, or `"auto"` (the default), which means `int` if `a`,
+            `total` and the numbers in `partition_constraints` are integers (also as floats, such as `5.0`), and `float`
+            otherwise. An integer generating set can need more elements. See [weight type](weight-type.md).
 
         - `max_multiplicity` : int
 
@@ -87,11 +95,17 @@ class MinGenSet():
             Dictionary with the solver options. Default is `{}`. See [solver options documentation](solver-options-optimizations.md).
         """
         
-        self.numbers = list(numbers) # Make a copy of the list
+        # Make a copy of the list (with Python numbers, since the solver wrappers do not handle all NumPy numbers)
+        self.numbers = [nativenumbers.native_scalar(number) for number in numbers]
+        total = nativenumbers.native_scalar(total)
         utils.logger.debug(f"{__name__}: Initial numbers: {self.numbers}")
         self.initial_numbers = numbers
         self.total = total
         utils.logger.debug(f"{__name__}: Generating set sum = {self.total}")
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, model=self,
+            values=[total, *self.numbers, *(number for constraint in (partition_constraints or [])
+                                            if isinstance(constraint, list) for number in constraint)])
         self.weight_type = weight_type
         self.max_multiplicity = max_multiplicity
         if self.max_multiplicity < 1:
@@ -106,7 +120,7 @@ class MinGenSet():
         self._is_solved = False
         self._solution = None
         self.solver = None
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.solver_options = solver_options
 
         if self.weight_type not in [int, float]:
@@ -347,6 +361,7 @@ class MinGenSet():
             if remaining_time <= 0:
                 utils.logger.info(f"{__name__}: time limit reached before trying {k} elements")
                 self.solve_statistics = {
+                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
                     "solve_time": time.perf_counter() - start_time,
                     "status": "kTimeLimit",
                 }
@@ -362,6 +377,7 @@ class MinGenSet():
                     round(genset_sol[i]) if self.weight_type == int else float(genset_sol[i]) for i in range(k))
                 self._is_solved = True
                 self.solve_statistics = {
+                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
                     "solve_time": time.perf_counter() - start_time,
                     "num_elements": k,
                     "status": self.solver.get_model_status(),
@@ -369,6 +385,7 @@ class MinGenSet():
                 return True
             else:
                 self.solve_statistics = {
+                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
                     "solve_time": time.perf_counter() - start_time,
                     "status": self.solver.get_model_status(),
                 }

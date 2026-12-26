@@ -6,6 +6,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
@@ -146,12 +147,16 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # Keys of optimization_options that refer to the whole graph: if one of them is given, the graph is not split
     _keys_preventing_component_split = ("external_solution_paths", "external_safe_paths", "trusted_edges_for_safety", "lowerbound_k")
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         flow_attr_origin: str = "edge",
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
@@ -183,9 +188,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type : type`, optional
-            
-            The type of weights (`int` or `float`). Default is `float`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
         - `subpath_constraints : list`, optional
             
@@ -250,7 +256,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         ------
         `ValueError`
 
-        - If `weight_type` is not `int` or `float`.
+        - If `weight_type` is not `int`, `float` or `"auto"`.
         - If some edge does not have the flow attribute specified as `flow_attr`.
         - If the graph does not satisfy flow conservation on nodes different from source or sink.
         - If the graph contains edges with negative (<0) flow values.
@@ -311,6 +317,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.edges_to_ignore = edges_to_ignore_internal
         
         self.flow_attr = flow_attr
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subpath_constraints_min_weight,
+            model=self)
         self.weight_type = weight_type
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -322,7 +331,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -441,6 +450,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         stats["mfd_upperbound_k"] = upper
         stats["optimizations_applied"] = applied
         stats["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
+        # (of this model: its kFlowDecomp models get the resolved type)
+        stats.update(weighttype.statistics(self.weight_type, self.weight_type_reason))
 
     def _solve_search(self) -> bool:
         """The body of `solve()`: the methods in their order, then the loop over k."""

@@ -82,16 +82,16 @@ def test_pfc_invariance(seed, extra):
         vals = []
         for opts in [{**extra, **OFF}, {**extra, **ON}]:
             if noise_model == "klae":
-                m = fp.kLeastAbsErrors(G, flow_attr="flow", k=k, subpath_constraints=constraints, optimization_options=opts,
+                m = fp.kLeastAbsErrors(G, flow_attr="flow", weight_type=float, k=k, subpath_constraints=constraints, optimization_options=opts,
                                        solver_options=SOLVER_OPTIONS)
             elif noise_model == "kmpe":
-                m = fp.kMinPathError(G, flow_attr="flow", k=k, subpath_constraints=constraints, optimization_options=opts,
+                m = fp.kMinPathError(G, flow_attr="flow", weight_type=float, k=k, subpath_constraints=constraints, optimization_options=opts,
                                      solver_options=SOLVER_OPTIONS)
             elif noise_model == "kfd":
-                m = fp.kFlowDecomp(G, flow_attr="flow", k=k + 1, subpath_constraints=constraints,
+                m = fp.kFlowDecomp(G, flow_attr="flow", weight_type=float, k=k + 1, subpath_constraints=constraints,
                                    optimization_options={**opts, "optimize_with_greedy": False}, solver_options=SOLVER_OPTIONS)
             else:
-                m = fp.MinFlowDecomp(G, flow_attr="flow", subpath_constraints=constraints,
+                m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=float, subpath_constraints=constraints,
                                      optimization_options={**opts, "optimize_with_greedy": False}, solver_options=SOLVER_OPTIONS)
             vals.append(objective(m))
             if opts.get("optimize_with_product_flow_conservation") and noise_model != "mfd":
@@ -112,9 +112,9 @@ def test_pfc_ignored_edges(seed):
 
 
 DAG_MODELS = {
-    "klae": (lambda G, k, c, o, so: fp.kLeastAbsErrors(G, flow_attr="flow", k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights"}),
-    "kmpe": (lambda G, k, c, o, so: fp.kMinPathError(G, flow_attr="flow", k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights", "slacks"}),
-    "kls": (lambda G, k, c, o, so: fp.kLeastSquares(G, flow_attr="flow", k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights"}),
+    "klae": (lambda G, k, c, o, so: fp.kLeastAbsErrors(G, flow_attr="flow", weight_type=float, k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights"}),
+    "kmpe": (lambda G, k, c, o, so: fp.kMinPathError(G, flow_attr="flow", weight_type=float, k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights", "slacks"}),
+    "kls": (lambda G, k, c, o, so: fp.kLeastSquares(G, flow_attr="flow", weight_type=float, k=k, subpath_constraints=c, optimization_options=o, solver_options=so), {"weights"}),
     "kmdn": (lambda G, k, c, o, so: fp.kMinDiscordantNodes(G, flow_attr="flow", k=k, weight_type=int, subsequence_constraints=[[e[0] for e in cc] + [cc[-1][1]] for cc in c], optimization_options=o, solver_options=so), {"weights"}),
 }
 
@@ -204,7 +204,7 @@ def test_pfc_empty_paths_allowed(seed):
     # With allow_empty_paths, an empty path may keep a positive weight: the source row is <=, never ==
     G, _ = planted_dag(500 + seed, noise=True)
     k = max(2, G.number_of_edges() // 3)
-    vals = _optima(lambda o: fp.kLeastAbsErrors(G, flow_attr="flow", k=k, optimization_options={**o, "allow_empty_paths": True},
+    vals = _optima(lambda o: fp.kLeastAbsErrors(G, flow_attr="flow", k=k, weight_type=float, optimization_options={**o, "allow_empty_paths": True},
                                                 solver_options=SOLVER_OPTIONS), {"weights"})
     assert vals[0] == vals[1] == vals[2]
 
@@ -317,10 +317,10 @@ def test_pfc_default_rule(solver):
     C, _ = planted_cyclic(601, noise=True)
     CE, _ = planted_cyclic(600, noise=False)
     default_on = [
-        fp.kLeastAbsErrors(G, flow_attr="flow", k=2, solver_options=so),
-        fp.kLeastSquares(G, flow_attr="flow", k=2, solver_options=so),
-        fp.kLeastAbsErrorsCycles(C, flow_attr="flow", k=2, solver_options=so),
-        fp.kLeastSquaresCycles(C, flow_attr="flow", k=2, solver_options=so),
+        fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=float, solver_options=so),
+        fp.kLeastSquares(G, flow_attr="flow", k=2, weight_type=float, solver_options=so),
+        fp.kLeastAbsErrorsCycles(C, flow_attr="flow", k=2, weight_type=float, solver_options=so),
+        fp.kLeastSquaresCycles(C, flow_attr="flow", k=2, weight_type=float, solver_options=so),
     ]
     default_off = [
         fp.kFlowDecomp(E, flow_attr="flow", k=4, optimization_options={"optimize_with_greedy": False}, solver_options=so),
@@ -347,7 +347,7 @@ def test_pfc_default_rule(solver):
     assert not _applied(fp.kLeastSquaresCycles(C, flow_attr="flow", k=2, optimization_options=OFF, solver_options=so))
     assert _applied(fp.kFlowDecompCycles(CE, flow_attr="flow", k=3, optimization_options=ON, solver_options=so))
     assert _applied(fp.kMinDiscordantNodes(_node_flows(G), flow_attr="flow", k=2, weight_type=int, optimization_options=ON, solver_options=so))
-    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, optimization_options=ON, solver_options=so)
+    m = fp.kLeastAbsErrors(G, flow_attr="flow", k=2, weight_type=float, optimization_options=ON, solver_options=so)
     assert _applied(m) and m.solve_statistics["product_flow_conservation"] == "given: on"
 
 
@@ -385,9 +385,9 @@ def test_pfc_rows(solver):
     # The rows of every family: one per internal node and layer, and one for the edges out of the source per layer
     G, _ = planted_dag(3, noise=True)
     C, _ = planted_cyclic(602, noise=True)
-    for m, families in [(fp.kMinPathError(G, flow_attr="flow", k=3, optimization_options=ON, solver_options=_so(solver)), ["weights", "slacks"]),
-                        (fp.kLeastAbsErrors(G, flow_attr="flow", k=2, optimization_options=ON, solver_options=_so(solver)), ["weights"]),
-                        (fp.kMinPathErrorCycles(C, flow_attr="flow", k=2, optimization_options=ON, solver_options=_so(solver)), ["weights", "slacks"])]:
+    for m, families in [(fp.kMinPathError(G, flow_attr="flow", weight_type=float, k=3, optimization_options=ON, solver_options=_so(solver)), ["weights", "slacks"]),
+                        (fp.kLeastAbsErrors(G, flow_attr="flow", weight_type=float, k=2, optimization_options=ON, solver_options=_so(solver)), ["weights"]),
+                        (fp.kMinPathErrorCycles(C, flow_attr="flow", weight_type=float, k=2, optimization_options=ON, solver_options=_so(solver)), ["weights", "slacks"])]:
         m.solve()
         names = _row_names(m)
         for fam in families:
@@ -396,7 +396,7 @@ def test_pfc_rows(solver):
                 for v in m.G_model.nodes():
                     if v not in (m.G_model.source, m.G_model.sink):
                         assert f"pfc_{fam}_v={v}_i={i}" in names, (type(m).__name__, fam, v, i)
-        m = type(m)(G if not isinstance(m, fp.kMinPathErrorCycles) else C, flow_attr="flow", k=2, optimization_options=OFF,
+        m = type(m)(G if not isinstance(m, fp.kMinPathErrorCycles) else C, flow_attr="flow", weight_type=float, k=2, optimization_options=OFF,
                     solver_options=_so(solver))
         m.solve()
         assert not any(n.startswith("pfc_") for n in _row_names(m))

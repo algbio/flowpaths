@@ -65,6 +65,9 @@ flowchart LR
     linkStyle 9,10,11 stroke:blue,stroke-width:3;
 ```
 
+!!! warning "Integer weights by default"
+    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, for example if a decomposition with [subpath constraints](subpath-constraints.md) is infeasible with integer weights.
+
 ## 2. Solving the problem
 
 We create the graph as a [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html). In real project, you will likely have a method that transforms your graph to a DiGraph. We also give an attribute `flow` for every edge storing its flow value.

@@ -1,5 +1,6 @@
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.stdag as stdag
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
@@ -9,12 +10,16 @@ import math
 import time
 
 class MinErrorFlow():
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
             self, 
             G: nx.DiGraph,
             flow_attr: str,
             flow_attr_origin: str = "edge",
-            weight_type: type = float,
+            weight_type: type | str = "auto",
             sparsity_lambda: float = 0,
             few_flow_values_epsilon: float = None,
             elements_to_ignore: list = [],
@@ -47,9 +52,11 @@ class MinErrorFlow():
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type: type`, optional
+        - `weight_type : type | str`, optional
 
-            The type of the weights of the edges. It can be either `int` or `float`. Default is `float`.
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md). For integer
+            input values, both types have the same minimum error (some optimal flow is integral).
 
         - `sparsity_lambda: float`, optional
 
@@ -156,6 +163,8 @@ class MinErrorFlow():
                 raise ValueError(f"Error scaling factor for {key} must be between 0 and 1.")
 
         self.flow_attr = flow_attr
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -181,7 +190,7 @@ class MinErrorFlow():
         self._is_solved = None
         # Whether the solution is that of the second model (few_flow_values_epsilon), see get_solution
         self._few_flow_values_solved = False
-        self.solve_statistics = dict()
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
 
         self.edge_vars = {}
         self.edge_error_vars = {}

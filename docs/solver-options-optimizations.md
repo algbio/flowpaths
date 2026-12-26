@@ -611,8 +611,8 @@ optimal solutions.) The exception is `kMinPathErrorCycles` with an error scaling
 walk whose slack is only a little larger than its scaled weight can need arbitrarily many traversals, and such solutions
 are found only within the bounds.
 
-**Float weights (the default).** A walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives bounds at least as large as with integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.
+**Float weights (`weight_type=float`, or `"auto"` with fractional input values).** A walk of weight `w` traverses an edge at most (flow value) / `w` times, so these bounds are divided by the smallest walk weight considered: by default, the minimum between 1 and the smallest positive flow value of an edge that is not ignored. On integer-valued flows this gives bounds at least as large as with integer weights, and on fractional flows the bounds do not depend on the scale of the flow values. If you expect walks of smaller weight to traverse cycles many times, set this value with the optimization option `"walk_multiplicity_min_weight"` (float > 0); smaller values give larger models.
 
-In `kMinPathErrorCycles` with float weights the slacks can also be arbitrarily small, so that more traversals can always
+In `kMinPathErrorCycles` with float weights (its default) the slacks can also be arbitrarily small, so that more traversals can always
 give a smaller objective value. There the bounds are part of the definition of the problem: they are the largest flow
 value reachable from and to the edge, divided by the smallest walk weight considered.

@@ -51,6 +51,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -80,6 +81,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -110,6 +112,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -138,6 +141,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -169,6 +173,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -192,6 +197,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -227,6 +233,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             subpath_constraints=subpath_constraints,
             optimization_options=optimization_options
         )
@@ -251,6 +258,7 @@ class TestOptimizationTracking:
         mfd = fp.MinFlowDecomp(
             test_graph,
             flow_attr="flow",
+            weight_type=float,
             optimization_options=optimization_options
         )
         mfd.solve()
@@ -336,6 +344,7 @@ class TestOptimizationTracking:
             mfd = fp.MinFlowDecomp(
                 test_graph,
                 flow_attr="flow",
+                weight_type=float,
                 optimization_options=opts
             )
             mfd.solve()

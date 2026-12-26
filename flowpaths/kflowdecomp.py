@@ -4,6 +4,7 @@ import flowpaths.stdag as stdag
 import flowpaths.utils.graphutils as gu
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.utils.safetyflowdecomp as sfd
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
@@ -18,13 +19,17 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         k: int,
         flow_attr_origin: str = "edge",
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         subpath_constraints: list = [],
         subpath_constraints_coverage: float = 1.0,
         subpath_constraints_coverage_length: float = None,
@@ -59,9 +64,10 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type : type`, optional
-            
-            The type of weights (`int` or `float`). Default is `float`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
         - `subpath_constraints : list`, optional
             
@@ -122,7 +128,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         Raises
         ----------
-        - ValueError: If `weight_type` is not int or float.
+        - ValueError: If `weight_type` is not int, float or `"auto"`.
         - ValueError: If some edge does not have the flow attribute specified as `flow_attr`.
         - ValueError: If the graph does not satisfy flow conservation on nodes different from source or sink.
         - ValueError: If the graph contains edges with negative (<0) flow values.
@@ -165,6 +171,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.subpath_constraints = subpath_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
 
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, given_weights=solution_weights_superset,
+            min_weight=subpath_constraints_min_weight, model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -202,7 +211,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._solution = None
         self._lowerbound_k = None
         
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.optimization_options = dict(optimization_options or {})
 
         greedy_solution_paths = None
@@ -473,6 +482,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             # then we add arbitrary paths (i.e. we repeat the first path) with 0 weights to reach self.k paths.
             paths += [paths[0] for _ in range(self.k - len(paths))]
             weights += [0 for _ in range(self.k - len(weights))]
+            # (the bottlenecks have the type of the flow values, e.g. 5.0 with integer weights)
+            weights = [round(weight) if self.weight_type == int else float(weight) for weight in weights]
             # self._solution = {
             #     "paths": paths,
             #     "weights": weights,
@@ -489,7 +500,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                     "weights": weights,
                 }
             self.set_solved()
-            self.solve_statistics = {}
+            self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
             self.solve_statistics["greedy_solve_time"] = time.perf_counter() - start_time
             return True
 

@@ -24,7 +24,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 - The models expose the function `get_solution()`, which returns a dict:
   - `paths` (or `walks` for cycle models): list of s–t node lists.
-  - `weights`: list of non-negative numbers, one per path/walk.
+  - `weights`: list of non-negative numbers, one per path/walk (integers if all input values are integers, see “[Weight type](weight-type.md)”).
 - Example: `{ 'paths': [['s','b','t'], ['s','a','t']], 'weights': [5, 2] }`.
 
 ## Can I use weights/flows on nodes instead of edges?
@@ -73,6 +73,14 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
   - Time limit too low. Increase `solver_options["time_limit"]`.
   - Infeasible model (e.g., flow not conserved for MFD on DAGs; incompatible constraints). Check `get_model_status()` and input assumptions.
   - Using additional start/end nodes with `flow_attr_origin='edge'` in cycle models (unsupported in some APIs).
+  - A decomposition with subpath constraints that has no solution in integer weights: see the next question.
+
+## Why are the weights integers, and why is the optimum worse than before?
+
+- By default (`weight_type="auto"`), the models look for integer weights if all input values are integers (`5.0` is one too), and for real weights otherwise. In k-Minimum Path Error and k-Least Squares (also with cycles) they always look for real weights. Up to version 0.4.0, the default of most models was `weight_type=float`.
+- Integer weights are faster in Minimum Flow Decomposition and k-Least Absolute Errors, but the optimum can be worse: a larger error (mainly with constraints or cycles), more discordant nodes, or no solution (a flow decomposition with subpath constraints through edges of small flow value).
+- To get the previous behaviour, pass `weight_type=float`. The type used, and why, is in `model.solve_statistics["weight_type"]` and `["weight_type_reason"]`.
+- See “[Weight type](weight-type.md)”.
 
 ## What about graphs with cycles?
 

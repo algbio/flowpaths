@@ -1,6 +1,7 @@
 import networkx as nx
 import flowpaths.stdigraph as stdigraph
 import flowpaths.abstractwalkmodeldigraph as walkmodel
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
@@ -10,13 +11,17 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         k: int,
         flow_attr_origin: str = "edge",
-        weight_type: type = float,
+        weight_type: type | str = "auto",
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
         subset_constraints_min_weight: float = None,
@@ -51,9 +56,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type: int | float`, optional
-            
-            The type of the weights and slacks (`int` or `float`). Default is `float`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
          - `subset_constraints: list`, optional
             
@@ -99,7 +105,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         ------
         - `ValueError`
             
-            - If `weight_type` is not `int` or `float`.
+            - If `weight_type` is not `int`, `float` or `"auto"`.
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
             - ValueError: If `flow_attr_origin` is not `node` or `edge`.
@@ -144,6 +150,9 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints = subset_constraints_internal
         self.edges_to_ignore = self.G.source_sink_edges.union(edges_to_ignore_internal)
         
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subset_constraints_min_weight,
+            model=self)
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
@@ -177,7 +186,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.solve_time_start = time.perf_counter()
         
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore)

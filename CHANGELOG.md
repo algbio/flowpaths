@@ -3,6 +3,28 @@
 ## Unreleased
 
 ### Changes in behaviour
+- **`weight_type="auto"` is the new default: integer weights for integer input values, real weights otherwise.** Before,
+  the default was `float` in most models. The rule, the exceptions and its effects are in
+  [Weight type](docs/weight-type.md). **To get the previous behaviour, pass `weight_type=float`.** In short:
+  - The weights of the solutions are `int` instead of `float` if all flow values (that are not ignored), given weights
+    and constraint minimum weights are integers. `5.0` and NumPy integers count as integers; the test is exact.
+  - **Not in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`: there `"auto"` always means `float`, as before**, since
+    integer weights are slower and give a larger error (measurements in the page above).
+  - **The optimum can be worse than before**: the error of `kLeastAbsErrors(Cycles)` is sometimes larger, mainly with
+    constraints or cycles, and `kMinDiscordantNodes(Cycles)` can have more discordant nodes.
+  - **A flow decomposition with subpath constraints can become infeasible**: a path covering a constraint has weight at
+    least 1 instead of 0.0001. The error message then suggests `weight_type=float`.
+  - `MinPathsMinDiscordantNodes(Cycles)`: with the default `round_flow_values_to_int=True`, the weights are always
+    integers; with a `flow_values_divisor` different from 1, `"auto"` always means `float`, as before.
+  - `kInexactFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles` (default `int` before): real weights if some
+    value is fractional. For the inexact models this can give fewer paths, but can be slower; pass `weight_type=int` for the
+    previous behaviour.
+  - `MinErrorFlow`: the corrected flow is integral for integer values (the minimum error does not change).
+    `MinGenSet`: an integer generating set for integer numbers, which can be larger.
+  - `SparseFlowDecomp`: `"auto"` always means `float`, as before.
+  - The class attribute `auto_weight_type_on_integer_data` of every model says what `"auto"` means for integer data.
+- `solve_statistics` has the new keys `weight_type` (`"int"` or `"float"`, the type used) and `weight_type_reason`, from
+  the construction of the model on. `model.weight_type` is always `int` or `float`.
 - `optimize_with_given_weights_safety = None`: with the flow trust, this optimization runs only if a first solve of at most
   5 s without it does not finish (`given_weights_safety_deferral_time`), whatever the share of trusted edges.
 - `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
@@ -19,6 +41,13 @@
   optimal, without an (M)ILP (`optimize_with_nearest_flow_certificate`, DAGs). It takes milliseconds, with exact
   arithmetic. On held-out instances (60 s) 2.2–3.0× faster on DAGs, 1.0–1.3× in graphs with cycles, with 35 (DAGs) and
   17 (cycles) more solved; off by default only in `kLeastAbsErrorsCycles` with Gurobi (no gain). See [Solver options and optimizations](docs/solver-options-optimizations.md), Section 2.5j.
+
+### Fixes
+- The weights returned by `get_solution()` always have the type of the weights: `kFlowDecomp` and `MinFlowDecomp` returned
+  the greedy weights in the type of the flow values (e.g. `5.0` with `weight_type=int`),
+  `MinInexactFlowDecomp` could return integers with `weight_type=float`, and
+  `MinPathsMinDiscordantNodes(Cycles)` returned integer weights as floats.
+- `MinGenSet` accepts NumPy numbers (with HiGHS they raised an error).
 
 ## 0.4.1 (2026-12-26)
 

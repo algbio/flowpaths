@@ -30,6 +30,7 @@ nav:
     - Minimum-Paths Minimum Discordant Nodes: min-paths-min-discordant-nodes-cycles.md
     - Minimum Path Cover: minimum-path-cover-cycles.md
   - Advanced Options:
+    - Weight type (integer or real weights): weight-type.md
     - Flows/weights on nodes: node-expanded-digraph.md
     - Subpath constraints: subpath-constraints.md
     - Subset constraints: subset-constraints.md

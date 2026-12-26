@@ -6,6 +6,7 @@ import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.utils.graphutils as gu
 import flowpaths.mingenset as mgs
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 import flowpaths.nodeexpandeddigraph as nedg
@@ -24,12 +25,16 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     optimize_with_given_weights_num_free_walks = 0
     add_min_gen_set_to_given_weights = False
 
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
+
     def __init__(
         self,
         G: nx.DiGraph,
         flow_attr: str,
         flow_attr_origin: str = "edge",
-        weight_type: type = int,
+        weight_type: type | str = "auto",
         subset_constraints: list = [],
         subset_constraints_coverage: float = 1.0,
         subset_constraints_min_weight: float = None,
@@ -57,9 +62,10 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             - `"edge"`: the flow attribute is assumed to be on the edges of the graph.
             - `"node"`: the flow attribute is assumed to be on the nodes of the graph. See [the documentation](node-expanded-digraph.md) on how node-weighted graphs are handled.
 
-        - `weight_type : type`, optional
-            
-            The type of weights (`int` or `float`). Default is `int`.
+        - `weight_type : type | str`, optional
+
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
         - `subset_constraints : list`, optional
             
@@ -105,7 +111,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         ------
         `ValueError`
 
-        - If `weight_type` is not `int` or `float`.
+        - If `weight_type` is not `int`, `float` or `"auto"`.
         - If some edge does not have the flow attribute specified as `flow_attr`.
         - If the graph does not satisfy flow conservation on nodes different from source or sink.
         - If the graph contains edges with negative (<0) flow values.
@@ -162,6 +168,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.additional_ends = additional_ends_internal
 
         self.flow_attr = flow_attr
+        weight_type, self.weight_type_reason = weighttype.resolve_weight_type(
+            weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subset_constraints_min_weight,
+            model=self)
         self.weight_type = weight_type
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
@@ -177,7 +186,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.solve_time_start = None
         self.solve_time_ilp_total = 0
 
-        self.solve_statistics = {}
+        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -251,6 +260,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                 fd_model.solve()
 
             self.solve_statistics = fd_model.solve_statistics
+            # (of this model: its kFlowDecompCycles models get the resolved type)
+            self.solve_statistics.update(weighttype.statistics(self.weight_type, self.weight_type_reason))
             self.solve_time_ilp_total += self.solve_statistics.get("solve_time_ilp", 0)
             self.solve_statistics["solve_time"] = self.solve_time_elapsed
             self.solve_statistics["solve_time_ilp"] = self.solve_time_ilp_total

@@ -8,6 +8,7 @@ from flowpaths.utils import productflowconservation
 from flowpaths.utils import constraintgaps
 from flowpaths.utils import safeselection
 from flowpaths.utils import contraction
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import time
 import copy
@@ -1500,7 +1501,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             utils.logger.error(f"{__name__}: Model not solved. If you want to solve it, call the `solve` method first.")
             raise Exception(
                 "Model not solved. If you want to solve it, call the `solve` method first. \
-                  If you already ran the `solve` method, then the model is infeasible, or you need to increase parameter time_limit.")
+                  If you already ran the `solve` method, then the model is infeasible, or you need to increase parameter time_limit."
+                + weighttype.infeasibility_hint(self))
         
     def is_solved(self):
         return self._is_solved

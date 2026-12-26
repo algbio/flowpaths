@@ -77,6 +77,7 @@ def test_esa_figure1_min_flow_decomp(esa_figure1):
     mfd = fp.MinFlowDecomp(
         esa_figure1, 
         flow_attr="flow", 
+        weight_type=float,
         optimization_options=optimization_options)
     mfd.solve()
 
@@ -101,6 +102,7 @@ def test_esa_figure1_min_flow_decomp(esa_figure1):
     mfd = fp.MinFlowDecomp(
         esa_figure1,
         flow_attr="flow",
+        weight_type=float,
         optimization_options={**optimization_options, "safe_lists_selection": "antichain"})
     mfd.solve()
     assert mfd.is_solved() and mfd.is_valid_solution()

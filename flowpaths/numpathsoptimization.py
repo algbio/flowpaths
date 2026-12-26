@@ -4,6 +4,7 @@ import inspect
 import math
 import flowpaths.abstractpathmodeldag as pathmodel
 import flowpaths.abstractwalkmodeldigraph as walkmodel
+from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 
@@ -98,6 +99,11 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             !!! warning "Note"
                 
                 Do not pass the parameter `k` here, as it will be handled by the internal optimization process.
+
+            !!! note "Weight type"
+
+                `weight_type="auto"` (the default of the models) depends only on the input values, so it is the same type
+                for every k (see [weight type](weight-type.md)).
 
             !!! tip "Objective upper bounds"
 
@@ -276,6 +282,8 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
         use_delta_bounds = self._use_delta_bounds()
         delta_bounds_statistics = {"enabled": use_delta_bounds, "lowerbound_for_any_k": None, "decisions": []}
         lowerbound_for_any_k = None
+        # The weight type of the models (the same for every k: weight_type="auto" depends only on the input values)
+        weight_type_statistics = {}
 
         for k in range(max(self.min_num_paths,self.get_lowerbound_k()), self.max_num_paths+1):
             remaining_time = self.time_limit - self.solve_time_elapsed
@@ -332,6 +340,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
             utils.logger.info(f"{__name__}: model id = {id(self)}, iteration with k = {k}")
             model = self.model_type(**model_kwargs, k=k)
             model.solve()
+            weight_type_statistics = weighttype.model_statistics(model)
 
             model_status = None
             if hasattr(model, "solver") and hasattr(model.solver, "get_model_status"):
@@ -446,6 +455,7 @@ class NumPathsOptimization(pathmodel.AbstractPathModelDAG, walkmodel.AbstractWal
                 "solve_status": solve_status,
                 "solve_time": self.solve_time_elapsed,
                 "delta_bounds": delta_bounds_statistics,
+                **weight_type_statistics,
             }
 
         if solve_status == NumPathsOptimization.solved_status_name:
