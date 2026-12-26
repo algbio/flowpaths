@@ -180,7 +180,7 @@ def test_gates():
 
 def test_skips():
     found_mfdw_skip = False
-    for seed in range(30):
+    for seed in range(100):
         rnd = random.Random(seed)
         G, _, _ = random_graph(seed, n=rnd.randint(6, 14), num_paths=rnd.randint(3, 7), max_weight=20)
         # no time for the probe: skipped, same optimum

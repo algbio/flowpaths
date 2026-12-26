@@ -85,6 +85,9 @@ class SolverWrapper:
     - ``use_also_custom_timeout`` (bool): If ``True`` activate an *extra*
         signal based timeout equal to ``time_limit`` (default ``False``).
     - ``presolve`` (str): HiGHS presolve strategy (default ``"choose"``).
+    - ``highs_presolve_aggregator`` (bool): whether the presolve of HiGHS uses
+        its rule "aggregator" (default ``False``: it can make a feasible model
+        infeasible).
     - ``highs_run_rens`` (bool): Whether HiGHS runs its RENS heuristic
         (default ``False``: in HiGHS 1.15.1 it can ignore the time limit).
     - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default

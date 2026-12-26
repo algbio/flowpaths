@@ -693,7 +693,9 @@ def test_cycles_highs_small_graphs(filename):
 def test_incumbent_objective_is_exact():
     # The objective of an incumbent (used at the time limit) is computed from its decoded paths/walks and rounded weights;
     # we emulate an incumbent by storing the optimal solver values as incumbent
-    model = fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS)
+    # (without the sparse bound: with it, the model can return the heuristic solution instead of that of the solver)
+    model = fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, weight_type=int, solver_options=HIGHS,
+                             optimization_options={"optimize_with_sparse_upper_bound": False})
     model.solve()
     model._store_incumbent_solution()
     incumbent_obj = model._get_least_squares_objective(model.get_incumbent_solution_paths(), model._get_rounded_path_weights())

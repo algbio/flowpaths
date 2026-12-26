@@ -63,6 +63,10 @@
   509 held-out ones, most of them easy (497 -> 502).
 
 ### Fixes
+- With HiGHS, `MinFlowDecomp` could return one path too many, because HiGHS (1.15.1 and 1.16.1) reported a model with a solution as
+  infeasible. The cause is one rule of its presolve, the aggregator, which is now off (`highs_presolve_aggregator` in
+  `solver_options`). On hard graphs, minimum flow decomposition with subpath constraints is 1.5x faster without it, and without
+  constraints 0.9x; the other models are about as fast as before.
 - The weights returned by `get_solution()` always have the type of the weights: `kFlowDecomp` and `MinFlowDecomp` returned
   the greedy weights in the type of the flow values (e.g. `5.0` with `weight_type=int`),
   `MinInexactFlowDecomp` could return integers with `weight_type=float`, and
