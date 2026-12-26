@@ -10,6 +10,7 @@ import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import inexactflow
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import weightorder
 
 INF = float("inf")
 
@@ -32,6 +33,10 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The product flow conservation rows are valid inequalities here too (exact). Default rule
     # (_product_flow_conservation_default): on iff at least this many of the k paths have no safe list fixed to them
     product_flow_conservation_min_free_paths = 2
+    # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
+    # the solvers with which they were measured to help
+    optimize_with_weight_order_rules = None
+    weight_order_rules_default_solvers = ("highs", "gurobi")
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
@@ -156,6 +161,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
         self.optimization_options = options
+        weightorder.check_options(options)
         instance = self.optimization_options.get("inexact_flow_instance", None)
         options.pop("inexact_flow_instance", None)
         if instance is None:
@@ -414,6 +420,10 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if self.minimize_total_weight:
             self.solver.set_objective(
                 self.solver.quicksum(self.path_weights_vars[i] for i in range(self.k)), sense="minimize")
+
+        # The layers are interchangeable, except for the fixed safe lists: order them by weight
+        weightorder.apply(self, self.optimization_options, {
+            edge: intervals[edge] for edge in self._constrained_model_edges})
 
     def _product_flow_conservation_default(self) -> tuple:
         """

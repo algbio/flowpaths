@@ -319,6 +319,8 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         safe_lists_lowerbound = 0
         k_optimization_options = dict(self.optimization_options)
         k_optimization_options["inexact_flow_instance"] = instance
+        # (every k' < k is excluded in the loop below, see flowpaths/utils/weightorder.py)
+        k_optimization_options["no_solution_with_fewer_paths"] = True
         options = k_optimization_options
         for k in range(lowerbound, upper + 1):
             if k < safe_lists_lowerbound:

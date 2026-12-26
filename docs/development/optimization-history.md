@@ -114,6 +114,14 @@ at most 1,200 edges.
 | r29 one-path DP with constraints | same option (k = 1, contiguous full-count constraints) | kLAE, kLS | forced-edge reduction + one-path DP | exact | dev: 10.4× HiGHS, 7.5× Gurobi | 845db81 |
 | r30 two-path DP with constraints | same option (kLAE k = 2, small instances) | kLAE | bounded two-path DP with conflict orientation | exact | dev: 1.83× / 1.70× | 942ba6a |
 
+### 2.2b After 0.4
+
+| rule | option (default / gate) | models | idea | type | effect | where |
+|---|---|---|---|---|---|---|
+| weight order rules | `optimize_with_weight_order_rules` (None: int weights; HiGHS and Gurobi, with cycles only Gurobi), `weight_order_rules` | kFD/MFD, kIFD/MIFD, kFD/MFD with cycles | a layer with a fixed safe list holds the heaviest path containing it, free layers sorted by weight, lower bounds on the weights | valid inequality up to the order of the paths | dev: hard MFD 1.10x / 1.12x (HiGHS / Gurobi), with subpath constraints 1.54x / 2.35x; held out 1.03x / 1.10x | `flowpaths/utils/weightorder.py` |
+
+With kLAE, a prototype of the first two rules made Gurobi slower (0.46–0.64x), so they are not in the error models.
+
 ### 2.3 Measured effect of the batch on the port
 
 `archive/port/pfc` (d177833) vs `port/auto-batch` at cdabfa7, both with default options: 764 instances, 1 thread,

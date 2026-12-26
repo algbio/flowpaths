@@ -58,6 +58,8 @@ class MinFlowDecompSafePaths:
         "optimize_with_product_flow_conservation",
         "product_flow_conservation_families",
         "optimize_with_unitig_contraction",
+        "optimize_with_weight_order_rules",
+        "weight_order_rules",
     })
 
     def __init__(

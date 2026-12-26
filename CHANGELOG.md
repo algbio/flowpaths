@@ -3,6 +3,12 @@
 ## Unreleased
 
 ### Changes in behaviour
+- `optimize_with_given_weights_safety = None`: with the flow trust, this optimization runs only if a first solve of at most
+  5 s without it does not finish (`given_weights_safety_deferral_time`), whatever the share of trusted edges.
+- `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
+  trusted edges only.
+- `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
+  piecewise-linear approximation), and `solve_statistics["approximate"]` is `False`.
 - **`weight_type="auto"` is the new default: integer weights for integer input values, real weights otherwise.** Before,
   the default was `float` in most models. The rule, the exceptions and its effects are in
   [Weight type](docs/weight-type.md). **To get the previous behaviour, pass `weight_type=float`.** In short:
@@ -25,12 +31,6 @@
   - The class attribute `auto_weight_type_on_integer_data` of every model says what `"auto"` means for integer data.
 - `solve_statistics` has the new keys `weight_type` (`"int"` or `"float"`, the type used) and `weight_type_reason`, from
   the construction of the model on. `model.weight_type` is always `int` or `float`.
-- `optimize_with_given_weights_safety = None`: with the flow trust, this optimization runs only if a first solve of at most
-  5 s without it does not finish (`given_weights_safety_deferral_time`), whatever the share of trusted edges.
-- `optimize_with_sparse_upper_bound = None` in `kLeastSquares` with Gurobi: the bound is now computed, and used for the
-  trusted edges only.
-- `kLeastSquares` with HiGHS: if the certificate applies, the solution is optimal for the squares (not only for their
-  piecewise-linear approximation), and `solve_statistics["approximate"]` is `False`.
 
 ### New features
 - New class `MinFlowDecompSafePaths`: all maximal *safe paths* of the minimum flow decompositions of a DAG, i.e. the paths
@@ -48,6 +48,16 @@
   optimal, without an (M)ILP (`optimize_with_nearest_flow_certificate`, DAGs). It takes milliseconds, with exact
   arithmetic. On held-out instances (60 s) 2.2–3.0× faster on DAGs, 1.0–1.3× in graphs with cycles, with 35 (DAGs) and
   17 (cycles) more solved; off by default only in `kLeastAbsErrorsCycles` with Gurobi (no gain). See [Solver options and optimizations](docs/solver-options-optimizations.md), Section 2.5j.
+- Order rules on the path (walk) weights (`optimize_with_weight_order_rules`) in `kFlowDecomp`, `kInexactFlowDecomp`,
+  `kFlowDecompCycles`, and the models minimizing the number of paths with them: the path of the (M)ILP that is fixed
+  to contain a safe list is the heaviest one containing it, the paths without a fixed list are sorted by weight, and
+  lower bounds on the weights follow. On by default with integer weights, with HiGHS and Gurobi (for graphs with
+  cycles only with Gurobi). On 50 hard graphs with subpath constraints, `MinFlowDecomp` is 1.5x (HiGHS) and 2.4x
+  (Gurobi) faster, on 108 without them 1.1x, with more instances solved; on 1,331 held-out instances, most of them
+  easy, 1.03x and 1.10x. The optima do not change, but another optimal decomposition can be returned, with its paths
+  in another order. Set the option to `False` if you add constraints to these models that treat their paths
+  differently. The rules can be chosen with `weight_order_rules`. See [Section
+  2.1b](docs/solver-options-optimizations.md#21b-order-rules-on-the-path-weights-flow-decomposition-models-integer-weights).
 
 ### Fixes
 - The weights returned by `get_solution()` always have the type of the weights: `kFlowDecomp` and `MinFlowDecomp` returned

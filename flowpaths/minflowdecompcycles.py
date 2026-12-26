@@ -9,6 +9,7 @@ import flowpaths.mingenset as mgs
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import weightorder
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
 
@@ -175,6 +176,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        weightorder.check_options(self.optimization_options)
         # Its kFlowDecompCycles models choose the safe walks to fix by the exact selection "incompatible_lex", unless
         # a selection is given (see flowpaths/utils/safeselection.py)
         if self.optimization_options.get("safe_lists_selection") is None and \
@@ -254,7 +256,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
                     elements_to_ignore=self.edges_to_ignore,
                     additional_starts=self.additional_starts,
                     additional_ends=self.additional_ends,
-                    optimization_options=self.optimization_options,
+                    # (every k' < i was excluded, which the order rules use, see flowpaths/utils/weightorder.py)
+                    optimization_options={**self.optimization_options, "no_solution_with_fewer_paths": True},
                     solver_options=fd_solver_options,
                 )
                 fd_model.solve()

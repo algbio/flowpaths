@@ -104,6 +104,42 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 |---|---|---|---|
 | `"optimize_with_greedy"` | `True` | Decomposes the flow greedily into heaviest paths (maximum bottleneck); if this uses at most k paths, it is returned without solving the (M)ILP. Applied only when there are no ignored edges and the flow is conserved. | yes (in `MinFlowDecomp`, the greedy solution is accepted only for the smallest feasible number of paths) |
 | `"optimize_with_flow_safe_paths"` | `True` | Computes the paths that appear in some path of every flow decomposition, with the excess-flow criterion (Khan et al., RECOMB 2022), and uses them like the safe paths above. Applied only when the flow is conserved. Set it to `False` when using given path weights (`solution_weights_superset`). | yes |
+| `"optimize_with_weight_order_rules"` | `None` (on with integer weights, and HiGHS or Gurobi) | *Order rules on the path weights* (`flowpaths/utils/weightorder.py`, with the proofs). After p pairwise-incompatible safe lists are fixed to the first p paths of the (M)ILP, the other k &minus; p *free* paths can still be permuted, and a free path that also contains a fixed list can be swapped with the path that has it. These symmetries are removed by the weights; see Section 2.1b. `True`: also with float weights (without the rounding, and without the rule `"positive_weights"`); `False`: never. Always off with given path weights, with empty paths allowed, and if two fixed lists fit on one path. The decision, and the number of constraints of every rule, are in `solve_statistics["weight_order_rules"]`. | yes, see Section 2.1b |
+| `"weight_order_rules"` | `None` (all) | The list of the order rules to apply: `"anchor_heaviest"`, `"free_sorted"`, `"anchor_lowerbound"`, `"positive_weights"`. | yes |
+
+### 2.1b Order rules on the path weights (flow decomposition models, integer weights)
+
+`"optimize_with_weight_order_rules"` adds a few constraints on the path weights w<sub>1</sub>, ..., w<sub>k</sub>, once the safe lists L<sub>1</sub>, ..., L<sub>p</sub> are fixed to the paths 1, ..., p of the (M)ILP. It is read by `kFlowDecomp`, `kInexactFlowDecomp` and `kFlowDecompCycles` (where the paths are walks), and by `MinFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles`, which solve these models.
+
+| Rule | Constraint | Not applied |
+|---|---|---|
+| `"anchor_heaviest"` | path i &le; p is the heaviest path containing L<sub>i</sub>: if a free path l contains L<sub>i</sub>, then w<sub>l</sub> &le; w<sub>i</sub> | for the lists that no non-ignored edge implies; with cycles, this must be an edge outside the strongly connected components |
+| `"free_sorted"` | w<sub>p+1</sub> &ge; w<sub>p+2</sub> &ge; ... &ge; w<sub>k</sub> | with `"optimize_with_symmetry_breaking_lexicographic_paths"`, which orders the same paths |
+| `"anchor_lowerbound"` | w<sub>i</sub> &ge; &lceil;E<sub>i</sub> / (1 + k &minus; p)&rceil; for i &le; p, where E<sub>i</sub> is a lower bound on the total weight of the paths containing L<sub>i</sub>: the flow (the lower bound of the interval) of an edge whose paths all contain L<sub>i</sub>, or the excess flow of L<sub>i</sub> | with fractional flow values and integer weights |
+| `"positive_weights"` | w<sub>i</sub> &ge; 1 for all paths | outside the searches for the minimum k (a model with a given k can use paths of weight 0), with a given `"lowerbound_k"`, with a minimum weight of the subpath (subset) constraints below 1, and if no edge has a positive flow value to explain |
+
+**Why they are exact.** The paths of a decomposition can be renumbered. The lists are safe and pairwise incompatible, so the sets of the paths containing L<sub>1</sub>, ..., L<sub>p</sub> are non-empty and disjoint: number as i a heaviest path containing L<sub>i</sub>, and sort the others. The third rule holds because at most 1 + k &minus; p paths contain L<sub>i</sub>. The fourth one holds because the search reaches k only when no decomposition with k &minus; 1 paths exists, and deleting a path of weight 0 would give one. So the first three rules keep **every** decomposition, up to the order of its paths, and the fourth one keeps every decomposition when k is minimum. The proofs, also for walks, are in `flowpaths/utils/weightorder.py`.
+
+!!! warning "Models with additional constraints"
+
+    The rules fix which path of the (M)ILP is which. If you add your own constraints to one of these models, they must be the same for all paths (e.g. "no path contains the edge e"). If they treat the paths differently (e.g. "path 1 does not contain the edge e"), set `"optimize_with_weight_order_rules": False`.
+
+**Default.** `None` applies the rules with integer weights, for the solvers for which they paid off in our experiments (1 thread, 60 s, two seeds): with HiGHS and Gurobi for the models on DAGs, and only with Gurobi for `kFlowDecompCycles` and `MinFlowDecompCycles`.
+
+| Instances | Solver | Solved (seed 0, seed 1), without &rarr; with the rules | Speed-up |
+|---|---|---|---|
+| 108 hard graphs, `MinFlowDecomp` | HiGHS | 74, 73 &rarr; 79, 79 | 1.10&times; |
+| | Gurobi | 75, 72 &rarr; 82, 77 | 1.12&times; |
+| 50 hard graphs with subpath constraints | HiGHS | 39, 41 &rarr; 43, 40 | 1.54&times; |
+| | Gurobi | 37, 37 &rarr; 43, 44 | 2.35&times; |
+| 162 inexact flows, `MinInexactFlowDecomp` (two repetitions) | HiGHS | 154, 154 &rarr; 156, 156 | 1.20&times; |
+| | Gurobi | 156, 155 &rarr; 157, 159 | 1.33&times; |
+| held out: 1,331 graphs, 525 of them with subpath constraints | HiGHS | 1296, 1296 &rarr; 1301, 1300 | 1.03&times; |
+| | Gurobi | 1296, 1296 &rarr; 1304, 1303 | 1.10&times; |
+| held out: 276 graphs with cycles, `MinFlowDecompCycles` | HiGHS | 265, 265 &rarr; 265, 265 | 1.01&times; |
+| | Gurobi | 264, 264 &rarr; 266, 266 | 1.04&times; |
+
+(Speed-up: ratio of the shifted geometric means of the times, shift 1 s, an unsolved instance counts as 60 s. Most held-out instances take well below 1 s.)
 
 ### 2.2 Minimum Flow Decomposition on DAGs
 
@@ -170,6 +206,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"optimize_with_greedy"` | `True` | Decomposes feasible flows (minimum value, minimum total) greedily (and by catfish, `"optimize_with_catfish"`): `kInexactFlowDecomp` returns such a decomposition if it has at most k paths (not with `minimize_total_weight`), `MinInexactFlowDecomp` uses the fewest paths as upper bound. |
 | `"optimize_with_flow_safe_paths"` | `True` | Fixes the inexact flow-safe paths (Khan et al., RECOMB 2022) as safe lists. |
 | `"optimize_with_weight_sum_lowerbound"` | `True` | Adds the valid inequality: the sum of the path weights is at least the minimum value of a flow within the intervals. |
+| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights, and HiGHS or Gurobi) | As for `kFlowDecomp` (Sections 2.1 and 2.1b). |
 
 *Default rules.* Two options are decided per instance when they are not given (or are `None`); `True` / `False` always override the rule, and the decision is recorded in `solve_statistics`. All the other options are on (product flow conservation aside, they were measured to help or to be neutral), with fixed defaults.
 
@@ -203,6 +240,7 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 | `"optimize_with_safety_as_subset_constraints"` | `False` | Instead of fixing the safe sequences to specific walks, adds all of them as subset constraints. | yes |
 | `"optimize_with_max_safe_antichain_as_subset_constraints"` | `False` | Adds as subset constraints only the safe sequences of the antichain (instead of fixing them to specific walks). This is valid also when the walks are not interchangeable, for example with given walk weights. | yes |
 | `"optimize_with_tight_weight_bounds"` | `True` | As for the models on DAGs (Section 2.1): bounds the walk weights by the maximum flow value F of an edge that is not ignored (at least the minimum weight of a walk covering a subset constraint, and the largest given weight), instead of k&middot;F (`kFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kMinPathErrorCycles`) or (1 + `discordance_tolerance`)&middot;F (`kMinDiscordantNodesCycles`). `kLeastSquaresCycles` does not read this option: it always bounds the walk weights by F (at least the constraint minimum weight), and the products by F times the multiplicity bound of the edge. A walk of weight w that uses an edge x times explains x&middot;w &ge; w of its flow, so the same arguments apply. The product of a walk weight and the number of times the walk uses an edge is bounded by F times the multiplicity bound of the edge. In `kFlowDecompCycles`, the product of walk i and edge e is also bounded by f(e) (the products of an edge sum up to its flow value) and by f(e)&middot;x(e, i). | yes |
+| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights and Gurobi) | `kFlowDecompCycles` (and thus `MinFlowDecompCycles`): the order rules on the walk weights, see Section 2.1b. | yes |
 
 ### 2.4 Minimum Flow Decomposition on graphs with cycles
 
@@ -596,7 +634,7 @@ is smaller; it is off by default in the one case without a gain.
 
 ### 2.6 Internal keys
 
-The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g) and `"sparse_upper_bound_solution"` (the solution of Section 2.5i, passed to the model rebuilt by that deferral). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
+The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"no_solution_with_fewer_paths"` (set by the searches over k of `MinFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles`, see Section 2.1b), `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g) and `"sparse_upper_bound_solution"` (the solution of Section 2.5i, passed to the model rebuilt by that deferral). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.
 
 ## 3. The number of traversals of an edge by a walk (graphs with cycles)
 
