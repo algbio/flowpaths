@@ -281,7 +281,9 @@ class _Relaxation:
         self.quadratic_budget = None
         if g.kind == "lae":
             err = S.add_variables(term_index, name_prefix="gwerr", lb=0,
-                                  ub={(u, v, ti): g.U_rhs / S.number(g.terms[(u, v)][ti][1]) for (u, v, ti) in term_index},
+                                  ub={(u, v, ti): g.U_rhs / g.terms[(u, v)][ti][1] for (u, v, ti) in term_index}
+                                  if S.external_solver != "cpsat" else
+                                  {(u, v, ti): math.floor(Fraction(g.U_rhs) / S.number(g.terms[(u, v)][ti][1])) for (u, v, ti) in term_index},
                                   var_type="continuous",
                                   # a solution stays one with err = |f - phi|, an integer if f is
                                   implied_integer=g.integral_terms)
@@ -784,9 +786,13 @@ class ModelGivenWeightsSafety:
         self.U = float(U)
         self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
         if cpsatbackend.is_cpsat(self.solver_options):
-            # The rows are exact. With an integral objective U is an integer; otherwise it is a float sum, possibly
-            # rounded down, and a margin of 1/1000 keeps the budget sound
-            self.U_rhs = round(self.U) if self.objective_integral else cpsatbackend.exact_number(self.U) + Fraction(1, 1000)
+            # The rows are exact, and U is a float sum, possibly rounded down. The exact objective value of the heuristic
+            # solution is a multiple of 1/D, D the common denominator of the factors and penalties (the flow values are
+            # integers): the next multiple above the rounded one is an upper bound. With D = 1, U is an integer.
+            exact = cpsatbackend.exact_number
+            factors = [exact(term[1]) for ts in self.terms.values() for term in ts] + [exact(p) for p in self.penalties.values()]
+            D = math.lcm(*[Fraction(factor).denominator for factor in factors])
+            self.U_rhs = round(self.U) if D == 1 else Fraction(math.floor(exact(self.U) * D) + 1, D)
         self.phi_max = {e: self._phi_max(e) for e in self.st_edges}
         self.y_ub = {e: [int(min(self.k, math.floor(self.phi_max[e] / (2 ** j) + 1e-9))) for j in range(self.L)]
                      for e in self.st_edges}

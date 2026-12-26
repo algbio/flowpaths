@@ -331,7 +331,7 @@ def random_case(family: str, seed: int) -> Case:
             case.ends = []
         case.kwargs.update(additional_starts=case.starts, additional_ends=case.ends)
     if case.kind in ("lae", "mpe", "mef") and rng.random() < 0.3:
-        case.scaling = {e: rng.choice([0, 0.5, 0.1, 0.25, 0.3, 1]) for e in rng.sample(items, rng.randint(1, len(items)))}
+        case.scaling = {e: rng.choice([0, 0.5, 0.1, 0.25, 0.3, 0.333, 0.717, 1]) for e in rng.sample(items, rng.randint(1, len(items)))}
         case.kwargs["error_scaling"] = dict(case.scaling)
         case.ignored |= {e for e, factor in case.scaling.items() if factor == 0}
     if case.kind in ("lae", "mpe") and not case.node_weights and base != "npo" and rng.random() < 0.15:

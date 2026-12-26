@@ -663,6 +663,30 @@ def test_coverage_fractions_are_exact():
 
 
 @needs_ortools
+@pytest.mark.parametrize("seed", [6, 30, 34])
+def test_given_weights_safety_with_fractional_objective(seed):
+    """The budget of R_agg is an upper bound U computed in floating-point arithmetic (e.g. 5.7459999999999996)."""
+    rng = random.Random(seed)
+    G = crc.random_dag(rng, 7, 30, 4, 0.5, True)
+    scaling = {e: rng.choice([0.333, 0.125, 0.717, 0.999]) for e in G.edges()}
+    values = []
+    for solver_options in (CPSAT, HIGHS):
+        model = fp.kLeastAbsErrors(G, "flow", k=3, weight_type=int, error_scaling=scaling, solver_options=solver_options,
+                                   optimization_options={"optimize_with_given_weights_safety": True, "given_weights_safety_min_size": 0,
+                                                         "optimize_with_exact_flow_certificate": False})
+        assert model.solve() and model.is_valid_solution()
+        values.append(model.get_objective_value())
+    assert values[0] == pytest.approx(values[1], abs=1e-6)
+    # every noisy float below a multiple of 1/1000 gives an exact bound at least that multiple
+    from flowpaths.utils import givenweightssafety
+    D = fp.stDAG(G)
+    for n in (5746, 16536, 2943):
+        engine = givenweightssafety.ModelGivenWeightsSafety(
+            D, 3, "lae", {(u, v): [(d["flow"], 0.333)] for u, v, d in G.edges(data=True)}, t=40, U=n / 1000 - 1e-13, solver_options=CPSAT)
+        assert Fraction(n, 1000) <= engine.U_rhs <= Fraction(n + 1, 1000)
+
+
+@needs_ortools
 def test_helper_models_solved_by_highs_are_recorded():
     G = _graph()
     G.edges["s", "a"]["flow"] = 11
