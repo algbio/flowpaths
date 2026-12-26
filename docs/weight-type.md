@@ -92,7 +92,7 @@ This is why `"auto"` means `float` in *k*-Minimum Path Error and *k*-Least Squar
 If some value is fractional, `"auto"` means `float`. For most models this was already the default. It is new for:
 
 - **[kInexactFlowDecomp](k-inexact-flow-decomposition.md) and [MinInexactFlowDecomp](minimum-inexact-flow-decomposition.md)**: with fractional interval ends, for example $[0.9 f, 1.1 f]$, the weights are now real numbers. This allows more solutions (an interval such as $[1.2, 1.8]$ contains no integer), so fewer paths can suffice, but the models can be slower, because the optimizations for integer weights do not apply. For integer weights, pass `weight_type=int`: an interval $[\ell, u]$ is then replaced by $[\lceil \ell \rceil, \lfloor u \rfloor]$, as before.
-- **[MinFlowDecompCycles](minimum-flow-decomposition-cycles.md)**: a fractional flow has no decomposition into integer weights, so it could not be solved with the previous default `int`. See also [walks with float weights](solver-options-optimizations.md#3-walks-with-float-weights-graphs-with-cycles).
+- **[MinFlowDecompCycles](minimum-flow-decomposition-cycles.md)**: a fractional flow has no decomposition into integer weights, so it could not be solved with the previous default `int`. See also [walks with float weights](solver-options-optimizations.md#3-the-number-of-traversals-of-an-edge-by-a-walk-graphs-with-cycles).
 
 ## 5. Developers
 
