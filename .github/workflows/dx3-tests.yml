@@ -9,11 +9,13 @@ on:
     paths:
       - 'flowpaths/**'
       - 'tests/**'
+      - '.github/workflows/dx3-tests.yml'
   pull_request:
     branches: [ "main", "cycles" ]
     paths:
       - 'flowpaths/**'
       - 'tests/**'
+      - '.github/workflows/dx3-tests.yml'
 
 permissions:
   contents: read
@@ -24,9 +26,9 @@ jobs:
     runs-on: dx3
 
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v7
     - name: Set up Python 3.10
-      uses: actions/setup-python@v3
+      uses: actions/setup-python@v7
       with:
         python-version: "3.10"
     - name: Install dependencies
@@ -47,7 +49,7 @@ jobs:
         python -m pytest -s --cov=flowpaths --cov-report=xml tests/ -n 10
 
     - name: Upload coverage to Codecov
-      uses: codecov/codecov-action@v3
+      uses: codecov/codecov-action@v7
       with:
         files: ./coverage.xml
         flags: unittests
