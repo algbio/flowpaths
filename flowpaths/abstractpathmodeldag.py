@@ -468,7 +468,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         # For every subpath constraint given as input, the list of triples (model edge, number of edges of the
         # constraint in the model edge, total length of these edges); see _get_subpath_constraint_terms()
         self._subpath_constraints_model = [
-            self.contraction.map_edge_multiset(constraint, self.length_attr) for constraint in self.subpath_constraints
+            self.contraction.map_edge_multiset(constraint, self.length_attr, self.solver.number) for constraint in self.subpath_constraints
         ]
 
         if statistics is not None:
@@ -479,7 +479,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
     def _get_model_edge_length(self, edge) -> float:
         """The length of an edge of the model graph: the sum of the lengths (`length_attr`, or 1 if missing) of the edges of `self.G` for which it stands."""
-        return self.contraction.get_edge_length(edge, self.length_attr)
+        return self.contraction.get_edge_length(edge, self.length_attr, self.solver.number)
 
     def _get_subpath_constraint_terms(self, j: int) -> tuple:
         """
@@ -500,13 +500,13 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             # By default, the length of the constraints is its number of edges,
             # and the fraction of edges that we need to cover is self.subpath_constraints_coverage
             terms = [(edge, count) for (edge, count, _) in triples]
-            required = sum(count for (_, count, _) in triples) * self.subpath_constraints_coverage
+            required = sum(count for (_, count, _) in triples) * self.solver.number(self.subpath_constraints_coverage)
         else:
             # If however we specified that the coverage fraction is in terms of edge lengths,
             # then the constraint length is the sum of the lengths of the edges (each edge without a length gets length 1),
             # and the fraction of this length that we need to cover is self.subpath_constraints_coverage_length
             terms = [(edge, length) for (edge, _, length) in triples]
-            required = sum(length for (_, _, length) in triples) * self.subpath_constraints_coverage_length
+            required = sum(length for (_, _, length) in triples) * self.solver.number(self.subpath_constraints_coverage_length)
 
         return terms, required
 
@@ -797,7 +797,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         if self.encode_edge_position or self.encode_path_length:
             max_length = self.G.number_of_nodes()
             if self.length_attr is not None:
-                max_length = sum(self.G[u][v].get(self.length_attr, 1) for (u,v) in self.G.edges())
+                max_length = sum(self.solver.number(self.G[u][v].get(self.length_attr, 1)) for (u,v) in self.G.edges())
             edge_length = {edge: self._get_model_edge_length(edge) for edge in self.G_model.edges()}
 
         if self.encode_edge_position:

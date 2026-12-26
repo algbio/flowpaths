@@ -7,6 +7,7 @@ import flowpaths.utils.safetyflowdecomp as sfd
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import cpsatbackend
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The safe lists fixed to distinct paths are chosen by the exact selection "incompatible_lex" unless
@@ -168,6 +169,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         # Check requirements on input graph:

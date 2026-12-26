@@ -7,6 +7,7 @@ from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import exactflow
+from flowpaths.utils import cpsatbackend
 import copy
 
 
@@ -290,6 +291,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -449,6 +451,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             lb=0,
             ub=self._slack_product_ub,
             var_type="continuous",
+            implied_integer=self._integer_scaled_slacks(),
         )
 
         if len(self.path_length_factors) > 0:
@@ -459,7 +462,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 name_prefix="path_slack_scaled",
                 lb=min(self.path_length_factors),
                 ub=max(self.path_length_factors),
-                var_type="continuous"
+                var_type="continuous",
+                implied_integer=self._integer_scaled_slacks(),
             )
 
             # Getting the right error scale factor depending on the path length
@@ -479,6 +483,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 lb=0,
                 ub=self.w_max * max(self.path_length_factors),
                 var_type="continuous",
+                implied_integer=self._integer_scaled_slacks(),
             )
 
             # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
@@ -538,6 +543,16 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             # we keep only the rows whose left-hand side is not dominated by another one (see undominated_error_lines);
             # with error scaling 1, these are the rows of the largest and of the smallest flow value.
             self._add_error_rows(u, v, i, error_terms, lambda: self.solver.quicksum(self._model_pi_vars[(u, v, i)] for i in range(self.k)))
+
+    def _integer_scaled_slacks(self) -> bool:
+        """
+        Whether the length factors of the paths, the scaled slacks (factor * slack) and their products with the edge
+        variables (`gamma`) are integers in every solution: in every solution, the factor of a path is one of
+        `path_length_factors` (exactly one binary of the piecewise constant constraint is 1), and the others are products
+        of it (if any), of the slack, and of a binary edge variable. So this holds with integer weights (then the slacks
+        are integer variables) and integral factors; in particular without factors.
+        """
+        return self.weight_type == int and all(float(factor).is_integer() for factor in self.path_length_factors)
 
     def _add_error_rows(self, u, v, i, error_terms: list, explained_flow):
         # The rows |f - explained flow| * c <= sum_i gamma(u, v, i), for the undominated (f, c) of error_terms
@@ -626,6 +641,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             lb=0,
             ub=self._slack_product_ub,
             var_type="continuous",
+            implied_integer=self._integer_scaled_slacks(),
         )
 
         if len(self.path_length_factors) > 0:
@@ -636,7 +652,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 name_prefix="path_slack_scaled",
                 lb=min(self.path_length_factors),
                 ub=max(self.path_length_factors),
-                var_type="continuous"
+                var_type="continuous",
+                implied_integer=self._integer_scaled_slacks(),
             )
 
             # Getting the right error scale factor depending on the path length
@@ -656,6 +673,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 lb=0,
                 ub=self.w_max * max(self.path_length_factors),
                 var_type="continuous",
+                implied_integer=self._integer_scaled_slacks(),
             )
 
             # We encode that self.scaled_slack_vars[i] = self.slack_factors_vars[i] * self.path_slacks_vars[i],
@@ -1017,7 +1035,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     def _product_flow_conservation_default(self) -> tuple:
         # The default of optimize_with_product_flow_conservation (see flowpaths/utils/productflowconservation.py): on
         # only if k > width, the width of the edges that the paths must cover (not ignored, non-zero flow; without the
-        # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off.
+        # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off, except with
+        # CP-SAT (see docs/solver-options-optimizations.md, Section 1.1).
+        if cpsatbackend.is_cpsat(self.solver_options):
+            return True, "kMinPathError: on with CP-SAT"
         width = self.G.get_width(edges_to_ignore=list(self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr)))
         on = self.original_k > width
         return on, f"kMinPathError: k = {self.original_k} {'>' if on else '<='} width = {width}"

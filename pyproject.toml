@@ -35,6 +35,9 @@ Issues = "https://github.com/algbio/flowpaths/issues"
 Documentation = "https://algbio.github.io/flowpaths/"
 
 [project.optional-dependencies]
+cpsat = [
+    "ortools>=9.15",
+]
 dev = [
     "pytest>=8.0",
     "pytest-cov>=5.0",

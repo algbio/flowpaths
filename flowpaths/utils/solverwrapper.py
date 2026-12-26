@@ -8,6 +8,7 @@ import signal
 import math
 import numbers
 import flowpaths.utils as utils
+from flowpaths.utils import cpsatbackend
 import numpy as np
 import warnings
 
@@ -32,11 +33,12 @@ def objective_cutoff_solver_options(model) -> dict:
     return options
 
 class SolverWrapper:
-    """Unified MILP/LP modelling convenience layer for HiGHS and Gurobi.
+    """Unified MILP/LP modelling convenience layer for HiGHS, Gurobi and CP-SAT.
 
-    This class provides *one* API that delegates to either the
-    [HiGHS (``highspy``)](https://highs.dev) or
-    [Gurobi (``gurobipy``)](https://www.gurobi.com/solutions/gurobi-optimizer/) back-end.
+    This class provides *one* API that delegates to the
+    [HiGHS (``highspy``)](https://highs.dev),
+    [Gurobi (``gurobipy``)](https://www.gurobi.com/solutions/gurobi-optimizer/) or
+    [CP-SAT (``ortools``)](https://developers.google.com/optimization/cp/cp_solver) back-end.
     Only a very small, stable subset of features needed by *flowpaths* is
     wrapped - it is **not** a general purpose replacement for the native APIs.
 
@@ -72,13 +74,19 @@ class SolverWrapper:
         against situations where the native solver time limit is not obeyed
         precisely. When this fires ``did_timeout`` is set and the reported status
         becomes ``kTimeLimit``.
+    - CP-SAT (``flowpaths/utils/cpsatbackend.py``) is an exact solver over the
+        integers, and nothing is rounded for it: a continuous variable (unless
+        marked with ``implied_integer``), an infinite bound, or data that do not
+        fit in 62 bits raise a ``ValueError``. Rational coefficients are
+        scaled to integers exactly. ``tolerance`` has no meaning for it.
 
     Parameters
     ----------
     **kwargs :
         Flexible configuration. Recognised keys (all optional):
 
-    - ``external_solver`` (str): ``"highs"`` (default) or ``"gurobi"``.
+    - ``external_solver`` (str): ``"highs"`` (default), ``"gurobi"`` or
+        ``"cpsat"`` (optional package OR-Tools).
     - ``threads`` (int): Thread limit for solver (default: ``4``).
     - ``time_limit`` (float): Internal solver time limit in seconds
         (default: ``inf`` = no limit).
@@ -90,11 +98,15 @@ class SolverWrapper:
     - ``log_to_console`` (str): ``"true"`` / ``"false"`` (default
         ``"false"``) - normalized to solver specific flags.
     - ``tolerance`` (float): MIP gap, feasibility, integrality tolerance
-        applied uniformly (default ``1e-6``; must be >= 1e-9).
+        applied uniformly (default ``1e-6``; must be >= 1e-9). CP-SAT is
+        exact and ignores it.
     - ``optimization_sense`` (str): ``"minimize"`` or ``"maximize``
         (default ``"minimize"``).
     - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
         through via ``Env.setParam`` before model creation.
+    - ``cpsat_params`` (dict): optional extra CP-SAT parameters (fields of
+        ``SatParameters``, for example ``{"random_seed": 1}``), set before
+        every solve.
     - ``objective_cutoff`` (float): for minimization, discard every solution
         whose objective value is larger than this value (with HiGHS, the
         constraint objective <= cutoff is added to the model before solving,
@@ -110,9 +122,10 @@ class SolverWrapper:
     Attributes
     ----------
     external_solver : str
-            Active backend (``"highs"`` or ``"gurobi"``).
+            Active backend (``"highs"``, ``"gurobi"`` or ``"cpsat"``).
     solver : object
-            Underlying solver object (``highspy.Highs`` or ``gurobipy.Model``).
+            Underlying solver object (``highspy.Highs``, ``gurobipy.Model`` or
+            ``cpsatbackend.CpSatModel``).
     time_limit : float
             Configured internal solver time limit (seconds).
     use_also_custom_timeout : bool
@@ -129,6 +142,8 @@ class SolverWrapper:
     ValueError
         If unsupported solver name, invalid optimization sense or an invalid
         tolerance (< 1e-9) is supplied.
+    ImportError
+        If ``external_solver`` is ``"cpsat"`` and OR-Tools is not installed.
     """
     # storing some defaults
     threads = 4
@@ -250,11 +265,25 @@ class SolverWrapper:
 
             self.env.start()
             self.solver = gurobipy.Model(env=self.env)
-            
+
+        elif self.external_solver == "cpsat":
+            cpsat_params = kwargs.get("cpsat_params", None) or {}
+            if not isinstance(cpsat_params, dict):
+                utils.logger.error(f"{__name__}: `cpsat_params` must be a dict when using external_solver='cpsat'.")
+                raise ValueError("`cpsat_params` must be a dict when using external_solver='cpsat'.")
+            self.threads = kwargs.get("threads", SolverWrapper.threads)
+            self.solver = cpsatbackend.CpSatModel(
+                time_limit=self.time_limit,
+                threads=self.threads,
+                log=kwargs.get("log_to_console", SolverWrapper.log_to_console) == "true",
+                params=cpsat_params,
+            )
+            self.solver.objective_cutoff = self.objective_cutoff
+
         else:
-            utils.logger.error(f"{__name__}: Unsupported solver type `{self.external_solver}`. Supported solvers are `highs` and `gurobi`.")
+            utils.logger.error(f"{__name__}: Unsupported solver type `{self.external_solver}`. Supported solvers are `highs`, `gurobi` and `cpsat`.")
             raise ValueError(
-                f"Unsupported solver type `{self.external_solver}`, supported solvers are `highs` and `gurobi`."
+                f"Unsupported solver type `{self.external_solver}`, supported solvers are `highs`, `gurobi` and `cpsat`."
             )
         
         utils.logger.debug(f"{__name__}: solver_options (kwargs) = {kwargs}")
@@ -270,15 +299,24 @@ class SolverWrapper:
         # Whether set_start_values() was given values (with either solver)
         self.start_values_set = False
 
+    def number(self, value):
+        """``value`` in the arithmetic of the backend, for data that the models combine before passing them to a constraint.
+
+        For CP-SAT, which has no tolerance, this is the exact number (an ``int`` or a ``Fraction``, see
+        ``cpsatbackend.exact_number``): for example, ``number(100) * number(0.55)`` is 55, and not 55.00000000000001,
+        which would exclude the value 55. For the other backends, ``value`` itself.
+        """
+        return cpsatbackend.exact_number(value) if self.external_solver == "cpsat" else value
+
     def queue_fix_variable(self, var, value: Union[int, float]):
         """Queue a variable to be fixed (LB=UB=value) in a later batch update."""
         self._pending_fix_vars.append(var)
-        self._pending_fix_vals.append(float(value))
+        self._pending_fix_vals.append(value if self.external_solver == "cpsat" else float(value))
 
     def queue_set_var_lower_bound(self, var, lb: Union[int, float]):
         """Queue a variable to have its lower bound raised to ``lb`` in batch."""
         self._pending_lb_vars.append(var)
-        self._pending_lb_vals.append(float(lb))
+        self._pending_lb_vals.append(lb if self.external_solver == "cpsat" else float(lb))
 
     def _apply_pending_bound_updates(self):
         """Apply any queued bound fixes/updates in a backend-specific batched way."""
@@ -316,6 +354,12 @@ class SolverWrapper:
                         current_ubs = uppers.astype(np.float64, copy=False)
                         self.solver.changeColsBounds(len(idxs), idxs, lbs, current_ubs)
 
+            elif self.external_solver == "cpsat":
+                for var, value in zip(self._pending_fix_vars, self._pending_fix_vals):
+                    self.solver.set_bounds(var, value, value)
+                for var, value in zip(self._pending_lb_vars, self._pending_lb_vals):
+                    self.solver.set_bounds(var, lb=value)
+
         finally:
             # Clear queues regardless of success
             self._pending_fix_vars.clear()
@@ -323,7 +367,7 @@ class SolverWrapper:
             self._pending_lb_vars.clear()
             self._pending_lb_vals.clear()
 
-    def add_variables(self, indexes, name_prefix: str, lb=0, ub=1, var_type="integer"):
+    def add_variables(self, indexes, name_prefix: str, lb=0, ub=1, var_type="integer", implied_integer: bool = False):
         """Create a set of variables sharing a common name prefix.
 
         !!! warning "Important: Avoid collisions!"
@@ -348,6 +392,14 @@ class SolverWrapper:
         - sequences aligned with ``indexes`` order (same length).
         var_type : {"integer", "continuous", "binary"}, default "integer"
             Variable domain type.
+        implied_integer : bool, default False
+            Only for ``"continuous"`` variables with CP-SAT, which has integer
+            variables only (the other backends ignore it). ``True`` states that
+            the model has an optimal solution in which these variables are
+            integers (if it has a solution), so that they can be declared
+            integer without changing the optimum. Write the argument next to
+            the call. A continuous variable without this mark is an error with
+            CP-SAT.
 
         Returns
         -------
@@ -361,17 +413,19 @@ class SolverWrapper:
         
         # Normalize bounds to per-index arrays when necessary
         def _materialize_bounds(param, default_value, param_name):
+            # (CP-SAT keeps the exact values: a float has only 53 bits)
+            to_bound = float if self.external_solver != "cpsat" else (lambda value: value)
             # scalar (numbers.Real also covers NumPy scalars such as np.int64 / np.float32, which are not int / float
             # and would otherwise reach the non-iterable fallback below and silently get the default bound)
             if isinstance(param, numbers.Real):
-                return [float(param)] * len(indexes)
+                return [to_bound(param)] * len(indexes)
             # dict mapping index -> value
             if isinstance(param, dict):
                 vals = []
                 missing = []
                 for idx in indexes:
                     if idx in param:
-                        vals.append(float(param[idx]))
+                        vals.append(to_bound(param[idx]))
                     else:
                         missing.append(idx)
                 if missing:
@@ -384,11 +438,11 @@ class SolverWrapper:
                 if len(seq) != len(indexes):
                     utils.logger.error(f"{__name__}: Length of {param_name} ({len(seq)}) does not match number of indexes ({len(indexes)}).")
                     raise ValueError(f"Length of {param_name} does not match number of indexes.")
-                return [float(x) for x in seq]
+                return [to_bound(x) for x in seq]
             except TypeError:
                 # Not iterable: only None means the default; anything else is an error (never a silent default bound)
                 if param is None:
-                    return [float(default_value)] * len(indexes)
+                    return [to_bound(default_value)] * len(indexes)
                 raise TypeError(f"{param_name} must be a real number, a dict or a sequence, not {type(param).__name__}")
 
         lbs = _materialize_bounds(lb, 0.0, "lb")
@@ -431,6 +485,20 @@ class SolverWrapper:
             # Keep model in a consistent state
             self.solver.update()
             return vars_td
+        elif self.external_solver == "cpsat":
+            if var_type not in ("integer", "continuous", "binary"):
+                raise KeyError(var_type)
+            if var_type == "continuous" and not implied_integer:
+                utils.logger.error(f"{__name__}: the variables '{name_prefix}' are continuous (external_solver='cpsat')")
+                raise ValueError(
+                    f"The variables '{name_prefix}' of the model are continuous, but CP-SAT has only integer variables. "
+                    "This model, with these data or options (e.g. fractional flow values, or path length factors), "
+                    "needs external_solver 'highs' or 'gurobi'."
+                )
+            return {
+                index: self.solver.add_variable(f"{name_prefix}{index}".replace(" ", ""), lower, upper)
+                for index, lower, upper in zip(indexes, lbs, ubs)
+            }
 
     def add_constraint(self, expr, name=""):
         """Add a linear (in)equation to the model.
@@ -446,9 +514,11 @@ class SolverWrapper:
             self.solver.addConstr(expr, name=name)
         elif self.external_solver == "gurobi":
             self.solver.addConstr(expr, name=name)
+        elif self.external_solver == "cpsat":
+            self.solver.add_constraint(expr, name=name)
 
     def add_indicator_constraint(self, binary_var, binary_value: int, expr, name=""):
-        """Add an indicator constraint (Gurobi only).
+        """Add an indicator constraint (Gurobi and CP-SAT only).
 
         Parameters
         ----------
@@ -463,8 +533,11 @@ class SolverWrapper:
         """
         if binary_value not in (0, 1):
             raise ValueError("binary_value must be 0 or 1.")
+        if self.external_solver == "cpsat":
+            self.solver.add_constraint(expr, name=name, enforcement=(binary_var.index, binary_value))
+            return
         if self.external_solver != "gurobi":
-            raise ValueError("Indicator constraints are currently supported only with external_solver='gurobi'.")
+            raise ValueError("Indicator constraints are currently supported only with external_solver='gurobi' or 'cpsat'.")
 
         self.solver.addGenConstrIndicator(binary_var, binary_value, expr, name=name)
 
@@ -483,6 +556,8 @@ class SolverWrapper:
           before the next ``optimize()``, so that variables and constraints can still be added after this call.
           HiGHS completes a partial start by solving the model with the given values fixed, and ignores it if it is
           infeasible. HiGHS' RENS heuristic stays off by default (``highs_run_rens``, E63).
+        - CP-SAT: the values are search hints of the next ``optimize()``, possibly partial and infeasible. A value that
+          is not an integer (up to 1e-6) is ignored.
         - The start values do not change the optimal objective value, only (possibly) the solving time.
           Several calls accumulate, and later values of the same variable overwrite earlier ones.
         """
@@ -501,6 +576,10 @@ class SolverWrapper:
             for var, value in variable_values.items():
                 self._pending_start_values[var.index] = float(value)
             utils.logger.debug(f"{__name__}: queued {len(variable_values)} MIP start values for HiGHS.")
+        elif self.external_solver == "cpsat":
+            for var, value in variable_values.items():
+                if abs(value - round(value)) <= 1e-6:
+                    self.solver.hints[var.index] = int(round(value))
 
     def _apply_pending_start_values(self):
         """Pass the queued MIP start values to HiGHS (see ``set_start_values``)."""
@@ -534,6 +613,8 @@ class SolverWrapper:
         self.objective_cutoff = float(objective_cutoff)
         if self.external_solver == "gurobi":
             self.solver.setParam("Cutoff", self.objective_cutoff)
+        elif self.external_solver == "cpsat":
+            self.solver.objective_cutoff = self.objective_cutoff
 
     def set_time_limit(self, time_limit: float):
         """Change the time limit (in seconds) of the next ``optimize()`` call.
@@ -551,6 +632,8 @@ class SolverWrapper:
             self.solver.setOptionValue("time_limit", float(time_limit))
         elif self.external_solver == "gurobi":
             self.solver.setParam("TimeLimit", float(time_limit))
+        elif self.external_solver == "cpsat":
+            self.solver.time_limit = float(time_limit)
 
     def add_binary_continuous_product_constraint(self, binary_var, continuous_var, product_var, lb, ub, name: str, product_ub=None):
         r"""
@@ -623,7 +706,9 @@ class SolverWrapper:
                                                           product_var=product_var, lb=lb, ub=ub, name=name)
             return
         # the bits encode integer_var, so their number depends on its upper bound (if known)
-        num_bits = ceil(log2((integer_ub if integer_ub is not None else ub) + 1))
+        max_value = integer_ub if integer_ub is not None else ub
+        # (the number of bits of an integer, also above 2^53)
+        num_bits = int(max_value).bit_length() if self.external_solver == "cpsat" else ceil(log2(max_value + 1))
         bits = list(range(num_bits))
 
         binary_vars = self.add_variables(
@@ -646,7 +731,9 @@ class SolverWrapper:
             name_prefix=f"comp_{name}",
             lb=lb,
             ub=ub,
-            var_type="continuous"
+            var_type="continuous",
+            # comp_vars[i] == binary_vars[i] * continuous_var in every solution, and with CP-SAT continuous_var is an integer
+            implied_integer=True,
         )
 
         # We encode comp_vars[i] == binary_vars[i] * continuous_var
@@ -686,6 +773,8 @@ class SolverWrapper:
             import gurobipy
 
             return gurobipy.quicksum(expr)
+        elif self.external_solver == "cpsat":
+            return cpsatbackend.quicksum(expr)
 
     def supports_quadratic_objective(self) -> bool:
         """Return whether the backend can optimize a quadratic objective over the (mixed-integer) model.
@@ -697,6 +786,7 @@ class SolverWrapper:
           status ``kNotset``. Moreover, the highspy modelling layer rejects products of variables
           (*"Only linear expressions are allowed."*). Use a piecewise-linear approximation instead,
           e.g. via ``add_square_outer_approximation_constraints``.
+        - CP-SAT: ``False`` (this wrapper builds only linear models for it).
         """
         return self.external_solver == "gurobi"
 
@@ -745,7 +835,7 @@ class SolverWrapper:
             )
             raise ValueError(
                 f"Quadratic objectives are not supported with external_solver='{self.external_solver}': "
-                "HiGHS cannot solve mixed-integer quadratic programs (MIQP). "
+                f"{'HiGHS cannot solve mixed-integer quadratic programs (MIQP)' if self.external_solver == 'highs' else 'only linear objectives are supported'}. "
                 "Use external_solver='gurobi', or a piecewise-linear approximation of the quadratic terms "
                 "(see SolverWrapper.add_square_outer_approximation_constraints)."
             )
@@ -761,6 +851,8 @@ class SolverWrapper:
                 expr,
                 gurobipy.GRB.MINIMIZE if sense in ["minimize", "min"] else gurobipy.GRB.MAXIMIZE,
             )
+        elif self.external_solver == "cpsat":
+            self.solver.set_objective(expr, minimize=sense in ["minimize", "min"])
         self.objective_is_quadratic = is_quadratic
         if is_quadratic:
             utils.logger.debug(f"{__name__}: Set a quadratic objective (the model is a (MI)QP).")
@@ -791,8 +883,25 @@ class SolverWrapper:
             self._apply_pending_start_values()
             self._prepare_highs_scheduler()
 
+        elif self.external_solver == "cpsat" and self.objective_cutoff is not None \
+                and self.optimization_sense not in ("minimize", "min"):
+            utils.logger.error(f"{__name__}: objective_cutoff is supported only for minimization")
+            raise ValueError("objective_cutoff is supported only for minimization")
+
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
             self.solver.optimize()
+        elif self.external_solver == "cpsat":
+            # _run_with_timeout ignores the exceptions of the solver; those of CP-SAT (an invalid model) must be raised
+            errors = []
+
+            def optimize():
+                try:
+                    self.solver.optimize()
+                except Exception as error:
+                    errors.append(error)
+            self._run_with_timeout(self.time_limit, optimize)
+            if errors:
+                raise errors[0]
         else:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
             self._run_with_timeout(self.time_limit, self.solver.optimize)
@@ -831,11 +940,16 @@ class SolverWrapper:
         ----------
         filename : str | os.PathLike
             Target path. HiGHS chooses format based on extension; Gurobi uses
-            native ``write`` method behaviour.
+            native ``write`` method behaviour. CP-SAT: ``.lp`` and ``.mps``
+            files are written through HiGHS (with the rows scaled to integers),
+            other extensions in CP-SAT's own format (text for ``.txt`` and
+            ``.textproto``, otherwise binary).
         """
         if self.external_solver == "highs":
             self.solver.writeModel(filename)
         elif self.external_solver == "gurobi":
+            self.solver.write(filename)
+        elif self.external_solver == "cpsat":
             self.solver.write(filename)
 
     def get_model_status(self, raw = False):
@@ -849,6 +963,9 @@ class SolverWrapper:
         raw : bool, default False
             When using Gurobi: if ``True`` return the untouched integer status
             code; otherwise attempt to map to a HiGHS style enum name.
+            When using CP-SAT: if ``True`` return the name of CP-SAT's own
+            status, e.g. ``"FEASIBLE"`` (a time limit with a solution) or
+            ``"UNKNOWN"`` (without one).
 
         Returns
         -------
@@ -867,6 +984,8 @@ class SolverWrapper:
             return self.solver.getModelStatus().name
         elif self.external_solver == "gurobi":
             return SolverWrapper.gurobi_status_to_highs.get(self.solver.status, self.solver.status) if not raw else self.solver.status
+        elif self.external_solver == "cpsat":
+            return self.solver.native_status if raw else self.solver.status
 
     def has_feasible_solution(self) -> bool:
         """Return whether the backend currently exposes a feasible incumbent.
@@ -889,6 +1008,9 @@ class SolverWrapper:
             except Exception:
                 return False
 
+        if self.external_solver == "cpsat":
+            return self.solver.solution is not None
+
         # HiGHS: best-effort incumbent check under time limit.
         try:
             objective_value = float(self.solver.getObjectiveValue())
@@ -903,6 +1025,8 @@ class SolverWrapper:
             return self.solver.allVariableValues()
         elif self.external_solver == "gurobi":
             return [var.X for var in self.solver.getVars()]
+        elif self.external_solver == "cpsat":
+            return [self.solver.get_value(var) for var in self.solver.variables]
 
     def get_all_variable_names(self):
         """Return names for all variables in solver insertion order."""
@@ -910,6 +1034,8 @@ class SolverWrapper:
             return self.solver.allVariableNames()
         elif self.external_solver == "gurobi":
             return [var.VarName for var in self.solver.getVars()]
+        elif self.external_solver == "cpsat":
+            return [var.name for var in self.solver.variables]
 
     def print_variable_names_values(self):
         """Print ``name = value`` lines for every variable (debug helper)."""
@@ -1148,6 +1274,27 @@ class SolverWrapper:
             return self.solver.getObjectiveValue()
         elif self.external_solver == "gurobi":
             return self.solver.objVal
+        elif self.external_solver == "cpsat":
+            return self.solver.get_objective_value()
+
+    def get_objective_bound(self):
+        """Return the bound on the optimal objective value proven by the last solve.
+
+        A lower bound when minimizing, an upper bound when maximizing: for example, after a time limit, the optimum is
+        between this bound and the objective value of the incumbent.
+
+        Returns
+        -------
+        float | None
+            The bound, or ``None`` if the backend has none (or an infinite one).
+        """
+        if self.external_solver == "cpsat":
+            return self.solver.get_objective_bound()
+        try:
+            bound = self.solver.getInfo().mip_dual_bound if self.external_solver == "highs" else self.solver.ObjBound
+        except Exception:
+            return None
+        return bound if math.isfinite(bound) else None
 
     def get_values(self, variables, binary_values: bool = False) -> dict:
         """Return solution values for variables without name parsing.
@@ -1187,6 +1334,8 @@ class SolverWrapper:
         elif self.external_solver == "gurobi":
             def _val_of(v):
                 return v.X
+        elif self.external_solver == "cpsat":
+            _val_of = self.solver.get_value
         else:
             raise ValueError(f"Unsupported solver type '{self.external_solver}'.")
 
@@ -1348,6 +1497,10 @@ class SolverWrapper:
         value : int | float
             The value to which the variable should be fixed.
         """
+
+        if self.external_solver == "cpsat":
+            self.solver.set_bounds(var, value, value)
+            return
 
         # Normalize to float for solvers expecting floating bounds
         value = float(value)

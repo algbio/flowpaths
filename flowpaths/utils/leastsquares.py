@@ -12,6 +12,7 @@ the related options.
 
 import math
 import numbers
+from . import cpsatbackend
 from .logging import logger
 
 # Ratio of the default geometric grid of breakpoints
@@ -34,7 +35,11 @@ def resolve_exact(exact, solver_options: dict, caller: str) -> bool:
     - `exact=None`: exact if `solver_options["external_solver"] == "gurobi"`, approximate otherwise (HiGHS).
     - `exact=True`: requires Gurobi, raises `ValueError` otherwise.
     - `exact=False`: always use the piecewise-linear approximation (also with Gurobi).
+
+    Raises `ValueError` with CP-SAT: flowpaths builds only linear models for it, and the piecewise-linear approximation is
+    not offered with an exact solver.
     """
+    cpsatbackend.check_not_cpsat(solver_options, caller, "the least-squares objective is quadratic")
     # the default backend is the one SolverWrapper uses (its class attribute, which users can change)
     from flowpaths.utils.solverwrapper import SolverWrapper
     external_solver = (solver_options or {}).get("external_solver", SolverWrapper.external_solver)
