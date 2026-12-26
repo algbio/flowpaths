@@ -16,7 +16,7 @@ $$
 \ell(u,v) \leq \sum_{i \in \\{1,\dots,k\\} : (u,v) \in P_i }w_i \leq u(u,v), ~~\forall (u,v) \in E.
 $$
 
-If every interval is a single value, this is [Minimum Flow Decomposition](minimum-flow-decomposition.md). The weights are integers by default (`weight_type=int`, as in the paper), or real numbers (`weight_type=float`). With `minimize_total_weight=True`, among the solutions with the minimum number of paths, one of minimum total weight $\sum_i w_i$ is returned (the full objective of the paper). The inputs (node intervals, subpath constraints, ignored edges) are those of [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md).
+If every interval is a single value, this is [Minimum Flow Decomposition](minimum-flow-decomposition.md). The weights are integers (`weight_type=int`, as in the paper) or real numbers (`weight_type=float`). By default (`weight_type="auto"`), they are integers if all interval ends are integers or infinite, and real numbers otherwise (see [Weight type](weight-type.md)). **Up to version 0.4.0 they were integers by default also for fractional intervals.** With `minimize_total_weight=True`, among the solutions with the minimum number of paths, one of minimum total weight $\sum_i w_i$ is returned (the full objective of the paper). The inputs (node intervals, subpath constraints, ignored edges) are those of [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md).
 
 ## 2. Solving the problem
 

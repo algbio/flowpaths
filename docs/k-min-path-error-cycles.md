@@ -32,6 +32,9 @@ $$
     - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution walks are just required to start in any source node, and end in any sink node.
 
+!!! warning "Integer weights by default"
+    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values. The slacks have the type of the weights, so **with integer weights the minimum error is often larger**.
+
 ## 2. Generalizations
 
 This class implements a more general version, as follows:

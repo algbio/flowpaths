@@ -22,6 +22,9 @@ $$
 !!! success "Note"
     - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
 
+!!! warning "Integer flow values by default"
+    If all input values are integers, the corrected values are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`. The minimum error is the same: for integer input values, some optimal flow is integral.
+
 ## 2. Examples
 
 Let's consider the following weighted graph, whose weights do not satisfy flow conservation, because the edges shown in brown are erroneous.
@@ -103,7 +106,7 @@ if correction_model.is_solved():
         #   ['s', 'b', 'c', 't'], 
         #   ['s', 'a', 'c', 'd', 't'], 
         #   ['s', 'a', 'b', 'c', 'd', 't']], 
-        # 'weights': [7.0, 4.0, 2.0]}
+        # 'weights': [7, 4, 2]}
 ```
 
 This gives the following paths.

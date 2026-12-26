@@ -27,6 +27,9 @@ Subsequence constraints implied by other constraints are removed, and the others
 nodes that every path containing them must contain); this is exact, see the option `"optimize_with_constraint_closure"`
 in [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
 
+!!! warning "Integer weights by default"
+    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default, and multiples of the divisor. Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes, mainly with a divisor.
+
 ## 2. Solving the problem
 
 ``` python

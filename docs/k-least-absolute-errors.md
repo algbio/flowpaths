@@ -24,6 +24,9 @@ $$
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
     - You can pass `k=None` to automatically set `k` to the graph width. If `subpath_constraints` are provided, width is computed under those constraints.
 
+!!! warning "Integer weights by default"
+    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, which can give a smaller error, mainly with subpath constraints.
+
 ## 2. Generalizations
 
 This class implements a more general version, as follows:

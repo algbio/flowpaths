@@ -28,6 +28,9 @@ $$
 !!! warning "Solvers"
     As for [k-Least Squares in DAGs](k-least-squares.md), with Gurobi the model is solved exactly as a mixed-integer quadratic program, while with HiGHS (which cannot solve MIQPs) the model minimizes a piecewise-linear outer approximation of the squares, controlled by the parameters `exact` and `least_squares_breakpoints`. See [Section 3 of k-Least Squares](k-least-squares.md#3-solving-with-highs-piecewise-linear-outer-approximation). In both cases, `get_objective_value()` returns the least-squares objective value of the returned solution, computed exactly.
 
+!!! warning "Integer weights by default"
+    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values. **With integer weights the minimum error is almost always larger**, since the best weights are averages.
+
 ## 2. Generalizations
 
 This class implements a more general version, as follows:
