@@ -594,7 +594,9 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             optimization_options=self._model_init_kwargs["optimization_options"],
             solver_options=self._model_init_kwargs["solver_options"],
             round_flow_values_to_int=self._model_init_kwargs["round_flow_values_to_int"],
-            flow_values_divisor=self._model_init_kwargs["flow_values_divisor"],
+            # (the flow values of component_graph are already divided; _merge_component_solutions() returns the
+            # weights of the components on this scale, and they are scaled back once, for the whole graph)
+            flow_values_divisor=1,
             min_num_paths=self._model_init_kwargs["min_num_paths"],
             max_num_paths=self._model_init_kwargs["max_num_paths"],
             time_limit=remaining_time,

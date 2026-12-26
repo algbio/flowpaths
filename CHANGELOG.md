@@ -49,6 +49,10 @@
   without solving after a HiGHS run with another number of threads in the same process (the default is 4). Then a possibly
   smaller selection was used: only speed was lost.
 - `MinSetCover` without `subset_weights` raised a `TypeError`. Now every subset has weight 1, as documented.
+- `MinPathsMinDiscordantNodes` and `MinPathsMinDiscordantNodesCycles` with `flow_values_divisor` different from 1, on a
+  graph with several weakly connected components, divided (and rounded) the flow values of the components twice. The
+  weights could be wrong, with too many discordant nodes (e.g. 6 instead of 0) or a wrong number of paths. Graphs with
+  one component were not affected.
 
 ## 0.4.0 (2026-12-21)
 
