@@ -210,7 +210,8 @@ def _fixed_lists(model) -> tuple:
 def apply(model, optimization_options: dict, flow_bounds: dict):
     """
     Adds the rules to `model` (a model with `path_weights_vars` and the products `_model_pi_vars`, already encoded,
-    before `solve()`), as decided by its options (`None`: only with integer weights).
+    before `solve()`), as decided by its options (`None`: only with integer weights, and with the solvers in the attribute
+    `weight_order_rules_default_solvers` of the class of the model).
     `flow_bounds[e] = (lb, ub)` for the edges e of the model graph such that every solution explains a flow between lb and
     ub on e (ub can be infinite); no entry for the other edges. The decision and the number of rows of every rule are in
     `solve_statistics["weight_order_rules"]`.
@@ -222,6 +223,8 @@ def apply(model, optimization_options: dict, flow_bounds: dict):
     reason = None
     if option is False:
         reason = f"off: {OPTION} = False"
+    elif option is None and model.solver.external_solver not in type(model).weight_order_rules_default_solvers:
+        reason = f"off: default with {model.solver.external_solver}"
     elif option is None and not is_int:
         reason = "off: weight_type is not int"
     anchored, anchors = [], None

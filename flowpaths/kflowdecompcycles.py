@@ -11,8 +11,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
 
-    # The order rules on the walk weights (see flowpaths/utils/weightorder.py). None: applied with integer weights
+    # The order rules on the walk weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
+    # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
+    weight_order_rules_default_solvers = ("gurobi",)
 
     def __init__(
         self,

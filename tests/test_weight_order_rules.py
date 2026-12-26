@@ -525,6 +525,18 @@ def test_gates():
     assert "weight_order_rules" not in model.solve_statistics
 
 
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_default_depends_on_the_solver(solver):
+    G = nx.DiGraph()
+    nx.add_path(G, "sabact", flow=2)
+    G["s"]["a"]["flow"] = G["c"]["t"]["flow"] = 2
+    for option, weight_type in itertools.product((None, True, False), (int, float)):
+        model = fp.kFlowDecompCycles(G, flow_attr="flow", k=2, weight_type=weight_type, elements_to_ignore=[("a", "b")],
+                                     optimization_options={OPTION: option}, solver_options=solver_options(solver))
+        decision = model.solve_statistics["weight_order_rules"]["decision"]
+        assert (decision == "on") == (option is True or (option is None and weight_type is int and solver == "gurobi")), decision
+
+
 def test_zero_flow_and_zero_weights():
     # only weight-0 paths: the rule positive_weights must be off
     G = nx.DiGraph()
