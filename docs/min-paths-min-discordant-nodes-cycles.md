@@ -20,7 +20,7 @@ Given a directed graph (possibly cyclic) with node flow values, this model retur
 The search starts from a valid lower bound and increases $k$ up to `max_num_paths` (or until time limit), stopping at the first non-improving objective value under the absolute-delta rule.
 
 !!! warning "Integer weights by default"
-    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default. With a divisor different from 1 they are real numbers (integers would be multiples of the divisor). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes.
+    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default. With a divisor different from 1 they are real numbers (integers would be multiples of the divisor). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes.
 
 ## 2. Solving the problem
 

@@ -8,7 +8,7 @@ The decomposition models have a parameter `weight_type`, the type of the weights
 | `int` | integers |
 | `float` | real numbers |
 
-!!! warning "Changed after version 0.4.0"
+!!! warning "Changed in version 0.5.0"
 
     Before, the default was `float` in most models, and `int` in `MinFlowDecompCycles`, `kInexactFlowDecomp` and `MinInexactFlowDecomp`. **With integer input values, the models for flow decomposition, least absolute errors and discordant nodes now return integer weights by default, and their optimal value can be worse than with real weights** (see [below](#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for the previous behaviour. Nothing changes in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`.
 
@@ -85,7 +85,7 @@ This is why `"auto"` means `float` in *k*-Minimum Path Error and *k*-Least Squar
 
 !!! tip "Which type should I use?"
 
-    Keep the default if the values are counts and the paths should have integer abundances. Use `weight_type=float` if the values are integers by accident (e.g. rounded coverages), if you compare errors with results of version 0.4.0 or earlier, or if a decomposition with constraints is infeasible.
+    Keep the default if the values are counts and the paths should have integer abundances. Use `weight_type=float` if the values are integers by accident (e.g. rounded coverages), if you compare errors with results of version 0.4.1 or earlier, or if a decomposition with constraints is infeasible.
 
 ## 4. Fractional input values
 

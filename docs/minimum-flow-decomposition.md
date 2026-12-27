@@ -67,7 +67,7 @@ flowchart LR
 ```
 
 !!! warning "Integer weights by default"
-    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, for example if a decomposition with [subpath constraints](subpath-constraints.md) is infeasible with integer weights.
+    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, for example if a decomposition with [subpath constraints](subpath-constraints.md) is infeasible with integer weights.
 
 ## 2. Solving the problem
 

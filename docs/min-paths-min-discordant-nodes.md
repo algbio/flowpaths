@@ -28,7 +28,7 @@ nodes that every path containing them must contain); this is exact, see the opti
 in [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
 
 !!! warning "Integer weights by default"
-    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default. With a divisor different from 1 they are real numbers (integers would be multiples of the divisor). Up to version 0.4.0 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes.
+    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default. With a divisor different from 1 they are real numbers (integers would be multiples of the divisor). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes.
 
 ## 2. Solving the problem
 

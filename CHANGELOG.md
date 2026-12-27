@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-27)
 
 ### New features
 - CP-SAT (OR-Tools) as a further solver for the models with integer weights: `solver_options={"external_solver": "cpsat"}`.
