@@ -170,6 +170,9 @@ class MinErrorFlow():
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
+        cpsatbackend.check_integer_flows(
+            {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            solver_options, type(self).__name__)
         self.weight_type = weight_type
         self.solver_options = solver_options
 
@@ -274,7 +277,6 @@ class MinErrorFlow():
             # Getting the flow value of the edge            
             f_u_v = data[self.flow_attr]
             # (the integer error variables would round the error |f - x| up)
-            cpsatbackend.check_integer_flows({(u, v): f_u_v}, self.solver_options, type(self).__name__)
             
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
