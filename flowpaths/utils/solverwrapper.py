@@ -1518,6 +1518,36 @@ class SolverWrapper:
             self.add_constraint(y <= c + M * (1 - z[i]), name=f"{name_prefix}_yU_{i}")
             self.add_constraint(y >= c - M * (1 - z[i]), name=f"{name_prefix}_yL_{i}")
 
+    # Up to this number of values of x, t >= x * x is written with linear rows only
+    EXACT_SQUARE_MAX_ROWS = 64
+
+    def add_exact_square_constraint(self, x, t, lb: int, ub: int, name_prefix: str) -> int:
+        """
+        With CP-SAT, for integer variables with lb <= x <= ub: `t >= x * x` exactly. Returns the number of linear rows.
+
+        For every integer a, all integers x satisfy (x - a) * (x - a - 1) >= 0, i.e. x * x >= (2 * a + 1) * x - a * (a + 1), with equality
+        for x = a and x = a + 1. So the rows t >= (2 * a + 1) * x - a * (a + 1) for lb <= a < ub are exact. For a larger range,
+        only some of them are added, and the constraint t = x * x.
+        """
+        if self.external_solver != "cpsat":
+            raise ValueError("add_exact_square_constraint needs external_solver='cpsat'")
+        if ub <= lb:
+            self.add_constraint(t >= lb * lb, name=f"{name_prefix}_value")
+            return 1
+        if ub - lb <= SolverWrapper.EXACT_SQUARE_MAX_ROWS:
+            points = range(lb, ub)
+        else:
+            # around 0, and with growing distances up to the ends of the range
+            points, step = {lb, ub - 1}, 1.0
+            while step < max(abs(lb), abs(ub)):
+                points |= {a for a in (int(step), -int(step) - 1) if lb <= a < ub}
+                step *= 1.5
+            points |= {a for a in (-1, 0) if lb <= a < ub}
+            self.solver.squares.append((t.index, x.index))
+        for a in sorted(points):
+            self.add_constraint(t >= (2 * a + 1) * x - a * (a + 1), name=f"{name_prefix}_a={a}")
+        return len(points)
+
     def add_square_outer_approximation_constraints(self, x, t, breakpoints, name_prefix: str) -> int:
         """
         Adds linear constraints stating that `t` is at least the tangent line of the convex function

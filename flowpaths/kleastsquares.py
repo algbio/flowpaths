@@ -4,6 +4,7 @@ import networkx as nx
 import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 from flowpaths.utils import weighttype
+from flowpaths.utils import cpsatbackend
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.utils.leastsquares as lsutils
@@ -376,6 +377,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
+        cpsatbackend.check_integer_flows(
+            {(u, v): f for (u, v, f) in self.G.edges(data=self.flow_attr)
+             if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
+            solver_options, type(self).__name__)
         self.weight_type = weight_type
 
 
@@ -458,7 +464,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
         self.solve_statistics["approximate"] = not self.exact
-        self.solve_statistics["least_squares_method"] = "miqp" if self.exact else "pwl"
+        self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
 
         # The edges contributing to the objective
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
@@ -943,7 +949,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             name_prefix="res",
             lb={edge: bounds[edge][0] for edge in representatives},
             ub={edge: bounds[edge][1] for edge in representatives},
-            var_type="continuous",
+            var_type="integer" if cpsatbackend.is_cpsat(self.solver_options) else "continuous",
         )
 
         for (a, b), (u, v), _ in self._residual_groups:
@@ -957,6 +963,14 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         if self.exact:
             self.solve_statistics["pwl_tangents"] = 0
+            if cpsatbackend.is_cpsat(self.solver_options):
+                # The residuals are integers: their squares are encoded exactly
+                ranges = {edge: (math.ceil(low), math.floor(high)) for edge in representatives for low, high in [bounds[edge]]}
+                self._model_squared_residual_vars = self.solver.add_variables(
+                    representatives, name_prefix="sqres", lb=0, ub={edge: max(low * low, high * high) for edge, (low, high) in ranges.items()}, var_type="integer")
+                for edge, (low, high) in ranges.items():
+                    self.solver.add_exact_square_constraint(
+                        self._model_residual_vars[edge], self._model_squared_residual_vars[edge], low, high, f"square_{edge}")
             return
 
         # Piecewise-linear outer approximation of the squares. The squared-residual variables have no upper bound: each
@@ -1006,6 +1020,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         piecewise-linear approximation otherwise (so that R_agg is a relaxation of the model that is solved). The upper
         bound U is that of the objective-bound heuristics (shared with the trusted edges).
         """
+        if cpsatbackend.is_cpsat(self.solver_options):
+            return "not supported for squares with CP-SAT"
         from flowpaths.utils import givenweightssafety as gws
         U = self.solve_statistics.get("objective_upper_bound")
         heuristic = gws.objective_bound_heuristic(self, U)
@@ -1064,7 +1080,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
                         name=f"edge_used_constraint_u={u}_v={v}_i={i}",
                     )
 
-        if self.exact:
+        if self.exact and not cpsatbackend.is_cpsat(self.solver_options):
             # Quadratic objective (MIQP), supported by Gurobi
             errors_objective = self.solver.quicksum(
                 factor * self._model_residual_vars[(u, v)] * self._model_residual_vars[(u, v)]

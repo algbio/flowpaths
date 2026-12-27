@@ -36,10 +36,14 @@ def resolve_exact(exact, solver_options: dict, caller: str) -> bool:
     - `exact=True`: requires Gurobi, raises `ValueError` otherwise.
     - `exact=False`: always use the piecewise-linear approximation (also with Gurobi).
 
-    Raises `ValueError` with CP-SAT: flowpaths builds only linear models for it, and the piecewise-linear approximation is
-    not offered with an exact solver.
+    With CP-SAT the model is always exact: the residuals are integers (integer weights and flow values are required, see
+    `SolverWrapper.add_exact_square_constraint`).
     """
-    cpsatbackend.check_not_cpsat(solver_options, caller, "the least-squares objective is quadratic")
+    if cpsatbackend.is_cpsat(solver_options):
+        if exact is False:
+            logger.error(f"{caller}: exact=False is not supported with external_solver='cpsat'")
+            raise ValueError("exact=False is not supported with external_solver='cpsat': with integer weights it computes the squares exactly")
+        return True
     # the default backend is the one SolverWrapper uses (its class attribute, which users can change)
     from flowpaths.utils.solverwrapper import SolverWrapper
     external_solver = (solver_options or {}).get("external_solver", SolverWrapper.external_solver)

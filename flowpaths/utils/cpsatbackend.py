@@ -296,6 +296,8 @@ class CpSatModel:
         # (variable indices, integer coefficients, integer lower / upper bound or None, name, enforcement literal);
         # the literal is None or (index of a binary variable, 0 or 1): the row holds only if the variable has this value
         self.rows = []
+        # (index of t, index of x): the constraints t = x * x
+        self.squares = []
         self._bounds_widened = False
         self._set_objective_data([], [], 1, 0, True)
         self.hints = {}
@@ -405,6 +407,7 @@ class CpSatModel:
         """Deletes the rows with position >= `num_rows` and the variables with position >= `num_variables`."""
         del self.rows[num_rows:]
         self._exact_bounds = {row: bounds for row, bounds in self._exact_bounds.items() if row < num_rows}
+        self.squares = [(t, x) for t, x in self.squares if t < num_variables and x < num_variables]
         self.real_indices = {index for index in self.real_indices if index < num_variables}
         del self.variables[num_variables:]
         del self.lower[num_variables:]
@@ -577,6 +580,8 @@ class CpSatModel:
                 row.only_enforce_if(literal if enforcement[1] == 1 else literal.negated())
             if with_names and name:
                 row.with_name(name)
+        for t, r in self.squares:
+            model.add_multiplication_equality(x[t], [x[r], x[r]])
         if self._objective_indices:
             objective = weighted_sum([x[i] for i in self._objective_indices], self._objective_coefficients)
             model.minimize(objective) if self.minimize else model.maximize(objective)
@@ -693,7 +698,7 @@ class CpSatModel:
         largest = max([abs(v) for v in self.lower + self.upper + self._objective_coefficients]
                       + [abs(v) for _, coefficients, lb, ub, _, _ in rows for v in coefficients + [lb or 0, ub or 0]],
                       default=0)
-        if largest > 2 ** 53 or any(enforcement is not None for *_, enforcement in rows):
+        if self.squares or largest > 2 ** 53 or any(enforcement is not None for *_, enforcement in rows):
             raise _error("a model with indicator constraints, or with numbers above 2^53, cannot be written as .lp or "
                          ".mps; use CP-SAT's own format (extension .txt)")
         highs = highspy.Highs()
