@@ -38,8 +38,16 @@ def _gurobi_available():
         return False
 
 
-SOLVERS = ["highs"] + (["gurobi"] if _gurobi_available() else [])
-ROW_SOLVERS = ["highs"]  # (Gurobi gets the same rows)
+def _cpsat_available():
+    try:
+        import ortools.sat.python.cp_model  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+SOLVERS = ["highs"] + (["cpsat"] if _cpsat_available() else []) + (["gurobi"] if _gurobi_available() else [])
+ROW_SOLVERS = [s for s in SOLVERS if s != "gurobi"]  # (Gurobi gets the same rows as HiGHS)
 # (MinFlowDecomp answers with its loop over kFlowDecomp models)
 LOOP_ONLY = {**{f"optimize_with_{name}": False for name in (
     "greedy", "mfdw", "catfish", "restricted_weights_probe", "fdsc_heuristic", "junction_refinement",
@@ -135,8 +143,13 @@ def decompositions(kwargs, paths, k):
 
 # ------------------------------------------------------------------------------- the rows of a model
 def model_rows(model):
-    """`(terms, lb, ub, literal)` for the rows (and the bounds) of a HiGHS model: `terms` is a list of (index, coefficient);
-    a row with a `literal` (index, value) would hold only if this variable has this value (HiGHS has no such rows)."""
+    """`(terms, lb, ub, literal)` for the rows (and the bounds) of a model: `terms` is a list of (index, coefficient);
+    a row with a `literal` (index, value) holds only if this variable has this value (CP-SAT)."""
+    if model.solver.external_solver == "cpsat":
+        model.solver._apply_pending_bound_updates()
+        cp = model.solver.solver
+        return ([(list(zip(i, c)), lb, ub, enforcement) for i, c, lb, ub, _, enforcement in cp.rows]
+                + [([(i, 1)], lb, ub, None) for i, (lb, ub) in enumerate(zip(cp.lower, cp.upper))])
     model.solver._apply_pending_bound_updates()
     lp = model.solver.solver.getLp()
     matrix = lp.a_matrix_
@@ -313,9 +326,10 @@ def test_all_decompositions_are_kept(solver):
     assert all(applied.get(rule, 0) >= 5 for rule in RULES), applied
 
 
-def test_all_walk_decompositions_are_kept():
+@pytest.mark.parametrize("solver", ROW_SOLVERS)
+def test_all_walk_decompositions_are_kept(solver):
     applied = {}
-    checked, lost = lost_solutions(range(150), "highs", applied, cycles=True)
+    checked, lost = lost_solutions(range(150), solver, applied, cycles=True)
     assert lost == []
     assert checked > 200
     assert all(applied.get(rule, 0) >= 5 for rule in RULES), applied
@@ -389,6 +403,20 @@ def test_weight_0_witness_at_the_minimum(monkeypatch):
 
 
 # ------------------------------------------------------------------------------- differential tests
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("family", ["kfd", "mfd", "kifd", "mifd", "kfd_cyc", "mfd_cyc"])
+def test_same_answers_on_the_cases_of_cpsat(family, solver):
+    """The random cases of the CP-SAT tests (node weights, lengths, more options), against brute force where possible."""
+    import cpsat_random_cases as crc
+    for seed in range(25):
+        case = crc.random_case(family, seed)
+        options = case.kwargs["optimization_options"]
+        expected = crc.solve(case, solver_options("highs"), {**options, OPTION: False})[:2]
+        assert crc.solve(case, solver_options(solver), {**options, OPTION: True})[:2] == expected, case
+        reference = crc.brute_force(case)
+        assert reference is NotImplemented or expected[1] == reference, case
+
+
 def random_flow(seed, num_paths=9, max_weight=30):
     rng = random.Random(seed)
     G = nx.DiGraph()
@@ -474,6 +502,17 @@ def test_every_subset_of_rules(solver):
         assert len(optima) == 1
 
 
+@pytest.mark.skipif("cpsat" not in SOLVERS, reason="OR-Tools is not installed")
+def test_enforced_rows_with_cpsat(monkeypatch):
+    # with CP-SAT the rule anchor_heaviest is enforced by one edge variable; a wrong direction is found by the check above
+    model = build(random_flow(1), 12, solver="cpsat")
+    enforced = [row for row in model.solver.solver.rows if row[4].startswith("weight_order_anchor")]
+    assert len(enforced) == model.solve_statistics["weight_order_rules"]["anchor_heaviest"] > 0
+    assert any(row[5] is not None for row in enforced)
+    use_mutant("reversed", [("w[i] - w[l] >= 0", "w[l] - w[i] >= 0")], monkeypatch)
+    assert any(lost_solutions([seed], "cpsat")[1] for seed in range(400))
+
+
 def test_float_weights():
     for seed in range(10):
         G = random_flow(seed, 6)
@@ -530,7 +569,7 @@ def test_default_depends_on_the_solver(solver):
     G = nx.DiGraph()
     nx.add_path(G, "sabact", flow=2)
     G["s"]["a"]["flow"] = G["c"]["t"]["flow"] = 2
-    for option, weight_type in itertools.product((None, True, False), (int, float)):
+    for option, weight_type in itertools.product((None, True, False), (int,) if solver == "cpsat" else (int, float)):
         model = fp.kFlowDecompCycles(G, flow_attr="flow", k=2, weight_type=weight_type, elements_to_ignore=[("a", "b")],
                                      optimization_options={OPTION: option}, solver_options=solver_options(solver))
         decision = model.solve_statistics["weight_order_rules"]["decision"]

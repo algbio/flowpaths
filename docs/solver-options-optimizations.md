@@ -11,10 +11,11 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"presolve"` (str): Presolve option. Defaults to `"choose"`.
 - `"highs_run_rens"` (bool): Whether HiGHS runs its RENS primal heuristic. Defaults to `False`, because with HiGHS 1.15.1 this heuristic can run forever on some models, ignoring `"time_limit"`.
 - `"log_to_console"` (str): Log to console option. Defaults to `"false"`.
-- `"external_solver"` (str): External solver to use. Defaults to `"highs"`.
-- `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`.
+- `"external_solver"` (str): External solver to use: `"highs"`, `"gurobi"` (requires `gurobipy` and a license) or `"cpsat"` (see [below](#11-the-cp-sat-solver)). Defaults to `"highs"`.
+- `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`. It has no meaning for CP-SAT, which is exact.
 - `"gurobi_params"` (dict): Extra Gurobi parameters passed to `gurobipy.Env.setParam(...)` when `"external_solver"` is `"gurobi"`.
 - `"highs_presolve_aggregator"` (bool): With HiGHS, whether its presolve uses the rule *aggregator* (HiGHS option `presolve_rule_off`, bit 12). Defaults to `False`: with this rule, HiGHS 1.15.1 and 1.16.1 sometimes report that a model has no solution although it has one, and then for example `MinFlowDecomp` returned one path too many. On one such model this happened with 14 of 40 random seeds, and with none of 40 without the rule. No effect with Gurobi.
+- `"cpsat_params"` (dict): Extra CP-SAT parameters ([fields of `SatParameters`](https://github.com/google/or-tools/blob/stable/ortools/sat/sat_parameters.proto)) when `"external_solver"` is `"cpsat"`, for example `{"random_seed": 1}`.
 
 !!! warning "Time limit"
     Large or complex graphs may take a long time to solve. If you set a `"time_limit"` and it is reached, then `your_model.is_solved()` will be `False`. For the models with a fixed number of paths, you can also check the model status with `your_model.solver.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
@@ -37,6 +38,41 @@ your_model = fp.kMinPathError(
     solver_options=solver_options,
 )
 ```
+
+### 1.1. The CP-SAT solver
+
+[CP-SAT](https://developers.google.com/optimization/cp/cp_solver) is the open-source solver of Google's OR-Tools, based on clause learning and linear programming. It is installed together with flowpaths, except where OR-Tools has no package (Python 3.15 at the time of writing, 32-bit systems, Windows on ARM). There, flowpaths works with the other solvers.
+
+``` python
+model = fp.MinFlowDecomp(
+    G=graph,
+    flow_attr="flow",
+    weight_type=int,
+    solver_options={"external_solver": "cpsat"},
+)
+```
+
+CP-SAT is **exact**, without tolerances, and it has **only integer variables**. flowpaths never rounds a model for it: what is not an integer model is a `ValueError` when the model is created.
+
+| Model | With `"external_solver": "cpsat"` |
+|---|---|
+| `kFlowDecomp`, `MinFlowDecomp`, `kMinPathError`, `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, and their versions with cycles | `weight_type=int` |
+| `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `MinErrorFlow` | `weight_type=int`, and integer flow values (otherwise the errors are fractional) |
+| `kInexactFlowDecomp`, `MinInexactFlowDecomp` | `weight_type=int` (the default); the interval ends can be fractional |
+| `kPathCover`, `MinPathCover`, and their versions with cycles; `MinSetCover` | supported |
+| `MinGenSet` | `weight_type=int` |
+| `NumPathsOptimization` | as the model it is used with |
+| `kLeastSquares`, `kLeastSquaresCycles` | not supported (quadratic objective) |
+| any model with `weight_type=float` | not supported |
+
+- Note that the default `weight_type` of most models is `float`, so `weight_type=int` must be passed.
+- All options of the models are supported (subpath and subset constraints with their coverage, ignored elements, additional starts and ends, given weights, ...). Fractional *coefficients* are allowed, and are scaled to integers exactly: coverage fractions, lengths, `error_scaling`, `additional_edges_lambda`. A decimal number is read as it is written, so `0.1` is exactly 1/10. The only exception is `path_length_factors` of `kMinPathError`, which must be integers.
+- The numbers of a constraint, or of the objective, must fit in 62 bits (a sum of the coefficients times the bounds of the variables, after the scaling); otherwise a `ValueError` is raised.
+- `"threads"` is the number of workers of CP-SAT. With 1 worker the search is deterministic; with several, CP-SAT runs a portfolio of different strategies in parallel.
+- Some heuristics of flowpaths solve a small *linear program* to find an upper bound on the optimum. HiGHS solves these, and `solve_statistics["helper_solvers"]` names them. The answers of the models do not depend on them.
+- With CP-SAT, the order rules on the path weights (Section 2.1b) are on by default for the models on DAGs, as with HiGHS and Gurobi, but not for graphs with cycles.
+- Three defaults of the optimizations (Section 2) are different with CP-SAT, because they paid off on our development instances: `kMinPathError` always adds the product flow conservation rows (`"optimize_with_product_flow_conservation"`), `MinFlowDecomp` does not run MFDW before its search over k (`"optimize_with_mfdw"`), and the given-weights safety of `kLeastAbsErrors` uses CP-SAT's parameter `linearization_level=2`. An option that you give always wins.
+- CP-SAT can be slow when the flow values are large (for example, above 10<sup>5</sup>) and little of the solution is fixed by the graph, even on small graphs; HiGHS and Gurobi are then better choices.
 
 ## 2. Optimizations
 
@@ -111,7 +147,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 |---|---|---|---|
 | `"optimize_with_greedy"` | `True` | Decomposes the flow greedily into heaviest paths (maximum bottleneck); if this uses at most k paths, it is returned without solving the (M)ILP. Applied only when there are no ignored edges and the flow is conserved. | yes (in `MinFlowDecomp`, the greedy solution is accepted only for the smallest feasible number of paths) |
 | `"optimize_with_flow_safe_paths"` | `True` | Computes the paths that appear in some path of every flow decomposition, with the excess-flow criterion (Khan et al., RECOMB 2022), and uses them like the safe paths above. Applied only when the flow is conserved. Set it to `False` when using given path weights (`solution_weights_superset`). | yes |
-| `"optimize_with_weight_order_rules"` | `None` (on with integer weights, and HiGHS or Gurobi) | *Order rules on the path weights* (`flowpaths/utils/weightorder.py`, with the proofs). After p pairwise-incompatible safe lists are fixed to the first p paths of the (M)ILP, the other k &minus; p *free* paths can still be permuted, and a free path that also contains a fixed list can be swapped with the path that has it. These symmetries are removed by the weights; see Section 2.1b. `True`: also with float weights (without the rounding, and without the rule `"positive_weights"`); `False`: never. Always off with given path weights, with empty paths allowed, and if two fixed lists fit on one path. The decision, and the number of constraints of every rule, are in `solve_statistics["weight_order_rules"]`. | yes, see Section 2.1b |
+| `"optimize_with_weight_order_rules"` | `None` (on with integer weights) | *Order rules on the path weights* (`flowpaths/utils/weightorder.py`, with the proofs). After p pairwise-incompatible safe lists are fixed to the first p paths of the (M)ILP, the other k &minus; p *free* paths can still be permuted, and a free path that also contains a fixed list can be swapped with the path that has it. These symmetries are removed by the weights; see Section 2.1b. `True`: also with float weights (without the rounding, and without the rule `"positive_weights"`); `False`: never. Always off with given path weights, with empty paths allowed, and if two fixed lists fit on one path. The decision, and the number of constraints of every rule, are in `solve_statistics["weight_order_rules"]`. | yes, see Section 2.1b |
 | `"weight_order_rules"` | `None` (all) | The list of the order rules to apply: `"anchor_heaviest"`, `"free_sorted"`, `"anchor_lowerbound"`, `"positive_weights"`. | yes |
 
 ### 2.1b Order rules on the path weights (flow decomposition models, integer weights)
@@ -131,16 +167,19 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 
     The rules fix which path of the (M)ILP is which. If you add your own constraints to one of these models, they must be the same for all paths (e.g. "no path contains the edge e"). If they treat the paths differently (e.g. "path 1 does not contain the edge e"), set `"optimize_with_weight_order_rules": False`.
 
-**Default.** `None` applies the rules with integer weights, for the solvers for which they paid off in our experiments (1 thread, 60 s, two seeds): with HiGHS and Gurobi for the models on DAGs, and only with Gurobi for `kFlowDecompCycles` and `MinFlowDecompCycles`.
+**Default.** `None` applies the rules with integer weights, for the solvers for which they paid off in our experiments (1 thread, 60 s, two seeds): with HiGHS, Gurobi and CP-SAT for the models on DAGs, and only with Gurobi for `kFlowDecompCycles` and `MinFlowDecompCycles`.
 
 | Instances | Solver | Solved (seed 0, seed 1), without &rarr; with the rules | Speed-up |
 |---|---|---|---|
 | 108 hard graphs, `MinFlowDecomp` | HiGHS | 74, 73 &rarr; 79, 79 | 1.10&times; |
 | | Gurobi | 75, 72 &rarr; 82, 77 | 1.12&times; |
+| | CP-SAT | 84, 84 &rarr; 90, 90 | 1.12&times; |
 | 50 hard graphs with subpath constraints | HiGHS | 39, 41 &rarr; 43, 40 | 1.54&times; |
 | | Gurobi | 37, 37 &rarr; 43, 44 | 2.35&times; |
+| | CP-SAT | 44, 44 &rarr; 45, 45 | 1.23&times; |
 | 162 inexact flows, `MinInexactFlowDecomp` (two repetitions) | HiGHS | 154, 154 &rarr; 156, 156 | 1.20&times; |
 | | Gurobi | 156, 155 &rarr; 157, 159 | 1.33&times; |
+| | CP-SAT | 156, 158 &rarr; 160, 160 | 1.11&times; |
 | held out: 1,331 graphs, 525 of them with subpath constraints | HiGHS | 1296, 1296 &rarr; 1301, 1300 | 1.03&times; |
 | | Gurobi | 1296, 1296 &rarr; 1304, 1303 | 1.10&times; |
 | held out: 276 graphs with cycles, `MinFlowDecompCycles` | HiGHS | 265, 265 &rarr; 265, 265 | 1.01&times; |
@@ -158,7 +197,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"use_flow_width_lowerbound"` | `True` | Increases L to the *flow-width* (integer weights only; Grigorjew et al., [arXiv 2409.20278](https://arxiv.org/abs/2409.20278), Lemma 14): the minimum number of source-to-sink paths covering every edge of positive flow (not ignored), each edge used at most its flow value times. One minimum flow; it is at least the width. See `flowpaths/utils/mfdbounds.py`. |
 | `"use_weighted_cut_lowerbound"` | `True` | Increases L to the *weighted-cut* bound (Vatinlen et al., EJOR 2008, Proposition 14; integer and float weights): every path through an edge e has weight at most &alpha;(e), the largest bottleneck of a source-to-sink path through e, so e needs at least &lceil;f(e) / &alpha;(e)&rceil; paths; the bound is the minimum flow with these lower bounds (the best cut). With `use_flow_width_lowerbound` and integer weights, both are combined in one minimum flow. Float ratios are rounded up only beyond the solver tolerance. See `flowpaths/utils/mfdbounds.py`. |
 | `"use_safe_lists_lowerbound"` | `True` | The safe lists that a `kFlowDecomp` model fixes to distinct paths are pairwise incompatible, and every safe list of its pool (safe paths and sequences of the edges with positive flow, flow-safe paths, subpath constraints that must be covered entirely) lies in some path of every decomposition, so their number c proves k &ge; c. When the model built for k fixes c > k lists, it is not solved, and the values of k below c are skipped. With the default selection `"incompatible_lex"` (Section 2.1), c is the largest number of pairwise-incompatible safe lists found, which can exceed the width (with safe sequences, flow-safe paths or subpath constraints). No extra computation. Statistics `safe_lists_lowerbound`, `safe_lists_lowerbound_improved`. |
-| `"optimize_with_mfdw"` | `None` (auto) | *Upper bound* U from the MFD with given weights model (MFDW; Grigorjew et al., SEA 2024, Section 5; Kloster et al., ALENEX 2018): one linear ILP, one integer flow per weight of a set W (the powers of two up to the largest flow value and the flow values), with no products of variables and no symmetries between paths. Its solution is a decomposition with U paths; since no decomposition with fewer than k paths exists when the search reaches k, it is accepted (as optimal) at k = U, and the search stops there at the latest. The search also accepts the greedy decomposition at its number of paths, so MFDW is solved only if the greedy does not meet L, and then only for decompositions with fewer paths than the greedy (with L as a constraint, so the solver stops when it reaches L). `None`: applied with integer weights, no subpath constraints and integer flow values; `True`: also with float weights (integer flow values, since W has integers); `False`: never. Within `"mfdw_time_limit"` (default 10 s) and the remaining time limit; a solution that is not proven optimal is still an upper bound. Statistics: the decision in `mfdw`, `mfdw_status`, `mfdw_num_paths`, `mfdw_*_time`, `greedy_num_paths`, and `upper_bound_accepted = "mfdw"` when its decomposition is returned. See `flowpaths/utils/mfdbounds.py`. |
+| `"optimize_with_mfdw"` | `None` (auto; off with CP-SAT) | *Upper bound* U from the MFD with given weights model (MFDW; Grigorjew et al., SEA 2024, Section 5; Kloster et al., ALENEX 2018): one linear ILP, one integer flow per weight of a set W (the powers of two up to the largest flow value and the flow values), with no products of variables and no symmetries between paths. Its solution is a decomposition with U paths; since no decomposition with fewer than k paths exists when the search reaches k, it is accepted (as optimal) at k = U, and the search stops there at the latest. The search also accepts the greedy decomposition at its number of paths, so MFDW is solved only if the greedy does not meet L, and then only for decompositions with fewer paths than the greedy (with L as a constraint, so the solver stops when it reaches L). `None`: applied with integer weights, no subpath constraints and integer flow values; `True`: also with float weights (integer flow values, since W has integers); `False`: never. Within `"mfdw_time_limit"` (default 10 s) and the remaining time limit; a solution that is not proven optimal is still an upper bound. Statistics: the decision in `mfdw`, `mfdw_status`, `mfdw_num_paths`, `mfdw_*_time`, `greedy_num_paths`, and `upper_bound_accepted = "mfdw"` when its decomposition is returned. See `flowpaths/utils/mfdbounds.py`. |
 | `"mfdw_time_limit"` | `10` | Time limit (seconds) of the MFDW model of `"optimize_with_mfdw"` (also covering its construction), within the remaining time limit. |
 | `"optimize_with_catfish"` | `None` (auto) | *Upper bound* from the catfish heuristic (Shao and Kingsford, IEEE/ACM TCBB 2019; a simplified Python reimplementation, `flowpaths/utils/catfishheuristic.py`: contraction of trivial nodes, merging of edges by equations between their flow values, then greedy maximum-bottleneck paths; the better of two variants). Run before MFDW: its decomposition is accepted when the search reaches its number of paths (as MFDW's), MFDW then searches only below it, and its path weights are added to the weights W of MFDW. `None`: applied with integer weights, no subpath constraints, no ignored edges, and if the greedy decomposition does not meet L (as MFDW); `True`: also with float weights (integer flow values); `False`: never. Within `"catfish_time_limit"` (default 5 s) and the remaining time limit. Statistics: the decision in `catfish`, `catfish_status`, `catfish_num_paths`, `catfish_time`, and `upper_bound_accepted = "catfish"` when its decomposition is returned. |
 | `"catfish_time_limit"` | `5` | Time limit (seconds) of the catfish heuristic of `"optimize_with_catfish"`, within the remaining time limit. |
@@ -213,7 +252,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"optimize_with_greedy"` | `True` | Decomposes feasible flows (minimum value, minimum total) greedily (and by catfish, `"optimize_with_catfish"`): `kInexactFlowDecomp` returns such a decomposition if it has at most k paths (not with `minimize_total_weight`), `MinInexactFlowDecomp` uses the fewest paths as upper bound. |
 | `"optimize_with_flow_safe_paths"` | `True` | Fixes the inexact flow-safe paths (Khan et al., RECOMB 2022) as safe lists. |
 | `"optimize_with_weight_sum_lowerbound"` | `True` | Adds the valid inequality: the sum of the path weights is at least the minimum value of a flow within the intervals. |
-| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights, and HiGHS or Gurobi) | As for `kFlowDecomp` (Sections 2.1 and 2.1b). |
+| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights) | As for `kFlowDecomp` (Sections 2.1 and 2.1b). |
 
 *Default rules.* Two options are decided per instance when they are not given (or are `None`); `True` / `False` always override the rule, and the decision is recorded in `solve_statistics`. All the other options are on (product flow conservation aside, they were measured to help or to be neutral), with fixed defaults.
 
@@ -296,7 +335,7 @@ flow; e.g. the LP bound of `kLeastAbsErrors` is at least the distance from $f$ t
 
 - **on** for `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSquares` and `kLeastSquaresCycles` (the class attribute
   `product_flow_conservation_default = True`);
-- for `kMinPathError`: **on only if k > width**, where the width is that of the edges that the paths must cover (not
+- for `kMinPathError`: with CP-SAT on; with the other solvers **on only if k > width**, where the width is that of the edges that the paths must cover (not
   ignored, with non-zero flow; without the subpath constraints). With k = width the paths are nearly forced, and the
   rows did not pay off; with more paths than the width, they tighten the LP relaxation of the weights and the slacks;
 - for `kInexactFlowDecomp` (and thus `MinInexactFlowDecomp`): **on only if at least 2 of the k paths have no safe

@@ -68,11 +68,13 @@ unproven candidates are dropped.
 import math
 import time
 from collections import defaultdict
+from fractions import Fraction
 
 import numpy as np
 
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import graphutils
 
 KINDS = ("lae", "ls")
@@ -150,6 +152,8 @@ def _contiguous_blocks(sequence, allowed_edges) -> list:
 def _num_rows_cols(S: sw.SolverWrapper):
     if S.external_solver == "highs":
         return S.solver.getNumRow(), S.solver.getNumCol()
+    if S.external_solver == "cpsat":
+        return len(S.solver.rows), len(S.solver.variables)
     S.solver.update()
     return S.solver.NumConstrs, S.solver.NumVars
 
@@ -163,6 +167,8 @@ def _delete_tail(S: sw.SolverWrapper, r0: int, c0: int):
             h.deleteRows(nr - r0, np.arange(r0, nr, dtype=np.int32))
         if nc > c0:
             h.deleteCols(nc - c0, np.arange(c0, nc, dtype=np.int32))
+    elif S.external_solver == "cpsat":
+        S.solver.delete_tail(r0, c0)
     else:
         m = S.solver
         m.update()
@@ -182,6 +188,8 @@ def _set_time_limit(S: sw.SolverWrapper, seconds: float):
 def _set_solution_limit(S: sw.SolverWrapper, limit):
     if S.external_solver == "highs":
         S.solver.setOptionValue("mip_max_improving_sols", int(limit) if limit else 2147483647)
+    elif S.external_solver == "cpsat":
+        S.solver.solution_limit = int(limit) if limit else None
     else:
         S.solver.Params.SolutionLimit = int(limit) if limit else 2000000000
 
@@ -192,6 +200,8 @@ def _has_solution(S: sw.SolverWrapper) -> bool:
             return S.solver.getInfo().primal_solution_status == 2
         except Exception:
             return False
+    if S.external_solver == "cpsat":
+        return S.solver.solution is not None
     try:
         return int(S.solver.SolCount) > 0
     except Exception:
@@ -204,16 +214,14 @@ def _clear_objective(S: sw.SolverWrapper):
         n = h.getNumCol()
         if n > 0:
             h.changeColsCost(n, np.arange(n, dtype=np.int32), np.zeros(n, dtype=np.float64))
+    elif S.external_solver == "cpsat":
+        S.solver.set_objective(0)
     else:
         S.solver.setObjective(0.0)
 
 
 def _dual_bound(S: sw.SolverWrapper):
-    try:
-        bound = S.solver.getInfo().mip_dual_bound if S.external_solver == "highs" else S.solver.ObjBound
-    except Exception:
-        return None
-    return bound if bound is not None and math.isfinite(bound) else None
+    return S.get_objective_bound()
 
 
 # --------------------------------------------------------------------------------------------------
@@ -273,8 +281,12 @@ class _Relaxation:
         self.quadratic_budget = None
         if g.kind == "lae":
             err = S.add_variables(term_index, name_prefix="gwerr", lb=0,
-                                  ub={(u, v, ti): g.U_rhs / g.terms[(u, v)][ti][1] for (u, v, ti) in term_index},
-                                  var_type="continuous")
+                                  ub={(u, v, ti): g.U_rhs / g.terms[(u, v)][ti][1] for (u, v, ti) in term_index}
+                                  if S.external_solver != "cpsat" else
+                                  {(u, v, ti): math.floor(Fraction(g.U_rhs) / S.number(g.terms[(u, v)][ti][1])) for (u, v, ti) in term_index},
+                                  var_type="continuous",
+                                  # a solution stays one with err = |f - phi|, an integer if f is
+                                  implied_integer=g.integral_terms)
             for (u, v, ti) in term_index:
                 f = g.terms[(u, v)][ti][0]
                 ph = phi((u, v))
@@ -639,6 +651,12 @@ class ModelGivenWeightsSafety:
         self.solution_value = solution_value
         self.solver_options = {key: value for key, value in (solver_options or {}).items()
                                if key not in ("time_limit", "objective_cutoff")}
+        if cpsatbackend.is_cpsat(self.solver_options):
+            # R_agg is a set of integer flows with one coupling budget: CP-SAT needs the full linear relaxation there
+            # (with its default level 1, many group tests ran until the time limit; see
+            # docs/solver-options-optimizations.md)
+            self.solver_options["cpsat_params"] = {
+                "linearization_level": 2, **(self.solver_options.get("cpsat_params") or {})}
         self.time_limit = float(time_limit)
 
         self.st_edges = list(D.edges())
@@ -650,6 +668,8 @@ class ModelGivenWeightsSafety:
             self.out_incidence[i, self.node_pos[e[0]]] = 1
         self.base_edge_set = {e for e in self.st_edges if e[0] != D.source and e[1] != D.sink}
 
+        # whether the flow values of all terms are integers (needed with CP-SAT)
+        self.integral_terms = all(term[0] == round(term[0]) for ts in self.terms.values() for term in ts)
         self._set_upper_bound(U)
         self.safe_paths = []
         self.certificate = None
@@ -765,6 +785,14 @@ class ModelGivenWeightsSafety:
     def _set_upper_bound(self, U):
         self.U = float(U)
         self.U_rhs = self.U + 1e-6 * max(1.0, abs(self.U))
+        if cpsatbackend.is_cpsat(self.solver_options):
+            # The rows are exact, and U is a float sum, possibly rounded down. The exact objective value of the heuristic
+            # solution is a multiple of 1/D, D the common denominator of the factors and penalties (the flow values are
+            # integers): the next multiple above the rounded one is an upper bound. With D = 1, U is an integer.
+            exact = cpsatbackend.exact_number
+            factors = [exact(term[1]) for ts in self.terms.values() for term in ts] + [exact(p) for p in self.penalties.values()]
+            D = math.lcm(*[Fraction(factor).denominator for factor in factors])
+            self.U_rhs = round(self.U) if D == 1 else Fraction(math.floor(exact(self.U) * D) + 1, D)
         self.phi_max = {e: self._phi_max(e) for e in self.st_edges}
         self.y_ub = {e: [int(min(self.k, math.floor(self.phi_max[e] / (2 ** j) + 1e-9))) for j in range(self.L)]
                      for e in self.st_edges}
@@ -991,7 +1019,11 @@ class ModelGivenWeightsSafety:
                     S.add_constraint(used[e] - sel[p] >= 0, name=f"rmu_{e}_{p}")
             objective.append(S.quicksum(self.penalties[e] * used[e] for e in self.penalties))
         term_index = [(u, v, ti) for (u, v), ts in self.terms.items() for ti in range(len(ts))]
-        err = S.add_variables(term_index, name_prefix="rme", lb=0, ub=float("inf"), var_type="continuous")
+        # (some optimal solution has err = |f - explained flow| <= max(f, n * W), an integer if f is; CP-SAT needs a bound)
+        err = S.add_variables(term_index, name_prefix="rme", lb=0,
+                              ub={(u, v, ti): max(self.terms[(u, v)][ti][0], n * W) for (u, v, ti) in term_index}
+                              if S.external_solver == "cpsat" else float("inf"),
+                              var_type="continuous", implied_integer=self.integral_terms)
         for (u, v, ti) in term_index:
             f = self.terms[(u, v)][ti][0]
             if not through[(u, v)]:

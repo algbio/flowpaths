@@ -7,6 +7,7 @@ import flowpaths.minflowdecomp as minflowdecomp
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import inexactflow
 from flowpaths.utils import optimizationoptions
 
@@ -71,6 +72,7 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.G = self.G_internal
         self.weight_type = weight_type
         self.lowerbound_attr = lowerbound_attr

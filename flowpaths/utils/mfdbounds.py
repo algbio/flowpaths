@@ -420,6 +420,7 @@ class MFDWModel:
         # constrained edge (no variable if 0), unbounded on the other edges
         indexes = []
         upper_bounds = []
+        free_upper_bounds = self._free_edge_upper_bounds(weights)
         for edge_index, (u, v) in enumerate(stG.edges()):
             if edge_index % 256 == 0:
                 self._remaining_time()
@@ -427,7 +428,7 @@ class MFDWModel:
             for i, w in enumerate(weights):
                 if f is None:
                     indexes.append((u, v, i))
-                    upper_bounds.append(INF)
+                    upper_bounds.append(free_upper_bounds[i])
                 elif f >= w:
                     indexes.append((u, v, i))
                     upper_bounds.append(f // w)
@@ -506,6 +507,22 @@ class MFDWModel:
 
         self.solve_statistics["mfdw_solve_time"] = time.perf_counter() - start_time
         return self._is_solved
+
+    def _free_edge_upper_bounds(self, weights: list) -> list:
+        """
+        The upper bounds of the variables x[(u, v, i)] on the edges (u, v) whose flow value is not constrained: infinite,
+        or finite with CP-SAT, which needs finite bounds. If the model has a solution, it has an optimal one satisfying
+        them: decompose x[., i] into paths. At most sum_e f(e) // weights[i] of them (over the constrained edges e) use a
+        constrained edge, since each such path takes one unit of some x[(e, i)] <= f(e) // weights[i]. The paths that use
+        no constrained edge appear only in the rows on the numbers of paths: removing them (one unit of x[., i] along the
+        path) keeps every other row and lowers the objective, unless the number of paths of weight i, or of all paths,
+        is then below its lower bound; so at most `lo` + `lowerbound` of them are kept.
+        """
+        from flowpaths.utils import cpsatbackend
+        if not cpsatbackend.is_cpsat(self.solver_options):
+            return [INF] * len(weights)
+        return [sum(f // w for f in self.flows.values()) + self.weight_count_bounds.get(w, (0, None))[0]
+                + (self.lowerbound or 0) for w in weights]
 
     def _decompose(self, values: dict):
         # Decomposes every flow x[., i] into paths of weight weights[i] (a path with bottleneck b in x[., i] gives one

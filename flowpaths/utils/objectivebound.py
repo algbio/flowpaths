@@ -36,6 +36,7 @@ from fractions import Fraction
 
 from .logging import logger
 from . import flowtrust
+from . import cpsatbackend
 from . import solverwrapper as sw
 
 # Relative slack added to an upper bound U before comparing c_e * f_e > U, to be robust to floating point rounding
@@ -414,14 +415,17 @@ def min_error_flow_values(
     zero_edges: set,
     solver_options: dict,
     time_limit: float,
+    statistics: dict = None,
 ):
     """
     Solves the linear program of the flow $y$ on the edges of `G` (an stDAG or stDiGraph; flow conservation at every node
     except `G.source` and `G.sink`) minimizing $\\sum_e c_e |f_e - y_e|$ over the edges $e$ in `flows`, with $y_e = 0$ for
     the edges in `zero_edges`. Returns the dictionary `edge -> y_e`, or `None` if the LP was not solved to optimality.
+    With CP-SAT, HiGHS solves this LP (recorded in `statistics`, see `cpsatbackend.helper_solver_options`).
     """
     if len(flows) == 0:
         return None
+    solver_options = cpsatbackend.helper_solver_options(solver_options, statistics, "min_error_flow_lp")
     solver = sw.SolverWrapper(**{**solver_options, "time_limit": time_limit, "log_to_console": "false"})
     edges = list(G.edges())
     upper_bound = float(sum(flows.values())) + 1.0
@@ -459,6 +463,7 @@ def refit_weights_least_absolute_errors(
     min_weight: float,
     solver_options: dict,
     time_limit: float,
+    statistics: dict = None,
 ):
     """
     Given fixed walks (as edge multisets, see `walk_edge_counts`), finds their weights $w_i \\in [0, \\text{max_weight}]$
@@ -466,7 +471,8 @@ def refit_weights_least_absolute_errors(
     edges $e$ in `flows`, such that every constraint $j$ is covered by some walk in `covering_walks[j]` of weight at least
     `min_weight`. This is a small (M)ILP (an LP for float weights without constraints).
 
-    Returns the list of weights, or `None` if no solution was found (e.g. some constraint has no covering walk).
+    Returns the list of weights, or `None` if no solution was found (e.g. some constraint has no covering walk). With
+    CP-SAT and fractional flow values, the errors are fractional, and HiGHS solves the model (recorded in `statistics`).
     """
     n = len(walks_edge_counts)
     if n == 0 or any(len(walks) == 0 for walks in covering_walks) or min_weight > max_weight:
@@ -485,12 +491,17 @@ def refit_weights_least_absolute_errors(
             weights[walks[0]] = int(math.ceil(min_weight)) if weight_type == int else float(min_weight)
         return weights
 
+    # With integer weights and flow values, some optimal solution has integer errors err[e] = |f(e) - explained flow|
+    integer_errors = weight_type == int and all(flows[e] == round(flows[e]) for e in covered_edges)
+    if not integer_errors:
+        solver_options = cpsatbackend.helper_solver_options(solver_options, statistics, "refit_weights")
     solver = sw.SolverWrapper(**{**solver_options, "time_limit": time_limit, "log_to_console": "false"})
     var_type = "integer" if weight_type == int else "continuous"
     w = solver.add_variables(list(range(n)), name_prefix="obrw_w", lb=0, ub=max_weight, var_type=var_type)
     max_multiplicity = max(max(counts.values(), default=1) for counts in walks_edge_counts)
     err_upper_bound = max(flows.values()) + n * max_multiplicity * max_weight + 1
-    err = solver.add_variables(covered_edges, name_prefix="obrw_err", lb=0, ub=err_upper_bound, var_type="continuous")
+    err = solver.add_variables(covered_edges, name_prefix="obrw_err", lb=0, ub=err_upper_bound, var_type="continuous",
+                               implied_integer=integer_errors)
     for e in covered_edges:
         explained = solver.quicksum(multiplicity * w[i] for (i, multiplicity) in through[e])
         solver.add_constraint(err[e] + explained >= flows[e], name=f"obrw_a_{e}")
@@ -1148,7 +1159,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             scaling = getattr(self, "edge_error_scaling", {}) or {}
             options = {key: v for key, v in (self.solver_options or {}).items() if key != "objective_cutoff"}
             time_limit = min(10.0, float(options.get("time_limit", sw.SolverWrapper.time_limit)))
-            corrected = min_error_flow_values(self.G, flows, scaling, set(), options, time_limit)
+            corrected = min_error_flow_values(self.G, flows, scaling, set(), options, time_limit,
+                                              statistics=getattr(self, "solve_statistics", None))
             if corrected is not None:
                 value = sum(scaling.get(e, 1) * abs(flows[e] - corrected[e]) for e in flows)
                 # the LP is solved with the solver tolerance: a slightly smaller value stays a lower bound
@@ -1269,7 +1281,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             elif heuristic == HEURISTIC_MIN_ERROR_FLOW_GREEDY:
                 try:
                     corrected_flow = min_error_flow_values(
-                        self.G, flows, self.edge_error_scaling, set(self.additional_edges), solver_options, time_limit)
+                        self.G, flows, self.edge_error_scaling, set(self.additional_edges), solver_options, time_limit,
+                        statistics=self.solve_statistics)
                 except Exception as exception:  # a heuristic only
                     logger.warning(f"{__name__}: the minimum-error flow heuristic failed: {exception}")
                     corrected_flow = None
@@ -1316,6 +1329,7 @@ class ObjectiveBoundTrustedEdgesMixin:
                     walks_edge_counts, flows, self.edge_error_scaling, self.weight_type,
                     math.floor(self._objective_bound_weight_ub() + 1e-9) if self.weight_type == int else self._objective_bound_weight_ub(),
                     covering, self._objective_bound_min_weight(), solver_options, time_limit,
+                    statistics=self.solve_statistics,
                 )
             except Exception as exception:  # a heuristic only
                 logger.warning(f"{__name__}: re-fitting the weights of the heuristic solution failed: {exception}")

@@ -70,6 +70,8 @@ class CertifiedSolver:
     def get_model_status(self, raw=False):
         if raw and self.external_solver == "gurobi":
             return 2  # GRB.OPTIMAL, without importing an optional backend
+        if raw and self.external_solver == "cpsat":
+            return "OPTIMAL"
         return "kOptimal"
 
     def get_objective_value(self):
@@ -358,7 +360,7 @@ def _feasible_completion(model, flows: dict, integral: bool):
                       if key not in ("objective_cutoff", "time_limit")}
     try:
         corrected = objectivebound.min_error_flow_values(G, {e: float(v) for e, v in flows.items()}, {}, additional,
-                                                         solver_options, 10.0)
+                                                         solver_options, 10.0, statistics=model.solve_statistics)
     except Exception as e:  # pragma: no cover - defensive
         logger.debug(f"{__name__}: the nearest-flow LP failed: {e}")
         return None
@@ -575,7 +577,7 @@ def certificate_applies(model) -> str:
 
 # The solver options with which a certificate (no solver is built) has the same outcome as the solver
 _ORDINARY_SOLVER_OPTIONS = {"external_solver", "time_limit", "threads", "tolerance", "log_to_console", "presolve",
-                            "highs_run_rens", "objective_cutoff", "highs_presolve_aggregator"}
+                            "highs_run_rens", "objective_cutoff", "highs_presolve_aggregator", "cpsat_params"}
 
 
 def _solver_options_reason(model) -> str:
@@ -598,7 +600,7 @@ def _solver_options_reason(model) -> str:
             return "objective cutoff"
     if set(options) - _ORDINARY_SOLVER_OPTIONS:
         return "custom solver options"
-    if options.get("external_solver", SolverWrapper.external_solver) not in ("highs", "gurobi"):
+    if options.get("external_solver", SolverWrapper.external_solver) not in ("highs", "gurobi", "cpsat"):
         return "unsupported solver"
     tolerance = options.get("tolerance", SolverWrapper.tolerance)
     if isinstance(tolerance, bool) or not isinstance(tolerance, (int, float)) or not tolerance >= 1e-9:

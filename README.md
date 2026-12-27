@@ -23,7 +23,7 @@ The documentation is available at [algbio.github.io/flowpaths/](https://algbio.g
 
 - Python >= 3.10
 - Dependencies installed automatically: networkx, highspy, graphviz, numpy
-- Optional: gurobipy (to use Gurobi instead of the default HiGHS)
+- Optional: gurobipy (to use Gurobi instead of the default HiGHS), ortools (to use CP-SAT, for integer weights)
 
 ### Basic usage example
 
@@ -76,6 +76,7 @@ if mfd_solver.is_solved():
  
 2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solver [HiGHS](https://highs.dev), which gets installed once you install this package. 
     - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver instead of the default HiGHS solver by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
+    - For models with integer weights, you can also use the open-source solver [CP-SAT](https://algbio.github.io/flowpaths/solver-options-optimizations.html#11-the-cp-sat-solver), which is installed with flowpaths: pass `"external_solver": "cpsat"`.
 
 3. **Easy to implement other decomposition models**: 
     - For DAGs, use the abstract class `AbstractPathModelDAG`, which encodes a given number of paths. See docs: [Abstract Path Model](https://algbio.github.io/flowpaths/abstract-path-model.html).

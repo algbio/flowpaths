@@ -8,6 +8,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import weightorder
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
@@ -22,7 +23,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
     # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
-    weight_order_rules_default_solvers = ("highs", "gurobi")
+    weight_order_rules_default_solvers = ("highs", "gurobi", "cpsat")
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
@@ -182,6 +183,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         # Check requirements on input graph:

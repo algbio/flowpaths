@@ -8,6 +8,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import inexactflow
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightorder
@@ -36,7 +37,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The order rules on the path weights (see flowpaths/utils/weightorder.py). None: applied with integer weights and
     # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
-    weight_order_rules_default_solvers = ("highs", "gurobi")
+    weight_order_rules_default_solvers = ("highs", "gurobi", "cpsat")
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
@@ -140,6 +141,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         if not isinstance(k, int) or isinstance(k, bool) or k <= 0:
@@ -478,18 +480,21 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         preprocessing), `"kTimeLimit"` if the feasibility LP of the preprocessing (fractional intervals with float
         weights) reached the time limit, `"kOptimal"` if solved without a solver, otherwise the status of the solver.
         With `raw=True` and Gurobi, the native code (as `sw.SolverWrapper.get_model_status`): 3 (infeasible), 9 (time
-        limit) and 2 (optimal) for the answers found without a solver.
+        limit) and 2 (optimal) for the answers found without a solver; with CP-SAT, the names of its own statuses
+        ("INFEASIBLE", "UNKNOWN", "OPTIMAL").
         """
-        gurobi = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) == "gurobi"
+        external_solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
+        infeasible, timed_out, optimal = {"gurobi": (3, 9, 2), "cpsat": ("INFEASIBLE", "UNKNOWN", "OPTIMAL")}.get(
+            external_solver if raw else None, (sw.SolverWrapper.infeasible_status, "kTimeLimit", "kOptimal"))
         if self._infeasible:
-            return 3 if raw and gurobi else sw.SolverWrapper.infeasible_status
+            return infeasible
         if self._timed_out:
-            return 9 if raw and gurobi else "kTimeLimit"
+            return timed_out
         solver = self.solver if self._delegate is None else getattr(self._delegate, "solver", None)
         if solver is None:
             if not self.is_solved():
                 return None
-            return 2 if raw and gurobi else "kOptimal"
+            return optimal
         return solver.get_model_status(raw=raw)
 
     def get_solution(self, remove_empty_paths: bool = False):

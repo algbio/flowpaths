@@ -4,6 +4,7 @@ import flowpaths.abstractpathmodeldag as pathmodel
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
+from flowpaths.utils import cpsatbackend
 import math
 import copy
 
@@ -118,6 +119,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
 

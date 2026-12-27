@@ -51,7 +51,7 @@ families, e.g. `["weights"]`.
 
 If `optimize_with_product_flow_conservation` is not given (or is `None`), the model decides with
 `_product_flow_conservation_default()`: by default the class attribute `product_flow_conservation_default` (`False`;
-`True` for kLeastAbsErrors, kLeastSquares and their versions with cycles), for kMinPathError `k > width` (see
+`True` for kLeastAbsErrors, kLeastSquares and their versions with cycles), for kMinPathError `k > width`, or CP-SAT (see
 `kMinPathError._product_flow_conservation_default()`), and for kInexactFlowDecomp at least 2 paths without a fixed
 safe list (see `kInexactFlowDecomp._product_flow_conservation_default()`). A given `True` / `False` always overrides it. The decision is
 recorded in `solve_statistics["product_flow_conservation"]`.
@@ -199,7 +199,9 @@ class ProductFlowConservationMixin:
                     missing, name_prefix=f"pfc_{tag}_aux", lb=0,
                     ub={(u, v, i): fam.value_ubs[i] * self._product_multiplicity_ub(u, v) if product_ubs[(u, v)] is None
                         else product_ubs[(u, v)] for (u, v, i) in missing},
-                    var_type="continuous")
+                    var_type="continuous",
+                    # aux = value * edge variable in every solution. With CP-SAT, the value variables are integers
+                    implied_integer=True)
                 for (u, v, i) in missing:
                     self._encode_weight_product(u, v, i, product_var=aux[(u, v, i)], weight_var=fam.values[i],
                                                 weight_ub=fam.value_ubs[i], name=f"pfc_{tag}_aux_u={u}_v={v}_i={i}",

@@ -9,6 +9,7 @@ import flowpaths.mingenset as mgs
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import weightorder
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
@@ -173,6 +174,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subset_constraints_min_weight,
             model=self)
         self.weight_type = weight_type
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
         self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)

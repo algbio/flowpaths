@@ -523,7 +523,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             terms = [(edge, count) for (edge, count, _) in self._subset_constraints_model[j]]
         else:
             terms = [(edge, 1) for edge in dict.fromkeys(self.subset_constraints[j])]
-        required = sum(count for (_, count) in terms) * self.subset_constraints_coverage
+        required = sum(count for (_, count) in terms) * self.solver.number(self.subset_constraints_coverage)
         return terms, required
 
     def _encode_walks(self):
@@ -556,7 +556,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         utils.logger.debug(f"{__name__}: Encoding walks for graph id = {utils.fpid(self.G_model)} with k = {self.k}")
 
         # Build per-index UBs for edge variables using self.edge_upper_bounds_model[(u,v)] repeated across layers
-        edge_ubs = [float(self.edge_upper_bounds_model[(u, v)]) for (u, v, i) in self.edge_indexes]
+        edge_ubs = [self.edge_upper_bounds_model[(u, v)] if self.solver.external_solver == "cpsat" else float(self.edge_upper_bounds_model[(u, v)]) for (u, v, i) in self.edge_indexes]
         self._model_edge_vars = self.solver.add_variables(self.edge_indexes, name_prefix="edge", lb=0, ub=edge_ubs, var_type="integer")
 
         # Note that x[(u,v,i)] can take values bigger than 1 if using the edge (u,v) more times, but by our construction the self.G_model.source is

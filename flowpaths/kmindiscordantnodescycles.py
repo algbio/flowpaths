@@ -9,6 +9,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 import flowpaths.stdigraph as stdigraph
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
+from flowpaths.utils import cpsatbackend
 
 
 class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
@@ -123,6 +124,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         self.k = k

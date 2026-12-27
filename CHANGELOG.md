@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### New features
+- CP-SAT (OR-Tools) as a further solver for the models with integer weights: `solver_options={"external_solver": "cpsat"}`.
+  OR-Tools is a new dependency, installed automatically where it has a package (not yet for Python 3.15; flowpaths works there
+  without it). It is exact (no tolerances); data that are not integral (float weights,
+  least squares, fractional edge errors) raise a `ValueError` and are never rounded. See
+  [The CP-SAT solver](docs/solver-options-optimizations.md#11-the-cp-sat-solver). The default solver (HiGHS) does not change.
+- `SolverWrapper.get_objective_bound()`: the bound on the optimum proven by the last solve, for every solver.
+
+### New optimizations
+- The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
+  faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
+
+## 0.5.0 (unreleased)
+
 ### Changes in behaviour
 - **`weight_type="auto"` is the new default: integer weights for integer input values, real weights otherwise.** Before,
   the default was `float` in most models. The rule, the exceptions and its effects are in

@@ -2,6 +2,7 @@ import flowpaths.utils.solverwrapper as sw
 from flowpaths.utils import weighttype
 from flowpaths.utils import nativenumbers
 import flowpaths.utils as utils
+from flowpaths.utils import cpsatbackend
 import time
 from typing import Union, Type, Optional
 
@@ -126,6 +127,7 @@ class MinGenSet():
         if self.weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either `int` or `float`.")
             raise ValueError("weight_type must be either `int` or `float`.")
+        cpsatbackend.check_weight_type(self.weight_type, solver_options, type(self).__name__)
         
         if self.partition_constraints is not None:
             if not all(isinstance(constraint, list) for constraint in self.partition_constraints):

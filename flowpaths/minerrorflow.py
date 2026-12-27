@@ -3,6 +3,7 @@ import flowpaths.stdag as stdag
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
+from flowpaths.utils import cpsatbackend
 import flowpaths.nodeexpandeddigraph as nedg
 import networkx as nx
 from copy import deepcopy
@@ -168,6 +169,7 @@ class MinErrorFlow():
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
         self.solver_options = solver_options
 
@@ -271,6 +273,8 @@ class MinErrorFlow():
             
             # Getting the flow value of the edge            
             f_u_v = data[self.flow_attr]
+            # (the integer error variables would round the error |f - x| up)
+            cpsatbackend.check_integer_flows({(u, v): f_u_v}, self.solver_options, type(self).__name__)
             
             # Encoding the error on the edge (u, v) as the difference between 
             # the flow value of the edge and the sum of the weights of the paths that go through it (pi variables)
@@ -382,7 +386,7 @@ class MinErrorFlow():
             ) + (self.sparsity_lambda * self.solver.quicksum(
                 self.edge_vars[(u, v)]
                 for (u, v) in self.G.out_edges(self.G.source)) if self.sparsity_lambda > 0 else 0
-            ) <= (1 + self.different_flow_values_epsilon) * objective_value,
+            ) <= (1 + self.solver.number(self.different_flow_values_epsilon)) * self.solver.number(objective_value),
             name="epsilon_constraint",
         )
 

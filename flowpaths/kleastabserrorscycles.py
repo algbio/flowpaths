@@ -7,6 +7,7 @@ import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import objectivebound
 import copy
 import numpy as np
@@ -288,6 +289,11 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
+        cpsatbackend.check_integer_flows(
+            {(u, v): f for (u, v, f) in self.G.edges(data=self.flow_attr)
+             if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
+            solver_options, type(self).__name__)
         self.weight_type = weight_type
 
         self.k = k
@@ -438,7 +444,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         # The error variables, one for every edge of the model graph and every distinct flow value of the edges of self.G
         # attached to it (see _contract_graph()), keyed by a representative edge; without contraction, one per edge
         self._edge_error_groups, self._edge_error_representative = contraction.get_edge_error_groups(
-            self.contraction, self.flow_attr, self.edges_to_ignore, self.additional_edges, self.edge_error_scaling)
+            self.contraction, self.flow_attr, self.edges_to_ignore, self.additional_edges,
+            cpsatbackend.model_numbers(self.edge_error_scaling, self.solver_options))
         edge_error_groups_of_model_edge = {}
         for group in self._edge_error_groups:
             edge_error_groups_of_model_edge.setdefault(group[0], []).append(group)
@@ -735,8 +742,10 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         if self.weight_type != int:
             return False
         if getattr(self, "_integer_edge_errors_value", None) is None:
+            # (CP-SAT has no tolerance that would hide a difference)
+            margin = 0 if cpsatbackend.is_cpsat(self.solver_options) else 1e-9
             self._integer_edge_errors_value = all(
-                abs(f - round(f)) <= 1e-9
+                abs(f - round(f)) <= margin
                 for (u, v, f) in self.G.edges(data=self.flow_attr)
                 if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges and f is not None)
         return self._integer_edge_errors_value
