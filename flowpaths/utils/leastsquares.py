@@ -28,10 +28,11 @@ LARGE_NUMBER_OF_BREAKPOINTS = 10_000
 OBJECTIVE_UPPER_BOUND_RELATIVE_SLACK = 1e-9
 
 
-def choose_solver(exact, weight_type, solver_options: dict) -> dict:
+def choose_solver(model, exact, weight_type, solver_options: dict) -> dict:
     """
     The solver options of a least-squares model. If no solver is given (or `"auto"`): CP-SAT for `exact=True` with
-    `weight_type=int` (if OR-Tools is installed), since HiGHS cannot solve the exact model; HiGHS otherwise.
+    `weight_type=int` (if OR-Tools is installed), since HiGHS cannot solve the exact model; HiGHS otherwise. The choice and its
+    reason are set in `model`, as by `solverchoice.resolve_solver`.
     """
     from flowpaths.utils import solverchoice
     from flowpaths.utils.solverwrapper import SolverWrapper
@@ -39,6 +40,12 @@ def choose_solver(exact, weight_type, solver_options: dict) -> dict:
     if options.get("external_solver", SolverWrapper.external_solver if SolverWrapper.external_solver != "highs" else "auto") == "auto":
         cpsat = exact is True and weight_type is int and solverchoice.cpsat_is_available()
         options["external_solver"] = "cpsat" if cpsat or "cpsat_params" in options else "highs"
+        model.external_solver_reason = "auto: exact=True with integer weights" if cpsat else (
+            "auto: cpsat_params are given" if "cpsat_params" in options else f"auto: the default of {type(model).__name__}")
+    else:
+        options.setdefault("external_solver", SolverWrapper.external_solver)
+        model.external_solver_reason = "given"
+    model.external_solver = options["external_solver"]
     return options
 
 

@@ -264,7 +264,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
 
         # Least-squares specific options
-        solver_options = lsutils.choose_solver(exact, weight_type, solver_options)
+        solver_options = lsutils.choose_solver(self, exact, weight_type, solver_options)
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
         lsutils.check_breakpoints_spec(least_squares_breakpoints, __name__)
         if least_squares_breakpoints is not None and self.exact:
@@ -464,7 +464,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
 

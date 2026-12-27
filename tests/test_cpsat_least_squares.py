@@ -41,6 +41,7 @@ def test_brute_force(seed):
     model.solve()
     assert model.is_solved() and model.is_valid_solution() and model.get_objective_value() == best
     assert model.solve_statistics["approximate"] is False
+    assert model.solve_statistics["external_solver"] == "cpsat" and "exact=True" in model.solve_statistics["external_solver_reason"]
     cyclic = G.copy()
     cyclic.add_edge("b", "a", flow=0)
     model = fp.kLeastSquaresCycles(cyclic, "flow", k=k, weight_type=int, solver_options=CPSAT)
@@ -58,7 +59,9 @@ def test_errors_and_default():
             cls(G, "flow", k=1, weight_type=int, exact=False, solver_options=CPSAT)
         with pytest.raises(ValueError):
             cls(G, "flow", k=1, exact=True)  # real weights by default
-        assert cls(G, "flow", k=1, weight_type=int).exact is False  # HiGHS
+        model = cls(G, "flow", k=1, weight_type=int)
+        assert model.exact is False and (model.external_solver, model.external_solver_reason) == ("highs", f"auto: the default of {cls.__name__}")
+        assert cls(G, "flow", k=1, solver_options={"external_solver": "highs"}).external_solver_reason == "given"
     G.edges["s", "a"]["flow"] = 2.5
     with pytest.raises(ValueError, match="not an integer"):
         fp.kLeastSquares(G, "flow", k=1, weight_type=int, solver_options=CPSAT)

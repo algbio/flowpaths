@@ -205,7 +205,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         """
 
         # Least-squares specific options
-        solver_options = lsutils.choose_solver(exact, weight_type, solver_options)
+        solver_options = lsutils.choose_solver(self, exact, weight_type, solver_options)
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
         lsutils.check_breakpoints_spec(least_squares_breakpoints, __name__)
         if least_squares_breakpoints is not None and self.exact:
@@ -389,7 +389,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
         self.solve_time_start = time.perf_counter()

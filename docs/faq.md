@@ -20,6 +20,10 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 - No. By default flowpaths uses two open-source solvers that are installed with it: CP-SAT (OR-Tools) for integer weights, and HiGHS otherwise. See [the automatic choice of the solver](solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver).
 - If you have Gurobi, install gurobipy and set `solver_options={"external_solver": "gurobi"}` for potential speed-ups. Academic users can obtain a free academic license—see the Gurobi website for details.
 
+## The installation fails because of `ortools`. What can I do?
+
+- OR-Tools (the solver CP-SAT) is skipped automatically where it has no package: Python 3.15, 32-bit systems and Windows on ARM. This is not possible for Alpine Linux, where `pip install flowpaths` fails. OR-Tools is optional, so install flowpaths there without it: `pip install --no-deps flowpaths` and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
+
 ## What does a solution look like?
 
 - The models expose the function `get_solution()`, which returns a dict:
