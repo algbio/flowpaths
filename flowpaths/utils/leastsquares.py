@@ -28,6 +28,20 @@ LARGE_NUMBER_OF_BREAKPOINTS = 10_000
 OBJECTIVE_UPPER_BOUND_RELATIVE_SLACK = 1e-9
 
 
+def choose_solver(exact, weight_type, solver_options: dict) -> dict:
+    """
+    The solver options of a least-squares model. If no solver is given (or `"auto"`): CP-SAT for `exact=True` with
+    `weight_type=int` (if OR-Tools is installed), since HiGHS cannot solve the exact model; HiGHS otherwise.
+    """
+    from flowpaths.utils import solverchoice
+    from flowpaths.utils.solverwrapper import SolverWrapper
+    options = dict(solver_options or {})
+    if options.get("external_solver", SolverWrapper.external_solver if SolverWrapper.external_solver != "highs" else "auto") == "auto":
+        cpsat = exact is True and weight_type is int and solverchoice.cpsat_is_available()
+        options["external_solver"] = "cpsat" if cpsat or "cpsat_params" in options else "highs"
+    return options
+
+
 def resolve_exact(exact, solver_options: dict, caller: str) -> bool:
     """
     Decide whether a least-squares model is solved exactly (MIQP) or via the piecewise-linear approximation.

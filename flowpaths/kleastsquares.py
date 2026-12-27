@@ -211,9 +211,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
             Whether to solve the exact quadratic model. Default is `None`. Options:
 
-            - `None`: exact (MIQP) if `solver_options["external_solver"]` is `"gurobi"`, piecewise-linear approximation otherwise (HiGHS).
-            - `True`: exact MIQP; this requires Gurobi, and raises `ValueError` with HiGHS.
-            - `False`: piecewise-linear approximation, also with Gurobi.
+            - `None`: exact if `solver_options["external_solver"]` is `"gurobi"` (MIQP) or `"cpsat"`, piecewise-linear approximation otherwise (HiGHS).
+            - `True`: exact. With `weight_type=int` and integer flow values, CP-SAT is used if no solver is given. Real weights need Gurobi.
+              Raises `ValueError` with HiGHS.
+            - `False`: piecewise-linear approximation, also with Gurobi (not with CP-SAT).
 
         - `least_squares_breakpoints`, optional
 
@@ -253,7 +254,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             - If the flow attribute `flow_attr` is not specified in some edge.
             - If the graph contains edges with negative flow values.
             - ValueError: If `flow_attr_origin` is not "node" or "edge".
-            - If `exact=True` and the solver is not Gurobi.
+            - If `exact=True` and the solver is HiGHS.
             - If `least_squares_breakpoints` or `objective_upper_bound` are invalid.
         """
 
@@ -263,10 +264,11 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
 
         # Least-squares specific options
+        solver_options = lsutils.choose_solver(exact, weight_type, solver_options)
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
         lsutils.check_breakpoints_spec(least_squares_breakpoints, __name__)
         if least_squares_breakpoints is not None and self.exact:
-            utils.logger.warning(f"{__name__}: least_squares_breakpoints is ignored, because the model is exact (exact={exact}, solver = gurobi)")
+            utils.logger.warning(f"{__name__}: least_squares_breakpoints is ignored, because the model is exact (exact={exact})")
         # Validates objective_upper_bound (see utils/objectivebound.py)
         self._init_objective_bound(objective_upper_bound)
 

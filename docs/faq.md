@@ -17,9 +17,8 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 ## Do I need to install a commercial MILP solver?
 
-- No. By default flowpaths uses the open-source HiGHS solver via highspy.
+- No. By default flowpaths uses two open-source solvers that are installed with it: CP-SAT (OR-Tools) for integer weights, and HiGHS otherwise. See [the automatic choice of the solver](solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver).
 - If you have Gurobi, install gurobipy and set `solver_options={"external_solver": "gurobi"}` for potential speed-ups. Academic users can obtain a free academic license—see the Gurobi website for details.
-- For integer weights there is also the open-source solver CP-SAT, installed with flowpaths: `solver_options={"external_solver": "cpsat"}`, see [its documentation](solver-options-optimizations.md#11-the-cp-sat-solver).
 
 ## What does a solution look like?
 

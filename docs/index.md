@@ -65,9 +65,8 @@ if mfd_solver.is_solved():
 
 1. **Easy to use**: You pass a directed graph (as a [networkx](https://networkx.org) [DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html)), and the solvers return optimal weighted paths (or walks for cyclic models). See the [examples](examples/) folder.
  
-2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solver [HiGHS](https://highs.dev), which gets installed once you install this package. 
-    - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver instead of the default HiGHS solver by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
-    - For models with integer weights, you can also use the open-source solver [CP-SAT](solver-options-optimizations.md#11-the-cp-sat-solver), which is installed with flowpaths: pass `"external_solver": "cpsat"`.
+2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solvers [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) (used for integer weights) and [HiGHS](https://highs.dev), which get installed once you install this package. 
+    - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver instead of them by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
 
 3. **Easy to implement other decomposition models**: 
     - For DAGs, use the abstract class `AbstractPathModelDAG`, which encodes a given number of paths. See docs: [Abstract Path Model](https://algbio.github.io/flowpaths/abstract-path-model/).

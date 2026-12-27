@@ -32,6 +32,7 @@ $$
     The objective is quadratic. 
 
     - With [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) (`solver_options={"external_solver": "gurobi"}`), the model is solved **exactly**, as a mixed-integer quadratic program (MIQP).
+    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**: pass `exact=True` and `weight_type=int`. It is slow in graphs with cycles and large flow values.
     - The default solver [HiGHS](https://highs.dev) cannot solve MIQPs. With HiGHS, the model minimizes a **piecewise-linear outer approximation** of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation). The returned solution is feasible, and `get_objective_value()` returns its true least-squares objective value, computed exactly.
 
 !!! note "Real weights by default"

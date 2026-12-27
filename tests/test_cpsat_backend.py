@@ -595,14 +595,6 @@ def test_float_weights_other_models():
 
 
 @needs_ortools
-@pytest.mark.parametrize("cls", [fp.kLeastSquares, fp.kLeastSquaresCycles])
-@pytest.mark.parametrize("exact", [None, True, False])
-def test_least_squares_is_not_supported(cls, exact):
-    with pytest.raises(ValueError, match="not supported with external_solver='cpsat': the least-squares objective is quadratic"):
-        cls(_graph(), "flow", k=3, weight_type=int, exact=exact, solver_options=CPSAT)
-
-
-@needs_ortools
 def test_fractional_data():
     G = _graph()
     G.edges["s", "a"]["flow"] = 6.5

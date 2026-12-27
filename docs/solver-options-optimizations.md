@@ -11,10 +11,11 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"presolve"` (str): Presolve option. Defaults to `"choose"`.
 - `"highs_run_rens"` (bool): Whether HiGHS runs its RENS primal heuristic. Defaults to `False`, because with HiGHS 1.15.1 this heuristic can run forever on some models, ignoring `"time_limit"`.
 - `"log_to_console"` (str): Log to console option. Defaults to `"false"`.
-- `"external_solver"` (str): External solver to use: `"highs"`, `"gurobi"` (requires `gurobipy` and a license) or `"cpsat"` (see [below](#11-the-cp-sat-solver)). Defaults to `"highs"`.
+- `"external_solver"` (str): External solver to use: `"highs"`, `"gurobi"` (requires `gurobipy` and a license) `"cpsat"`, or `"auto"` (see [below](#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver)). Defaults to `"auto"`: CP-SAT or HiGHS, depending on the model and the data.
 - `"tolerance"` (float): Unified solver tolerance used for MIP gap, integrality tolerance, and feasibility tolerance. Defaults to `1e-6`, and it must be at least `1e-9`. It has no meaning for CP-SAT, which is exact.
 - `"gurobi_params"` (dict): Extra Gurobi parameters passed to `gurobipy.Env.setParam(...)` when `"external_solver"` is `"gurobi"`.
 - `"highs_presolve_aggregator"` (bool): With HiGHS, whether its presolve uses the rule *aggregator* (HiGHS option `presolve_rule_off`, bit 12). Defaults to `False`: with this rule, HiGHS 1.15.1 and 1.16.1 sometimes report that a model has no solution although it has one, and then for example `MinFlowDecomp` returned one path too many. On one such model this happened with 14 of 40 random seeds, and with none of 40 without the rule. No effect with Gurobi.
+- `"cpsat_real_step"` (float): With CP-SAT and real weights, the step of the weights (see [below](#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver)). Defaults to `0.01`.
 - `"cpsat_params"` (dict): Extra CP-SAT parameters ([fields of `SatParameters`](https://github.com/google/or-tools/blob/stable/ortools/sat/sat_parameters.proto)) when `"external_solver"` is `"cpsat"`, for example `{"random_seed": 1}`.
 
 !!! warning "Very large flow values"
@@ -42,40 +43,43 @@ your_model = fp.kMinPathError(
 )
 ```
 
-### 1.1. The CP-SAT solver
+### 1.1. The CP-SAT solver, and the automatic choice of the solver
 
 [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) is the open-source solver of Google's OR-Tools, based on clause learning and linear programming. It is installed together with flowpaths, except where OR-Tools has no package (Python 3.15 at the time of writing, 32-bit systems, Windows on ARM). There, flowpaths works with the other solvers.
 
+**The automatic choice** (`"external_solver": "auto"`, the default). flowpaths uses CP-SAT where it was at least as good as HiGHS in our experiments, and HiGHS otherwise:
+
+| Model | Integer weights | Real weights |
+|---|---|---|
+| `kFlowDecomp`, `MinFlowDecomp`, `MinFlowDecompSafePaths`, `kFlowDecompCycles`, `MinFlowDecompCycles` | CP-SAT | HiGHS |
+| `kLeastAbsErrors`, `kLeastAbsErrorsCycles` | CP-SAT, if the flow values are integers | HiGHS |
+| `kMinPathError` | CP-SAT | CP-SAT, in steps of 0.01 (see below) |
+| `kMinPathErrorCycles` | CP-SAT | HiGHS |
+| `kLeastSquares`, `kLeastSquaresCycles` | HiGHS (approximation); CP-SAT with `exact=True` | HiGHS (approximation) |
+| all other models | HiGHS | HiGHS |
+
+HiGHS is also used if OR-Tools is not installed, if an option of HiGHS is given (such as `"presolve"`), or if CP-SAT cannot represent the numbers. A solver that you give is never changed. `solve_statistics["external_solver"]` and `solve_statistics["external_solver_reason"]` tell which solver was used, and why. To get the solver of the earlier versions, pass `{"external_solver": "highs"}`.
+
+With 4 threads (the default) and 60 s, on 644 hard graphs with integer weights, CP-SAT solved 588 and HiGHS 516, and no graph was solved by HiGHS only. On graphs that we had not used before, most of them easy, CP-SAT was 1.06&ndash;1.55&times; faster on average with 1 thread (in `kLeastAbsErrors` within the noise).
+
 ``` python
-model = fp.MinFlowDecomp(
-    G=graph,
-    flow_attr="flow",
-    weight_type=int,
-    solver_options={"external_solver": "cpsat"},
-)
+model = fp.MinFlowDecomp(graph, flow_attr="flow", solver_options={"external_solver": "cpsat"})
 ```
 
-CP-SAT is **exact**, without tolerances, and it has **only integer variables**. flowpaths never rounds a model for it: what is not an integer model is a `ValueError` when the model is created.
+**What CP-SAT can solve.** CP-SAT is **exact**, without tolerances, and it has **only integer variables**. If you choose it, and the model has no integer formulation, this is a `ValueError` when the model is created.
 
-| Model | With `"external_solver": "cpsat"` |
-|---|---|
-| `kFlowDecomp`, `MinFlowDecomp`, `kMinPathError`, `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, and their versions with cycles | `weight_type=int` |
-| `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `MinErrorFlow` | `weight_type=int`, and integer flow values (otherwise the errors are fractional) |
-| `kInexactFlowDecomp`, `MinInexactFlowDecomp` | `weight_type=int` (the default); the interval ends can be fractional |
-| `kPathCover`, `MinPathCover`, and their versions with cycles; `MinSetCover` | supported |
-| `MinGenSet` | `weight_type=int` |
-| `NumPathsOptimization` | as the model it is used with |
-| `kLeastSquares`, `kLeastSquaresCycles` | not supported (quadratic objective) |
-| any model with `weight_type=float` | not supported |
-
-- Note that the default `weight_type` of most models is `float`, so `weight_type=int` must be passed.
-- All options of the models are supported (subpath and subset constraints with their coverage, ignored elements, additional starts and ends, given weights, ...). Fractional *coefficients* are allowed, and are scaled to integers exactly: coverage fractions, lengths, `error_scaling`, `additional_edges_lambda`. A decimal number is read as it is written, so `0.1` is exactly 1/10. The only exception is `path_length_factors` of `kMinPathError`, which must be integers.
+- Integer weights (`weight_type=int`, or `"auto"` with integer input values) in all models. `kLeastAbsErrors`, `kLeastSquares`, their versions with cycles, and `MinErrorFlow` also need integer flow values, since otherwise the errors are fractional. `path_length_factors` of `kMinPathError` must be integers.
+- **Real weights** only in `kMinPathError` and `kLeastAbsErrors`: the weights, slacks and errors are multiples of `"cpsat_real_step"` (default `0.01`; it must be 1/D for an integer D). Then the best real values for the paths found are computed with a linear program. So the paths are optimal for weights in these steps, and the objective value can be slightly larger than the optimum. In `kMinPathError` it is larger by at most 2 &middot; k &middot; step, which is in `solve_statistics["objective_error_limit"]`. In our experiments with integer flow values, 650 of 651 optima were equal to those of HiGHS, and the other one was 0.125 larger. A smaller step is more accurate. With `{"external_solver": "highs"}` there are no steps.
+- **Least squares** with integer weights: the squares are computed exactly, as with Gurobi (HiGHS minimizes an approximation). CP-SAT is slow in graphs with cycles and large flow values.
+- All options of the models are supported (subpath and subset constraints with their coverage, ignored elements, additional starts and ends, given weights, ...). Fractional *coefficients* are allowed, and are scaled to integers exactly: coverage fractions, lengths, `error_scaling`, `additional_edges_lambda`. A decimal number is read as it is written, so `0.1` is exactly 1/10.
 - The numbers of a constraint, or of the objective, must fit in 62 bits (a sum of the coefficients times the bounds of the variables, after the scaling); otherwise a `ValueError` is raised.
-- `"threads"` is the number of workers of CP-SAT. With 1 worker the search is deterministic; with several, CP-SAT runs a portfolio of different strategies in parallel.
+
+**Details.**
+
+- `"threads"` is the number of workers of CP-SAT. With 1 worker the search is deterministic; with several, CP-SAT runs a portfolio of different strategies in parallel, and gains much more from them than HiGHS.
 - Some heuristics of flowpaths solve a small *linear program* to find an upper bound on the optimum. HiGHS solves these, and `solve_statistics["helper_solvers"]` names them. The answers of the models do not depend on them.
 - With CP-SAT, the order rules on the path weights (Section 2.1b) are on by default for the models on DAGs, as with HiGHS and Gurobi, but not for graphs with cycles.
 - Three defaults of the optimizations (Section 2) are different with CP-SAT, because they paid off on our development instances: `kMinPathError` always adds the product flow conservation rows (`"optimize_with_product_flow_conservation"`), `MinFlowDecomp` does not run MFDW before its search over k (`"optimize_with_mfdw"`), and the given-weights safety of `kLeastAbsErrors` uses CP-SAT's parameter `linearization_level=2`. An option that you give always wins.
-- CP-SAT can be slow when the flow values are large (for example, above 10<sup>5</sup>) and little of the solution is fixed by the graph, even on small graphs; HiGHS and Gurobi are then better choices.
 
 ## 2. Optimizations
 

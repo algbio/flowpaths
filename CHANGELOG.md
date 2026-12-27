@@ -2,12 +2,22 @@
 
 ## Unreleased
 
+### Changes in behaviour
+- **The solver is chosen automatically (`"external_solver": "auto"`, the new default): CP-SAT (OR-Tools) for integer weights in the flow
+  decomposition, least absolute errors and minimum path error models, and for real weights in `kMinPathError`; HiGHS otherwise.** Another
+  optimal solution can be returned. The choice and its reason are in `solve_statistics` (`external_solver`, `external_solver_reason`).
+  Pass `solver_options={"external_solver": "highs"}` for the solver of the earlier versions. OR-Tools is a new dependency, installed where it
+  has a package (not yet for Python 3.15; flowpaths then uses HiGHS).
+- `kMinPathError` with real weights (its default) finds the paths with weights in steps of 0.01, and then the best real weights for these paths. The
+  objective value can be larger than the optimum by at most `solve_statistics["objective_error_limit"]`; on 651 graphs it was equal, except on one.
+  There are no steps with HiGHS or Gurobi.
+
 ### New features
-- CP-SAT (OR-Tools) as a further solver for the models with integer weights: `solver_options={"external_solver": "cpsat"}`.
-  OR-Tools is a new dependency, installed automatically where it has a package (not yet for Python 3.15; flowpaths works there
-  without it). It is exact (no tolerances); data that are not integral (float weights,
-  least squares, fractional edge errors) raise a `ValueError` and are never rounded. See
-  [The CP-SAT solver](docs/solver-options-optimizations.md#11-the-cp-sat-solver). The default solver (HiGHS) does not change.
+- CP-SAT as a further solver: `solver_options={"external_solver": "cpsat"}`. It is exact (no tolerances), and is used with integer weights; real
+  weights in steps (`cpsat_real_step`) in `kMinPathError` and `kLeastAbsErrors`. See
+  [The CP-SAT solver](docs/solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver).
+- `kLeastSquares` and `kLeastSquaresCycles` with `exact=True` do not need Gurobi any more if the weights and the flow values are integers: CP-SAT
+  computes the squares exactly.
 - `SolverWrapper.get_objective_bound()`: the bound on the optimum proven by the last solve, for every solver.
 
 ### New optimizations
