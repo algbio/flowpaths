@@ -8,6 +8,7 @@ from flowpaths.utils import productflowconservation
 from flowpaths.utils import constraintgaps
 from flowpaths.utils import safeselection
 from flowpaths.utils import contraction
+from flowpaths.utils import cpsatbackend
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import time
@@ -704,7 +705,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         if self.is_solved() or len(self.subpaths_vars) == 0:
             return
 
-        min_weight = self._get_subpath_constraints_min_weight(weight_type)
+        # (real weights with CP-SAT: the smallest multiple of the step that is large enough)
+        min_weight = cpsatbackend.round_up_to_real_grid(self._get_subpath_constraints_min_weight(weight_type), self.solver_options)
         for i in range(self.k):
             for j in range(self.num_input_subpath_constraints):
                 if given_weights is not None:
@@ -751,7 +753,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         if weight_type == int:
             weights_ub = math.ceil(weights_ub - 1e-9)
         self.solve_statistics["optimizations_applied"].add("optimize_with_tight_weight_bounds")
-        return weights_ub
+        return cpsatbackend.round_up_to_real_grid(weights_ub, self.solver_options)
 
     def _verify_subpath_constraints_min_weight(self, paths: list, weights: list, weight_type: type, tolerance: float = 0.001) -> bool:
         """

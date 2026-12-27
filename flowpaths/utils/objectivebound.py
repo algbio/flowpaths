@@ -34,6 +34,8 @@ import time
 from collections import Counter, defaultdict, deque
 from fractions import Fraction
 
+import networkx as nx
+
 from .logging import logger
 from . import flowtrust
 from . import cpsatbackend
@@ -725,7 +727,7 @@ class ObjectiveBoundTrustedEdgesMixin:
 
     def _objective_bound_trusted_edges_for(self, upper_bound: float) -> set:
         """The set T(U) of the edges that every optimal solution covers with a path (walk) of positive weight."""
-        threshold = objective_upper_bound_with_slack(upper_bound)
+        threshold = objective_upper_bound_with_slack(upper_bound + self._real_grid_loss())
         return {
             e for e in self._objective_bound_counted_edges()
             if self._objective_bound_uncovered_edge_cost(e, self.G.edges[e][self.flow_attr]) > threshold
@@ -802,7 +804,6 @@ class ObjectiveBoundTrustedEdgesMixin:
         start_time = time.perf_counter()
         heuristics = list(self.objective_bound_heuristics)
         if len(heuristics) > 0 and self._objective_bound_depth_gate_applies():
-            import networkx as nx
             # the edges of a longest path of the stDAG, without its global source and sink edges
             depth = max(0, nx.dag_longest_path_length(self.G) - 2)
             stats["objective_bound_depth"] = depth
@@ -915,7 +916,27 @@ class ObjectiveBoundTrustedEdgesMixin:
 
     def _flow_trust_limit(self, upper_bound: float) -> float:
         """The largest cost of the flows to consider, given an upper bound on the optimum."""
-        return objective_upper_bound_with_slack(upper_bound)
+        return objective_upper_bound_with_slack(upper_bound + self._real_grid_loss())
+
+    def _real_grid_loss(self) -> float:
+        """
+        0, except with CP-SAT and real weights, which are then multiples of 1/D (`cpsat_real_step`): some solution on this grid
+        has at most this larger objective value than an optimal solution of real weights. So all that is derived from an upper
+        bound U must hold for the solutions of value at most U plus this loss; otherwise the grid can have no solution left.
+
+        Proof. Round every weight of an optimal solution to a multiple of 1/D, up if it would fall below the minimum weight of
+        the constraints: it changes by at most 1/D, and the explained flow of an edge by at most 1/D for every path. The
+        error variables are rounded up, by less than 1/D. The scaling factors are at most 1. The k paths have together at most
+        k * (edges of a longest path) edges.
+        """
+        step = cpsatbackend.real_step(self.solver_options)
+        if step == 0:
+            return 0.0
+        if getattr(self, "_real_grid_loss_value", None) is None:
+            # (only the models on DAGs support real weights with CP-SAT)
+            longest = nx.dag_longest_path_length(self.G, weight=None, default_weight=1)
+            self._real_grid_loss_value = step * (self.k * longest + self.G.number_of_edges())
+        return self._real_grid_loss_value
 
     def _get_flow_trust_analysis(self):
         """The analysis of the flows of the graph (computed at the first call), or `None` if it is not available."""

@@ -567,8 +567,8 @@ def _graph(scale=1):
 
 FLOAT_MODELS = {
     "kFlowDecomp": dict(flow_attr="flow", k=3), "MinFlowDecomp": dict(flow_attr="flow"), "kFlowDecompCycles": dict(flow_attr="flow", k=3),
-    "MinFlowDecompCycles": dict(flow_attr="flow"), "kLeastAbsErrors": dict(flow_attr="flow", k=3),
-    "kLeastAbsErrorsCycles": dict(flow_attr="flow", k=3), "kMinPathError": dict(flow_attr="flow", k=3),
+    "MinFlowDecompCycles": dict(flow_attr="flow"),
+    "kLeastAbsErrorsCycles": dict(flow_attr="flow", k=3),
     "kMinPathErrorCycles": dict(flow_attr="flow", k=3), "kMinDiscordantNodes": dict(flow_attr="flow", k=3),
     "kMinDiscordantNodesCycles": dict(flow_attr="flow", k=3), "MinPathsMinDiscordantNodes": dict(flow_attr="flow"),
     "MinPathsMinDiscordantNodesCycles": dict(flow_attr="flow"), "MinErrorFlow": dict(flow_attr="flow"),
@@ -590,7 +590,7 @@ def test_float_weights_other_models():
     with pytest.raises(ValueError, match="weight_type=float"):
         fp.MinGenSet([1, 2], total=3, weight_type=float, solver_options=CPSAT)
     with pytest.raises(ValueError, match="weight_type=float"):
-        fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, stop_on_first_feasible=True, G=_graph(), flow_attr="flow",
+        fp.NumPathsOptimization(model_type=fp.kFlowDecomp, stop_on_first_feasible=True, G=_graph(), flow_attr="flow",
                                 weight_type=float, solver_options=CPSAT).solve()
 
 

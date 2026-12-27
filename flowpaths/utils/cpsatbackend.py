@@ -17,6 +17,10 @@ with the usual Python operators. It never rounds a model silently:
 - **Continuous variables** do not exist in CP-SAT. A variable declared `"continuous"` is accepted only if the model marks
   it with `implied_integer=True` (see `SolverWrapper.add_variables`), i.e. if it is proven that some optimal solution has
   an integer value there; otherwise it is an error.
+- **Real variables on a grid.** With a step 1/D (`real_step`; the option `cpsat_real_step` of the models that support it), a
+  continuous variable is an integer variable divided by D, and its bounds and the bounds of its rows are rounded to the grid
+  with a tolerance (`NEAR_INTEGER`), as the other solvers have one. The solution is an optimum over the grid. Then
+  `refine_real_values` fixes the integer variables, and solves the linear program over the real variables, without the grid.
 - **Bounds** must be finite, and the activity of every row and of the objective must fit in 62 bits (`MAX_ACTIVITY`),
   so that no 64-bit computation of the solver can overflow; otherwise it is an error.
 
@@ -186,6 +190,20 @@ class CpSatVariable(_Operators):
         return self.name
 
 
+class CpSatRealVariable(CpSatVariable):
+    """A real variable on a grid: the integer variable `index` of the model, divided by `denominator`."""
+
+    __slots__ = ("denominator", "_part")
+
+    def __init__(self, index: int, name: str, denominator: int):
+        super().__init__(index, name)
+        self.denominator = denominator
+        self._part = Fraction(1, denominator)
+
+    def _parts(self):
+        return {self.index: self._part}, 0
+
+
 class CpSatExpression(_Operators):
     """A linear expression: `terms` is a dict from variable indices to exact coefficients. Never modified in place."""
 
@@ -270,6 +288,11 @@ class CpSatModel:
         self.solution_limit = None
         self.variables = []
         self.lower, self.upper = [], []
+        # The indices of the real variables (see `add_real_variable`), and their values after `refine_real_values`
+        self.real_indices = set()
+        self.refined = None
+        # The bounds of the rows with real variables before they are rounded to integers: position in `rows` -> (lb, ub)
+        self._exact_bounds = {}
         # (variable indices, integer coefficients, integer lower / upper bound or None, name, enforcement literal);
         # the literal is None or (index of a binary variable, 0 or 1): the row holds only if the variable has this value
         self.rows = []
@@ -284,6 +307,7 @@ class CpSatModel:
         self.status = "kNotset"
         self.native_status = None
         self.solution = None
+        self.refined = None
         self._bound = None
         self.solve_info = {}
 
@@ -296,6 +320,23 @@ class CpSatModel:
         self.lower.append(lb)
         self.upper.append(ub)
         return variable
+
+    def add_real_variable(self, name: str, lb, ub, denominator: int) -> CpSatRealVariable:
+        """A variable with `lb <= x <= ub` whose values are multiples of `1 / denominator` (up to `refine_real_values`)."""
+        lb, ub = self._grid_bounds(lb, ub, name, denominator)
+        variable = CpSatRealVariable(len(self.variables), name, denominator)
+        self.variables.append(variable)
+        self.real_indices.add(variable.index)
+        self.lower.append(lb)
+        self.upper.append(ub)
+        return variable
+
+    def _grid_bounds(self, lb, ub, name: str, denominator: int) -> tuple:
+        if not _is_infinite(lb):
+            lb = _round_with_tolerance(exact_number(lb) * denominator, True)
+        if not _is_infinite(ub):
+            ub = _round_with_tolerance(exact_number(ub) * denominator, False)
+        return self._integer_bounds(lb, ub, name)
 
     def _integer_bounds(self, lb, ub, name: str) -> tuple:
         if _is_infinite(lb) or _is_infinite(ub):
@@ -311,8 +352,13 @@ class CpSatModel:
     def set_bounds(self, variable: CpSatVariable, lb=None, ub=None):
         """Replaces the given bounds of `variable`."""
         index = variable.index
-        new_lb, new_ub = self._integer_bounds(self.lower[index] if lb is None else lb,
-                                              self.upper[index] if ub is None else ub, variable.name)
+        if type(variable) is CpSatRealVariable:
+            current = [Fraction(x, variable.denominator) for x in (self.lower[index], self.upper[index])]
+            new_lb, new_ub = self._grid_bounds(current[0] if lb is None else lb, current[1] if ub is None else ub,
+                                               variable.name, variable.denominator)
+        else:
+            new_lb, new_ub = self._integer_bounds(
+                self.lower[index] if lb is None else lb, self.upper[index] if ub is None else ub, variable.name)
         self._bounds_widened |= new_lb < self.lower[index] or new_ub > self.upper[index]
         self.lower[index], self.upper[index] = new_lb, new_ub
 
@@ -339,8 +385,13 @@ class CpSatModel:
         what = f"the constraint '{name}'"
         lb = None if constraint.lb is None else constraint.lb * scale
         ub = None if constraint.ub is None else constraint.ub * scale
-        lb = None if lb is None else _round_bound(lb, True, what)
-        ub = None if ub is None else _round_bound(ub, False, what)
+        if self.real_indices and any(index in self.real_indices for index in indices):
+            self._exact_bounds[len(self.rows)] = (lb, ub)
+            lb = None if lb is None else _round_with_tolerance(lb, True)
+            ub = None if ub is None else _round_with_tolerance(ub, False)
+        else:
+            lb = None if lb is None else _round_bound(lb, True, what)
+            ub = None if ub is None else _round_bound(ub, False, what)
         self._check_activity(indices, coefficients, what)
         # A side beyond the range of the row is replaced by the end of the 62-bit range: it is redundant, or infeasible
         # also after the replacement
@@ -353,6 +404,8 @@ class CpSatModel:
     def delete_tail(self, num_rows: int, num_variables: int):
         """Deletes the rows with position >= `num_rows` and the variables with position >= `num_variables`."""
         del self.rows[num_rows:]
+        self._exact_bounds = {row: bounds for row, bounds in self._exact_bounds.items() if row < num_rows}
+        self.real_indices = {index for index in self.real_indices if index < num_variables}
         del self.variables[num_variables:]
         del self.lower[num_variables:]
         del self.upper[num_variables:]
@@ -387,6 +440,9 @@ class CpSatModel:
     def get_objective_value(self):
         """The exact objective value of the solution (an `int`, or a `float` if it is not an integer)."""
         self._check_solution()
+        if self.refined is not None:
+            return float(sum(c * self.refined.get(i, self.solution[i]) for i, c in zip(self._objective_indices, self._objective_coefficients))
+                         / self._objective_scale + self._objective_constant)
         value = self._objective_from_scaled(
             sum(c * self.solution[i] for i, c in zip(self._objective_indices, self._objective_coefficients)))
         return value if type(value) is int else float(value)
@@ -399,9 +455,72 @@ class CpSatModel:
         if self.solution is None:
             raise Exception(f"CP-SAT has no solution (status {self.status}).")
 
-    def get_value(self, variable: CpSatVariable) -> int:
+    def get_value(self, variable: CpSatVariable):
         self._check_solution()
+        if type(variable) is CpSatRealVariable:
+            value = self.solution[variable.index] if self.refined is None else self.refined[variable.index]
+            return value / variable.denominator
         return self.solution[variable.index]
+
+    def refine_real_values(self, time_limit: float = float("inf")) -> bool:
+        """
+        Replaces the values of the real variables in the solution by an optimum of the linear program that remains when the
+        integer variables are fixed to their values, without the grid (solved by HiGHS). Returns whether this was done; the
+        solution on the grid is feasible for this program, and remains if the program was not solved or is not better.
+        """
+        if self.solution is None or not self.real_indices:
+            return False
+        import highspy
+        import numpy as np
+        from flowpaths.utils.solverwrapper import SolverWrapper
+        self.refined = None
+        value = self.get_objective_value()
+        real = sorted(self.real_indices)
+        position = {index: j for j, index in enumerate(real)}
+        # (in the units of the variables, not of the grid, and every row divided by its largest coefficient)
+        infinity = highspy.kHighsInf
+        row_lower, row_upper, starts, columns, entries = [], [], [0], [], []
+        for row, (lb, ub) in self._exact_bounds.items():
+            indices, coefficients, _, _, _, enforcement = self.rows[row]
+            if enforcement is not None and self.solution[enforcement[0]] != enforcement[1]:
+                continue
+            fixed = sum(c * self.solution[i] for i, c in zip(indices, coefficients) if i not in position)
+            terms = [(position[i], c) for i, c in zip(indices, coefficients) if i in position]
+            scale = max(abs(c) * self.variables[real[j]].denominator for j, c in terms)
+            row_lower.append(-infinity if lb is None else float((lb - fixed) / Fraction(scale)))
+            row_upper.append(infinity if ub is None else float((ub - fixed) / Fraction(scale)))
+            columns.extend(j for j, _ in terms)
+            entries.extend(float(Fraction(c * self.variables[real[j]].denominator) / Fraction(scale)) for j, c in terms)
+            starts.append(len(columns))
+        costs = dict(zip(self._objective_indices, self._objective_coefficients))
+        lp = highspy.HighsLp()
+        lp.num_col_, lp.num_row_ = len(real), len(row_lower)
+        sign = 1 if self.minimize else -1
+        lp.col_cost_ = np.array([sign * float(Fraction(costs.get(i, 0) * self.variables[i].denominator, self._objective_scale)) for i in real])
+        lp.col_lower_ = np.array([self.lower[i] / self.variables[i].denominator for i in real], dtype=float)
+        lp.col_upper_ = np.array([self.upper[i] / self.variables[i].denominator for i in real], dtype=float)
+        lp.row_lower_, lp.row_upper_ = np.array(row_lower, dtype=float), np.array(row_upper, dtype=float)
+        lp.a_matrix_.format_ = highspy.MatrixFormat.kRowwise
+        lp.a_matrix_.start_, lp.a_matrix_.index_ = np.array(starts, dtype=np.int32), np.array(columns, dtype=np.int32)
+        lp.a_matrix_.value_ = np.array(entries, dtype=float)
+        solver = highspy.Highs()
+        solver.setOptionValue("output_flag", False)
+        solver.setOptionValue("threads", 1)
+        if not math.isinf(time_limit):
+            solver.setOptionValue("time_limit", max(0.01, float(time_limit)))
+        solver.passModel(lp)
+        SolverWrapper._prepare_highs_scheduler(1)
+        solver.run()
+        if solver.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+            utils.logger.debug(f"{__name__}: the linear program of the real values ended with {solver.getModelStatus()}")
+            return False
+        values = solver.getSolution().col_value
+        self.refined = {i: values[j] * self.variables[i].denominator for j, i in enumerate(real)}
+        refined_value = self.get_objective_value()
+        if (refined_value - value) * sign > 0:
+            self.refined = None
+            return False
+        return True
 
     # -------------------------------------------------------------------------------- solving
     def _new_solver(self):
@@ -511,15 +630,17 @@ class CpSatModel:
                                num_branches=solver.num_branches, deterministic_time=solver.deterministic_time)
         if self.native_status in ("OPTIMAL", "FEASIBLE"):
             self.solution = [int(v) for v in solver.response_proto.solution]
+            self.refine_real_values()
         if self.native_status == "OPTIMAL":
             self.status = "kOptimal"
-            self._bound = self.get_objective_value()
+            # (an optimum over the grid gives no bound for the real variables)
+            self._bound = None if self.real_indices else self.get_objective_value()
             return
         if self.native_status == "INFEASIBLE":
             self.status = "kInfeasible"
             return
         # FEASIBLE or UNKNOWN: some limit was reached
-        self._bound = self._read_bound(bounds)
+        self._bound = None if self.real_indices else self._read_bound(bounds)
         if callback is not None and callback.count >= self.solution_limit:
             self.status = "kSolutionLimit"
         elif self.time_limit == float("inf") or (self._has_other_limits() and elapsed < 0.9 * self.time_limit):
@@ -609,6 +730,18 @@ def _round_bound(bound, is_lower: bool, what: str) -> int:
     return rounded
 
 
+def _round_with_tolerance(bound, is_lower: bool) -> int:
+    """As `_round_bound`, but a bound that misses an integer by numerical noise is rounded to it (rows on a grid)."""
+    if type(bound) is int:
+        return bound
+    return math.ceil(bound - NEAR_INTEGER) if is_lower else math.floor(bound + NEAR_INTEGER)
+
+
+def round_to_grid(upper_bound, denominator: int):
+    """The largest multiple of `1 / denominator` that is at most `upper_bound` (up to numerical noise)."""
+    return exact_number(Fraction(_round_with_tolerance(exact_number(upper_bound) * denominator, False), denominator))
+
+
 def _solution_counter(cp_model, limit: int):
     class SolutionCounter(cp_model.CpSolverSolutionCallback):
         def __init__(self):
@@ -630,6 +763,32 @@ def is_cpsat(solver_options: dict) -> bool:
     return (solver_options or {}).get("external_solver", SolverWrapper.external_solver) == SOLVER_NAME
 
 
+def real_step_denominator(step) -> int:
+    """The integer D of the option `cpsat_real_step` = 1/D."""
+    try:
+        inverse = 1 / exact_number(step) if not isinstance(step, bool) else 0
+    except (TypeError, ValueError, ZeroDivisionError):
+        inverse = 0
+    if inverse < 1 or Fraction(inverse).denominator != 1:
+        raise _error(f"cpsat_real_step must be 1/D for a positive integer D (e.g. 0.01), not {step!r}")
+    return int(inverse)
+
+
+def real_step(solver_options: dict) -> float:
+    """The step of the grid of the real variables with CP-SAT; 0 without a grid (also with the other solvers)."""
+    if not is_cpsat(solver_options) or (solver_options or {}).get("cpsat_real_step") is None:
+        return 0
+    return 1 / real_step_denominator(solver_options["cpsat_real_step"])
+
+
+def round_up_to_real_grid(value, solver_options: dict):
+    """With real variables on a grid: the smallest multiple of the step that is at least `value`; otherwise `value`."""
+    if real_step(solver_options) == 0:
+        return value
+    denominator = real_step_denominator(solver_options["cpsat_real_step"])
+    return exact_number(Fraction(_round_with_tolerance(exact_number(value) * denominator, True), denominator))
+
+
 def check_weight_type(weight_type: type, solver_options: dict, caller: str):
     """
     When CP-SAT is asked for: raises `ImportError` if OR-Tools is not installed (also for an instance that no solver would
@@ -639,7 +798,7 @@ def check_weight_type(weight_type: type, solver_options: dict, caller: str):
         return
     if importlib.util.find_spec("ortools") is None:
         import_cp_model()
-    if weight_type is not int:
+    if weight_type is not int and (solver_options or {}).get("cpsat_real_step") is None:
         name = getattr(weight_type, "__name__", weight_type)
         raise _error(f"{caller}: weight_type={name} is not supported with external_solver='cpsat'. {_ALTERNATIVES}")
 
@@ -649,7 +808,8 @@ def check_integer_flows(flows: dict, solver_options: dict, caller: str):
     Raises `ValueError` if a flow value (of the dict `edge -> value`, `None` if missing) is not an integer, for a model
     whose edge errors `|f - explained flow|` are then not integers, when CP-SAT is asked for.
     """
-    if not is_cpsat(solver_options):
+    # (with real variables on a grid the errors can be fractional)
+    if not is_cpsat(solver_options) or solver_options.get("cpsat_real_step") is not None:
         return
     for edge, value in flows.items():
         if value is not None and value != round(value):
@@ -681,6 +841,6 @@ def helper_solver_options(solver_options: dict, statistics: dict, helper: str) -
         return solver_options
     if isinstance(statistics, dict):
         statistics.setdefault("helper_solvers", {})[helper] = "highs"
-    options = {key: value for key, value in solver_options.items() if key != "cpsat_params"}
+    options = {key: value for key, value in solver_options.items() if key not in ("cpsat_params", "cpsat_real_step")}
     options["external_solver"] = "highs"
     return options

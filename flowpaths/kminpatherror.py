@@ -26,6 +26,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     auto_weight_type_on_integer_data = float
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
+    # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
+    cpsat_real_weights = True
     # Bounds on the number of paths through every edge (option optimize_with_path_count_bounds, see
     # flowpaths/utils/pathcounts.py). None: with these solvers (no gain with Gurobi on held-out instances)
     path_count_bounds_default_solvers = ("highs",)

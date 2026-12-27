@@ -23,6 +23,8 @@ AUTO = "auto"
 HIGHS_OPTIONS = ("presolve", "highs_run_rens", "highs_presolve_aggregator")
 # The numbers in the rows of CP-SAT (after scaling to integers) must be below 2^62; this limit leaves a margin
 MAX_NUMBER = 2 ** 58
+# The default step of the grid for real weights with CP-SAT
+CPSAT_REAL_STEP = 0.01
 
 
 def cpsat_is_available() -> bool:
@@ -86,6 +88,9 @@ def resolve_solver(model, solver_options: dict, weight_type, flows: dict, k: int
         why_not = f"{unsupported} are not supported by CP-SAT" if unsupported and weight_type is int else _why_not_cpsat(model, options, weight_type, flows, k, integer_flows, list(coefficients))
         solver, reason = ("cpsat", "auto: integer weights") if why_not is None else ("highs", f"auto: {why_not}")
     options["external_solver"] = solver
+    if solver == "cpsat" and weight_type is float and getattr(type(model), "cpsat_real_weights", False):
+        # real weights on a grid (see flowpaths/utils/cpsatbackend.py)
+        options.setdefault("cpsat_real_step", CPSAT_REAL_STEP)
     model.external_solver, model.external_solver_reason = solver, reason
     logger.info(f"{type(model).__name__}: solver {solver} ({reason})")
     return options

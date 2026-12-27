@@ -41,6 +41,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     auto_weight_type_on_integer_data = int
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
+    # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
+    cpsat_real_weights = True
 
     def __init__(
         self,
@@ -499,6 +501,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             ub={
                 representative: self._flow_interval_error_ub(
                     representative, f_u_v, max(f_u_v, self.k * self.path_weights_ub - f_u_v))
+                # (on a grid, the errors are rounded up)
+                + cpsatbackend.real_step(self.solver_options)
                 for (_, f_u_v, _, representative) in self._edge_error_groups
             },
             var_type="integer" if self._integer_edge_errors() else "continuous",
@@ -578,7 +582,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             [representative for (_, _, _, representative) in self._edge_error_groups],
             name_prefix="ee",
             lb=0,
-            ub={representative: max(f_u_v, sum(self.solution_weights_superset) - f_u_v)
+            ub={representative: max(f_u_v, sum(self.solution_weights_superset) - f_u_v) + cpsatbackend.real_step(self.solver_options)
                 for (_, f_u_v, _, representative) in self._edge_error_groups},
             var_type="integer" if self._integer_edge_errors() else "continuous",
         )

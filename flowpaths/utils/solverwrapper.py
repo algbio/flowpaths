@@ -107,6 +107,9 @@ class SolverWrapper:
         (default ``"minimize"``).
     - ``gurobi_params`` (dict): optional extra Gurobi parameters passed
         through via ``Env.setParam`` before model creation.
+    - ``cpsat_real_step`` (float): with CP-SAT, continuous variables are multiples
+        of this step 1/D (default ``None``: they are an error). Afterwards their
+        values are improved without this restriction, for fixed integer variables.
     - ``cpsat_params`` (dict): optional extra CP-SAT parameters (fields of
         ``SatParameters``, for example ``{"random_seed": 1}``), set before
         every solve.
@@ -194,6 +197,9 @@ class SolverWrapper:
         ):
 
         self.external_solver = kwargs.get("external_solver", SolverWrapper.external_solver)  # Default solver
+        self.cpsat_real_denominator = None
+        if self.external_solver == "cpsat" and kwargs.get("cpsat_real_step", None) is not None:
+            self.cpsat_real_denominator = cpsatbackend.real_step_denominator(kwargs["cpsat_real_step"])
         if self.external_solver == "auto":
             # (the models that choose the solver pass an explicit one, see flowpaths/utils/solverchoice.py)
             self.external_solver = "highs"
@@ -503,6 +509,11 @@ class SolverWrapper:
         elif self.external_solver == "cpsat":
             if var_type not in ("integer", "continuous", "binary"):
                 raise KeyError(var_type)
+            if var_type == "continuous" and self.cpsat_real_denominator is not None:
+                return {
+                    index: self.solver.add_real_variable(f"{name_prefix}{index}".replace(" ", ""), lower, upper, self.cpsat_real_denominator)
+                    for index, lower, upper in zip(indexes, lbs, ubs)
+                }
             if var_type == "continuous" and not implied_integer:
                 utils.logger.error(f"{__name__}: the variables '{name_prefix}' are continuous (external_solver='cpsat')")
                 raise ValueError(
@@ -593,7 +604,8 @@ class SolverWrapper:
             utils.logger.debug(f"{__name__}: queued {len(variable_values)} MIP start values for HiGHS.")
         elif self.external_solver == "cpsat":
             for var, value in variable_values.items():
-                if abs(value - round(value)) <= 1e-6:
+                value *= getattr(var, "denominator", 1)
+                if hasattr(var, "denominator") or abs(value - round(value)) <= 1e-6:
                     self.solver.hints[var.index] = int(round(value))
 
     def _apply_pending_start_values(self):
@@ -678,6 +690,10 @@ class SolverWrapper:
         """
         # HiGHS does not accept coefficients below 1e-9, so tiny positive upper bounds are increased (they remain valid)
         ub, product_ub = (1e-6 if x is not None and 0 < x < 1e-6 else x for x in (ub, product_ub))
+        denominator = getattr(product_var, "denominator", None) if self.external_solver == "cpsat" else None
+        if denominator is not None:
+            # (the product is a multiple of the step, so its bounds are rounded to such multiples; the numbers remain small)
+            ub, product_ub = (x if x is None else cpsatbackend.round_to_grid(x, denominator) for x in (ub, product_ub))
         self.add_constraint(product_var <= (ub if product_ub is None else product_ub) * binary_var, name=name + "_a")
         self.add_constraint(product_var >= lb * binary_var, name=name + "_b")
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")

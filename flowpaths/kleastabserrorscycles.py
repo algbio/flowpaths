@@ -411,7 +411,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         upper_bound = self.solve_statistics.get("objective_upper_bound")
         if upper_bound is None or self._has_user_trusted_edges:
             return {}
-        upper_bound = objectivebound.objective_upper_bound_with_slack(upper_bound)
+        upper_bound = objectivebound.objective_upper_bound_with_slack(upper_bound + self._real_grid_loss())
         return {edge: f + upper_bound / self.edge_error_scaling.get(edge, 1) for edge, f in self._get_error_term_flow_values().items()}
 
     def _encode_leastabserrors_decomposition(self):
