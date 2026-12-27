@@ -1,6 +1,7 @@
 import time
 import copy
 import networkx as nx
+from flowpaths.utils import solverchoice
 import flowpaths.abstractwalkmodeldigraph as walkmodel
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
@@ -10,6 +11,8 @@ import flowpaths.nodeexpandeddigraph as nedg
 from copy import deepcopy
 
 class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
+    # The solver chosen by external_solver="auto" (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
     def __init__(
         self,
         G: nx.DiGraph,
@@ -137,9 +140,9 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         self._is_solved = None
         self.model = None
         
-        self.solve_statistics = {}
+        self.solver_options = solverchoice.resolve_solver(self, solver_options, None, {}, coefficients=[subset_constraints_coverage])
+        self.solve_statistics = solverchoice.statistics(self)
         self.optimization_options = dict(optimization_options or {})
-        self.solver_options = solver_options
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
 

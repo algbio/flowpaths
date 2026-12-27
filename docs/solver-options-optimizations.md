@@ -56,11 +56,16 @@ your_model = fp.kMinPathError(
 | `kMinPathError` | CP-SAT | CP-SAT, in steps of 0.01 (see below) |
 | `kMinPathErrorCycles` | CP-SAT | HiGHS |
 | `kLeastSquares`, `kLeastSquaresCycles` | HiGHS (approximation); CP-SAT with `exact=True` | HiGHS (approximation) |
-| all other models | HiGHS | HiGHS |
+| `kInexactFlowDecomp`, `MinInexactFlowDecomp` | CP-SAT | HiGHS |
+| `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes`, and their versions with cycles | CP-SAT | HiGHS |
+| `MinErrorFlow` | CP-SAT with `few_flow_values_epsilon` and integer flow values, otherwise HiGHS | HiGHS |
+| `MinGenSet` | CP-SAT | HiGHS |
+| `MinPathCoverCycles` (no weights) | CP-SAT | |
+| `kPathCover`, `MinPathCover`, `kPathCoverCycles`, `MinSetCover`, `SparseFlowDecomp`, and your own models | HiGHS | HiGHS |
 
 HiGHS is also used if OR-Tools is not installed, if an option of HiGHS is given (such as `"presolve"`), or if CP-SAT cannot represent the numbers. A solver that you give is never changed. `solve_statistics["external_solver"]` and `solve_statistics["external_solver_reason"]` tell which solver was used, and why. To get the solver of the earlier versions, pass `{"external_solver": "highs"}`.
 
-With 4 threads (the default) and 60 s, on 644 hard graphs with integer weights, CP-SAT solved 588 and HiGHS 516, and no graph was solved by HiGHS only. On graphs that we had not used before, most of them easy, CP-SAT was 1.06&ndash;1.55&times; faster on average with 1 thread (in `kLeastAbsErrors` within the noise).
+With 4 threads (the default) and 60 s, on 644 hard graphs with integer weights, CP-SAT solved 588 and HiGHS 516, and no graph was solved by HiGHS only. On graphs that we had not used before, most of them easy, CP-SAT was 1.06&ndash;1.55&times; faster on average with 1 thread (in `kLeastAbsErrors` within the noise), and 1.1&ndash;3.6&times; with 4 threads in the models of the last rows with CP-SAT: for example, `MinPathsMinDiscordantNodesCycles` solved 181 of 206 graphs instead of 148.
 
 ``` python
 model = fp.MinFlowDecomp(graph, flow_attr="flow", solver_options={"external_solver": "cpsat"})

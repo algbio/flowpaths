@@ -3,6 +3,7 @@ from flowpaths.utils import weighttype
 from flowpaths.utils import nativenumbers
 import flowpaths.utils as utils
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 import time
 from typing import Union, Type, Optional
 
@@ -10,6 +11,8 @@ class MinGenSet():
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
             self, 
@@ -121,12 +124,16 @@ class MinGenSet():
         self._is_solved = False
         self._solution = None
         self.solver = None
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solver_options = solver_options
 
         if self.weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either `int` or `float`.")
             raise ValueError("weight_type must be either `int` or `float`.")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, self.weight_type, {**dict(enumerate(self.numbers)), "total": total}, k=max_multiplicity)
+        self.solver_options = solver_options
+        self.solve_statistics = weighttype.model_statistics(self)
         cpsatbackend.check_weight_type(self.weight_type, solver_options, type(self).__name__)
         
         if self.partition_constraints is not None:
@@ -363,7 +370,7 @@ class MinGenSet():
             if remaining_time <= 0:
                 utils.logger.info(f"{__name__}: time limit reached before trying {k} elements")
                 self.solve_statistics = {
-                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
+                    **weighttype.model_statistics(self),
                     "solve_time": time.perf_counter() - start_time,
                     "status": "kTimeLimit",
                 }
@@ -379,7 +386,7 @@ class MinGenSet():
                     round(genset_sol[i]) if self.weight_type == int else float(genset_sol[i]) for i in range(k))
                 self._is_solved = True
                 self.solve_statistics = {
-                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
+                    **weighttype.model_statistics(self),
                     "solve_time": time.perf_counter() - start_time,
                     "num_elements": k,
                     "status": self.solver.get_model_status(),
@@ -387,7 +394,7 @@ class MinGenSet():
                 return True
             else:
                 self.solve_statistics = {
-                    **weighttype.statistics(self.weight_type, self.weight_type_reason),
+                    **weighttype.model_statistics(self),
                     "solve_time": time.perf_counter() - start_time,
                     "status": self.solver.get_model_status(),
                 }

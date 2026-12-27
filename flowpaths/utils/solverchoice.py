@@ -36,7 +36,7 @@ def _why_not_cpsat(model, solver_options: dict, weight_type, flows: dict, k, int
     """The reason against CP-SAT, or `None`."""
     if getattr(type(model), "automatic_solver", "highs") != "cpsat":
         return f"the default of {type(model).__name__}"
-    if weight_type is not int and not (weight_type is float and getattr(type(model), "automatic_real_weights", False)):
+    if weight_type is not None and weight_type is not int and not (weight_type is float and getattr(type(model), "automatic_real_weights", False)):
         return "the weights are not integers"
     for option in HIGHS_OPTIONS:
         if option in solver_options:
@@ -68,13 +68,13 @@ def _why_not_cpsat(model, solver_options: dict, weight_type, flows: dict, k, int
 
 
 def resolve_solver(model, solver_options: dict, weight_type, flows: dict, k: int = None, integer_flows: bool = False, coefficients=(),
-                   unsupported: str = None) -> dict:
+                   against: str = None) -> dict:
     """
     The solver options of `model` with an explicit `"external_solver"` (a new dict), see the module documentation.
 
     - `flows`: the flow value (or `None`) of every edge that is not ignored; `integer_flows`: the model needs integers with CP-SAT.
     - `coefficients`: the other numbers of the model (error scaling factors, lengths, penalties, ...).
-    - `unsupported`: a feature in use that CP-SAT does not support in this model, or `None`.
+    - `against`: why this instance should not be solved by CP-SAT (e.g. a feature that it does not support), or `None`.
     """
     from flowpaths.utils.solverwrapper import SolverWrapper
     options = dict(solver_options or {})
@@ -86,8 +86,9 @@ def resolve_solver(model, solver_options: dict, weight_type, flows: dict, k: int
     elif "cpsat_params" in options:
         solver, reason = "cpsat", "auto: cpsat_params are given"
     else:
-        why_not = f"{unsupported} are not supported by CP-SAT" if unsupported and weight_type is int else _why_not_cpsat(model, options, weight_type, flows, k, integer_flows, list(coefficients))
-        weights = "integer weights" if weight_type is int else "real weights, in steps"
+        why_not = against if against is not None and weight_type is int else _why_not_cpsat(model, options, weight_type, flows, k, integer_flows, list(coefficients))
+        # (weight_type None: a model without weights)
+        weights = "no weights" if weight_type is None else "integer weights" if weight_type is int else "real weights, in steps"
         solver, reason = ("cpsat", f"auto: {weights}") if why_not is None else ("highs", f"auto: {why_not}")
     options["external_solver"] = solver
     if solver == "cpsat" and weight_type is float and getattr(type(model), "cpsat_real_weights", False):

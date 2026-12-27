@@ -8,6 +8,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import inexactflow
 from flowpaths.utils import optimizationoptions
 
@@ -25,6 +26,8 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -72,6 +75,12 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type,
+            {(u, v, attr): data.get(attr) for u, v, data in self.G_internal.edges(data=True) if (u, v) not in edges_to_ignore_internal
+             for attr in (lowerbound_attr, upperbound_attr) if data.get(attr) != float("inf")},
+            coefficients=[*([d.get(length_attr) for _, _, d in self.G_internal.edges(data=True)] if length_attr is not None else []),
+                          subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.G = self.G_internal
         self.weight_type = weight_type
@@ -89,7 +98,7 @@ class MinInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         self.solver_options = dict(solver_options or {})
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self._solution = None
         self._is_solved = False
         self._lowerbound_k = None

@@ -63,7 +63,7 @@ def test_min_gen_set_no_solution_after_time_limit(monkeypatch):
 
 
 def test_min_gen_set_symmetry_breaking_orders_all_elements():
-    model = fp.MinGenSet(numbers=[1, 2, 3], total=7, weight_type=int, lowerbound=3)
+    model = fp.MinGenSet(numbers=[1, 2, 3], total=7, weight_type=int, lowerbound=3, solver_options={"external_solver": "highs"})
     assert model.solve()
     assert model.get_solution() == [1, 2, 4]
     # k - 1 ordering constraints on the k = 3 elements

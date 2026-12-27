@@ -3,8 +3,8 @@
 ## Unreleased
 
 ### Changes in behaviour
-- **The solver is chosen automatically (`"external_solver": "auto"`, the new default): CP-SAT (OR-Tools) for integer weights in the flow
-  decomposition, least absolute errors and minimum path error models, and for real weights in `kMinPathError`; HiGHS otherwise.** Another
+- **The solver is chosen automatically (`"external_solver": "auto"`, the new default): CP-SAT (OR-Tools) for integer weights in
+  almost all models, and for real weights in `kMinPathError`; HiGHS otherwise.** The table is in the page below. Another
   optimal solution can be returned. The choice and its reason are in `solve_statistics` (`external_solver`, `external_solver_reason`).
   Pass `solver_options={"external_solver": "highs"}` for the solver of the earlier versions. OR-Tools is a new dependency, installed where it
   has a package (not yet for Python 3.15; flowpaths then uses HiGHS).
@@ -23,6 +23,10 @@
 ### New optimizations
 - The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
   faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
+
+### Fixes
+- `MinPathsMinDiscordantNodesCycles` raised "Model not solved" when it was created if the path cover for its lower bound reached the time limit.
+  It now uses the lower bound 1, and the time of the path cover counts for `time_limit`.
 
 ## 0.5.0 (2026-12-27)
 

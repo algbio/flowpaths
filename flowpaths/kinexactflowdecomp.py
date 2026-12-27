@@ -9,6 +9,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import inexactflow
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import weightorder
@@ -42,6 +43,8 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -141,6 +144,12 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type,
+            {(u, v, attr): data.get(attr) for u, v, data in self.G_internal.edges(data=True) if (u, v) not in edges_to_ignore_internal
+             for attr in (lowerbound_attr, upperbound_attr) if data.get(attr) != float("inf")},
+            k=k, coefficients=[*([d.get(length_attr) for _, _, d in self.G_internal.edges(data=True)] if length_attr is not None else []),
+                          subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
@@ -173,7 +182,7 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
                 compute_decompositions=not self.minimize_total_weight, k=k)
         self.instance = instance
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solve_statistics["inexact_preprocessing"] = dict(instance.statistics)
         self._solution = None
         self._lowerbound_k = None

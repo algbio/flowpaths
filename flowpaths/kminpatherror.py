@@ -316,7 +316,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         solver_options = solverchoice.resolve_solver(
             self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
             k=k, coefficients=[*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight, additional_edges_lambda, *self.edge_error_scaling.values()],
-            unsupported="path length factors that are not integers" if any(factor != int(factor) for factor in path_length_factors or [] if math.isfinite(factor)) else None)
+            against="CP-SAT does not support path length factors that are not integers" if any(factor != int(factor) for factor in path_length_factors or [] if math.isfinite(factor)) else None)
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 

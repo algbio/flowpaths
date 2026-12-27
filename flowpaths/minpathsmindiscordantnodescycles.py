@@ -174,8 +174,13 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
             )
             return
 
+        search_options = {}
         if min_num_paths is None:
-            # Compute min_num_paths using MinPathCoverCycles with node-expanded graph.
+            # Compute min_num_paths using MinPathCoverCycles with node-expanded graph. Its time counts for `time_limit`
+            cover_start = time.perf_counter()
+            cover_solver_options = dict(solver_options or {})
+            if time_limit != float("inf"):
+                cover_solver_options["time_limit"] = min(cover_solver_options.get("time_limit", float("inf")), time_limit)
             G_expanded = deepcopy(G)
             node_flow_attr = str(id(G_expanded)) + "_flow_attr"
             for node in G_expanded.nodes():
@@ -201,16 +206,26 @@ class MinPathsMinDiscordantNodesCycles(numpathsoptimization.NumPathsOptimization
                 additional_starts=ne_graph.get_expanded_additional_starts(additional_starts or []),
                 additional_ends=ne_graph.get_expanded_additional_ends(additional_ends or []),
                 optimization_options=optimization_options or {},
-                solver_options=solver_options or {},
+                solver_options=cover_solver_options,
             )
-            min_path_cover_model.solve()
-            min_num_paths_lb = min_path_cover_model.get_objective_value()
+            cover_solved = min_path_cover_model.solve()
+            cover_time = time.perf_counter() - cover_start
+            time_limit = max(1e-3, time_limit - cover_time)
+            if cover_solved:
+                min_num_paths_lb = min_path_cover_model.get_objective_value()
+            else:
+                # At its time limit, the search starts from 1 path, and must not stop at a number of paths that is too small.
+                # Otherwise there is no cover for any number of paths, and the first model reports this
+                min_num_paths_lb = 1
+                search_options["stop_on_infeasible_on_delta"] = cover_time < 0.9 * cover_solver_options.get("time_limit", float("inf"))
+                utils.logger.warning(f"{__name__}: MinPathCoverCycles was not solved; falling back to the lower bound 1.")
         else:
             min_num_paths_lb = min_num_paths
         
         super().__init__(
             model_type=kmindiscordantnodescycles.kMinDiscordantNodesCycles,
             stop_on_delta_abs=0,
+            **search_options,
             min_num_paths=max(min_num_paths_lb, 1),
             max_num_paths=max_num_paths,
             time_limit=time_limit,

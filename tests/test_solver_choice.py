@@ -1,4 +1,6 @@
 """external_solver="auto" (the default of the models): CP-SAT for integer weights, HiGHS otherwise (flowpaths/utils/solverchoice.py)."""
+import time
+
 import networkx as nx
 import pytest
 
@@ -119,3 +121,65 @@ def test_models_without_the_choice_use_highs():
 def test_num_paths_optimization():
     model = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, stop_on_first_feasible=True, G=_graph(error=1), flow_attr="flow")
     assert model.solve() and model.model.external_solver == "cpsat"
+
+
+def _node_graph():
+    G = nx.DiGraph([(u, v) for u, v, _ in FLOW])
+    for v, f in {"s": 13, "a": 6, "b": 9, "c": 12, "d": 6, "t": 13}.items():
+        G.add_node(v, flow=f)
+    return G
+
+
+def _interval_graph(ub=0):
+    G = nx.DiGraph()
+    for u, v, f in FLOW:
+        G.add_edge(u, v, lb=max(0, f - 1), ub=ub or f + 1)
+    return G
+
+
+@needs_ortools
+def test_other_models(monkeypatch):
+    interval = {"lowerbound_attr": "lb", "upperbound_attr": "ub"}
+    makers = [
+        lambda t: fp.MinInexactFlowDecomp(_interval_graph(), weight_type=t, **interval),
+        lambda t: fp.MinInexactFlowDecomp(_interval_graph(float("inf")), weight_type=t, **interval),
+        lambda t: fp.kInexactFlowDecomp(_interval_graph(), k=4, weight_type=t, **interval),
+        lambda t: fp.kMinDiscordantNodes(_node_graph(), "flow", k=3, weight_type=t),
+        lambda t: fp.kMinDiscordantNodesCycles(_node_graph(), "flow", k=3, weight_type=t),
+        lambda t: fp.MinGenSet([2, 5, 7], total=9, weight_type=t),
+        lambda t: fp.MinErrorFlow(_graph(error=1), "flow", weight_type=t, few_flow_values_epsilon=0.1),
+    ]
+    for make in makers:
+        for weight_type, solver in ((int, "cpsat"), (float, "highs")):
+            model = make(weight_type)
+            assert model.external_solver == solver, type(model)
+            model.solve()
+            assert model.is_solved() and model.solve_statistics["external_solver"] == solver, type(model)
+    model = fp.MinErrorFlow(_graph(error=1), "flow", weight_type=int)
+    assert model.external_solver == "highs" and "few_flow_values_epsilon" in model.external_solver_reason
+    model = fp.MinPathCoverCycles(_graph())
+    assert (model.external_solver, model.external_solver_reason) == ("cpsat", "auto: no weights")
+    assert model.solve()
+
+
+@pytest.mark.parametrize("solver", ["highs", "auto"])
+def test_discordant_nodes_when_the_path_cover_reaches_its_time_limit(solver, monkeypatch):
+    from flowpaths import minpathcovercycles
+    G = _node_graph()
+    options = {"external_solver": solver}
+    expected = fp.MinPathsMinDiscordantNodesCycles(G, "flow", solver_options=options)
+    expected.solve()
+
+    class Unsolved(fp.MinPathCoverCycles):
+        def solve(self):
+            time.sleep(self.solver_options["time_limit"] if self.solver_options["time_limit"] < 1 else 0)
+            return False
+    original = minpathcovercycles.MinPathCoverCycles
+    monkeypatch.setattr("flowpaths.minpathsmindiscordantnodescycles.minpathcovercycles.MinPathCoverCycles", Unsolved)
+    model = fp.MinPathsMinDiscordantNodesCycles(G, "flow", solver_options={**options, "time_limit": 0.5})
+    monkeypatch.setattr("flowpaths.minpathsmindiscordantnodescycles.minpathcovercycles.MinPathCoverCycles", original)
+    assert model.solve() and model.get_objective_value() == expected.get_objective_value()
+    # not solved for another reason: infeasible, without an endless search
+    monkeypatch.setattr("flowpaths.minpathsmindiscordantnodescycles.minpathcovercycles.MinPathCoverCycles", Unsolved)
+    model = fp.MinPathsMinDiscordantNodesCycles(G, "flow", time_limit=60, solver_options=options)
+    assert 0 < model.time_limit <= 60 and not model.solve()

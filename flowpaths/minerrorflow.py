@@ -4,6 +4,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 import flowpaths.nodeexpandeddigraph as nedg
 import networkx as nx
 from copy import deepcopy
@@ -14,6 +15,8 @@ class MinErrorFlow():
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
             self, 
@@ -169,6 +172,11 @@ class MinErrorFlow():
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            integer_flows=True, coefficients=[sparsity_lambda, few_flow_values_epsilon, *self.edge_error_scaling.values()],
+            # (without few_flow_values_epsilon the model is easy, and HiGHS was slightly faster)
+            against=None if few_flow_values_epsilon is not None else "the default of MinErrorFlow without few_flow_values_epsilon")
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         cpsatbackend.check_integer_flows(
             {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
@@ -195,7 +203,7 @@ class MinErrorFlow():
         self._is_solved = None
         # Whether the solution is that of the second model (few_flow_values_epsilon), see get_solution
         self._few_flow_values_solved = False
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
 
         self.edge_vars = {}
         self.edge_error_vars = {}

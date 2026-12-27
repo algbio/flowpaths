@@ -10,12 +10,15 @@ import flowpaths.stdigraph as stdigraph
 from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 
 
 class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -124,6 +127,9 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            k=k, coefficients=[discordance_tolerance, subsequence_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
@@ -154,7 +160,7 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solve_time_start = time.perf_counter()
 
         self.optimization_options["trusted_edges_for_safety"] = set(self.trusted_edges_for_safety)
