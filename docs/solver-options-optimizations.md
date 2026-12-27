@@ -17,6 +17,9 @@ Set this options by passing a dictionary `solver_options`, with the following po
 - `"highs_presolve_aggregator"` (bool): With HiGHS, whether its presolve uses the rule *aggregator* (HiGHS option `presolve_rule_off`, bit 12). Defaults to `False`: with this rule, HiGHS 1.15.1 and 1.16.1 sometimes report that a model has no solution although it has one, and then for example `MinFlowDecomp` returned one path too many. On one such model this happened with 14 of 40 random seeds, and with none of 40 without the rule. No effect with Gurobi.
 - `"cpsat_params"` (dict): Extra CP-SAT parameters ([fields of `SatParameters`](https://github.com/google/or-tools/blob/stable/ortools/sat/sat_parameters.proto)) when `"external_solver"` is `"cpsat"`, for example `{"random_seed": 1}`.
 
+!!! warning "Very large flow values"
+    HiGHS and Gurobi compute with floating-point numbers and tolerances (`"tolerance"`, `1e-6` by default), so with flow values of about 10<sup>9</sup> or more they can return wrong answers without a warning. In our tests with such values, `MinFlowDecomp` with Gurobi returned 21 paths instead of 18 on one graph. Divide such values by a common factor, or round them to fewer digits, before you solve the model.
+
 !!! warning "Time limit"
     Large or complex graphs may take a long time to solve. If you set a `"time_limit"` and it is reached, then `your_model.is_solved()` will be `False`. For the models with a fixed number of paths, you can also check the model status with `your_model.solver.get_model_status()`. If it equals `"kTimeLimit"`, then you should pass a larger `"time_limit"`.
 
