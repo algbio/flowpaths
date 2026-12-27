@@ -208,6 +208,8 @@ class SolverWrapper:
         self.did_timeout = False
         # Set to True by `set_objective` when the objective is a quadratic expression (Gurobi only)
         self.objective_is_quadratic = False
+        # Not None if Gurobi returned an "optimal" solution that contradicts its own bound (see `_run_solver`)
+        self.gurobi_inconsistent_optimum = None
 
         if self.external_solver == "highs":
             self.solver = HighsCustom()
@@ -588,6 +590,8 @@ class SolverWrapper:
                 `product_var <= product_ub * binary_var`, which is stronger in the linear relaxation. Note that this 
                 also implies `continuous_var <= product_ub` when `binary_var` is 1.
         """
+        # HiGHS does not accept coefficients below 1e-9, so tiny positive upper bounds are increased (they remain valid)
+        ub, product_ub = (1e-6 if x is not None and 0 < x < 1e-6 else x for x in (ub, product_ub))
         self.add_constraint(product_var <= (ub if product_ub is None else product_ub) * binary_var, name=name + "_a")
         self.add_constraint(product_var >= lb * binary_var, name=name + "_b")
         self.add_constraint(product_var <= continuous_var - lb * (1 - binary_var), name=name + "_c")
@@ -812,11 +816,48 @@ class SolverWrapper:
             self._prepare_highs_scheduler(self.threads)
 
         if self.time_limit == float('inf') or (not self.use_also_custom_timeout):
-            self.solver.optimize()
+            self._run_solver()
         else:
             utils.logger.debug(f"{__name__}: Running also with use_also_custom_timeout ({self.time_limit} sec)")
-            self._run_with_timeout(self.time_limit, self.solver.optimize)
-    
+            self._run_with_timeout(self.time_limit, self._run_solver)
+
+    def _run_solver(self):
+        self.solver.optimize()
+        if self.external_solver == "gurobi" and self._gurobi_optimum_is_inconsistent():
+            self._solve_again_without_gurobi_presolve()
+
+    def _gurobi_optimum_is_inconsistent(self) -> bool:
+        """
+        Whether Gurobi reports an optimal solution whose value is not within the gap of its own bound. This happens if the
+        optimal solution of the presolved model becomes worse when it is mapped back to the model ("uncrushing solution degraded
+        objective value" in the log of Gurobi 13.0.3).
+        """
+        model = self.solver
+        if model.Status != 2 or not model.IsMIP or model.NumObj > 1:
+            return False
+        value, bound = model.ObjVal, model.ObjBound
+        return abs(value - bound) > 10 * max(model.Params.MIPGap * abs(value), model.Params.MIPGapAbs, 1e-6 * max(1.0, abs(value)))
+
+    def _solve_again_without_gurobi_presolve(self):
+        model = self.solver
+        utils.logger.warning(f"{__name__}: Gurobi reports an optimal solution of value {model.ObjVal}, but the bound {model.ObjBound}; "
+                             f"solving again without presolve")
+        presolve, time_limit = model.Params.Presolve, model.Params.TimeLimit
+        remaining = time_limit - model.Runtime
+        if remaining > 0:
+            model.setParam("Presolve", 0)
+            model.setParam("TimeLimit", remaining)
+            try:
+                model.reset()
+                model.optimize()
+            finally:
+                # (the solution remains available: only optimize() and reset() discard it)
+                model.setParam("Presolve", presolve)
+                model.setParam("TimeLimit", time_limit)
+        self.gurobi_inconsistent_optimum = "solved again" if remaining > 0 and not self._gurobi_optimum_is_inconsistent() else "not resolved"
+        if self.gurobi_inconsistent_optimum == "not resolved":
+            utils.logger.error(f"{__name__}: the solution of Gurobi may not be optimal: value {model.ObjVal}, bound {model.ObjBound}")
+
     def _apply_highs_objective_cutoff(self):
         # objective_cutoff with HiGHS: the row objective <= cutoff, added once per objective expression
         if self.objective_cutoff is None or self._highs_linear_objective is None:
