@@ -183,3 +183,18 @@ def test_discordant_nodes_when_the_path_cover_reaches_its_time_limit(solver, mon
     monkeypatch.setattr("flowpaths.minpathsmindiscordantnodescycles.minpathcovercycles.MinPathCoverCycles", Unsolved)
     model = fp.MinPathsMinDiscordantNodesCycles(G, "flow", time_limit=60, solver_options=options)
     assert 0 < model.time_limit <= 60 and not model.solve()
+
+
+@needs_ortools
+def test_defaults_of_min_flow_decomp_with_cpsat():
+    # three stages for hard instances are off by default with CP-SAT, and can be turned on
+    from test_restricted_weights import random_graph
+    keys = ("use_split_cut_scan_lowerbound", "optimize_with_split_weight_classes")
+    G, _, _ = random_graph(5, n=14, num_paths=7, max_weight=20)
+    for option in (None, True):
+        options = {"optimize_with_greedy": False, **({} if option is None else dict.fromkeys((*keys, "optimize_with_restricted_weights_probe"), True))}
+        model = fp.MinFlowDecomp(G, "flow", optimization_options=options, solver_options={"external_solver": "cpsat", "threads": 1})
+        assert model.solve() and model.is_valid_solution()
+        for key in keys:
+            assert model._hard_mfd_gate(key, options.get(key)) == ("off: default with CP-SAT" if option is None else None)
+        assert model._restricted_weights_probe_applies() is (option is True)

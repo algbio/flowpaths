@@ -942,6 +942,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         option = self.optimization_options.get("optimize_with_restricted_weights_probe",
                                                MinFlowDecomp.optimize_with_restricted_weights_probe)
         reason = self._heuristic_upper_bound_gate(option, "optimize_with_restricted_weights_probe")
+        if reason is None and option is None and cpsatbackend.is_cpsat(self.solver_options):
+            # (its models take longer than those of the loop, see docs/solver-options-optimizations.md, Section 1.1)
+            reason = "off: default with CP-SAT"
         if reason is None:
             flows = mfdbounds.get_constrained_flows(self._st_graph(), self.flow_attr, self.edges_to_ignore)
             if not all(f >= 0 and mfdbounds.is_integral(f) for f in flows.values()):
@@ -969,7 +972,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         greedy decomposition has at least `hard_mfd_min_gap` (2) paths more than the lower bound (before the split-weight
         bounds), and the graph has at most `hard_mfd_max_edges` (1200) edges; True always (each stage checks its own
         scope); False never. Returns `None` if they apply, else the reason. (On standard instances they cost about 3%
-        of the time without gains, hence the gate.)
+        of the time without gains, hence the gate.) With CP-SAT, None never applies the first two.
         """
         if not (option is None or option is True or option is False):
             raise ValueError(f"{key} must be None, True or False, not {option!r}")
@@ -977,6 +980,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             return f"off: {key} = False"
         if option is True:
             return None
+        if key in ("use_split_cut_scan_lowerbound", "optimize_with_split_weight_classes") and cpsatbackend.is_cpsat(self.solver_options):
+            # (they take longer than the models of the loop, see docs/solver-options-optimizations.md, Section 1.1)
+            return "off: default with CP-SAT"
         if self.weight_type is not int:
             return "off: weight_type is not int"
         if len(self.subpath_constraints) > 0:

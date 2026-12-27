@@ -23,6 +23,8 @@
 ### New optimizations
 - The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
   faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
+- `MinFlowDecomp` with CP-SAT does not use the restricted-weight probe, the cut scan lower bound and the saturated weight classes by default: they
+  took longer than the models that they save (1.3x faster without them on 806 held-out graphs).
 
 ### Fixes
 - `MinPathsMinDiscordantNodesCycles` raised "Model not solved" when it was created if the path cover for its lower bound reached the time limit.

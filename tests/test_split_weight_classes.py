@@ -312,9 +312,10 @@ def raw_graph(name):
 
 def test_hard_instance_gate():
     G = raw_graph("sim-v20-p18-l15-w5000-18.graph")  # width 14, greedy 34, lower bound 15
+    highs = {"external_solver": "highs"}  # (off by default with CP-SAT)
 
     def decisions(**options):
-        model = fp.MinFlowDecomp(G, "flow", weight_type=int, optimization_options=options)
+        model = fp.MinFlowDecomp(G, "flow", weight_type=int, optimization_options=options, solver_options=highs)
         model.get_lowerbound_k()
         model._hard_mfd_applies("optimize_with_split_weight_classes",
                                 model.optimization_options.get("optimize_with_split_weight_classes"))
@@ -324,10 +325,10 @@ def test_hard_instance_gate():
     assert decisions(hard_mfd_min_width=15)["optimize_with_split_weight_classes"] == "off: width 14 < 15"
     assert decisions(hard_mfd_min_gap=20)["optimize_with_split_weight_classes"] == "off: greedy gap 19 < 20"
     assert decisions(hard_mfd_max_edges=10)["optimize_with_split_weight_classes"] == "off: more than 10 edges"
-    model = fp.MinFlowDecomp(G, "flow", weight_type=float)
+    model = fp.MinFlowDecomp(G, "flow", weight_type=float, solver_options=highs)
     model.get_lowerbound_k()
     assert model._bounds_statistics["hard_mfd"]["use_split_cut_scan_lowerbound"] == "off: weight_type is not int"
-    model = fp.MinFlowDecomp(G, "flow", weight_type=int, subpath_constraints=[[("0", "1")]] if G.has_edge("0", "1")
+    model = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=highs, subpath_constraints=[[("0", "1")]] if G.has_edge("0", "1")
                              else [[next(iter(G.edges))]])
     model.get_lowerbound_k()
     assert model._bounds_statistics["hard_mfd"]["use_split_cut_scan_lowerbound"] == "off: subpath constraints"
