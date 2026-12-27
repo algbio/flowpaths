@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-27)
+## Unreleased
 
 ### New features
 - CP-SAT (OR-Tools) as a further solver for the models with integer weights: `solver_options={"external_solver": "cpsat"}`.
@@ -14,7 +14,7 @@
 - The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
   faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
 
-## 0.5.0 (unreleased)
+## 0.5.0 (2026-12-27)
 
 ### Changes in behaviour
 - **`weight_type="auto"` is the new default: integer weights for integer input values, real weights otherwise.** Before,
