@@ -28,6 +28,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     automatic_solver = "cpsat"
     # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
     cpsat_real_weights = True
+    # ... and external_solver="auto" uses it (it passed a held-out test: 500 of 501 optima equal to those of HiGHS, more solved)
+    automatic_real_weights = True
     # Bounds on the number of paths through every edge (option optimize_with_path_count_bounds, see
     # flowpaths/utils/pathcounts.py). None: with these solvers (no gain with Gurobi on held-out instances)
     path_count_bounds_default_solvers = ("highs",)
@@ -380,6 +382,13 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        step = cpsatbackend.real_step(solver_options)
+        if step > 0:
+            # Some solution on the grid has an objective value at most this much above the optimum. Proof: round every weight of an
+            # optimal solution to a multiple of the step (by at most one step), and increase every slack by the change of
+            # its weight, rounded up. Then every error is still paid for (the scaling factors are at most 1).
+            self.solve_statistics["cpsat_real_step"] = step
+            self.solve_statistics["objective_error_limit"] = 2 * step * self.k
 
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore

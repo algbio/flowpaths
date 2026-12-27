@@ -5,7 +5,8 @@ model and everything that it calls use the same solver:
 
 - a solver given by the user is never changed (also if it is given for all models, by `SolverWrapper.external_solver`);
 - `"cpsat"` for the models in which it was measured to be at least as good as HiGHS (class attribute
-  `automatic_solver = "cpsat"`), if the weights are integers and the data are supported by CP-SAT;
+  `automatic_solver = "cpsat"`), if the weights are integers and the data are supported by CP-SAT; also for real weights, in
+  steps of 0.01, in the models with `automatic_real_weights = True`;
 - `"highs"` otherwise: real weights, no OR-Tools package, options that only HiGHS has, numbers that CP-SAT cannot represent.
 
 The choice and its reason are in `model.external_solver`, `model.external_solver_reason` and in `solve_statistics`
@@ -35,7 +36,7 @@ def _why_not_cpsat(model, solver_options: dict, weight_type, flows: dict, k, int
     """The reason against CP-SAT, or `None`."""
     if getattr(type(model), "automatic_solver", "highs") != "cpsat":
         return f"the default of {type(model).__name__}"
-    if weight_type is not int:
+    if weight_type is not int and not (weight_type is float and getattr(type(model), "automatic_real_weights", False)):
         return "the weights are not integers"
     for option in HIGHS_OPTIONS:
         if option in solver_options:
@@ -86,7 +87,8 @@ def resolve_solver(model, solver_options: dict, weight_type, flows: dict, k: int
         solver, reason = "cpsat", "auto: cpsat_params are given"
     else:
         why_not = f"{unsupported} are not supported by CP-SAT" if unsupported and weight_type is int else _why_not_cpsat(model, options, weight_type, flows, k, integer_flows, list(coefficients))
-        solver, reason = ("cpsat", "auto: integer weights") if why_not is None else ("highs", f"auto: {why_not}")
+        weights = "integer weights" if weight_type is int else "real weights, in steps"
+        solver, reason = ("cpsat", f"auto: {weights}") if why_not is None else ("highs", f"auto: {why_not}")
     options["external_solver"] = solver
     if solver == "cpsat" and weight_type is float and getattr(type(model), "cpsat_real_weights", False):
         # real weights on a grid (see flowpaths/utils/cpsatbackend.py)

@@ -47,7 +47,11 @@ def test_integer_weights(name):
 @pytest.mark.parametrize("name", MODELS)
 def test_highs_otherwise(name, monkeypatch):
     model, solver, reason = _choice(name, weight_type=float)
-    assert solver == "highs" and "not integers" in reason
+    if name == "kMinPathError" and solverchoice.cpsat_is_available():
+        assert (solver, reason) == ("cpsat", "auto: real weights, in steps")
+        assert model.solve_statistics["cpsat_real_step"] == 0.01 and model.solve_statistics["objective_error_limit"] == pytest.approx(0.06)
+    else:
+        assert solver == "highs" and ("not integers" in reason or "not installed" in reason)
     model.solve()
     assert model.is_solved()
     assert _choice(name, solver_options={"presolve": "on"})[1] == "highs"
