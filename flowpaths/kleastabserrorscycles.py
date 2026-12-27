@@ -8,6 +8,7 @@ from flowpaths.utils import nativenumbers
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import objectivebound
 import copy
 import numpy as np
@@ -26,6 +27,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -289,6 +292,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
+            k=k, integer_flows=True, coefficients=[subset_constraints_coverage, subset_constraints_min_weight, additional_edges_lambda, *self.edge_error_scaling.values()])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         cpsatbackend.check_integer_flows(
             {(u, v): f for (u, v, f) in self.G.edges(data=self.flow_attr)
@@ -328,7 +334,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.solve_time_start = time.perf_counter()
         
         # If we get subset constraints, and the coverage fraction is 1

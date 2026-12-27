@@ -20,6 +20,7 @@ from flowpaths.utils import affinemfd
 from flowpaths.utils import splitcutscan
 from flowpaths.utils import junctionrefinement
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import weightorder
 import copy
 import math
@@ -153,6 +154,8 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -324,6 +327,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subpath_constraints_min_weight,
             model=self)
         self.weight_type = weight_type
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            coefficients=[*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.subpath_constraints_coverage = subpath_constraints_coverage
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
@@ -336,7 +342,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.time_limit = self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)
         self.solve_time_start = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -456,7 +462,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         stats["optimizations_applied"] = applied
         stats["mfd_solve_time"] = time.perf_counter() - self.solve_time_start
         # (of this model: its kFlowDecomp models get the resolved type)
-        stats.update(weighttype.statistics(self.weight_type, self.weight_type_reason))
+        stats.update(weighttype.model_statistics(self))
 
     def _solve_search(self) -> bool:
         """The body of `solve()`: the methods in their order, then the loop over k."""

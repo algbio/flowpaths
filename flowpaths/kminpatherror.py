@@ -10,6 +10,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import exactflow
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 import copy
 
 
@@ -23,6 +24,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
     # Bounds on the number of paths through every edge (option optimize_with_path_count_bounds, see
     # flowpaths/utils/pathcounts.py). None: with these solvers (no gain with Gurobi on held-out instances)
     path_count_bounds_default_solvers = ("highs",)
@@ -306,6 +309,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
+            k=k, coefficients=[*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight, additional_edges_lambda, *self.edge_error_scaling.values()],
+            unsupported="path length factors that are not integers" if any(factor != int(factor) for factor in path_length_factors or [] if math.isfinite(factor)) else None)
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
@@ -370,7 +377,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         self._solution = None
         self._lowerbound_k = None
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
 
         self.optimization_options["trusted_edges_for_safety"] = self.G.get_non_zero_flow_edges(
             flow_attr=self.flow_attr, edges_to_ignore=self.edges_to_ignore

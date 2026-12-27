@@ -10,6 +10,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import weightorder
 import flowpaths.nodeexpandeddigraph as nedg
 import copy
@@ -30,6 +31,8 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -174,6 +177,9 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             weight_type, self.G, flow_attr, self.edges_to_ignore, min_weight=subset_constraints_min_weight,
             model=self)
         self.weight_type = weight_type
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            coefficients=[subset_constraints_coverage, subset_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.subset_constraints_coverage = subset_constraints_coverage
         self.subset_constraints_min_weight = subset_constraints_min_weight
@@ -190,7 +196,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
         self.solve_time_start = None
         self.solve_time_ilp_total = 0
 
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self._solution = None
         self._lowerbound_k = None
         self._is_solved = False
@@ -266,7 +272,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
             self.solve_statistics = fd_model.solve_statistics
             # (of this model: its kFlowDecompCycles models get the resolved type)
-            self.solve_statistics.update(weighttype.statistics(self.weight_type, self.weight_type_reason))
+            self.solve_statistics.update(weighttype.model_statistics(self))
             self.solve_time_ilp_total += self.solve_statistics.get("solve_time_ilp", 0)
             self.solve_statistics["solve_time"] = self.solve_time_elapsed
             self.solve_statistics["solve_time_ilp"] = self.solve_time_ilp_total

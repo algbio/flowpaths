@@ -194,6 +194,9 @@ class SolverWrapper:
         ):
 
         self.external_solver = kwargs.get("external_solver", SolverWrapper.external_solver)  # Default solver
+        if self.external_solver == "auto":
+            # (the models that choose the solver pass an explicit one, see flowpaths/utils/solverchoice.py)
+            self.external_solver = "highs"
         self.time_limit = kwargs.get("time_limit", SolverWrapper.time_limit)
         self.use_also_custom_timeout = kwargs.get("use_also_custom_timeout", SolverWrapper.use_also_custom_timeout)
         self.tolerance = kwargs.get("tolerance", SolverWrapper.tolerance)  # Default tolerance value

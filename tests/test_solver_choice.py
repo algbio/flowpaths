@@ -1,0 +1,117 @@
+"""external_solver="auto" (the default of the models): CP-SAT for integer weights, HiGHS otherwise (flowpaths/utils/solverchoice.py)."""
+import networkx as nx
+import pytest
+
+import flowpaths as fp
+from flowpaths.utils import solverchoice
+from flowpaths.utils.solverwrapper import SolverWrapper
+
+needs_ortools = pytest.mark.skipif(not solverchoice.cpsat_is_available(), reason="OR-Tools is not installed")
+FLOW = [("s", "a", 6), ("s", "b", 7), ("a", "b", 2), ("a", "c", 4), ("b", "c", 9), ("c", "d", 6), ("c", "t", 7), ("d", "t", 6)]
+MODELS = {
+    "kFlowDecomp": (fp.kFlowDecomp, {"k": 3, "optimization_options": {"optimize_with_greedy": False}}), "MinFlowDecomp": (fp.MinFlowDecomp, {}),
+    "kFlowDecompCycles": (fp.kFlowDecompCycles, {"k": 3}), "MinFlowDecompCycles": (fp.MinFlowDecompCycles, {}),
+    "kLeastAbsErrors": (fp.kLeastAbsErrors, {"k": 2}), "kLeastAbsErrorsCycles": (fp.kLeastAbsErrorsCycles, {"k": 2}),
+    "kMinPathError": (fp.kMinPathError, {"k": 3}), "kMinPathErrorCycles": (fp.kMinPathErrorCycles, {"k": 3}),
+    "MinFlowDecompSafePaths": (fp.MinFlowDecompSafePaths, {}),
+}
+
+
+def _graph(scale=1, error=0):
+    G = nx.DiGraph()
+    G.add_weighted_edges_from([(u, v, f * scale + (error if (u, v) == ("a", "b") else 0)) for u, v, f in FLOW], weight="flow")
+    return G
+
+
+def _choice(name, G=None, **kwargs):
+    cls, arguments = MODELS[name]
+    model = cls(_graph() if G is None else G, flow_attr="flow", **{**arguments, "weight_type": int, **kwargs})
+    return model, model.external_solver, model.external_solver_reason
+
+
+@needs_ortools
+@pytest.mark.parametrize("name", MODELS)
+def test_integer_weights(name):
+    for options in ({}, {"external_solver": "auto"}, {"threads": 1}):
+        given = dict(options)
+        model, solver, reason = _choice(name, solver_options=options)
+        assert (solver, reason) == ("cpsat", "auto: integer weights")
+        assert options == given  # the dict of the user is not changed
+    model.solve()
+    assert model.is_solved()
+    assert model.solve_statistics["external_solver"] == "cpsat" and model.solve_statistics["external_solver_reason"] == reason
+    if getattr(model, "solver", None) is not None:
+        assert model.solver.external_solver == "cpsat"
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_highs_otherwise(name, monkeypatch):
+    model, solver, reason = _choice(name, weight_type=float)
+    assert solver == "highs" and "not integers" in reason
+    model.solve()
+    assert model.is_solved()
+    assert _choice(name, solver_options={"presolve": "on"})[1] == "highs"
+    if name != "MinFlowDecompSafePaths":
+        flows = {(u, v): f * 10 ** 15 for u, v, f in FLOW}  # (HiGHS does not accept such numbers either, but says so)
+        assert solverchoice.resolve_solver(model, {}, int, flows)["external_solver"] == "highs"
+        assert model.external_solver_reason in ("auto: the numbers are too large", "auto: OR-Tools is not installed")
+    monkeypatch.setattr(solverchoice, "cpsat_is_available", lambda: False)
+    model, solver, reason = _choice(name)
+    assert (solver, reason) == ("highs", "auto: OR-Tools is not installed")
+    model.solve()
+    assert model.is_solved()
+
+
+@pytest.mark.parametrize("name", MODELS)
+def test_given_solver_is_not_changed(name, monkeypatch):
+    assert _choice(name, solver_options={"external_solver": "highs"})[1:] == ("highs", "given")
+    monkeypatch.setattr(SolverWrapper, "external_solver", "gurobi")
+    assert solverchoice.resolve_solver(fp.MinFlowDecomp.__new__(fp.MinFlowDecomp), {}, int, {})["external_solver"] == "gurobi"
+
+
+@needs_ortools
+def test_unsupported_data():
+    G = _graph()
+    G.edges["a", "b"]["flow"] = 2.5
+    for name in ("kLeastAbsErrors", "kLeastAbsErrorsCycles"):
+        model, solver, reason = _choice(name, G)
+        assert solver == "highs" and "not an integer" in reason
+        # an ignored edge does not count
+        assert _choice(name, G, elements_to_ignore=[("a", "b")])[1] == "cpsat"
+    # the slacks of kMinPathError are integers also with fractional flow values
+    assert _choice("kMinPathError", G)[1] == "cpsat"
+    # scaling factors with huge common denominators
+    scaling = {("a", "b"): 0.123456789012345, ("a", "c"): 0.3333333333333333}
+    model, solver, reason = _choice("kLeastAbsErrors", _graph(error=1), error_scaling=scaling)
+    assert (solver, reason) == ("highs", "auto: the numbers are too large")
+    model.solve()
+    assert model.is_solved()
+    for factors, expected in (([1.0, 2.0], "cpsat"), ([1.0, 1.5], "highs")):
+        G = _graph(error=1)
+        nx.set_edge_attributes(G, 1, "length")
+        model, solver, reason = _choice("kMinPathError", G, length_attr="length", path_length_ranges=[[0, 3], [4, 100]], path_length_factors=factors)
+        assert solver == expected
+        model.solve()
+        assert model.is_solved() and model.is_valid_solution()
+
+
+@needs_ortools
+def test_cpsat_params_choose_cpsat():
+    assert _choice("MinFlowDecomp", solver_options={"cpsat_params": {"random_seed": 1}})[1] == "cpsat"
+    with pytest.raises(ValueError):
+        _choice("MinFlowDecomp", weight_type=float, solver_options={"cpsat_params": {"random_seed": 1}})
+
+
+def test_models_without_the_choice_use_highs():
+    model = fp.MinPathCover(_graph(), solver_options={"external_solver": "auto"})
+    assert model.solve()
+    assert SolverWrapper(external_solver="auto").external_solver == "highs"
+    model = fp.kLeastSquares(_graph(error=1), "flow", k=3, solver_options={"external_solver": "auto"})
+    model.solve()
+    assert model.is_solved()
+
+
+@needs_ortools
+def test_num_paths_optimization():
+    model = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, stop_on_first_feasible=True, G=_graph(error=1), flow_attr="flow")
+    assert model.solve() and model.model.external_solver == "cpsat"

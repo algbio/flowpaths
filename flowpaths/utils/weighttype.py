@@ -130,10 +130,11 @@ def statistics(weight_type: type, reason: str) -> dict:
 
 
 def model_statistics(model) -> dict:
-    """`statistics` of `model`; empty if it has no (resolved) weight type."""
+    """`statistics` of `model`, and its solver if it was chosen here; empty if it has no (resolved) weight type."""
+    from flowpaths.utils import solverchoice
     if getattr(model, "weight_type_reason", None) is None:
         return {}
-    return statistics(model.weight_type, model.weight_type_reason)
+    return {**statistics(model.weight_type, model.weight_type_reason), **solverchoice.statistics(model)}
 
 
 def infeasibility_hint(model) -> str:

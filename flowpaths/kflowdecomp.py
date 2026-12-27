@@ -9,6 +9,7 @@ import flowpaths.utils as utils
 import flowpaths.utils.solverwrapper as sw
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import solverchoice
 from flowpaths.utils import weightorder
 
 class kFlowDecomp(pathmodel.AbstractPathModelDAG):
@@ -28,6 +29,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
+    automatic_solver = "cpsat"
 
     def __init__(
         self,
@@ -183,6 +186,9 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         if weight_type not in [int, float]:
             utils.logger.error(f"weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options = solverchoice.resolve_solver(
+            self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore},
+            k=k, coefficients=[*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
@@ -218,7 +224,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         self._solution = None
         self._lowerbound_k = None
         
-        self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+        self.solve_statistics = weighttype.model_statistics(self)
         self.optimization_options = dict(optimization_options or {})
         weightorder.check_options(self.optimization_options)
 
@@ -514,7 +520,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
                     "weights": weights,
                 }
             self.set_solved()
-            self.solve_statistics = weighttype.statistics(self.weight_type, self.weight_type_reason)
+            self.solve_statistics = weighttype.model_statistics(self)
             self.solve_statistics["greedy_solve_time"] = time.perf_counter() - start_time
             return True
 

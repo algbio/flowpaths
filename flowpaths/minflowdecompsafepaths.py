@@ -207,6 +207,9 @@ class MinFlowDecompSafePaths:
         self.flow_attr = flow_attr
         self.flow_attr_origin = flow_attr_origin
         self.weight_type, self.weight_type_reason = self.mfd_model.weight_type, self.mfd_model.weight_type_reason
+        # (the solver chosen by MinFlowDecomp, also for the models of the group tests)
+        self.solver_options = dict(self.mfd_model.solver_options)
+        self.external_solver, self.external_solver_reason = self.mfd_model.external_solver, self.mfd_model.external_solver_reason
         self._G = self.mfd_model.G
         if not nx.is_directed_acyclic_graph(self._G):
             utils.logger.error(f"{__name__}: The input graph is not acyclic.")
