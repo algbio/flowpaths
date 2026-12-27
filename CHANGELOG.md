@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 (2026-12-27)
 
 ### Changes in behaviour
 - **`weight_type="auto"` is the new default: integer weights for integer input values, real weights otherwise.** Before,
