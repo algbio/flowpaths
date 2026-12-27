@@ -115,6 +115,7 @@ OPTIMIZATION_OPTIONS = {
     "objective_bound_heuristics",
     # the same models: what all flows of cost at most the upper bound have in common (flowpaths/utils/flowtrust.py)
     "optimize_with_flow_trusted_edges",
+    "optimize_with_flow_trusted_paths",
     "optimize_with_flow_intervals",
     "optimize_with_nearest_flow_certificate",
     "flow_trust_time_limit",

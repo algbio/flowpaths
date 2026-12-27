@@ -880,7 +880,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
             # The paths safe for all flows near the flow values (the error models, see utils/objectivebound.py)
             if self.solve_statistics.get("flow_trusted_edges"):
-                safe_lists += self._map_safe_paths_to_model(self._find_flow_safe_paths(self.solve_statistics["objective_upper_bound"]))
+                safe_lists += self._map_safe_paths_to_model(self._find_flow_trusted_paths(self.solve_statistics["objective_upper_bound"]))
 
         if self.optimize_with_subpath_constraints_as_safe_sequences and len(self.subpath_constraints) > 0:
             # (C1: with coverage by length 1, a zero-length constraint edge need not be covered)
@@ -1055,7 +1055,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 extra_lists = safetypathcoverscycles.maximal_safe_sequences_via_dominators(
                     G=self.G_model, X=self.contraction.map_trusted_edges(trusted))
                 stats["given_weights_safety_new_trusted_edges"] = len(trusted - old)
-            extra_lists = extra_lists + self._map_safe_paths_to_model(self._find_flow_safe_paths(engine.U))
+            extra_lists = extra_lists + self._map_safe_paths_to_model(self._find_flow_trusted_paths(engine.U))
             self._apply_flow_intervals(engine.U)
         stats["given_weights_safety_status"] = st["status"]
         stats["given_weights_safety_time"] = time.perf_counter() - start_time

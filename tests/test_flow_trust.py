@@ -28,15 +28,15 @@ PLAIN = {
     "optimize_with_smallk_loss_dp": False, "optimize_with_exact_flow_certificate": False, "optimize_with_sparse_upper_bound": False,
 }
 TRUST = {**PLAIN, "optimize_with_objective_bound_trusted_edges": True, "optimize_with_flow_trusted_edges": True,
-         "optimize_with_flow_intervals": False, "optimize_with_flow_safe_paths": False,
+         "optimize_with_flow_intervals": False, "optimize_with_flow_trusted_paths": False,
          "optimize_with_nearest_flow_certificate": False}
 CONFIGURATIONS = {
     "trust": TRUST,
     "intervals": {**TRUST, "optimize_with_flow_intervals": True},
-    "safe_paths": {**TRUST, "optimize_with_flow_safe_paths": True},
+    "safe_paths": {**TRUST, "optimize_with_flow_trusted_paths": True},
     "certificate": {**TRUST, "optimize_with_nearest_flow_certificate": True, "optimize_with_flow_intervals": True},
     "given_weights_safety": {**TRUST, "optimize_with_flow_intervals": True, "optimize_with_given_weights_safety": True,
-                             "optimize_with_flow_safe_paths": True, "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": 0},
+                             "optimize_with_flow_trusted_paths": True, "given_weights_safety_min_size": 0, "given_weights_safety_deferral_time": 0},
     "default": {},
 }
 
@@ -381,7 +381,7 @@ def test_unsupported_options_and_statistics():
     given = solve(fp.kLeastAbsErrors, G, "highs", {}, k=2, weight_type=int, solution_weights_superset=[4, 5])
     assert given.solve_statistics.get("flow_trusted_edges") is None and given.is_solved()
     for name in ("optimize_with_flow_trusted_edges", "optimize_with_flow_intervals",
-                 "optimize_with_flow_safe_paths", "optimize_with_nearest_flow_certificate", "flow_trust_time_limit"):
+                 "optimize_with_flow_trusted_paths", "optimize_with_nearest_flow_certificate", "flow_trust_time_limit"):
         with pytest.raises(ValueError):
             solve(fp.kLeastAbsErrors, G, "highs", {**TRUST, name: "yes"}, k=2, weight_type=int)
 
@@ -393,11 +393,11 @@ def test_defaults_in_graphs_with_cycles(cls, solver):
     for u, v, f in [("s", "a", 40), ("a", "b", 42), ("b", "a", 3), ("b", "t", 39)]:
         G.add_edge(u, v, flow=f)
     default = solve(cls, G, solver, {}, k=2, weight_type=int)
-    on = cls is fp.kLeastSquaresCycles or solver == "highs"
-    assert default.optimize_with_flow_trusted_edges is on and default.optimize_with_flow_intervals is on
-    forced = solve(cls, G, solver, {"optimize_with_flow_trusted_edges": True, "optimize_with_flow_intervals": True}, k=2, weight_type=int)
-    assert forced.solve_statistics["flow_trusted_edges"] > 0
-    assert forced.get_objective_value() == pytest.approx(default.get_objective_value(), abs=1e-6)
+    assert default.optimize_with_flow_trusted_edges is True and default.optimize_with_flow_intervals is True
+    assert default.solve_statistics["flow_trusted_edges"] > 0
+    off = solve(cls, G, solver, {"optimize_with_flow_trusted_edges": False, "optimize_with_flow_intervals": False}, k=2, weight_type=int)
+    assert not off.solve_statistics.get("flow_trusted_edges")
+    assert off.get_objective_value() == pytest.approx(default.get_objective_value(), abs=1e-6)
 
 
 @pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])

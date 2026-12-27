@@ -604,11 +604,11 @@ milliseconds for the graph of a gene). All computations are on exact integers, w
 because of rounding. In `kLeastSquares` with HiGHS the flows are compared with the tangents that the model minimizes, not
 with the squares, so that the optimum of the piecewise-linear approximation is unchanged.
 
-- `"optimize_with_flow_trusted_edges"` (default `None`: on, except in `kLeastAbsErrorsCycles` with Gurobi): the trusted edges are added to those of the safety
+- `"optimize_with_flow_trusted_edges"` (default `None`: on): the trusted edges are added to those of the safety
   optimizations.
-- `"optimize_with_flow_safe_paths"` (default `True`; DAGs, with the previous option): the maximal paths P such that in every flow
+- `"optimize_with_flow_trusted_paths"` (default `True`; DAGs, with the previous option): the maximal paths P such that in every flow
   of error at most U more flow enters P by its first edge than leaves it before its last edge. P is then in a path of
-  every optimal solution, and joins the safe lists. (`kFlowDecomp` has the option of the same name for exact flows.)
+  every optimal solution, and joins the safe lists. (For exact flows, these are the flow-safe paths of `kFlowDecomp`.)
 - `"optimize_with_flow_intervals"` (default `None`, as the first option): the intervals bound the products of weights and edge variables, the
   errors and the residuals, and, in graphs with cycles and with integer weights, the number of times that a walk can use
   an edge (not with trusted edges given by the user, which a walk of weight 0 can cover).
@@ -637,7 +637,7 @@ instances and on those that take at least 1 s with one of the two versions):
 | `kLeastSquaresCycles` | 206 | 93 &rarr; 101 | 1.26&times; (1.28&times;) | 71 &rarr; 80 | 1.25&times; (1.30&times;) |
 
 All optimal objective values agree. In graphs with cycles the heuristic bound U is often far above the optimum, and the gain
-is smaller; it is off by default in the one case without a gain.
+is smaller; in `kLeastAbsErrorsCycles` with Gurobi it is within the noise.
 
 ### 2.6 Internal keys
 

@@ -597,7 +597,7 @@ class ObjectiveBoundTrustedEdgesMixin:
     optimize_with_flow_trusted_edges = None
     optimize_with_flow_intervals = None
     flow_trust_off_with_solvers = ()
-    optimize_with_flow_safe_paths = True
+    optimize_with_flow_trusted_paths = True
     # None: as optimize_with_exact_flow_certificate, the special case of distance 0 (the caller wants the (M)ILP if that is False)
     optimize_with_nearest_flow_certificate = None
     # Time limit of each of its steps (at most 5% of the time limit of the model)
@@ -700,7 +700,7 @@ class ObjectiveBoundTrustedEdgesMixin:
         # the explained flow of the edges of self.G
         self._flow_trust_analysis = None
         self._flow_trusted_edges = set()
-        self.flow_safe_paths = []
+        self.flow_trusted_paths = []
         self.flow_intervals = {}
         # The best heuristic solution (objective value, walks) and its weights
         self._objective_bound_heuristic_solution = None
@@ -859,8 +859,8 @@ class ObjectiveBoundTrustedEdgesMixin:
             "optimize_with_flow_trusted_edges", cls.optimize_with_flow_trusted_edges)
         if self.optimize_with_flow_trusted_edges is None:
             self.optimize_with_flow_trusted_edges = on
-        self.optimize_with_flow_safe_paths = self.optimization_options.get(
-            "optimize_with_flow_safe_paths", cls.optimize_with_flow_safe_paths)
+        self.optimize_with_flow_trusted_paths = self.optimization_options.get(
+            "optimize_with_flow_trusted_paths", cls.optimize_with_flow_trusted_paths)
         self.optimize_with_flow_intervals = self.optimization_options.get(
             "optimize_with_flow_intervals", cls.optimize_with_flow_intervals)
         if self.optimize_with_flow_intervals is None:
@@ -869,7 +869,7 @@ class ObjectiveBoundTrustedEdgesMixin:
             "optimize_with_nearest_flow_certificate", cls.optimize_with_nearest_flow_certificate)
         if self.optimize_with_nearest_flow_certificate is None:
             self.optimize_with_nearest_flow_certificate = bool(getattr(self, "optimize_with_exact_flow_certificate", True))
-        for name in ("optimize_with_flow_trusted_edges", "optimize_with_flow_intervals", "optimize_with_flow_safe_paths",
+        for name in ("optimize_with_flow_trusted_edges", "optimize_with_flow_intervals", "optimize_with_flow_trusted_paths",
                      "optimize_with_nearest_flow_certificate"):
             value = getattr(self, name)
             if not isinstance(value, bool):
@@ -945,13 +945,13 @@ class ObjectiveBoundTrustedEdgesMixin:
             stats["optimizations_applied"].add("optimize_with_flow_trusted_edges")
         return trusted_edges | flow_trusted
 
-    def _find_flow_safe_paths(self, upper_bound: float) -> list:
+    def _find_flow_trusted_paths(self, upper_bound: float) -> list:
         """
-        The option `optimize_with_flow_safe_paths` (DAGs): the maximal paths with positive excess in every flow of cost at most
+        The option `optimize_with_flow_trusted_paths` (DAGs): the maximal paths with positive excess in every flow of cost at most
         `upper_bound`, as lists of edges of `self.G`. They are in a path of positive weight of every optimal solution. The edges trusted
-        by the flows must have been computed for the same bound. They are also kept in `self.flow_safe_paths`.
+        by the flows must have been computed for the same bound. They are also kept in `self.flow_trusted_paths`.
         """
-        if not (self.optimize_with_flow_trusted_edges and self.optimize_with_flow_safe_paths) \
+        if not (self.optimize_with_flow_trusted_edges and self.optimize_with_flow_trusted_paths) \
                 or len(self._objective_bound_cycle_edges()) > 0:
             return []
         analysis = self._get_flow_trust_analysis()
@@ -959,14 +959,14 @@ class ObjectiveBoundTrustedEdgesMixin:
             return []
         stats = self.solve_statistics
         start_time = time.perf_counter()
-        self.flow_safe_paths = analysis.safe_paths(
+        self.flow_trusted_paths = analysis.safe_paths(
             self._flow_trust_limit(upper_bound), self._flow_trusted_edges, self.flow_trust_time_limit)
-        stats["flow_safe_paths"] = len(self.flow_safe_paths)
-        stats["flow_safe_paths_complete"] = analysis.complete
-        stats["flow_safe_paths_time"] = stats.get("flow_safe_paths_time", 0.0) + time.perf_counter() - start_time
-        if len(self.flow_safe_paths) > 0:
-            stats["optimizations_applied"].add("optimize_with_flow_safe_paths")
-        return self.flow_safe_paths
+        stats["flow_trusted_paths"] = len(self.flow_trusted_paths)
+        stats["flow_trusted_paths_complete"] = analysis.complete
+        stats["flow_trusted_paths_time"] = stats.get("flow_trusted_paths_time", 0.0) + time.perf_counter() - start_time
+        if len(self.flow_trusted_paths) > 0:
+            stats["optimizations_applied"].add("optimize_with_flow_trusted_paths")
+        return self.flow_trusted_paths
 
     def _apply_flow_intervals(self, upper_bound: float):
         """

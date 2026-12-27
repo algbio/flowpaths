@@ -1,6 +1,6 @@
 """
 Flow trust: what every optimal solution of an error model must do, read off the flows of cost at most U
-(options `optimize_with_flow_trusted_edges`, `optimize_with_flow_safe_paths`, `optimize_with_flow_intervals` and
+(options `optimize_with_flow_trusted_edges`, `optimize_with_flow_trusted_paths`, `optimize_with_flow_intervals` and
 `optimize_with_nearest_flow_certificate` of
 [k-Least Absolute Errors](k-least-absolute-errors.md), [k-Least Squares](k-least-squares.md) and their versions with cycles).
 
