@@ -22,7 +22,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 ## The installation fails because of `ortools`. What can I do?
 
-- OR-Tools (the solver CP-SAT) is skipped automatically where it has no package: Python 3.15, 32-bit systems and Windows on ARM. This is not possible for Alpine Linux, where `pip install flowpaths` fails. OR-Tools is optional, so install flowpaths there without it: `pip install --no-deps flowpaths` and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
+- OR-Tools (the solver CP-SAT) is skipped automatically where it has no package: very recent Python versions, 32-bit systems and Windows on ARM. This is not possible for Alpine Linux, where `pip install flowpaths` fails. OR-Tools is optional, so install flowpaths there without it: `pip install --no-deps flowpaths` and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
 
 ## What does a solution look like?
 
