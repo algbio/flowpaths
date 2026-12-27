@@ -71,6 +71,10 @@
   the greedy weights in the type of the flow values (e.g. `5.0` with `weight_type=int`),
   `MinInexactFlowDecomp` could return integers with `weight_type=float`, and
   `MinPathsMinDiscordantNodes(Cycles)` returned integer weights as floats.
+- With Gurobi, an optimal solution that contradicts Gurobi's own bound is not returned any more: the model is solved again
+  without presolve (`gurobi_inconsistent_optimum` in the solver wrapper). Gurobi 13.0.3 can return such a solution, with only
+  a warning in its log.
+- With HiGHS, `kLeastAbsErrorsCycles` with float weights raised an error on some flows without errors.
 - `MinGenSet` accepts NumPy numbers (with HiGHS they raised an error).
 
 ## 0.4.1 (2026-12-26)

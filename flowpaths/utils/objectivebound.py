@@ -1019,7 +1019,9 @@ class ObjectiveBoundTrustedEdgesMixin:
         if interval is None:
             return residual_range
         flow_value, (low, high) = self.G.edges[edge][self.flow_attr], residual_range
-        margin = 1e-9 * max(1.0, flow_value)
+        # (integers need no margin; and with bounds such as 1 + 5e-8, Gurobi 13.0.3 returned a wrong optimum)
+        exact = self.weight_type == int and all(x is None or x == int(x) for x in (flow_value, *interval))
+        margin = 0.0 if exact else 1e-9 * max(1.0, flow_value)
         high = min(high, float(flow_value - interval[0]) + margin)
         if interval[1] is not None:
             low = max(low, float(flow_value - interval[1]) - margin)
