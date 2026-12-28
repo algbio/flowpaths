@@ -47,7 +47,7 @@ A value of 0 is an integer. If no value counts (all elements are ignored), the t
 
 ## 2. The models
 
-In `kMinPathError`, `kMinPathErrorCycles`, `kLeastSquares` and `kLeastSquaresCycles`, `"auto"` always means `float`, also for integer input values: there, integer weights are slower and give a larger error (see [the measurements](#3-when-integer-weights-change-the-answer)). Pass `weight_type=int` if you need integer weights, for example with `path_length_factors` in `kMinPathError`, or with the CP-SAT solver (in versions of flowpaths that support it), which has only integer variables.
+In `kMinPathError`, `kMinPathErrorCycles`, `kLeastSquares` and `kLeastSquaresCycles`, `"auto"` always means `float`, also for integer input values: there, integer weights give a larger error, and are slower with HiGHS and Gurobi (see [the measurements](#3-when-integer-weights-change-the-answer)). Pass `weight_type=int` if you need integer weights, for example with `path_length_factors` in `kMinPathError`, or for the exact least squares with CP-SAT (see [the choice of the solver](solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver)).
 
 The rule is the same in all other models, with these remarks:
 
