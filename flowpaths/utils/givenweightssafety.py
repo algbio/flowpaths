@@ -60,7 +60,7 @@ used them unchecked with partial coverage).
 the heuristic solution is optimal, and the model fixes its $k$ paths to the layers (X then only has to
 find the weights).
 
-**Search.** TopDown (Grigorjew et al., Bioinformatics 2024, btad640) from the positive-weight paths of the heuristic
+**Search.** TopDown (Dias et al., Bioinformatics 2023, btad640) from the positive-weight paths of the heuristic
 solution (or the unit paths of a solution of $R_{agg}$), with pre-checks and a pool of solutions, within a time limit;
 unproven candidates are dropped.
 """

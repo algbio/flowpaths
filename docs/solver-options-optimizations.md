@@ -504,7 +504,7 @@ y<sub>e,j</sub> have the objective of the model at most U (absolute errors; squa
 piecewise-linear approximation solved with HiGHS; the penalties of the additional edges; the subpath constraints that
 must be covered entirely). A path P lies in a positive-weight path of every such solution if no solution of
 R<sub>agg</sub>(U) has a class flow with a decomposition avoiding P (the excess of P in every class is at most 0);
-group tests (small ILPs) and the TopDown search of Grigorjew et al. (Bioinformatics 2024) find the maximal such paths
+group tests (small ILPs) and the TopDown search of Dias et al. (Bioinformatics 2023) find the maximal such paths
 among the subpaths of a heuristic solution, and they join the safe lists (fixed to distinct paths by the selection of
 Section 2.1). If the minimum objective of R<sub>agg</sub>(U) (a lower bound) reaches U, the heuristic solution of value
 U is optimal, and its k paths are fixed to the k paths of the model. A small restricted-master ILP over candidate paths
