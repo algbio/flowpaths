@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 (2026-12-29)
 
 ### Changes in behaviour
 - **The solver is chosen automatically (`"external_solver": "auto"`, the new default): CP-SAT (OR-Tools) for integer weights in
