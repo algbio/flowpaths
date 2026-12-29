@@ -137,21 +137,23 @@ your_model = fp.kMinPathError(
 optimization_options = {"mode": "extended"}
 ```
 
-- **`"auto"`** (default). With CP-SAT and Gurobi, the same small set of optimizations. With CP-SAT, it gives almost all of the speed-up. With HiGHS, the same as `"extended"`, because HiGHS solves clearly fewer hard minimum flow decompositions without the additional ones.
+- **`"auto"`** (default). With CP-SAT and Gurobi, exactly the same small set of optimizations. With CP-SAT, it gives almost all of the speed-up. With HiGHS, the same as `"extended"`, because HiGHS solves clearly fewer hard minimum flow decompositions without the additional ones.
 - **`"extended"`**: all optimizations that can help. Each one is still applied only where its own default says so, and those that made a solver slower stay off for it.
 
-Both modes are exact and give the same optimal objective value. An option that you give yourself always wins over the mode, for example `{"optimize_with_split_weights": True}`. `solve_statistics["optimization_mode"]` tells which set was used, in the models of this table. The other models have the same optimizations in both modes.
+Both modes are exact and give the same optimal objective value. An option that you give yourself always wins over the mode, for example `{"optimize_with_split_weights": True}`. `solve_statistics["optimization_mode"]` tells which set was used, in `MinFlowDecomp`, `kLeastAbsErrors` and `kLeastSquares`. The models that are not in this table have the same optimizations in both modes, except that `kMinPathError` with Gurobi uses the product flow conservation rows always in the mode `"auto"`, and only if k is larger than the width in the mode `"extended"`.
 
 | Model | Only in the mode `"extended"` (with CP-SAT and Gurobi) |
 |---|---|
 | `MinFlowDecomp` | the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
 | `kLeastAbsErrors` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
-| `kLeastSquares` | `"optimize_with_smallk_loss_dp"` |
+| `kLeastSquares` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_given_weights_safety"` |
+| `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
+| `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
 
 With CP-SAT and 4 threads, `MinFlowDecomp` solved about as many graphs in both modes: 143 (`"auto"`) and 144 (`"extended"`) of 158 hard graphs within 60 s, where `"extended"` was 1.2&times; faster.
 
 !!! tip "Gurobi: use the mode `"extended"` for `MinFlowDecomp`"
-    Gurobi needs the additional optimizations more than CP-SAT: with 1 thread and 60 s, it solved 83 of 108 hard graphs in the mode `"extended"`, and 59 in the mode `"auto"` (CP-SAT: 89 and 87). For the other models, the two modes are about equally fast.
+    Gurobi needs the additional optimizations more than CP-SAT: with 1 thread and 60 s, it solved 83 of 108 hard graphs in the mode `"extended"`, and 59 in the mode `"auto"` (CP-SAT: 89 and 87). For the other models, the two modes were about equally fast in our tests.
 
 ### 2.1 Models on directed acyclic graphs
 
@@ -323,7 +325,7 @@ These options are read by [AbstractWalkModelDiGraph](abstract-walk-model.md), so
 | `"optimize_with_safety_as_subset_constraints"` | `False` | Instead of fixing the safe sequences to specific walks, adds all of them as subset constraints. | yes |
 | `"optimize_with_max_safe_antichain_as_subset_constraints"` | `False` | Adds as subset constraints only the safe sequences of the antichain (instead of fixing them to specific walks). This is valid also when the walks are not interchangeable, for example with given walk weights. | yes |
 | `"optimize_with_tight_weight_bounds"` | `True` | As for the models on DAGs (Section 2.1): bounds the walk weights by the maximum flow value F of an edge that is not ignored (at least the minimum weight of a walk covering a subset constraint, and the largest given weight), instead of k&middot;F (`kFlowDecompCycles`, `kLeastAbsErrorsCycles`, `kMinPathErrorCycles`) or (1 + `discordance_tolerance`)&middot;F (`kMinDiscordantNodesCycles`). `kLeastSquaresCycles` does not read this option: it always bounds the walk weights by F (at least the constraint minimum weight), and the products by F times the multiplicity bound of the edge. A walk of weight w that uses an edge x times explains x&middot;w &ge; w of its flow, so the same arguments apply. The product of a walk weight and the number of times the walk uses an edge is bounded by F times the multiplicity bound of the edge. In `kFlowDecompCycles`, the product of walk i and edge e is also bounded by f(e) (the products of an edge sum up to its flow value) and by f(e)&middot;x(e, i). | yes |
-| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights and Gurobi) | `kFlowDecompCycles` (and thus `MinFlowDecompCycles`): the order rules on the walk weights, see Section 2.1b. | yes |
+| `"optimize_with_weight_order_rules"`, `"weight_order_rules"` | `None` (on with integer weights and Gurobi, only in the mode `"extended"`) | `kFlowDecompCycles` (and thus `MinFlowDecompCycles`): the order rules on the walk weights, see Section 2.1b. | yes |
 
 ### 2.4 Minimum Flow Decomposition on graphs with cycles
 
@@ -372,7 +374,7 @@ flow; e.g. the LP bound of `kLeastAbsErrors` is at least the distance from $f$ t
 
 - **on** for `kLeastAbsErrors`, `kLeastAbsErrorsCycles`, `kLeastSquares` and `kLeastSquaresCycles` (the class attribute
   `product_flow_conservation_default = True`);
-- for `kMinPathError`: with CP-SAT on; with the other solvers **on only if k > width**, where the width is that of the edges that the paths must cover (not
+- for `kMinPathError`: with CP-SAT, and with Gurobi in the mode `"auto"`, on; otherwise **on only if k > width**, where the width is that of the edges that the paths must cover (not
   ignored, with non-zero flow; without the subpath constraints). With k = width the paths are nearly forced, and the
   rows did not pay off; with more paths than the width, they tighten the LP relaxation of the weights and the slacks;
 - for `kInexactFlowDecomp` (and thus `MinInexactFlowDecomp`): **on only if at least 2 of the k paths have no safe

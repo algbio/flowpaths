@@ -7,6 +7,12 @@ from flowpaths.utils import solverwrapper as sw
 gurobipy = pytest.importorskip("gurobipy")
 
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """The MIP start is only in the mode "extended"."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 def diamond():
     G = nx.DiGraph()
     for v, f in [("s", 7), ("a", 2), ("b", 5), ("t", 7)]:

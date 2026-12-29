@@ -352,7 +352,8 @@ def test_pfc_default_rule(solver):
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_pfc_default_rule_kmpe_k_greater_than_width(solver):
+def test_pfc_default_rule_kmpe_k_greater_than_width(solver, monkeypatch):
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")  # (in the mode "auto", always on with Gurobi)
     # kMinPathError: on only if k > width, the width of the edges with non-zero flow that are not ignored
     so = _so(solver)
     for seed in range(4):

@@ -5,6 +5,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import optimizationmode
 from flowpaths.utils import solverchoice
 import math
 import copy
@@ -438,9 +439,10 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         if not self.path_cover_mip_start_paths:
             return
 
-        if self.solver.external_solver != "gurobi":
+        if (self.solver.external_solver != "gurobi"
+                or optimizationmode.effective_mode(self.optimization_options, self.solver_options) == "auto"):
             utils.logger.info(
-                f"{__name__}: Structural path-cover witness with {len(self.path_cover_mip_start_paths)} paths is available, but MIP starts are only enabled for Gurobi.",
+                f"{__name__}: Structural path-cover witness with {len(self.path_cover_mip_start_paths)} paths is available, but MIP starts are only enabled for Gurobi in the mode \"extended\".",
             )
             return
 

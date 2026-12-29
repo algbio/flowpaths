@@ -5,6 +5,7 @@ from flowpaths.utils import weighttype
 import flowpaths.utils as utils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import optimizationmode
 from flowpaths.utils import solverchoice
 from flowpaths.utils import weightorder
 import copy
@@ -24,6 +25,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     # the solvers with which they were measured to help
     optimize_with_weight_order_rules = None
     weight_order_rules_default_solvers = ("gurobi",)
+    # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
+    options_only_in_extended_mode = ("optimize_with_weight_order_rules",)
 
     def __init__(
         self,
@@ -175,7 +178,8 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         self.k = k
         # We copy the optimization options, since we change some of them below (e.g. for given weights)
-        self.optimization_options = dict(optimization_options) if optimization_options else {}
+        self.optimization_options = optimizationmode.apply_mode(
+            optimization_options, solver_options, type(self).options_only_in_extended_mode)
         weightorder.check_options(self.optimization_options)
 
         # Walks with given weights (see _encode_given_weights) are not interchangeable, so the safe walks cannot be

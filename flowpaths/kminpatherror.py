@@ -10,6 +10,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import exactflow
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import optimizationmode
 from flowpaths.utils import solverchoice
 import copy
 
@@ -1073,9 +1074,11 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         # The default of optimize_with_product_flow_conservation (see flowpaths/utils/productflowconservation.py): on
         # only if k > width, the width of the edges that the paths must cover (not ignored, non-zero flow; without the
         # subpath constraints). At k = width the paths are (nearly) forced, and the rows did not pay off, except with
-        # CP-SAT (see docs/solver-options-optimizations.md, Section 1.1).
+        # CP-SAT (see docs/solver-options-optimizations.md, Section 1.1). The mode "auto" is the same with CP-SAT and Gurobi.
         if cpsatbackend.is_cpsat(self.solver_options):
             return True, "kMinPathError: on with CP-SAT"
+        if optimizationmode.effective_mode(self.optimization_options, self.solver_options) == "auto":
+            return True, 'kMinPathError: on in the mode "auto"'
         width = self.G.get_width(edges_to_ignore=list(self.edges_to_ignore | self.G.get_zero_flow_edges(self.flow_attr)))
         on = self.original_k > width
         return on, f"kMinPathError: k = {self.original_k} {'>' if on else '<='} width = {width}"

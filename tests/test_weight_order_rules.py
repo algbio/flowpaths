@@ -565,7 +565,8 @@ def test_gates():
 
 
 @pytest.mark.parametrize("solver", SOLVERS)
-def test_default_depends_on_the_solver(solver):
+def test_default_depends_on_the_solver(solver, monkeypatch):
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")  # (in the mode "auto", off with Gurobi)
     G = nx.DiGraph()
     nx.add_path(G, "sabact", flow=2)
     G["s"]["a"]["flow"] = G["c"]["t"]["flow"] = 2
