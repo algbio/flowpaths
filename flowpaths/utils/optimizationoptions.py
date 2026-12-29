@@ -56,6 +56,8 @@ OPTIMIZATION_OPTIONS = {
     "use_weighted_cut_lowerbound",
     "use_safe_lists_lowerbound",
     "optimize_with_mfdw",
+    "optimize_with_equal_flow_splits",
+    "equal_flow_splits_start_time",
     "mfdw_time_limit",
     "optimize_with_catfish",
     "catfish_time_limit",
