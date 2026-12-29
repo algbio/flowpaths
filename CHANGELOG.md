@@ -13,7 +13,8 @@
   There are no steps with HiGHS or Gurobi.
 - **The optimizations have two modes: `optimization_options={"mode": "auto"}` (the default) and `"extended"`.** With CP-SAT and Gurobi, `"auto"` is a
   small set of optimizations, and `"extended"` adds the others. This concerns `MinFlowDecomp`, `kLeastAbsErrors` and `kLeastSquares`; with HiGHS both modes are
-  the same, and nothing changes. **With Gurobi, pass `{"mode": "extended"}` for the optimizations of version 0.5.0.** The optimal values are the same. See
+  the same, and nothing changes. **With Gurobi, pass `{"mode": "extended"}` for the optimizations of version 0.5.0; this is much faster for hard
+  instances of `MinFlowDecomp`.** The optimal values are the same. See
   [the modes](docs/solver-options-optimizations.md#20-the-modes-auto-and-extended).
 
 ### New features

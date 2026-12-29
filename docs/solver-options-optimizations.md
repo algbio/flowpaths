@@ -137,7 +137,7 @@ your_model = fp.kMinPathError(
 optimization_options = {"mode": "extended"}
 ```
 
-- **`"auto"`** (default). With CP-SAT and Gurobi, a small set of optimizations, which gives almost all of the speed-up. With HiGHS, the same as `"extended"`, because HiGHS solves clearly fewer hard minimum flow decompositions without the additional ones.
+- **`"auto"`** (default). With CP-SAT and Gurobi, the same small set of optimizations. With CP-SAT, it gives almost all of the speed-up. With HiGHS, the same as `"extended"`, because HiGHS solves clearly fewer hard minimum flow decompositions without the additional ones.
 - **`"extended"`**: all optimizations that can help. Each one is still applied only where its own default says so, and those that made a solver slower stay off for it.
 
 Both modes are exact and give the same optimal objective value. An option that you give yourself always wins over the mode, for example `{"optimize_with_split_weights": True}`. `solve_statistics["optimization_mode"]` tells which set was used, in the models of this table. The other models have the same optimizations in both modes.
@@ -149,6 +149,9 @@ Both modes are exact and give the same optimal objective value. An option that y
 | `kLeastSquares` | `"optimize_with_smallk_loss_dp"` |
 
 With CP-SAT and 4 threads, `MinFlowDecomp` solved about as many graphs in both modes: 143 (`"auto"`) and 144 (`"extended"`) of 158 hard graphs within 60 s, where `"extended"` was 1.2&times; faster.
+
+!!! tip "Gurobi: use the mode `"extended"` for `MinFlowDecomp`"
+    Gurobi needs the additional optimizations more than CP-SAT: with 1 thread and 60 s, it solved 83 of 108 hard graphs in the mode `"extended"`, and 59 in the mode `"auto"` (CP-SAT: 89 and 87). For the other models, the two modes are about equally fast.
 
 ### 2.1 Models on directed acyclic graphs
 
