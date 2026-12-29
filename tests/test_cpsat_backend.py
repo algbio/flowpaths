@@ -728,6 +728,29 @@ def test_defaults_of_the_optimizations():
 
 
 @needs_ortools
+def test_reduced_optimizations_of_min_flow_decomp():
+    """With CP-SAT, options_off_with_cpsat are off unless they are given; nothing changes with the other solvers."""
+    G = nx.DiGraph()
+    for u, v, f in [("s", "a", 9), ("s", "b", 6), ("a", "c", 5), ("a", "d", 4), ("b", "c", 2), ("b", "d", 4), ("c", "t", 7), ("d", "t", 8)]:
+        G.add_edge(u, v, flow=f)
+    names = fp.MinFlowDecomp.options_off_with_cpsat
+    for name in names:
+        assert hasattr(fp.MinFlowDecomp, name) or name == "optimize_with_tight_weight_bounds", name
+    given = {"optimize_with_catfish": True, "use_flow_width_lowerbound": True, "optimize_with_split_weights": None}
+    before = dict(given)
+    cpsat = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=CPSAT, optimization_options=given)
+    assert given == before
+    assert cpsat.optimization_options["optimize_with_catfish"] is True and cpsat.optimization_options["use_flow_width_lowerbound"] is True
+    assert all(cpsat.optimization_options[name] is False for name in names if given.get(name) is None)
+    highs = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=HIGHS)
+    assert not set(names) & set(highs.optimization_options)
+    default = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options=CPSAT)
+    assert cpsat.solve() and highs.solve() and default.solve()
+    assert cpsat.get_objective_value() == highs.get_objective_value() == default.get_objective_value()
+    assert "optimize_with_tight_weight_bounds" not in default.solve_statistics["optimizations_applied"]
+
+
+@needs_ortools
 def test_incumbent_of_a_model_on_timeout():
     rng = random.Random(1)
     G = nx.DiGraph()

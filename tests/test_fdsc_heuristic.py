@@ -256,7 +256,7 @@ def test_gates_and_options():
     def decision(**kwargs):
         options = kwargs.pop("optimization_options", {})
         m = fp.MinFlowDecomp(G, flow_attr="flow", weight_type=kwargs.pop("weight_type", int),
-                             optimization_options=options, **kwargs)
+                             optimization_options=options, solver_options={"external_solver": "highs"}, **kwargs)
         if m.solve():  # (with minimum weight 2 there is no decomposition of this flow)
             assert m.is_valid_solution()
         return m._bounds_statistics["fdsc_heuristic"]

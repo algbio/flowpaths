@@ -118,7 +118,7 @@ def test_rescue_budget_is_a_fraction_of_the_remaining_time(monkeypatch):
 def test_gate_and_option_values():
     from test_split_weight_classes import raw_graph
     model = fp.MinFlowDecomp(raw_graph("sim-v20-p16-l13-w5000-14.graph"), "flow", weight_type=int,
-                             solver_options={"time_limit": 60, "threads": 1})
+                             solver_options={"external_solver": "highs", "time_limit": 60, "threads": 1})
     assert model.solve() and model.get_objective_value() == 16
     assert model.solve_statistics["hard_mfd"]["optimize_with_junction_mfdw_rescue"] == "on"
     assert "junction_rescue_status" in model.solve_statistics

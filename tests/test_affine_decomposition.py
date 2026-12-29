@@ -192,7 +192,8 @@ def test_gates():
 
     def decision(**kwargs):
         options = kwargs.pop("options", {})
-        model = fp.MinFlowDecomp(g, 'flow', optimization_options=options, **kwargs)
+        # (with CP-SAT, the option is off by default)
+        model = fp.MinFlowDecomp(g, 'flow', optimization_options=options, solver_options={'external_solver': 'highs'}, **kwargs)
         model.solve()
         return model.solve_statistics.get("affine_decomposition")
     assert decision(weight_type=int) == "on"
@@ -213,7 +214,7 @@ def test_gates():
     H.add_node("x", flow=3)
     H.add_node("y", flow=3)
     H.add_edge("x", "y")
-    model = fp.MinFlowDecomp(H, 'flow', flow_attr_origin="node", weight_type=int)
+    model = fp.MinFlowDecomp(H, 'flow', flow_attr_origin="node", weight_type=int, solver_options={'external_solver': 'highs'})
     assert model.solve() and model.solve_statistics["affine_decomposition"] == "off: node flows"
     with pytest.raises(ValueError):
         fp.MinFlowDecomp(g, 'flow', weight_type=int,

@@ -117,7 +117,7 @@ def model(monkeypatch, *, mfdw=True):
         optimization_options={"optimize_with_component_split": False, "optimize_with_catfish": True,
                               "optimize_with_affine_decomposition": False,
                               "optimize_with_mfdw": mfdw, "optimize_with_junction_refinement": True},
-        solver_options={"time_limit": 10, "threads": 1})
+        solver_options={"external_solver": "highs", "time_limit": 10, "threads": 1})
     monkeypatch.setattr(m, "_greedy_num_paths", lambda: None)
     monkeypatch.setattr(m, "get_lowerbound_k", lambda: 2)
 
@@ -207,7 +207,7 @@ def hard_graph():
 
 def test_hard_gate_defaults():
     G = hard_graph()
-    model = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options={"time_limit": 60, "threads": 1})
+    model = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options={"external_solver": "highs", "time_limit": 60, "threads": 1})
     assert model.solve()
     hard = model.solve_statistics["hard_mfd"]
     assert hard["optimize_with_junction_refinement"] == "on"
@@ -215,6 +215,7 @@ def test_hard_gate_defaults():
     assert model.get_objective_value() == 16
     small = graph_of([(('s', 'a', 'v', 'c', 't'), 3), (('s', 'b', 'v', 'd', 't'), 5)])
     model = fp.MinFlowDecomp(small, "flow", weight_type=int,
+                             solver_options={"external_solver": "highs"},
                              optimization_options={"optimize_with_affine_decomposition": False})
     assert model.solve()
     assert model.solve_statistics["hard_mfd"]["optimize_with_junction_refinement"].startswith("off")

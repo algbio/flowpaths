@@ -156,6 +156,25 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     auto_weight_type_on_integer_data = int
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
+    # With CP-SAT, the defaults of these options are off (an option that is given, and is not None, always wins): the search
+    # over k with the safety optimizations, the order rules, the contraction and the zero edges solves about as many hard
+    # instances without them. Together with those whose default None is already off with CP-SAT (optimize_with_mfdw,
+    # optimize_with_restricted_weights_probe, use_split_cut_scan_lowerbound, optimize_with_split_weight_classes).
+    options_off_with_cpsat = (
+        "optimize_with_catfish",
+        "optimize_with_junction_refinement",
+        "optimize_with_junction_mfdw_rescue",
+        "optimize_with_fdsc_heuristic",
+        "optimize_with_affine_decomposition",
+        "use_split_weights_lowerbound",
+        "optimize_with_split_weights",
+        "use_mandatory_free_lowerbound",
+        "optimize_with_anchored_split",
+        "use_flow_width_lowerbound",
+        "use_weighted_cut_lowerbound",
+        "use_safe_lists_lowerbound",
+        "optimize_with_tight_weight_bounds",
+    )
 
     def __init__(
         self,
@@ -335,7 +354,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         self.subpath_constraints_coverage_length = subpath_constraints_coverage_length
         self.subpath_constraints_min_weight = subpath_constraints_min_weight
         self.length_attr = length_attr
-        self.optimization_options = optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__)
+        self.optimization_options = cpsatbackend.with_options_off(
+            optimizationoptions.process_optimization_options(optimization_options, caller=type(self).__name__),
+            solver_options, type(self).options_off_with_cpsat)
         splitcutscan.validate_options(self.optimization_options)
         weightorder.check_options(self.optimization_options)
         self.solver_options = solver_options

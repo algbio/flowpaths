@@ -13,7 +13,7 @@ from flowpaths.utils import splitcutscan, splitfreecover, splitweights, restrict
 
 from test_contraction import random_graph, random_subpaths
 
-SO = {"threads": 1, "time_limit": 60}
+SO = {"external_solver": "highs", "threads": 1, "time_limit": 60}  # (with CP-SAT, most of these methods are off by default)
 OFF_ALL = {
     "optimize_with_affine_decomposition": False,
     "optimize_with_component_split": False,
