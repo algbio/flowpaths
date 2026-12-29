@@ -119,38 +119,33 @@ def test_same_optimum(solver):
         assert methods["equal_flow_splits"] > 10, methods
 
 
-@pytest.mark.skipif(not ORTOOLS, reason="needs OR-Tools")
-def test_wrong_splits_do_not_change_the_answer():
-    # Shao and Kingsford (2019), Fig. 5, with one more edge at a and b so that the exact contraction does not resolve the vertices:
-    # pairing the two edges of flow 10 costs one path
-    counterexample = [("0", "2", 5), ("0", "3", 3), ("2", "3", 3), ("0", "x", 1), ("x", "2", 1), ("3", "8", 2), ("2", "8", 3), ("3", "y", 3),
-                      ("y", "8", 3), ("3", "z", 1), ("z", "8", 1)]
+WRONG_SPLITS = {
+    # Vertex b has the in-edges 2, 3, 12 and the out-edges 12, 5, so its blocks are 12 = 12 and 2 + 3 = 5. But the only decompositions into
+    # 5 paths have 12 = 7 + 5, where the 7 continues with the out-edge of flow 12 and the 5 with the other one.
+    "block": (5, [("s", "c", 5), ("b", "c", 12), ("b", "t", 5), ("s", "b", 2), ("s", "b", 3), ("s", "b", 12), ("c", "t", 7), ("c", "t", 2), ("c", "t", 8)]),
+    "longer": (5, [("s", "a", 9), ("s", "b", 3), ("a", "b", 18), ("a", "c", 4), ("b", "c", 18), ("b", "t", 5), ("c", "t", 7), ("s", "a", 13),
+                   ("s", "b", 2), ("c", "t", 15)]),
+}
+
+
+@pytest.mark.parametrize("name", WRONG_SPLITS)
+@pytest.mark.parametrize("solver", SOLVERS)
+def test_a_wrong_split_does_not_change_the_answer(name, solver):
+    optimum, edges = WRONG_SPLITS[name]
     G = nx.DiGraph()
-    for u, v, f in counterexample:
-        G.add_edge(u, v, flow=f)
-    model = fp.MinFlowDecomp(G, "flow", weight_type=int, optimization_options={"optimize_with_greedy": False, **NEVER_FIRST},
-                             solver_options={"external_solver": "cpsat", "threads": 1})
-    assert model.solve() and model.get_objective_value() == 4
-    # a split graph without a solution at the optimum: the answer is that of the original graph
-    wrong = 0
-    for seed in range(4000):
-        G = random_flow(random.Random(seed), num_nodes=(5, 7), num_paths=(4, 7), max_weight=6)
-        split = equalflowsplits.split_graph(G, "flow", "blocks")
-        if split is None:
-            continue
-        options = {"solver_options": {"external_solver": "cpsat", "threads": 1}, "weight_type": int}
-        optimum = fp.MinFlowDecomp(G, "flow", optimization_options={"optimize_with_equal_flow_splits": False}, **options)
-        restricted = fp.MinFlowDecomp(split.graph, "flow", optimization_options={"optimize_with_equal_flow_splits": False}, **options)
-        assert optimum.solve() and restricted.solve()
-        assert restricted.get_objective_value() >= optimum.get_objective_value()
-        if restricted.get_objective_value() > optimum.get_objective_value():
-            wrong += 1
-            model = fp.MinFlowDecomp(G, "flow", optimization_options={"optimize_with_greedy": False, **NEVER_FIRST}, **options)
-            assert model.solve() and model.get_objective_value() == optimum.get_objective_value()
-            assert model.solve_statistics["mfd_method"] in ("kFlowDecomp", "equal_flow_splits")
-            if wrong == 2:
-                break
-    print("graphs with a wrong split:", wrong)
+    for i, (u, v, f) in enumerate(edges):  # (parallel edges)
+        G.add_edge(u, f"e{i}", flow=f)
+        G.add_edge(f"e{i}", v, flow=f)
+    options = {"weight_type": int, "solver_options": {"external_solver": solver, "threads": 1}}
+    split = equalflowsplits.split_graph(G, "flow", "blocks")
+    restricted = fp.MinFlowDecomp(split.graph, "flow", optimization_options={"optimize_with_equal_flow_splits": False}, **options)
+    assert restricted.solve() and restricted.get_objective_value() == optimum + 1  # the split is wrong
+    model = fp.MinFlowDecomp(G, "flow", optimization_options={"mode": "auto", "optimize_with_greedy": False, "optimize_with_affine_decomposition": False,
+                                                              **NEVER_FIRST}, **options)
+    assert model.solve() and model.is_valid_solution() and model.get_objective_value() == optimum
+    if solver == "cpsat":
+        assert model.solve_statistics["mfd_method"] == "kFlowDecomp"
+        assert (optimum, "blocks", "infeasible") in [run[:3] for run in model.solve_statistics["equal_flow_splits_runs"]]
 
 
 def test_gates():
