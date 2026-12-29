@@ -44,8 +44,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
 
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = (
-        "optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety", "optimize_with_flow_trusted_paths")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp",)
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float

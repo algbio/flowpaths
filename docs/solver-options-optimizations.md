@@ -146,7 +146,7 @@ Both modes are exact and give the same optimal objective value. An option that y
 |---|---|
 | `MinFlowDecomp` | the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
 | `kLeastAbsErrors` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
-| `kLeastSquares` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_given_weights_safety"`, `"optimize_with_flow_trusted_paths"` |
+| `kLeastSquares` | `"optimize_with_smallk_loss_dp"` |
 
 With CP-SAT and 4 threads, `MinFlowDecomp` solved about as many graphs in both modes: 143 (`"auto"`) and 144 (`"extended"`) of 158 hard graphs within 60 s, where `"extended"` was 1.2&times; faster.
 
