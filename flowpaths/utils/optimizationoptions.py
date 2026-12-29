@@ -58,6 +58,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_mfdw",
     "optimize_with_equal_flow_splits",
     "equal_flow_splits_start_time",
+    "equal_flow_splits_rules",
     "mfdw_time_limit",
     "optimize_with_catfish",
     "catfish_time_limit",

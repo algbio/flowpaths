@@ -128,6 +128,22 @@ WRONG_SPLITS = {
 }
 
 
+@pytest.mark.parametrize("rules", [["blocks", "pairs"], ["pairs", "blocks"], ["pairs"], []])
+@pytest.mark.skipif(not ORTOOLS, reason="needs OR-Tools")
+def test_rules(rules):
+    optimum, edges = WRONG_SPLITS["block"]
+    G = nx.DiGraph()
+    for i, (u, v, f) in enumerate(edges):
+        G.add_edge(u, f"e{i}", flow=f)
+        G.add_edge(f"e{i}", v, flow=f)
+    model = fp.MinFlowDecomp(G, "flow", weight_type=int, solver_options={"external_solver": "cpsat", "threads": 1}, optimization_options={
+        "optimize_with_greedy": False, "optimize_with_affine_decomposition": False, "equal_flow_splits_rules": rules, **NEVER_FIRST})
+    assert model.solve() and model.get_objective_value() == optimum
+    # at the optimum: the split graphs in the given order (without duplicates), then the original graph
+    tried = [rule for k, rule, _, _ in model.solve_statistics["equal_flow_splits_runs"] if k == optimum]
+    assert tried[-1] == "original" and tried[:-1] == [rule for rule in rules if rule in tried]
+
+
 @pytest.mark.parametrize("name", WRONG_SPLITS)
 @pytest.mark.parametrize("solver", SOLVERS)
 def test_a_wrong_split_does_not_change_the_answer(name, solver):
@@ -165,3 +181,6 @@ def test_gates():
     assert decision(weight_type=int, options={"optimize_with_equal_flow_splits": False}).endswith("= False")
     with pytest.raises(ValueError):
         decision(weight_type=int, options={"optimize_with_equal_flow_splits": "yes"})
+    for rules in ("pairs", ["all"]):
+        with pytest.raises(ValueError):
+            decision(weight_type=int, options={"equal_flow_splits_rules": rules})

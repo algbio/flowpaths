@@ -165,6 +165,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     # they do not hold; False: never.
     optimize_with_equal_flow_splits = None
     equal_flow_splits_start_time = 1.0
+    equal_flow_splits_rules = ("blocks", "pairs")
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py): the heuristics for an upper bound, the
     # exact stages for split weights and route exchanges, and the additional lower bounds
     options_only_in_extended_mode = (
@@ -575,7 +576,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
             if "time_limit" in fd_solver_options:
                 fd_solver_options["time_limit"] = self.time_limit - self.solve_time_elapsed
 
-            if fd_model is None and use_equal_flow_splits and self._split_graphs is not None and self._split_graphs["blocks"] is not None:
+            if fd_model is None and use_equal_flow_splits and self._split_graphs:
                 # (the previous k already needed the split graphs)
                 if self.time_limit - self.solve_time_elapsed <= 0:
                     return False
@@ -640,6 +641,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         option = self.optimization_options.get("optimize_with_equal_flow_splits", MinFlowDecomp.optimize_with_equal_flow_splits)
         if option not in (None, True, False):
             raise ValueError(f"optimize_with_equal_flow_splits must be None, True or False, not {option!r}")
+        rules = self.optimization_options.get("equal_flow_splits_rules", MinFlowDecomp.equal_flow_splits_rules)
+        if isinstance(rules, str) or not set(rules) <= set(equalflowsplits.RULES):
+            raise ValueError(f"equal_flow_splits_rules must be a list of rules from {equalflowsplits.RULES}, not {rules!r}")
         if option is False:
             reason = "off: optimize_with_equal_flow_splits = False"
         elif self.weight_type is not int:
@@ -663,30 +667,30 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         `k` paths, where every smaller number is excluded, and the kFlowDecomp model `fd_model` was not decided in
         `equal_flow_splits_start_time` seconds (or `None`: this happened at a smaller number of paths). Tries, until one of them decides `k`:
 
-        1. the graph with all equal-flow splits (at most half of the remaining time); a solution is optimal;
-        2. if it has no solution, shown in t seconds: the original graph for max(5, 10t) seconds, since `k` is then usually
-           below the optimum, and is excluded on the original graph in a similar time;
-        3. the graph with the splits of single pairs of edges only (at most half of the remaining time);
-        4. the original graph, in the remaining time.
+        1. for every rule of `equal_flow_splits_rules`, the graph with these splits (at most half of the remaining time each); a solution is
+           optimal, and otherwise nothing is concluded;
+        2. the original graph, in the remaining time.
 
         Returns the deciding (or the last) model and the name of the method. Only the original graph can exclude `k`.
         """
         if self._split_graphs is None:
             start = time.perf_counter()
-            blocks = equalflowsplits.split_graph(self.G, self.flow_attr, "blocks")
-            pairs = equalflowsplits.split_graph(self.G, self.flow_attr, "pairs") if blocks is not None else None
-            if pairs is not None and blocks.num_edges == pairs.num_edges and blocks.num_splits == pairs.num_splits:
-                pairs = None
-            self._split_graphs = {"blocks": blocks, "pairs": pairs}
+            self._split_graphs = {}
+            for rule in self.optimization_options.get("equal_flow_splits_rules", MinFlowDecomp.equal_flow_splits_rules):
+                split = equalflowsplits.split_graph(self.G, self.flow_attr, rule)
+                # (without the graphs that an earlier rule already gave)
+                if split is not None and all((split.num_edges, split.num_splits) != (other.num_edges, other.num_splits)
+                                             for other in self._split_graphs.values()):
+                    self._split_graphs[rule] = split
             self._bounds_statistics["equal_flow_splits_time"] = time.perf_counter() - start
-            self._bounds_statistics["equal_flow_splits_num"] = blocks.num_splits if blocks is not None else 0
+            self._bounds_statistics["equal_flow_splits_num"] = {rule: split.num_splits for rule, split in self._split_graphs.items()}
         runs = self._bounds_statistics.setdefault("equal_flow_splits_runs", [])
 
         def run(rule, time_limit):
             split = self._split_graphs.get(rule, None)
             time_limit = min(time_limit, self.time_limit - self.solve_time_elapsed)
             if time_limit <= 0:
-                return None, "unknown", 0.0
+                return None, "unknown"
             start = time.perf_counter()
             model = kflowdecomp.kFlowDecomp(
                 G=self.G if split is None else split.graph,
@@ -702,23 +706,14 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
                 status = "solved"
             else:
                 status = "infeasible" if model.solver.get_model_status() == sw.SolverWrapper.infeasible_status else "unknown"
-            elapsed = time.perf_counter() - start
-            runs.append((k, rule, status, round(elapsed, 3)))
-            return model, status, elapsed
+            runs.append((k, rule, status, round(time.perf_counter() - start, 3)))
+            return model, status
 
-        if self._split_graphs["blocks"] is not None:
-            model, status, elapsed = run("blocks", (self.time_limit - self.solve_time_elapsed) / 2)
+        for rule, split in self._split_graphs.items():
+            model, status = run(rule, (self.time_limit - self.solve_time_elapsed) / 2)
             if status == "solved":
-                return equalflowsplits.SplitGraphModel(model, self._split_graphs["blocks"]), "equal_flow_splits"
-            if status == "infeasible":
-                model, status, _ = run("original", max(5.0, 10 * elapsed))
-                if status in ("solved", "infeasible"):
-                    return model, "kFlowDecomp"
-            if self._split_graphs["pairs"] is not None:
-                model, status, _ = run("pairs", (self.time_limit - self.solve_time_elapsed) / 2)
-                if status == "solved":
-                    return equalflowsplits.SplitGraphModel(model, self._split_graphs["pairs"]), "equal_flow_splits"
-        model, status, _ = run("original", float("inf"))
+                return equalflowsplits.SplitGraphModel(model, split), "equal_flow_splits"
+        model, _ = run("original", float("inf"))
         return (model if model is not None else fd_model), "kFlowDecomp"
 
     def _accept_decomposition(self, fd_model) -> bool:
