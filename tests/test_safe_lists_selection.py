@@ -476,7 +476,7 @@ def test_lower_bound_flow_safe_paths(so):
                 "use_mandatory_free_lowerbound": False, "optimize_with_anchored_split": False}
     off, m_off = mfd_value(G, {"optimize_with_greedy": False, "use_safe_lists_lowerbound": False, **no_split}, so)
     assert off == 4 and "safe_lists_lowerbound" not in m_off.solve_statistics
-    value, m = mfd_value(G, {"optimize_with_greedy": False, **no_split}, so)
+    value, m = mfd_value(G, {"optimize_with_greedy": False, "use_safe_lists_lowerbound": True, **no_split}, so)
     assert value == 4
     assert m.solve_statistics["safe_lists_lowerbound"] == 4
     assert m.solve_statistics["safe_lists_lowerbound_improved"] == 1

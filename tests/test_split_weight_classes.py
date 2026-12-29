@@ -16,6 +16,12 @@ from flowpaths.utils import splitclasses, splitcutscan
 from flowpaths.utils.splitweights import one_crossing_cuts
 from flowpaths.utils.splitfreecover import _anchor_free_cover
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 def optimum(G):
     edges=list(G.edges)
     sources=[v for v in G if not G.in_degree(v)];sinks=[v for v in G if not G.out_degree(v)]

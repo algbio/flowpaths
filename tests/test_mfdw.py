@@ -14,6 +14,12 @@ import pytest
 import flowpaths as fp
 from flowpaths.utils import mfdbounds
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 SOLVER_OPTIONS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 SOLVERS = ["highs", "gurobi"]
 PLAIN_DAG = {

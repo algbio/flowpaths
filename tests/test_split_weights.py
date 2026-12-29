@@ -26,6 +26,12 @@ from flowpaths.utils import splitweights as spw
 
 from test_contraction import random_graph, random_subpaths, gurobi_available
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 HIGHS = {"external_solver": "highs", "threads": 1, "time_limit": 60}
 GUROBI = {"external_solver": "gurobi", "threads": 1, "time_limit": 60}
 SOLVERS = [HIGHS] + ([GUROBI] if gurobi_available() else [])
@@ -394,7 +400,7 @@ def test_split_lower_bound_raises_the_width():
     model = fp.MinFlowDecomp(H, flow_attr="flow", weight_type=int, optimization_options={**ALONE, **weak},
                              solver_options=HIGHS)
     assert model.get_lowerbound_k() == 3
-    assert set(model.solve_statistics) == {"weight_type", "weight_type_reason", "external_solver", "external_solver_reason"} and model._bounds_statistics["split_weights_lowerbound_before"] == 2
+    assert set(model.solve_statistics) == {"weight_type", "weight_type_reason", "external_solver", "external_solver_reason", "optimization_mode"} and model._bounds_statistics["split_weights_lowerbound_before"] == 2
     model = fp.MinFlowDecomp(H, flow_attr="flow", weight_type=int, optimization_options={**OFF, **weak},
                              solver_options=HIGHS)
     assert model.get_lowerbound_k() == 2

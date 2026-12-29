@@ -15,6 +15,12 @@ from flowpaths.utils import mfdbounds
 from test_contraction import random_graph, gurobi_available
 from test_junction_refinement import Witness, replay
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 SOLVERS = ["highs"] + (["gurobi"] if gurobi_available() else [])
 
 

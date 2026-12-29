@@ -11,6 +11,7 @@ from flowpaths.utils import cpsatbackend
 from flowpaths.utils import solverchoice
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
+from flowpaths.utils import optimizationmode
 from flowpaths.utils import smallklossdispatch
 from flowpaths.utils import warmstart
 import copy
@@ -41,6 +42,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     auto_weight_type_on_integer_data = int
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
+    # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_heuristic_mip_start")
     # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
     cpsat_real_weights = True
 
@@ -356,7 +359,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
         # We copy the optimization options, since we change some of them below (e.g. for given weights)
-        self.optimization_options = dict(optimization_options) if optimization_options else {}
+        self.optimization_options = optimizationmode.apply_mode(
+            optimization_options, solver_options, type(self).options_only_in_extended_mode)
         self.cover_every_edge = cover_every_edge        
 
         self.subpath_constraints_coverage = subpath_constraints_coverage
@@ -391,6 +395,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        self.solve_statistics["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, solver_options)
         
         # If we get subpath constraints, and the coverage fraction is 1
         # then we know their edges must appear in the solution, so we add their edges to the trusted edges for safety

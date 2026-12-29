@@ -13,10 +13,13 @@ your own keys from `optimization_options`, register them with `register_optimiza
 """
 
 import difflib
+from flowpaths.utils import optimizationmode
 from flowpaths.utils.logging import logger
 
 # Options that users can set. Their default values are class attributes of the models reading them.
 OPTIMIZATION_OPTIONS = {
+    # All models (flowpaths/utils/optimizationmode.py)
+    "mode",
     # AbstractPathModelDAG (all models on DAGs)
     "optimize_with_safe_paths",
     "optimize_with_safe_sequences",
@@ -212,7 +215,7 @@ def get_known_optimization_options() -> set:
 def process_optimization_options(optimization_options: dict, caller: str = "flowpaths") -> dict:
     """
     Returns a (shallow) copy of `optimization_options`, in which every alternative key name is replaced by its
-    canonical name. It does not raise errors; instead, it logs a warning for:
+    canonical name. It raises a `ValueError` for an unknown `"mode"`, and logs a warning for:
 
     - every deprecated key name;
     - every alternative key name given together with its canonical name (the canonical one is used);
@@ -256,4 +259,5 @@ def process_optimization_options(optimization_options: dict, caller: str = "flow
                 f"See the documentation page 'Solver options and optimizations' for the recognized options."
             )
 
+    optimizationmode.check_mode(processed_options)
     return processed_options

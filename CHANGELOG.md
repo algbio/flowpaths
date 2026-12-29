@@ -11,6 +11,10 @@
 - `kMinPathError` with real weights (its default) finds the paths with weights in steps of 0.01, and then the best real weights for these paths. The
   objective value can be larger than the optimum by at most `solve_statistics["objective_error_limit"]`; on 651 graphs it was equal, except on one.
   There are no steps with HiGHS or Gurobi.
+- **The optimizations have two modes: `optimization_options={"mode": "auto"}` (the default) and `"extended"`.** With CP-SAT and Gurobi, `"auto"` is a
+  small set of optimizations, and `"extended"` adds the others. This concerns `MinFlowDecomp`, `kLeastAbsErrors` and `kLeastSquares`; with HiGHS both modes are
+  the same, and nothing changes. **With Gurobi, pass `{"mode": "extended"}` for the optimizations of version 0.5.0.** The optimal values are the same. See
+  [the modes](docs/solver-options-optimizations.md#20-the-modes-auto-and-extended).
 
 ### New features
 - CP-SAT as a further solver: `solver_options={"external_solver": "cpsat"}`. It is exact (no tolerances), and is used with integer weights; real
@@ -23,10 +27,6 @@
 ### New optimizations
 - The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
   faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
-- `MinFlowDecomp` with CP-SAT uses a reduced set of optimizations by default (safe sequences, flow-safe paths, exact selection of the safe lists,
-  order rules, contraction, zero edges), without the heuristics, the split weights and the additional lower bounds, which CP-SAT hardly needs. They
-  can still be switched on, and the defaults with HiGHS and Gurobi have not changed. See
-  [the list](docs/solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver).
 
 ### Fixes
 - `MinPathsMinDiscordantNodesCycles` raised "Model not solved" when it was created if the path cover for its lower bound reached the time limit.

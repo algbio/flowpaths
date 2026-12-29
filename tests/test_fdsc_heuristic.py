@@ -15,6 +15,12 @@ import flowpaths as fp
 from flowpaths.utils import optimizationoptions
 from flowpaths.utils import fdscheuristic as fs
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 SOLVERS = ["highs", "gurobi"]
 
 

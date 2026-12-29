@@ -13,6 +13,12 @@ from flowpaths.utils import splitcutscan, splitfreecover, splitweights, restrict
 
 from test_contraction import random_graph, random_subpaths
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 SO = {"external_solver": "highs", "threads": 1, "time_limit": 60}  # (with CP-SAT, most of these methods are off by default)
 OFF_ALL = {
     "optimize_with_affine_decomposition": False,

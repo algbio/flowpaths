@@ -15,6 +15,12 @@ from flowpaths.utils import twopathconstraints
 from test_smallk_loss_dp import all_paths, replay, model, status, SOLVERS, KEY
 from test_onepath_mandatory_loss_dp import instance
 
+@pytest.fixture(autouse=True)
+def _extended_mode(monkeypatch):
+    """These tests are about optimizations that are only in the mode "extended" with CP-SAT and Gurobi."""
+    monkeypatch.setattr("flowpaths.utils.optimizationmode.DEFAULT_MODE", "extended")
+
+
 
 def witness(paths, weights, patterns, floor):
     edge_lists = [list(zip(p, p[1:])) for p in paths]

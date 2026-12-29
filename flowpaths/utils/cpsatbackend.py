@@ -768,19 +768,6 @@ def is_cpsat(solver_options: dict) -> bool:
     return (solver_options or {}).get("external_solver", SolverWrapper.external_solver) == SOLVER_NAME
 
 
-def with_options_off(optimization_options: dict, solver_options: dict, names) -> dict:
-    """
-    The optimization options of a model, with `False` for the options `names` that are not given (or `None`, the default) if
-    the solver is CP-SAT. A new dictionary; with another solver, a copy of the given one.
-    """
-    options = dict(optimization_options or {})
-    if is_cpsat(solver_options):
-        for name in names:
-            if options.get(name, None) is None:
-                options[name] = False
-    return options
-
-
 def real_step_denominator(step) -> int:
     """The integer D of the option `cpsat_real_step` = 1/D."""
     try:

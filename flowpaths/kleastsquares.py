@@ -5,6 +5,7 @@ import flowpaths.stdag as stdag
 import flowpaths.abstractpathmodeldag as pathmodel
 from flowpaths.utils import weighttype
 from flowpaths.utils import cpsatbackend
+from flowpaths.utils import optimizationmode
 import flowpaths.utils as utils
 from flowpaths.utils import nativenumbers
 import flowpaths.utils.leastsquares as lsutils
@@ -42,6 +43,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # The uses of optimize_with_sparse_upper_bound = True: all of them
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
 
+    # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
+    options_only_in_extended_mode = (
+        "optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety", "optimize_with_flow_trusted_paths")
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float
@@ -407,7 +411,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self.original_k = self.k
         self.solution_weights_superset = solution_weights_superset
         # We copy the dict, since we add entries to it below
-        self.optimization_options = dict(optimization_options or {})
+        self.optimization_options = optimizationmode.apply_mode(
+            optimization_options, solver_options, type(self).options_only_in_extended_mode)
         self.cover_every_edge = cover_every_edge
         self._init_sparse_upper_bound(solver_options)
 
@@ -465,6 +470,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        self.solve_statistics["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, solver_options)
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
 
