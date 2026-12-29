@@ -42,6 +42,7 @@ def test_options_of_the_modes(name, solver):
         modes[mode] = model.solve_statistics["optimization_mode"]
         assert modes[mode] == ("auto" if reduced else "extended")
         assert model.solve() is not False and model.is_solved() and model.is_valid_solution()
+        assert model.solve_statistics["optimization_mode"] == modes[mode]  # (also after solve(), which rebuilds the statistics of some models)
         values[mode] = model.get_objective_value()
     assert len({round(v, 6) for v in values.values()}) == 1
 

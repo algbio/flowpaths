@@ -457,8 +457,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     }
 
     def _fill_mfd_statistics(self, solved: bool):
-        """Sets the keys `MFD_STATISTICS_KEYS` of `solve_statistics` (see their description above)."""
+        """Sets the keys `MFD_STATISTICS_KEYS` of `solve_statistics` (see their description above), and `"optimization_mode"`."""
         stats = self.solve_statistics
+        stats["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, self.solver_options)
         fd_model = getattr(self, "fd_model", None) if solved else None
         applied = set()
         if solved:
