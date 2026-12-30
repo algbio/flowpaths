@@ -117,8 +117,8 @@ if mfd_model.is_solved():
     - `"mfd_method"`: which method answered: `"kFlowDecomp"` (the [k-Flow Decomposition](k-flow-decomposition.md) model
       at $k$), `"affine_decomposition"`, `"component_split"`, `"given_weights"`, a decomposition known before the search
       and accepted at $k$ (`"mfdw"`, `"catfish"` (possibly improved by the junction refinement), `"fdsc_heuristic"`,
-      `"junction_mfdw_rescue"`), `"restricted_weights_probe"`, `"split_weight_classes"`, `"anchored_split"` or
-      `"split_weights"`; `None` if not solved;
+      `"junction_mfdw_rescue"`), `"restricted_weights_probe"`, `"split_weight_classes"`, `"anchored_split"`,
+      `"split_weights"` or `"equal_flow_splits"` (the `kFlowDecomp` model on a graph with split nodes); `None` if not solved;
     - `"mfd_model"`: the class name of `fd_model`;
     - `"mfd_k"`: the number of paths of the solution;
     - `"mfd_lowerbound_k"` and `"mfd_upperbound_k"`: lower and upper bounds on the minimum number of paths (both equal
@@ -148,7 +148,9 @@ There are several works on this problem, for example.
 
 3. Kloster, Kyle, et al. [**A practical fpt algorithm for flow decomposition and transcript assembly**](https://epubs.siam.org/doi/pdf/10.1137/1.9781611975055.7) 2018 Proceedings of the Twentieth Workshop on Algorithm Engineering and Experiments (ALENEX). Society for Industrial and Applied Mathematics, 2018.
 
-4. See also flowpaths [References](references.md), and the other papers cited by these works.
+4. Shao, Mingfu, and Carl Kingsford. **Accurate assembly of transcripts through phase-preserving graph decomposition** (Scallop). Nature Biotechnology 35 (2017): 1167-1169.
+
+5. See also flowpaths [References](references.md), and the other papers cited by these works.
 
 ::: flowpaths.MinFlowDecomp
     options:

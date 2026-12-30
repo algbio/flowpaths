@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.6.1 (unreleased)
+
+### New optimizations
+- `MinFlowDecomp`: the option `optimize_with_equal_flow_splits` (off by default), for hard instances with integer weights: nodes whose entering and leaving
+  edges have equal flow values are split, and the smaller graph is tried first. Exact. See
+  [the options](docs/solver-options-optimizations.md#22-minimum-flow-decomposition-on-dags).
+
 ## 0.6.0 (2026-12-29)
 
 ### Changes in behaviour

@@ -12,7 +12,7 @@ from flowpaths.utils import equalflowsplits, solverwrapper as sw
 from test_cpsat_backend import GUROBI_OK, ORTOOLS
 
 SOLVERS = ["highs"] + (["cpsat"] if ORTOOLS else []) + (["gurobi"] if GUROBI_OK else [])
-NEVER_FIRST = {"equal_flow_splits_start_time": 0}  # the split graphs are used at every k
+NEVER_FIRST = {"optimize_with_equal_flow_splits": True, "equal_flow_splits_start_time": 0}  # the split graphs are used at every k
 
 
 def random_flow(rng, num_nodes=(5, 9), num_paths=(3, 8), max_weight=12):
@@ -171,14 +171,15 @@ def test_gates():
     def decision(**kwargs):
         options = kwargs.pop("options", {})
         H = kwargs.pop("graph", G)
-        model = fp.MinFlowDecomp(H, "flow", optimization_options={"optimize_with_affine_decomposition": False, "optimize_with_greedy": False, **options}, **kwargs)
+        model = fp.MinFlowDecomp(H, "flow", optimization_options={"optimize_with_affine_decomposition": False, "optimize_with_greedy": False, "optimize_with_equal_flow_splits": True, **options}, **kwargs)
         model.solve()
         return model.solve_statistics.get("equal_flow_splits", model._bounds_statistics.get("equal_flow_splits"))
     assert decision(weight_type=int) == "on"
     assert decision(weight_type=float) == "off: weight_type is not int"
     assert decision(weight_type=int, subpath_constraints=[[first]]) == "off: subpath constraints"
     assert decision(weight_type=int, elements_to_ignore=[first]) == "off: ignored edges"
-    assert decision(weight_type=int, options={"optimize_with_equal_flow_splits": False}).endswith("= False")
+    for option in (False, None):  # off by default
+        assert decision(weight_type=int, options={"optimize_with_equal_flow_splits": option}).endswith("= False")
     with pytest.raises(ValueError):
         decision(weight_type=int, options={"optimize_with_equal_flow_splits": "yes"})
     for rules in ("pairs", ["all"]):

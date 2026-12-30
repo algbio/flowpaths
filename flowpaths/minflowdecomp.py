@@ -160,10 +160,10 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
     automatic_solver = "cpsat"
     # Equal-flow splits (flowpaths/utils/equalflowsplits.py): if the kFlowDecomp model at some k is not solved after
     # equal_flow_splits_start_time seconds, smaller graphs are tried, in which the paths through a vertex continue as equal flow values
-    # suggest. Exact: these graphs can only give a solution at k, never exclude k. None: applied iff the weights are integers, the flow
-    # is conserved and integral, and there are no subpath constraints and no ignored edges; True: the same conditions, and a warning if
-    # they do not hold; False: never.
-    optimize_with_equal_flow_splits = None
+    # suggest. Exact: these graphs can only give a solution at k, never exclude k. If True, applied iff the weights are integers, the flow
+    # is conserved and integral, and there are no subpath constraints and no ignored edges (a warning if this does not hold).
+    # Off by default: much faster on many hard graphs, but slower on some
+    optimize_with_equal_flow_splits = False
     equal_flow_splits_start_time = 1.0
     equal_flow_splits_rules = ("blocks", "pairs")
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py): the heuristics for an upper bound, the
@@ -638,8 +638,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
     def _equal_flow_splits_apply(self) -> bool:
         """Whether the equal-flow splits are used; the decision is in `solve_statistics["equal_flow_splits"]`."""
-        option = self.optimization_options.get("optimize_with_equal_flow_splits", MinFlowDecomp.optimize_with_equal_flow_splits)
-        if option not in (None, True, False):
+        option = self.optimization_options.get("optimize_with_equal_flow_splits", None)
+        option = MinFlowDecomp.optimize_with_equal_flow_splits if option is None else option
+        if option not in (True, False):
             raise ValueError(f"optimize_with_equal_flow_splits must be None, True or False, not {option!r}")
         rules = self.optimization_options.get("equal_flow_splits_rules", MinFlowDecomp.equal_flow_splits_rules)
         if isinstance(rules, str) or not set(rules) <= set(equalflowsplits.RULES):
@@ -658,7 +659,7 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         else:
             reason = None
         self._bounds_statistics["equal_flow_splits"] = "on" if reason is None else reason
-        if reason is not None and option is True:
+        if reason is not None and option:
             utils.logger.warning(f"{__name__}: optimize_with_equal_flow_splits does not apply ({reason})")
         return reason is None
 
