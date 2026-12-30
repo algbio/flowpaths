@@ -1,0 +1,253 @@
+"""
+A heuristic for a good solution of `kMinPathError` (option `optimize_with_slack_local_search`), and its use: with the value U of the best known
+solution, the solver only has to look for better ones.
+
+**Heuristic.** For fixed paths, the best weights and slacks are the optimum of a small linear program: minimise $\\sum_i \\rho_i$ such that
+$c_e |f_e - \\sum_{i: e \\in P_i} w_i| \\leq \\sum_{i: e \\in P_i} \\rho_i$ for every edge $e$. It only needs paths that cover all edges of positive flow. Good
+paths come from the local search for the sum of the absolute errors $\\sum_e a_e |f_e - \\sum_{i: e \\in P_i} w_i|$ (`flowpaths/utils/losslocalsearch.py`), with
+changing factors $a_e$: after every few milliseconds of this search,
+
+- if some edges of positive flow are on no path, their factors are multiplied by 3;
+- otherwise the linear program is solved, and the factors of the edges that determine the slacks (those where the inequality is tight, with an
+  error) are multiplied by 1.5.
+
+So the search is led to paths with small errors on the edges that matter. For integer weights, the program is solved in integers when it may give a
+new best solution.
+
+**Use.** The model is first solved for a short time. If this does not finish, the heuristic improves the best known solution, of value U. Then
+
+- *integer weights* (the slacks are integers, too): the model is solved with only the solutions of value at most U - 1. If there are none, the known one is optimal.
+- *real weights*: the model is solved with only the solutions of value at most U (plus a tolerance), with the known one as a start.
+"""
+
+import time
+
+import numpy as np
+
+import flowpaths.utils as utils
+import flowpaths.utils.losslocalsearch as losslocalsearch
+
+# The seconds of the search for absolute errors between two changes of the factors
+STEP = 0.005
+FACTOR_UNCOVERED = 3
+FACTOR_TIGHT = 1.5
+
+
+def best_weights_and_slacks(paths: np.ndarray, flow: np.ndarray, scaling: np.ndarray, integer: bool, max_weight: float = float("inf"), time_limit: float = 10):
+    """
+    The best `(sum of the slacks, weights, slacks)` for the given paths, or `None` if some edge of positive flow is on no path. `paths[e, i]`: whether
+    path `i` contains edge `e` (only the edges that have an error).
+    """
+    import highspy
+    k = paths.shape[1]
+    if (~paths.any(axis=1) & (flow * scaling > 0)).any():
+        return None
+    # Among the edges on the same paths with the same scaling, only the smallest and the largest flow matter
+    ranges = {}
+    for on, f, c in zip(paths, flow.tolist(), scaling.tolist()):
+        if on.any():
+            low, high = ranges.get((on.tobytes(), c), (f, f))
+            ranges[on.tobytes(), c] = (min(low, f), max(high, f))
+    infinity = highspy.kHighsInf
+    index, value, start, lower, upper = [], [], [0], [], []
+    for (on, c), (low, high) in ranges.items():
+        on = np.flatnonzero(np.frombuffer(on, dtype=bool))
+        for sign, row_lower, row_upper in ((1.0, c * high, infinity), (-1.0, -infinity, c * low)):  # c W + S >= c high, c W - S <= c low
+            index += [*on, *(on + k)]
+            value += [c] * len(on) + [sign] * len(on)
+            start.append(len(index))
+            lower.append(row_lower)
+            upper.append(row_upper)
+    lp = highspy.HighsLp()
+    lp.num_col_, lp.num_row_ = 2 * k, len(lower)
+    lp.col_cost_, lp.col_lower_ = np.r_[np.zeros(k), np.ones(k)], np.zeros(2 * k)
+    lp.col_upper_ = np.r_[np.full(k, min(max_weight, infinity)), np.full(k, infinity)]
+    lp.row_lower_, lp.row_upper_ = np.array(lower), np.array(upper)
+    lp.a_matrix_.format_ = highspy.MatrixFormat.kRowwise
+    lp.a_matrix_.start_, lp.a_matrix_.index_, lp.a_matrix_.value_ = np.array(start), np.array(index), np.array(value, dtype=float)
+    if integer:
+        lp.integrality_ = [highspy.HighsVarType.kInteger] * (2 * k)
+    solver = highspy.Highs()
+    solver.setOptionValue("output_flag", False)
+    solver.setOptionValue("threads", 1)
+    solver.setOptionValue("time_limit", max(0.01, time_limit))
+    solver.passModel(lp)
+    solver.run()
+    if solver.getModelStatus() != highspy.HighsModelStatus.kOptimal:
+        return None
+    solution = np.maximum(0, np.array(solver.getSolution().col_value))
+    if integer:
+        solution = np.rint(solution)
+    weights, slacks = solution[:k], solution[k:]
+    excess = scaling * np.abs(flow - paths @ weights) - paths @ slacks
+    if (excess > (1e-9 if integer else 1e-6) * np.maximum(1, flow)).any():
+        return None
+    return slacks.sum().item(), weights, slacks
+
+
+def search(model, time_limit: float, start: list) -> tuple:
+    """
+    The heuristic, for `time_limit` seconds. `start`: at most k paths (lists of nodes of `model.G` without its source and sink) that cover all edges of
+    positive flow. Returns `(value, paths, weights, slacks)` with k paths, or `None`.
+    """
+    end = time.perf_counter() + time_limit
+    G, k, integer = model.G, model.k, model.weight_type == int
+    terms = {e: (G.edges[e][model.flow_attr], 1) for e in G.edges if e not in model.edges_to_ignore}
+    max_weight = model.path_weights_ub
+    ls = losslocalsearch.LossLocalSearch(G, G.source, G.sink, terms, max_weight=max_weight, integer=integer)
+    ls.flow, ls.factor = ls.flow.astype(np.float64), ls.factor.astype(np.float64)
+    counted = np.array([e in terms for e in ls.edges])
+    scaling = np.array([model.edge_error_scaling.get(e, 1) if e in terms else 0 for e in ls.edges], dtype=np.float64)
+    must, flow = counted & (ls.flow * scaling > 0), ls.flow[counted]
+    ls.factor = scaling.copy()
+    best, best_start, rounds = None, None, 0
+
+    def evaluate(paths):
+        """The slacks of the linear program for the paths (lists of nodes with source and sink); a better solution is stored."""
+        nonlocal best
+        on = np.zeros((len(ls.edges), len(paths)), dtype=bool)
+        for i, path in enumerate(paths):
+            on[[ls.position[e] for e in zip(path, path[1:])], i] = True
+        uncovered = must & ~on.any(axis=1)
+        if uncovered.any():
+            return uncovered, None
+        # (a time limit for the integer program only; at least a little time, so that the start is always evaluated)
+        result = best_weights_and_slacks(on[counted], flow, scaling[counted], False, max_weight)
+        if result is None:
+            return uncovered, None
+        slack = on @ result[2]
+        tight = counted & (slack > 1e-6) & (scaling * np.abs(ls.flow - on @ result[1]) > slack - 1e-6)
+        if best is None or (np.ceil(result[0] - 1e-6) if integer else result[0]) < best[0] - 1e-9 * max(1, best[0]):
+            if integer:
+                result = best_weights_and_slacks(on[counted], flow, scaling[counted], True, max_weight, max(0.1, end - time.perf_counter()))
+            if result is not None and (best is None or result[0] < best[0]):
+                best = (result[0], [path[1:-1] for path in paths], *(x.tolist() for x in result[1:]))
+        return uncovered, tight
+
+    paths = [[G.source, *path, G.sink] for path in start]
+    evaluate(paths + [paths[0]] * (k - len(paths)))
+    current = None
+    while time.perf_counter() < end:
+        _, paths, weights = ls.run(k, min(STEP, max(1e-3, end - time.perf_counter())), current)
+        current, rounds = (paths, weights), rounds + 1
+        uncovered, tight = evaluate(paths)
+        if tight is None:
+            ls.factor[uncovered] *= FACTOR_UNCOVERED
+        elif tight.any():
+            ls.factor[tight] *= FACTOR_TIGHT
+        ls.factor /= max(1e-300, ls.factor[counted].mean())
+        if best is not None and best[0] <= 1e-9:
+            break
+    if best is None:
+        return None
+    number = int if integer else float
+    model.solve_statistics["slack_local_search"]["rounds"] = rounds
+    return number(best[0]), best[1], [number(w) for w in best[2]], [number(s) for s in best[3]]
+
+
+def init_options(model):
+    """Reads the options and decides whether the search applies (`solve_statistics["slack_local_search_decision"]`)."""
+    from flowpaths.utils import optimizationmode
+    options = model.optimization_options
+    on = options.get("optimize_with_slack_local_search", None)
+    if on is not None and not isinstance(on, bool):
+        utils.logger.error(f"{__name__}: optimize_with_slack_local_search must be None, True or False, not {on!r}")
+        raise ValueError(f"optimize_with_slack_local_search must be None, True or False, not {on!r}")
+    for key in ("slack_local_search_start_time", "slack_local_search_time_limit"):
+        value = options.get(key, getattr(type(model), key))
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+            utils.logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
+            raise ValueError(f"{key} must be a non-negative number, not {value!r}")
+        setattr(model, key, value)
+    if on is None:
+        on = optimizationmode.effective_mode(options, model.solver_options) == "extended"
+    if not on:
+        reason = "off"
+    elif model.solution_weights_superset is not None or len(model._input_subpath_constraints()) > 0 or model.external_safe_paths:
+        reason = "off: given weights, subpath constraints or external safe paths"
+    elif len(model.additional_edges) > 0 or len(model.path_length_factors) > 0:
+        reason = "off: additional edges or path length factors"
+    elif options.get("objective_cutoff") is not None or model.solver_options.get("objective_cutoff") is not None:
+        reason = "off: an objective cutoff is given"
+    else:
+        reason = "on"
+    model.solve_statistics["slack_local_search_decision"] = reason
+    model._slack_local_search_is_on = reason == "on"
+
+
+def solve(model, solve_model) -> bool:
+    """Solves `model` with the search, see the module documentation. `solve_model()` solves it with its solver."""
+    from flowpaths.utils import cpsatbackend, warmstart
+    model._slack_local_search_is_on = False  # (once)
+    start_time = time.perf_counter()
+    time_limit = float(model.solver.time_limit)
+    phase = model.solve_statistics["slack_local_search"] = {}
+    model.solver.set_time_limit(max(1e-3, min(model.slack_local_search_start_time, 0.1 * time_limit)))
+    solved = solve_model()
+    phase["first_solve_time"] = time.perf_counter() - start_time
+    remaining = time_limit - phase["first_solve_time"]
+    if solved or model.solver.get_model_status() != "kTimeLimit" or remaining <= 0.1:
+        model.solver.set_time_limit(time_limit)
+        return solved
+    known = None
+    try:
+        phase["incumbent_objective"] = model.get_incumbent_objective_value() if model.has_incumbent_solution() else None
+        if model.has_incumbent_solution():
+            start = [path for path in model.get_incumbent_solution_paths() if len(path) > 0]
+        else:
+            ignored = model.edges_to_ignore | model.G.get_zero_flow_edges(model.flow_attr)
+            start = model.G.get_min_edge_cover_paths(edges_to_ignore=list(ignored)) or []
+        if 0 < len(start) <= model.k:
+            known = search(model, min(model.slack_local_search_time_limit, 0.1 * remaining), start)
+    except Exception as e:  # a heuristic only
+        utils.logger.warning(f"{__name__}: the search failed: {e}")
+        phase["error"] = f"{type(e).__name__}: {e}"
+    phase["search_time"] = time.perf_counter() - start_time - phase["first_solve_time"]
+    phase["search_objective"] = None if known is None else known[0]
+    refute = known is not None and model.weight_type == int
+    if known is not None:
+        if refute and known[0] == 0:
+            return _install(model, known, None)
+        if refute:
+            cutoff = known[0] - 0.5
+        else:  # (a solution on the grid of CP-SAT may be slightly worse, see objective_error_limit)
+            cutoff = known[0] + 1e-5 * max(1, known[0]) + 2 * cpsatbackend.real_step(model.solver_options) * model.k
+        if model.solver.external_solver == "gurobi":
+            model.solver.solver.reset()  # (its incumbent may be worse than the cutoff)
+        model.solver.set_objective_cutoff(cutoff)
+        if not refute:
+            phase["start_set"] = warmstart.set_mip_start_from_smaller_solution(model, known[1], known[2])
+    phase["refutation"] = refute
+    model.solver.set_time_limit(max(1e-3, time_limit - (time.perf_counter() - start_time)))
+    solved = solve_model()
+    model.solve_statistics["optimizations_applied"].add("optimize_with_slack_local_search")
+    if known is not None and not solved:
+        status = model.solver.get_model_status()
+        if refute and status == "kInfeasible":
+            solved = _install(model, known, None)
+        elif status != "kInfeasible" and not model.has_incumbent_solution():
+            _install(model, known, status)
+    phase["total_time"] = time.perf_counter() - start_time
+    return solved
+
+
+def _install(model, known: tuple, status: str) -> bool:
+    """`known` becomes the solution of the model, if it is optimal (`status` is `None`), or its incumbent, if the solver stopped with `status`."""
+    from flowpaths.utils import exactflow, warmstart
+    value, paths, weights, slacks = known
+    edges_of_paths = warmstart._start_paths_edges(model, paths)
+    model._solution = None
+    model._install_exact_flow_certificate(paths, weights, {})
+    model.path_slacks_vars = dict(enumerate(slacks))
+    exactflow.install_solver(model, value)
+    model._is_solved = status is None
+    if status is not None:
+        model.external_solution_paths = None
+        model.solver = exactflow.StoppedSolver(model.solver, status)
+        model._model_edge_vars = {(u, v, i): 0 for (u, v) in model.G_model.edges() for i in range(model.k)}
+        for i, edges in enumerate(edges_of_paths):
+            model._model_edge_vars.update({(u, v, i): 1 for (u, v) in edges})
+        model._store_incumbent_solution()
+    model.solve_statistics["slack_local_search"]["known_solution_proven_optimal"] = status is None
+    model.solve_statistics[f"milp_solver_status_for_num_paths_{model.k}"] = "kOptimal" if status is None else status
+    return model._is_solved

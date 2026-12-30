@@ -148,6 +148,10 @@ OPTIMIZATION_OPTIONS = {
     "loss_local_search_start_time",
     "loss_local_search_time_limit",
     "loss_local_search_refutation",
+    # kMinPathError: upper bound from a local search (flowpaths/utils/slacksearch.py)
+    "optimize_with_slack_local_search",
+    "slack_local_search_start_time",
+    "slack_local_search_time_limit",
     # kLeastSquares on DAGs: upper bound from SparseFlowDecomp (flowpaths/utils/sparseupperbound.py)
     "optimize_with_sparse_upper_bound",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)

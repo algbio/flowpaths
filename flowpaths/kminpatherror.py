@@ -11,6 +11,7 @@ from flowpaths.utils import contraction
 from flowpaths.utils import exactflow
 from flowpaths.utils import cpsatbackend
 from flowpaths.utils import optimizationmode
+from flowpaths.utils import slacksearch
 from flowpaths.utils import solverchoice
 import copy
 
@@ -35,6 +36,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # flowpaths/utils/pathcounts.py). None: with these solvers (no gain with Gurobi on held-out instances)
     path_count_bounds_default_solvers = ("highs",)
     path_count_bounds_time_limit = 1.0
+    # The option optimize_with_slack_local_search (see flowpaths/utils/slacksearch.py): the seconds of the first solve and of the search (each
+    # at most 10% of the time limit)
+    slack_local_search_start_time = 1.0
+    slack_local_search_time_limit = 0.5
 
     def __init__(
         self,
@@ -413,6 +418,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             solve_statistics=self.solve_statistics,
         )
 
+        slacksearch.init_options(self)
+
         # Zero-error certificate on exact flows (see utils/exactflow.py): if found, the model is solved without an (M)ILP
         exactflow.init_options(self, self.optimization_options)
         if exactflow.try_certificate(self):
@@ -767,6 +774,15 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             ) <= self.original_k,
             name="max_paths_original_k_paths",
         )
+
+    def solve(self) -> bool:
+        """
+        Solves the model (see `AbstractPathModelDAG.solve()`). With the option `optimize_with_slack_local_search`, a search for a good solution
+        interrupts the solver after a short time, and the solver then only looks for better ones (see `flowpaths/utils/slacksearch.py`).
+        """
+        if self._slack_local_search_is_on and self.external_solution_paths is None:
+            return slacksearch.solve(self, super().solve)
+        return super().solve()
 
     def _encode_objective(self):
 
