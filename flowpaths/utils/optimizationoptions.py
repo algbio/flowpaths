@@ -147,6 +147,7 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_loss_local_search",
     "loss_local_search_start_time",
     "loss_local_search_time_limit",
+    "loss_local_search_cutoff",
     # kLeastSquares on DAGs: upper bound from SparseFlowDecomp (flowpaths/utils/sparseupperbound.py)
     "optimize_with_sparse_upper_bound",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
