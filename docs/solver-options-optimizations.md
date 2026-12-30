@@ -717,6 +717,27 @@ instances and on those that take at least 1 s with one of the two versions):
 All optimal objective values agree. In graphs with cycles the heuristic bound U is often far above the optimum, and the gain
 is smaller; in `kLeastAbsErrorsCycles` with Gurobi it is within the noise.
 
+### 2.5k Local search for the upper bound (kLeastAbsErrors)
+
+Read by `kLeastAbsErrors` (`flowpaths/utils/losslocalsearch.py`). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
+and paths the flow trust (Section 2.5j) proves to be in every optimal solution. The model is first solved for a short time. If this
+does not finish, a local search improves the best known solution, and the model is rebuilt with it, as U and as a start for the solver.
+
+One move of the search takes one path out, and puts in the best path with the best weight for the flow that the other paths do not explain.
+This pair is found exactly: the best weight is one of the values of this remaining flow, and for a given weight the best path is
+a shortest path in the graph. If no single path can be improved, two or three paths are taken out, and put back one by one, first with random weights.
+The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
+optimum.
+
+- `"optimize_with_loss_local_search"` (default `False`). It is not used with subpath constraints, additional edges, `cover_every_edge`, external safe
+  paths or given weights. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
+- `"loss_local_search_start_time"` (default `1.0`, seconds): the time of the first solve.
+- `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
+
+Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["loss_local_search_decision"]`, the outcome in
+`solve_statistics["loss_local_search"]`: among others, the objective values before and after the search (`"search_start_objective"`,
+`"search_objective"`) and its time.
+
 ### 2.6 Internal keys
 
 The models also pass the following keys to their parent classes, or to the models they solve internally: `"trusted_edges_for_safety"`, `"external_safe_paths"`, `"external_solution_paths"`, `"allow_empty_paths"`, `"allow_empty_walks"`, `"given_weights"`, `"lowerbound_k"`, `"path_cover_mip_start_paths"`, `"no_solution_with_fewer_paths"` (set by the searches over k of `MinFlowDecomp`, `MinInexactFlowDecomp` and `MinFlowDecompCycles`, see Section 2.1b), `"objective_upper_bound_source"`, `"objective_cutoff"` (set by NumPathsOptimization; passed to the solver of the models with `supports_objective_cutoff`) `"objective_upper_bound_solution"` (the incumbent passed by the deferral of Section 2.5g) and `"sparse_upper_bound_solution"` (the solution of Section 2.5i, passed to the model rebuilt by that deferral). You need them only when implementing your own models on top of [AbstractPathModelDAG](abstract-path-model.md) or [AbstractWalkModelDiGraph](abstract-walk-model.md); see their documentation.

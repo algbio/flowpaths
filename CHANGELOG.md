@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1 (unreleased)
+
+### New optimizations
+- `kLeastAbsErrors`: the option `optimize_with_loss_local_search` (off by default): if the model is not solved within one second, a local search finds a better
+  solution, and the model is rebuilt with it. See [the local search](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors).
+
 ## 0.6.0 (2026-12-29)
 
 ### Changes in behaviour
