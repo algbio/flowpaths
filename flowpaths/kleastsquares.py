@@ -36,6 +36,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
     supports_loss_local_search = True
     loss_local_search_squared = True
+    loss_local_search_start_time = 2.0  # (with 1 s, the instances that HiGHS solves in 1-3 s became slower)
     optimize_with_loss_local_search = True
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
     # (see _init_sparse_upper_bound()). None (default): all uses with HiGHS; with the other solvers only the use
