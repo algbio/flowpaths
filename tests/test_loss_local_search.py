@@ -135,6 +135,29 @@ def test_target_and_max_weight():
     assert search.kicks == 0 and max(weights) <= 4
 
 
+@pytest.mark.parametrize("real", [False, True])
+@pytest.mark.parametrize("max_weight", [float("inf"), 12])
+@pytest.mark.parametrize("seed", range(8))
+def test_best_weights_for_squares(seed, max_weight, real):
+    """All weights together: consistent residual, never worse, and optimal for real weights if no weight is at a bound."""
+    G = random_dag(seed, n=9, real=real)
+    terms = {e: (G.edges[e]["flow"], 1 + (i + seed) % 3) for i, e in enumerate(G.edges)}
+    search = losslocalsearch.LossLocalSearch(G, 0, 8, terms, max_weight=max_weight, integer=not real, squared=True)
+    rng = random.Random(seed)
+    paths = rng.sample(list(nx.all_simple_paths(G, 0, 8)), 4)
+    paths.append(paths[0])  # (a singular system)
+    solution = [(rng.randint(0, 9), [search.position[e] for e in zip(p, p[1:])]) for p in paths]
+    residual = search._residual(solution)
+    before = search.cost(residual)
+    change = search._refit(solution, residual)
+    assert change <= 0 and search.cost(residual) == pytest.approx(before + change)
+    assert residual == pytest.approx(search._residual(solution))
+    assert all(0 <= w <= max_weight for w, _ in solution)
+    if real and all(1e-6 < w < max_weight - 1e-6 for w, _ in solution):
+        for _, path in solution:  # (the gradient)
+            assert (search.factor[path] * residual[path]).sum() == pytest.approx(0, abs=1e-6)
+
+
 def test_no_overflow_of_the_squares():
     G = random_dag(1, n=12)
     terms = {e: (G.edges[e]["flow"] * 10 ** 9, 1) for e in G.edges}

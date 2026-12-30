@@ -22,7 +22,8 @@ Then the moves are repeated; the new solution is kept if it is not worse (and ra
 
 **Squares** (`squared=True`). The same moves, with $c_e((r_e - w)^2 - r_e^2)$. For a fixed path the best $w$ is now the weighted mean of the $r_e$, which need not be
 one of them. So after trying the values $r_e$, the weight is replaced by this mean, and the path by the best one for the new weight, as long as this is better. The best
-transfer is a weighted mean, too.
+transfer is a weighted mean, too. After every new path, the weights of all paths are replaced by the best ones for these paths (a linear system): one
+weight at a time, this takes many small steps.
 """
 
 import random
@@ -108,6 +109,36 @@ class LossLocalSearch:
         total = factors.sum().item()
         mean = (values * factors).sum().item() / total if total > 0 else 0
         return round(mean) if self.integer else mean
+
+    def _refit(self, solution, residual) -> float:
+        """Squares: changes all weights together, to the best ones for the paths (rounded, for integer weights) if this is better. Returns the change."""
+        weights = np.array([weight for weight, _ in solution], dtype=np.float64)
+        paths = np.zeros((len(solution), len(self.edges)))
+        for i, (_, path) in enumerate(solution):
+            paths[i, path] = 1
+        scaled = paths * self.factor
+        matrix, gradient = scaled @ paths.T, scaled @ residual
+        change, free = np.zeros(len(solution)), np.ones(len(solution), dtype=bool)
+        while free.any():  # (a path whose weight would become negative gets the weight 0, and is not changed any more)
+            step = np.zeros(len(solution))
+            step[free] = np.linalg.lstsq(matrix[np.ix_(free, free)], (gradient - matrix @ change)[free], rcond=None)[0]
+            new = weights + change + step
+            negative = free & (new < 0)
+            if not negative.any():
+                change += step
+                break
+            change[negative] = -weights[negative]
+            free &= ~negative
+        new = np.minimum(weights + change, self.max_weight)
+        delta = ((np.rint(new) if self.integer else new) - weights).astype(residual.dtype)
+        new_residual = residual - (delta @ paths.astype(residual.dtype))
+        change = self.cost(new_residual) - self.cost(residual)
+        if change >= 0:
+            return 0
+        residual[:] = new_residual
+        for i, d in enumerate(delta.tolist()):
+            solution[i] = (solution[i][0] + d, solution[i][1])
+        return change
 
     def _insert(self, solution, i, residual, weights=None) -> float:
         """Path `i` becomes the best one for the residual (weight 0 if none is better than nothing), which is updated. Returns the change."""
@@ -226,6 +257,8 @@ class LossLocalSearch:
             new_cost = self.cost(without) + self._insert(solution, i, without)
             if new_cost < cost - 1e-9 * max(1, abs(cost)):
                 residual, cost = without, new_cost
+                if self.squared:
+                    cost += self._refit(solution, residual)
                 self.random.shuffle(todo)
                 position = 0
             else:
