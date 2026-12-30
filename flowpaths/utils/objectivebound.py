@@ -1722,6 +1722,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
     # The search starts after a first solve of at most this many seconds, and takes at most this many seconds (each at
     # most 10% of the time limit)
     loss_local_search_start_time = 1.0
+    loss_local_search_start_time_by_solver = {}  # (other values for some solvers)
     loss_local_search_time_limit = 2.0
 
     def _init_loss_local_search(self):
@@ -1736,7 +1737,9 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         if not isinstance(on, bool):
             logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
             raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
-        self.loss_local_search_start_time = self.optimization_options.get("loss_local_search_start_time", type(self).loss_local_search_start_time)
+        solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
+        self.loss_local_search_start_time = self.optimization_options.get(
+            "loss_local_search_start_time", type(self).loss_local_search_start_time_by_solver.get(solver, type(self).loss_local_search_start_time))
         self.loss_local_search_time_limit = self.optimization_options.get("loss_local_search_time_limit", type(self).loss_local_search_time_limit)
         for key in ("loss_local_search_start_time", "loss_local_search_time_limit"):
             value = getattr(self, key)

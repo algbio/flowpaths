@@ -6,7 +6,7 @@
 Both are in the mode `"extended"`, so they are on by default with HiGHS, and with CP-SAT and Gurobi only with `optimization_options={"mode": "extended"}` or
 if the option is given. Both are exact.
 
-- `kLeastAbsErrors` and `kLeastSquares`: a local search finds a better solution if the model is not solved within one or two seconds, and the model is rebuilt with it
+- `kLeastAbsErrors` and `kLeastSquares`: a local search finds a better solution if the model is not solved within a few seconds, and the model is rebuilt with it
   (`optimize_with_loss_local_search`). With it, the given-weights safety is off unless it is asked for. See
   [the local search](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
 - `MinFlowDecomp`: equal-flow splits (`optimize_with_equal_flow_splits`), for hard instances with integer weights: nodes whose entering and leaving

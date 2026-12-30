@@ -235,6 +235,20 @@ def test_modes(cls):
             assert m.solve_statistics["given_weights_safety"].startswith("off: with the local search" if expected else "on")
 
 
+@pytest.mark.parametrize("cls, solver, expected", [
+    (fp.kLeastAbsErrors, "cpsat", 1), (fp.kLeastAbsErrors, "highs", 1), (fp.kLeastSquares, "cpsat", 2), (fp.kLeastSquares, "highs", 5),
+    (fp.kLeastAbsErrors, "auto", 1), (fp.kLeastSquares, "auto", 5), (fp.kLeastSquares, None, 5)])
+def test_start_time(cls, solver, expected):
+    G = nx.relabel_nodes(random_dag(103, n=14, num_paths=8, noise=6), str)
+    options = {} if solver is None else {"external_solver": solver}
+    m = cls(G, "flow", k=5, weight_type=int, solver_options=options)  # (kLeastSquares: "auto" is HiGHS unless exact=True)
+    assert m.loss_local_search_start_time == expected
+    m = cls(G, "flow", k=5, weight_type=float)  # (HiGHS)
+    assert m.loss_local_search_start_time == (5 if cls is fp.kLeastSquares else 1)
+    m = cls(G, "flow", k=5, weight_type=int, solver_options=options, optimization_options={"loss_local_search_start_time": 3})
+    assert m.loss_local_search_start_time == 3
+
+
 def test_given_weights_safety_on_request():
     G, m = rebuilt_model(optimize_with_given_weights_safety=True, given_weights_safety_min_size=0)
     assert m.solve_statistics["given_weights_safety"].startswith("on")

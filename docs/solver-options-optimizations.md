@@ -736,7 +736,7 @@ optimum.
 
 - `"optimize_with_loss_local_search"` (default `None`: on in the mode `"extended"`, Section 2.0, thus with HiGHS; off in the mode `"auto"` with CP-SAT and Gurobi). It is not used with subpath constraints, additional edges, `cover_every_edge`, external safe
   paths or given weights. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
-- `"loss_local_search_start_time"` (default `1.0` in `kLeastAbsErrors`, `2.0` in `kLeastSquares`, seconds): the time of the first solve.
+- `"loss_local_search_start_time"` (default `1.0` in `kLeastAbsErrors`; in `kLeastSquares` `2.0`, and `5.0` with HiGHS; seconds): the time of the first solve.
 - `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
 
 Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["loss_local_search_decision"]`, the outcome in
