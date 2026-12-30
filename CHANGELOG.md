@@ -2,18 +2,7 @@
 
 ## 0.6.1 (unreleased)
 
-### New optimizations
-Both are in the mode `"extended"`, so they are on by default with HiGHS, and with CP-SAT and Gurobi only with `optimization_options={"mode": "extended"}` or
-if the option is given. Both are exact.
-
-- `kLeastAbsErrors` and `kLeastSquares`: a local search finds a better solution if the model is not solved within a few seconds, and the model is rebuilt with it
-  (`optimize_with_loss_local_search`). With it, the given-weights safety is off unless it is asked for. See
-  [the local search](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
-- `MinFlowDecomp`: equal-flow splits (`optimize_with_equal_flow_splits`), for hard instances with integer weights: nodes whose entering and leaving
-  edges have equal flow values are split, and the smaller graph is tried first. See
-  [the options](docs/solver-options-optimizations.md#22-minimum-flow-decomposition-on-dags).
-
-## 0.6.0 (2026-12-29)
+Replaces 0.6.0 (2026-12-29), which had everything below except the local search and the equal-flow splits.
 
 ### Changes in behaviour
 - **The solver is chosen automatically (`"external_solver": "auto"`, the new default): CP-SAT (OR-Tools) for integer weights in
@@ -26,7 +15,7 @@ if the option is given. Both are exact.
   There are no steps with HiGHS or Gurobi.
 - **The optimizations have two modes: `optimization_options={"mode": "auto"}` (the default) and `"extended"`.** With CP-SAT and Gurobi, `"auto"` is a
   small set of optimizations, and `"extended"` adds the others. This concerns mainly `MinFlowDecomp`; with HiGHS both modes are
-  the same, and nothing changes. **With Gurobi, pass `{"mode": "extended"}` for the optimizations of version 0.5.0; this is much faster for hard
+  the same. **With Gurobi, pass `{"mode": "extended"}` for the optimizations of version 0.5.0; this is much faster for hard
   instances of `MinFlowDecomp`.** The optimal values are the same. See
   [the modes](docs/solver-options-optimizations.md#20-the-modes-auto-and-extended).
 
@@ -39,6 +28,13 @@ if the option is given. Both are exact.
 - `SolverWrapper.get_objective_bound()`: the bound on the optimum proven by the last solve, for every solver.
 
 ### New optimizations
+- In the mode `"extended"` (thus on by default with HiGHS), for hard instances; both are exact:
+  - `kLeastAbsErrors` and `kLeastSquares`: a local search finds a better solution if the model is not solved within a few seconds, and the model is rebuilt with it
+    (`optimize_with_loss_local_search`). With it, the given-weights safety is off unless it is asked for. See
+    [the local search](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
+  - `MinFlowDecomp`: equal-flow splits (`optimize_with_equal_flow_splits`), for hard instances with integer weights: nodes whose entering and leaving
+    edges have equal flow values are split, and the smaller graph is tried first. See
+    [the options](docs/solver-options-optimizations.md#22-minimum-flow-decomposition-on-dags).
 - The order rules on the path weights (`optimize_with_weight_order_rules`) are also on by default with CP-SAT, for the models on DAGs: 1.1x
   faster on 108 hard minimum flow decompositions, 1.2x on 50 with subpath constraints.
 
