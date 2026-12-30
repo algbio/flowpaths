@@ -178,8 +178,10 @@ def test_gates():
     assert decision(weight_type=float) == "off: weight_type is not int"
     assert decision(weight_type=int, subpath_constraints=[[first]]) == "off: subpath constraints"
     assert decision(weight_type=int, elements_to_ignore=[first]) == "off: ignored edges"
-    for option in (False, None):  # off by default
-        assert decision(weight_type=int, options={"optimize_with_equal_flow_splits": option}).endswith("= False")
+    for solver, mode, option, on in [("cpsat", "auto", None, False), ("cpsat", "extended", None, True), ("highs", "auto", None, True),
+                                     ("highs", "auto", False, False), ("cpsat", "auto", True, True)]:
+        result = decision(weight_type=int, options={"mode": mode, "optimize_with_equal_flow_splits": option}, solver_options={"external_solver": solver})
+        assert result == ("on" if on else "off: optimize_with_equal_flow_splits = False")
     with pytest.raises(ValueError):
         decision(weight_type=int, options={"optimize_with_equal_flow_splits": "yes"})
     for rules in ("pairs", ["all"]):

@@ -144,8 +144,8 @@ Both modes are exact and give the same optimal objective value. An option that y
 
 | Model | Only in the mode `"extended"` (with CP-SAT and Gurobi) |
 |---|---|
-| `MinFlowDecomp` | the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
-| `kLeastAbsErrors` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
+| `MinFlowDecomp` | the equal-flow splits: `"optimize_with_equal_flow_splits"`; the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
+| `kLeastAbsErrors` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
 | `kLeastSquares` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_given_weights_safety"` |
 | `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
 | `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
@@ -257,7 +257,7 @@ The following options are read by `kFlowDecomp` (and thus also apply to `MinFlow
 | `"affine_max_paths"` | `128` | Largest number of routes of the positive support for `"optimize_with_affine_decomposition"`. |
 | `"affine_max_edges"`, `"affine_max_dimension"` | `256`, `8` | Size gate of the default (`None`) `"optimize_with_affine_decomposition"`. |
 | `"affine_time_limit"` | `2.0` | Time limit (seconds) of `"optimize_with_affine_decomposition"`, within half of the remaining time. |
-| `"optimize_with_equal_flow_splits"` | `False` | *Equal-flow splits* (`flowpaths/utils/equalflowsplits.py`), for hard instances with integer weights. If a set of edges entering a node and a set of edges leaving it have the same total flow, then the paths through the first set very probably continue through the second (the equations of Shao and Kingsford 2019; Scallop 2017). If the model at k is not solved after `"equal_flow_splits_start_time"` seconds, the nodes are split accordingly, and the model is solved on this smaller graph, for at most half of the remaining time per rule of `"equal_flow_splits_rules"`; then the original graph gets the rest of the time. *Exact*: a decomposition of the split graph into k paths is one of the original graph, and k &minus; 1 paths were excluded on the original graph; if the split graph has no solution, nothing is concluded. Applied only without subpath constraints and ignored edges, to a conserved flow with integer values. On 241 hard graphs (CP-SAT, 1 thread, 120 s) it solved 178 instead of 162 (1.5&times; faster), but some graphs get slower, so it is off by default. |
+| `"optimize_with_equal_flow_splits"` | `None` (automatic, only in the mode `"extended"`) | *Equal-flow splits* (`flowpaths/utils/equalflowsplits.py`), for hard instances with integer weights. If a set of edges entering a node and a set of edges leaving it have the same total flow, then the paths through the first set very probably continue through the second (the equations of Shao and Kingsford 2019; Scallop 2017). If the model at k is not solved after `"equal_flow_splits_start_time"` seconds, the nodes are split accordingly, and the model is solved on this smaller graph, for at most half of the remaining time per rule of `"equal_flow_splits_rules"`; then the original graph gets the rest of the time. *Exact*: a decomposition of the split graph into k paths is one of the original graph, and k &minus; 1 paths were excluded on the original graph; if the split graph has no solution, nothing is concluded. Applied only without subpath constraints and ignored edges, to a conserved flow with integer values. On 241 hard graphs (CP-SAT, 1 thread, 120 s), added to the mode `"auto"`, it solved 178 instead of 162 (1.5&times; faster); easier graphs can get slower. |
 | `"equal_flow_splits_start_time"` | `1.0` | Time (seconds) that the model on the original graph gets first. |
 | `"equal_flow_splits_rules"` | `("blocks", "pairs")` | The split graphs, in this order. `"blocks"`: all splits; `"pairs"`: only one entering and one leaving edge with the same flow value (fewer splits, but rarely wrong). |
 | `"use_split_cut_scan_lowerbound"` | `None` (automatic, only in the mode `"extended"`) | *Cut scan lower bound* (`flowpaths/utils/splitcutscan.py`, no ILP): the bound of `"use_mandatory_free_lowerbound"` at every one-crossing cut (also the narrower level cuts), not only a widest one; when a cut is saturated at the current bound (W = 2j, j ≤ `"split_cut_scan_max_extra"`, default 5), the empty-guard pairing test (`flowpaths/utils/splitpair.py`) may exclude it, raising the bound by one. `None`: applied on *hard* instances: integer weights, no subpath constraints, no ignored edges, width of the positive edges ≥ `"hard_mfd_min_width"` (10), greedy decomposition ≥ `"hard_mfd_min_gap"` (2) paths above L, at most `"hard_mfd_max_edges"` (1200) edges (on standard instances these stages cost about 3% of the time without gains); `True`: always (within its scope); `False`: never. Within `"split_cut_scan_time_limit"` (1 s) and 5% of the remaining time. Statistics: the decision in `hard_mfd["use_split_cut_scan_lowerbound"]`, `split_cut_scan_lowerbound`, `split_cut_scan_certificates`, `split_cut_scan_pair_exclusions`, `split_cut_scan_scope`, `split_cut_scan_seconds`. |
@@ -719,6 +719,33 @@ instances and on those that take at least 1 s with one of the two versions):
 
 All optimal objective values agree. In graphs with cycles the heuristic bound U is often far above the optimum, and the gain
 is smaller; in `kLeastAbsErrorsCycles` with Gurobi it is within the noise.
+
+### 2.5k Local search for the upper bound (kLeastAbsErrors)
+
+Read by `kLeastAbsErrors` (`flowpaths/utils/losslocalsearch.py`). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
+and paths the flow trust (Section 2.5j) proves to be in every optimal solution. The model is first solved for a short time. If this
+does not finish, a local search improves the best known solution, and the model is rebuilt with it, as U and as a start for the solver.
+
+One move of the search takes one path out, and puts in the best path with the best weight for the flow that the other paths do not explain.
+This pair is found exactly: the best weight is one of the values of this remaining flow, and for a given weight the best path is
+a shortest path in the graph. If no single path can be improved, two paths exchange the segments between two common nodes, or
+one gives weight to the other. If this does not help either, two or three paths are taken out, and put back one by one, first with random weights.
+The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
+optimum.
+
+- `"optimize_with_loss_local_search"` (default `None`: on in the mode `"extended"`, Section 2.0, thus with HiGHS; off in the mode `"auto"` with CP-SAT and Gurobi). It is not used with subpath constraints, additional edges, `cover_every_edge`, external safe
+  paths or given weights. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
+- `"loss_local_search_start_time"` (default `1.0`, seconds): the time of the first solve.
+- `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
+
+Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["loss_local_search_decision"]`, the outcome in
+`solve_statistics["loss_local_search"]`: among others, the objective values before and after the search (`"search_start_objective"`,
+`"search_objective"`) and its time.
+
+Held-out benchmark (the mode `"auto"` &rarr; with the local search added, CP-SAT, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s) it
+solved 42 instead of 38, 2.9&times; faster; on 509 mostly easy instances (60 s) 502 instead of 501, 1.05&times; faster (1.25&times; on those that take
+at least 1 s). With 4 threads, 502 in both cases (1.02&times;). With Gurobi (89 instances, 60 s) 86 in both cases, 1.2&times; faster; with
+HiGHS 84 instead of 79.
 
 ### 2.6 Internal keys
 

@@ -1,0 +1,260 @@
+"""
+A local search for a good solution of `kLeastAbsErrors` (option `optimize_with_loss_local_search`): it gives an **upper bound** U on the
+optimum, from which the flow trust (`flowpaths/utils/flowtrust.py`) derives the edges and paths of all optimal solutions. The closer U is to
+the optimum, the more variables are fixed, so the search saves much more time than it costs on hard instances. It never affects the
+correctness: the model evaluates the solution itself, and only uses its objective value as U, and the solution as a start for the solver.
+
+**Move.** Take out one of the $k$ paths. Let $r$ be the residual (the flow minus what the other paths explain). The best path $P$ with the
+best weight $w$ for this residual minimises $\\sum_{e \\in P} c_e(|r_e - w| - |r_e|)$. For a fixed $w$ this is a shortest path in the DAG. For a
+fixed $P$ the cost is convex and piecewise linear in $w$, with breakpoints at the values $r_e$. So **the best pair is found exactly** by one
+shortest path for every positive value of the residual (all of them at once, with numpy). The search repeats this for every path until no single
+path can be improved.
+
+**Moves of two paths.** If no single path can be improved, every pair of paths is tried:
+
+- *Weight transfer:* one path gets $\\delta$ more, the other one $\\delta$ less. The cost is again convex and piecewise linear in $\\delta$, so the best
+  $\\delta$ is a weighted median of the residuals.
+- *Segment exchange:* between two common nodes, the two paths exchange their subpaths, with the same weights. The change of the cost is a sum over
+  the edges between the two nodes, so the best two nodes are found by one pass over the common nodes.
+
+**Kick.** Two or three paths are taken out and put back one after the other, all but the last one with a random value of the residual as weight.
+Then the moves are repeated; the new solution is kept if it is not worse (and rarely if it is).
+"""
+
+import random
+import time
+
+import networkx as nx
+import numpy as np
+
+# At most this many weights are tried in one move (otherwise evenly spaced ones among the sorted values)
+MAX_WEIGHTS = 256
+# The search stops early (stagnation) after at least this many kicks per path, if the second half of all kicks gave no improvement
+STAGNATION_KICKS = 10
+
+
+class LossLocalSearch:
+    """
+    The search on the DAG `G` with one source and one sink. `terms[e] = (f, c)`: the edge `e` costs `c * |f - explained|` (the other edges cost
+    nothing); `max_weight`: the largest weight of a path; `integer`: whether the weights must be integers.
+    """
+
+    def __init__(self, G: nx.DiGraph, source, sink, terms: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0):
+        self.edges = list(G.edges)
+        self.position = {e: i for i, e in enumerate(self.edges)}
+        exact = all(float(x).is_integer() for f, c in terms.values() for x in (f, c))
+        dtype = np.int64 if exact else np.float64
+        self.flow = np.array([terms[e][0] if e in terms else 0 for e in self.edges], dtype=dtype)
+        self.factor = np.array([terms[e][1] if e in terms else 0 for e in self.edges], dtype=dtype)
+        self.max_weight = max_weight
+        self.integer = integer
+        self.random = random.Random(seed)
+        # Only the nodes on source-to-sink paths, in topological order
+        useful = (nx.descendants(G, source) | {source}) & (nx.ancestors(G, sink) | {sink})
+        order = [v for v in nx.topological_sort(G) if v in useful]
+        index = {v: i for i, v in enumerate(order)}
+        # For every node, the positions of its incoming edges, and the nodes where these start
+        self.incoming = [([self.position[u, v] for u in G.predecessors(v) if u in useful], [index[u] for u in G.predecessors(v) if u in useful])
+                         for v in order]
+        self.sink = index[sink]
+        self.head = [index.get(v, -1) for _, v in self.edges]
+        self.marked = np.zeros(len(self.edges), dtype=bool)
+        self.kicks = 0
+
+    def cost(self, residual) -> float:
+        return (self.factor * np.abs(residual)).sum().item()
+
+    def _weights(self, residual):
+        """The weights to try: the positive values of the residual on the edges that cost something."""
+        weights = residual[(residual > 0) & (self.factor > 0)]
+        if self.integer and weights.dtype != np.int64:
+            weights = np.concatenate([np.floor(weights), np.ceil(weights)])
+        weights = np.unique(weights)
+        weights = weights[(weights > 0) & (weights <= self.max_weight)]
+        if len(weights) > MAX_WEIGHTS:
+            weights = weights[np.linspace(0, len(weights) - 1, MAX_WEIGHTS).astype(int)]
+        return weights
+
+    def best_path(self, residual, weights):
+        """`(change of the cost, weight, positions of the edges)` of the best path with a weight in `weights`."""
+        change = self.factor[:, None] * (np.abs(residual[:, None] - weights[None, :]) - np.abs(residual)[:, None])
+        distance = np.zeros((len(self.incoming), len(weights)), dtype=change.dtype)  # (distance[v, j]: from the source to v, for weight j)
+        for v, (edges, nodes) in enumerate(self.incoming):
+            if len(edges) == 1:
+                np.add(distance[nodes[0]], change[edges[0]], out=distance[v])
+            elif len(edges) > 1:
+                (distance[nodes] + change[edges]).min(axis=0, out=distance[v])
+        j = int(distance[self.sink].argmin())
+        distance, change = distance[:, j].tolist(), change[:, j].tolist()
+        path = []
+        v = self.sink
+        while len(self.incoming[v][0]) > 0:
+            e, v = min(zip(*self.incoming[v]), key=lambda edge: distance[edge[1]] + change[edge[0]])
+            path.append(e)
+        return distance[self.sink], weights[j].item(), path[::-1]
+
+    def _insert(self, solution, i, residual, weights=None) -> float:
+        """Path `i` becomes the best one for the residual (weight 0 if none is better than nothing), which is updated. Returns the change."""
+        forced = weights is not None
+        weights = self._weights(residual) if weights is None else weights
+        if len(weights) == 0:
+            solution[i] = (0, solution[i][1])
+            return 0
+        change, weight, path = self.best_path(residual, weights)
+        if change >= 0 and not forced:
+            solution[i] = (0, path)
+            return 0
+        solution[i] = (weight, path)
+        residual[path] -= weight
+        return change
+
+    def _not_in(self, path, other):
+        """For every edge of `path` (an array), whether it is not in `other`."""
+        self.marked[other] = True
+        result = ~self.marked[path]
+        self.marked[other] = False
+        return result
+
+    def _transfer_weight(self, solution, i, j, residual) -> float:
+        """The best transfer of weight from path `j` to path `i` (or back). Returns the change of the cost."""
+        (weight_i, path_i), (weight_j, path_j) = solution[i], solution[j]
+        only_i, only_j = np.array(path_i), np.array(path_j)
+        only_i, only_j = only_i[self._not_in(only_i, only_j)], only_j[self._not_in(only_j, only_i)]
+        # delta more on only_i, delta less on only_j: the sum of factor * |value - delta|
+        values = np.concatenate([residual[only_i], -residual[only_j]])
+        factors = np.concatenate([self.factor[only_i], self.factor[only_j]])
+        order = values.argsort()
+        sums = factors[order].cumsum()
+        if len(sums) == 0 or sums[-1] == 0:
+            return 0
+        delta = values[order[np.searchsorted(sums, sums[-1] / 2)]].item()
+        if self.integer and not isinstance(delta, int):
+            delta = float(round(delta))
+        delta = max(-weight_i, weight_j - self.max_weight, min(weight_j, self.max_weight - weight_i, delta))
+        change = (factors * (np.abs(values - delta) - np.abs(values))).sum().item()
+        if change >= 0:
+            return 0
+        residual[only_i] -= delta
+        residual[only_j] += delta
+        solution[i], solution[j] = (weight_i + delta, path_i), (weight_j - delta, path_j)
+        return change
+
+    def _exchange_segment(self, solution, i, j, residual) -> float:
+        """The best exchange of the subpaths of the paths `i` and `j` between two common nodes. Returns the change of the cost."""
+        (weight_i, path_i), (weight_j, path_j) = solution[i], solution[j]
+        delta = weight_i - weight_j
+        if delta == 0:
+            return 0
+        after = {self.head[e]: p for p, e in enumerate(path_i, 1)}
+        common = [(0, 0)] + [(after[self.head[e]], p) for p, e in enumerate(path_j, 1) if self.head[e] in after]
+        # The change of the cost if the subpaths are exchanged from the source up to every common node
+        sums = []
+        edges_i, edges_j = np.array(path_i), np.array(path_j)
+        for path, other, d in ((edges_i, edges_j, delta), (edges_j, edges_i, -delta)):
+            values = residual[path]
+            sums.append([0] + (self.factor[path] * self._not_in(path, other) * (np.abs(values + d) - np.abs(values))).cumsum().tolist())
+        changes = [sums[0][p] + sums[1][q] for p, q in common]
+        best, start, end, highest = 0, 0, 0, 0
+        for c in range(1, len(common)):
+            if changes[c] - changes[highest] < best:
+                best, start, end = changes[c] - changes[highest], highest, c
+            if changes[c] > changes[highest]:
+                highest = c
+        if best >= 0:
+            return 0
+        (p, q), (p2, q2) = common[start], common[end]
+        new_i, new_j = path_i[:p] + path_j[q:q2] + path_i[p2:], path_j[:q] + path_i[p:p2] + path_j[q2:]
+        residual[path_i] += weight_i
+        residual[path_j] += weight_j
+        residual[new_i] -= weight_i
+        residual[new_j] -= weight_j
+        solution[i], solution[j] = (weight_i, new_i), (weight_j, new_j)
+        return best
+
+    def _descend(self, solution, residual, cost, end):
+        """The moves of one path and of two paths, until none of them improves the solution. Returns the residual and the cost."""
+        pairs = [(i, j) for i in range(len(solution)) for j in range(i)]
+        while True:
+            residual, cost = self._descend_one_path(solution, residual, cost, end)
+            before = cost
+            self.random.shuffle(pairs)
+            for i, j in pairs:
+                if time.perf_counter() >= end:
+                    break
+                cost += self._transfer_weight(solution, i, j, residual)
+                cost += self._exchange_segment(solution, i, j, residual)
+            if cost >= before - 1e-9 * max(1, abs(cost)) or time.perf_counter() >= end:
+                return residual, cost
+
+    def _descend_one_path(self, solution, residual, cost, end):
+        """Improves one path after the other, until no single path can be improved. Returns the residual and the cost."""
+        todo = list(range(len(solution)))
+        self.random.shuffle(todo)
+        position = 0
+        while position < len(todo) and time.perf_counter() < end:
+            i = todo[position]
+            old = solution[i]
+            without = residual.copy()
+            without[old[1]] += old[0]
+            new_cost = self.cost(without) + self._insert(solution, i, without)
+            if new_cost < cost - 1e-9 * max(1, abs(cost)):
+                residual, cost = without, new_cost
+                self.random.shuffle(todo)
+                position = 0
+            else:
+                solution[i] = old
+                position += 1
+        return residual, cost
+
+    def _residual(self, solution):
+        residual = self.flow.copy()
+        for weight, path in solution:
+            residual[path] -= weight
+        return residual
+
+    def run(self, k: int, time_limit: float, start: tuple = None, target: float = 0) -> tuple:
+        """
+        Searches for at most `time_limit` seconds, or until it stagnates, or until the cost is at most `target` (a lower bound). `start`: `(paths, weights)` of a
+        solution with at most `k` paths (lists of nodes from the source to the sink). Returns `(cost, paths, weights)`, with `k` paths.
+        """
+        end = time.perf_counter() + time_limit
+        any_path = self.best_path(self.flow, np.zeros(1, dtype=self.flow.dtype))[2]
+        solution = []
+        if start is not None:
+            if self.flow.dtype == np.int64 and not all(float(weight).is_integer() for weight in start[1]):
+                self.flow, self.factor = self.flow.astype(np.float64), self.factor.astype(np.float64)
+            number = int if self.flow.dtype == np.int64 else float
+            for path, weight in zip(*start):
+                solution.append((number(weight), [self.position[e] for e in zip(path, path[1:])]))
+        residual = self._residual(solution)
+        while len(solution) < k:
+            solution.append((0, any_path))
+            self._insert(solution, len(solution) - 1, residual)
+        residual, cost = self._descend(solution, residual, self.cost(residual), end)
+        best = (cost, list(solution))
+        current = (cost, solution, residual)
+        self.kicks = last_improvement = 0
+        while time.perf_counter() < end and self.kicks < max(STAGNATION_KICKS * k, 2 * last_improvement) and best[0] > target:
+            self.kicks += 1
+            solution, residual = list(current[1]), current[2].copy()
+            removed = self.random.sample(range(k), min(k, self.random.choice((2, 2, 3))))
+            for i in removed:
+                residual[solution[i][1]] += solution[i][0]
+            for i in removed[:-1]:
+                weights = self._weights(residual)
+                if len(weights) > 0:
+                    chosen = self.random.randrange(len(weights))
+                    self._insert(solution, i, residual, weights[chosen:chosen + 1])
+                else:
+                    solution[i] = (0, solution[i][1])
+            self._insert(solution, removed[-1], residual)
+            residual, cost = self._descend(solution, residual, self.cost(residual), end)
+            if cost < best[0]:
+                best = (cost, list(solution))
+                last_improvement = self.kicks
+            if cost <= current[0] or self.random.random() < 0.02:
+                current = (cost, solution, residual)
+            if self.kicks % 200 == 0:  # back to the best solution
+                current = (best[0], list(best[1]), self._residual(best[1]))
+        paths = [[self.edges[path[0]][0]] + [self.edges[e][1] for e in path] for _, path in best[1]]
+        return best[0], paths, [weight for weight, _ in best[1]]
