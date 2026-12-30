@@ -743,10 +743,15 @@ Both times are at most 10% of the solver time limit. The decision is in `solve_s
 `solve_statistics["loss_local_search"]`: among others, the objective values before and after the search (`"search_start_objective"`,
 `"search_objective"`) and its time.
 
-Held-out benchmark (the mode `"auto"` &rarr; with the local search added, CP-SAT, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s) it
+Held-out benchmark of `kLeastAbsErrors` (the mode `"auto"` &rarr; with the local search added, CP-SAT, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s) it
 solved 42 instead of 38, 2.9&times; faster; on 509 mostly easy instances (60 s) 502 instead of 501, 1.05&times; faster (1.25&times; on those that take
 at least 1 s). With 4 threads, 502 in both cases (1.02&times;). With Gurobi (89 instances, 60 s) 86 in both cases, 1.2&times; faster; with
 HiGHS 84 instead of 79.
+
+Held-out benchmark of `kLeastSquares` (the mode `"extended"` without &rarr; with the local search, 1 thread, integer weights): on 60 hard splice graphs
+(300 s), CP-SAT (`exact=True`) solved 40 instead of 24 (2.3&times; faster), Gurobi 37 instead of 32 (1.6&times;), and HiGHS 38 instead of 30 (1.7&times;). On 509 mostly easy
+instances (60 s), CP-SAT and Gurobi solved 501 instead of 498 (1.07&times; and 1.06&times;), and HiGHS 497 in both cases (1.02&times;); HiGHS with real weights 495
+instead of 493 (1.02&times;). The optimal values agree.
 
 ### 2.6 Internal keys
 
