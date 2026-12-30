@@ -7,7 +7,7 @@ correctness: the model evaluates the solution itself, and only uses its objectiv
 **Move.** Take out one of the $k$ paths. Let $r$ be the residual (the flow minus what the other paths explain). The best path $P$ with the
 best weight $w$ for this residual minimises $\\sum_{e \\in P} c_e(|r_e - w| - |r_e|)$. For a fixed $w$ this is a shortest path in the DAG. For a
 fixed $P$ the cost is convex and piecewise linear in $w$, with breakpoints at the values $r_e$. So **the best pair is found exactly** by one
-shortest path for every positive value of the residual (all of them at once, with numpy). The search repeats this for every path until no single
+shortest path for every positive value of the residual (all of them at once, with numpy; with more than `MAX_WEIGHTS` values, only some of them). The search repeats this for every path until no single
 path can be improved.
 
 **Moves of two paths.** If no single path can be improved, every pair of paths is tried:

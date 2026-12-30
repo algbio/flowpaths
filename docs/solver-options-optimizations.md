@@ -727,8 +727,8 @@ and paths the flow trust (Section 2.5j) proves to be in every optimal solution. 
 does not finish, a local search improves the best known solution, and the model is rebuilt with it, as U and as a start for the solver.
 
 One move of the search takes one path out, and puts in the best path with the best weight for the flow that the other paths do not explain.
-This pair is found exactly: the best weight is one of the values of this remaining flow, and for a given weight the best path is
-a shortest path in the graph. (For `kLeastSquares`, the best weight for a path is a weighted mean of these values. So the weight is replaced by
+For a given weight the best path is a shortest path in the graph, and for `kLeastAbsErrors` the best weight is one of the values of this
+remaining flow, so this pair is found exactly (if there are at most 256 such values; otherwise 256 of them are tried). (For `kLeastSquares`, the best weight for a path is a weighted mean of these values. So the weight is replaced by
 this mean, and the path by the best one for the new weight, as long as this is better.) If no single path can be improved, two paths exchange the segments between two common nodes, or
 one gives weight to the other. If this does not help either, two or three paths are taken out, and put back one by one, first with random weights.
 The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
@@ -738,6 +738,10 @@ optimum.
   paths or given weights. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
 - `"loss_local_search_start_time"` (default `1.0` in `kLeastAbsErrors`; in `kLeastSquares` `2.0`, and `5.0` with HiGHS; seconds): the time of the first solve.
 - `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
+- `"loss_local_search_refutation"` (default `None`: on with CP-SAT, and with Gurobi in `kLeastSquares`; only with integer weights, flow values and
+  scaling factors, and not in `kLeastSquares` with HiGHS): the rebuilt model only has the solutions of value at most U &minus; 1, where U is the value of the best
+  known solution. If it has none, the known solution is optimal. Otherwise the solver finds the best one. If the solver stops at its time limit without a
+  solution, the known one is the incumbent. This idea is known as destructive improvement (Klein and Scholl, 1999).
 
 Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["loss_local_search_decision"]`, the outcome in
 `solve_statistics["loss_local_search"]`: among others, the objective values before and after the search (`"search_start_objective"`,
@@ -747,6 +751,10 @@ Held-out benchmark of `kLeastAbsErrors` (the mode `"auto"` &rarr; with the local
 solved 42 instead of 38, 2.9&times; faster; on 509 mostly easy instances (60 s) 502 instead of 501, 1.05&times; faster (1.25&times; on those that take
 at least 1 s). With 4 threads, 502 in both cases (1.02&times;). With Gurobi (89 instances, 60 s) 86 in both cases, 1.2&times; faster; with
 HiGHS 84 instead of 79.
+
+Held-out benchmark of the refutation (the mode `"extended"` without &rarr; with it, 1 thread, integer weights; all optimal objective values agree): on 60 other
+hard splice graphs (300 s), `kLeastAbsErrors` with CP-SAT solved 50 instead of 47 (1.4&times; faster), `kLeastSquares` with CP-SAT 47 instead of 45 (1.4&times;) and with
+Gurobi 47 instead of 43 (1.55&times;). On 509 mostly easy instances (60 s): 505 instead of 503 (1.10&times;), 503 instead of 501 (1.02&times;) and 503 instead of 501 (1.07&times;).
 
 Held-out benchmark of `kLeastSquares` (the mode `"extended"` without &rarr; with the local search, 1 thread, integer weights): on 60 hard splice graphs
 (300 s), CP-SAT (`exact=True`) solved 40 instead of 24 (2.3&times; faster), Gurobi 37 instead of 32 (1.6&times;), and HiGHS 38 instead of 30 (1.7&times;). On 509 mostly easy
