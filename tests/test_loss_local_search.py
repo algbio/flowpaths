@@ -200,14 +200,16 @@ def test_statistics():
     assert "given_weights_safety_deferral" not in m.solve_statistics
 
 
-def test_modes():
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
+def test_modes(cls):
     """On by default in the mode "extended" (also the default of HiGHS), off in "auto"."""
     G = random_dag(103, n=14, num_paths=8, noise=6)
     for solver, mode, expected in [("cpsat", "auto", False), ("cpsat", "extended", True), ("highs", "auto", True)]:
-        m = model(G, 5, None, solver, {"mode": mode})
+        m = model(G, 5, None, solver, {"mode": mode}, cls=cls, weight_type=int)
         assert m.optimize_with_loss_local_search is expected
         assert (m.solve_statistics["loss_local_search_decision"] == "on") is expected
-        assert m.solve_statistics["given_weights_safety"].startswith("off: with the local search" if expected else "on")
+        if cls is fp.kLeastAbsErrors or solver == "highs":  # (CP-SAT has no given-weights safety for squares)
+            assert m.solve_statistics["given_weights_safety"].startswith("off: with the local search" if expected else "on")
 
 
 def test_given_weights_safety_on_request():

@@ -143,7 +143,7 @@ OPTIMIZATION_OPTIONS = {
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
     "given_weights_safety_deferral_time",
-    # kLeastAbsErrors: upper bound from a local search (flowpaths/utils/losslocalsearch.py)
+    # kLeastAbsErrors, kLeastSquares: upper bound from a local search (flowpaths/utils/losslocalsearch.py)
     "optimize_with_loss_local_search",
     "loss_local_search_start_time",
     "loss_local_search_time_limit",

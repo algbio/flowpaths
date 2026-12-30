@@ -146,7 +146,7 @@ Both modes are exact and give the same optimal objective value. An option that y
 |---|---|
 | `MinFlowDecomp` | the equal-flow splits: `"optimize_with_equal_flow_splits"`; the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
 | `kLeastAbsErrors` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
-| `kLeastSquares` | `"optimize_with_smallk_loss_dp"`, `"optimize_with_given_weights_safety"` |
+| `kLeastSquares` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"` |
 | `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
 | `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
 
@@ -720,15 +720,16 @@ instances and on those that take at least 1 s with one of the two versions):
 All optimal objective values agree. In graphs with cycles the heuristic bound U is often far above the optimum, and the gain
 is smaller; in `kLeastAbsErrorsCycles` with Gurobi it is within the noise.
 
-### 2.5k Local search for the upper bound (kLeastAbsErrors)
+### 2.5k Local search for the upper bound (kLeastAbsErrors, kLeastSquares)
 
-Read by `kLeastAbsErrors` (`flowpaths/utils/losslocalsearch.py`). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
+Read by `kLeastAbsErrors` and `kLeastSquares` (`flowpaths/utils/losslocalsearch.py`). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
 and paths the flow trust (Section 2.5j) proves to be in every optimal solution. The model is first solved for a short time. If this
 does not finish, a local search improves the best known solution, and the model is rebuilt with it, as U and as a start for the solver.
 
 One move of the search takes one path out, and puts in the best path with the best weight for the flow that the other paths do not explain.
 This pair is found exactly: the best weight is one of the values of this remaining flow, and for a given weight the best path is
-a shortest path in the graph. If no single path can be improved, two paths exchange the segments between two common nodes, or
+a shortest path in the graph. (For `kLeastSquares`, the best weight for a path is a weighted mean of these values. So the weight is replaced by
+this mean, and the path by the best one for the new weight, as long as this is better.) If no single path can be improved, two paths exchange the segments between two common nodes, or
 one gives weight to the other. If this does not help either, two or three paths are taken out, and put back one by one, first with random weights.
 The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
 optimum.
