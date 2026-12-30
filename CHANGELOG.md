@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.1 (unreleased)
+## 0.6.1 (2026-12-30)
 
 Replaces 0.6.0 (2026-12-29), which had everything below except the local search and the equal-flow splits.
 
