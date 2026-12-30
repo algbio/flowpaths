@@ -26,6 +26,7 @@ import numpy as np
 
 import flowpaths.utils as utils
 import flowpaths.utils.losslocalsearch as losslocalsearch
+import flowpaths.utils.solverwrapper as solverwrapper
 
 # The seconds of the search for absolute errors between two changes of the factors
 STEP = 0.005
@@ -160,7 +161,8 @@ def init_options(model):
             raise ValueError(f"{key} must be a non-negative number, not {value!r}")
         setattr(model, key, value)
     if on is None:
-        on = optimizationmode.effective_mode(options, model.solver_options) == "extended"
+        solver = model.solver_options.get("external_solver", solverwrapper.SolverWrapper.external_solver)
+        on = optimizationmode.effective_mode(options, model.solver_options) == "extended" and (solver, model.weight_type) in type(model).slack_local_search_default
     if not on:
         reason = "off"
     elif model.solution_weights_superset is not None or len(model._input_subpath_constraints()) > 0 or model.external_safe_paths:

@@ -148,12 +148,15 @@ def test_decisions():
     def decision(**kwargs):
         solver = kwargs.pop("solver", "highs")
         on = kwargs.pop("on", True)
-        return model(G, solver, int, on=on, **kwargs).solve_statistics["slack_local_search_decision"]
-    assert decision() == decision(on=None) == "on"
-    assert decision(on=False) == "off"
+        return model(G, solver, kwargs.pop("weight_type", int), on=on, **kwargs).solve_statistics["slack_local_search_decision"]
+    assert decision() == decision(on=None, weight_type=float) == "on"
+    assert decision(on=None) == decision(on=False) == "off"
     for solver in SOLVERS[1:]:
-        assert decision(on=None, solver=solver) == "off"
-        assert decision(on=None, solver=solver, optimization_options={"mode": "extended"}) == "on"
+        assert decision(solver=solver) == "on"
+        for weight_type in (int, float):
+            assert decision(on=None, solver=solver, weight_type=weight_type) == "off"
+            expected = "on" if solver == "cpsat" else "off"
+            assert decision(on=None, solver=solver, weight_type=weight_type, optimization_options={"mode": "extended"}) == expected
     edge = next(iter(G.edges))
     assert decision(subpath_constraints=[[edge]]).startswith("off: ")
     assert decision(path_length_ranges=[[0, 100]], path_length_factors=[1]).startswith("off: ")

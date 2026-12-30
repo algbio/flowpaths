@@ -40,6 +40,8 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # at most 10% of the time limit)
     slack_local_search_start_time = 1.0
     slack_local_search_time_limit = 0.5
+    # Its default in the mode "extended": the solvers and weight types for which it was faster (not with Gurobi, nor with HiGHS and integer weights)
+    slack_local_search_default = (("cpsat", int), ("cpsat", float), ("highs", float))
 
     def __init__(
         self,
