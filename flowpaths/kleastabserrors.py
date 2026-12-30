@@ -39,6 +39,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
     supports_loss_local_search = True
     optimize_with_loss_local_search = True
+    loss_local_search_refutation_solvers = ("cpsat",)
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.

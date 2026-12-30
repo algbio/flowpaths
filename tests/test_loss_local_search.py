@@ -314,3 +314,102 @@ def test_time_limit():
     phase = m.solve_statistics.get("loss_local_search")
     if phase is not None and phase.get("rebuilt"):
         assert phase["time_limit"] <= 0.4 + 1e-9 and phase["search_time"] < 1.5
+
+
+# ---------------------------------------------------------------- refutation of better solutions (option loss_local_search_refutation)
+REFUTATION_SOLVERS = SOLVERS + (["gurobi"] if GUROBI_OK else [])
+
+
+def refutation(G, k, on, solver, cls, **kwargs):
+    # (without the certificate of the nearest flow, which would solve many of the small graphs)
+    options = {**AT_ONCE, "loss_local_search_refutation": on, "optimize_with_nearest_flow_certificate": False}
+    if cls is fp.kLeastSquares:
+        kwargs["exact"] = True
+    return model(G, k, True, solver, options, cls=cls, weight_type=int, **kwargs)
+
+
+def check(G, m, k, factors=None):
+    solution, power = m.get_solution(), 2 if isinstance(m, fp.kLeastSquares) else 1
+    H = nx.relabel_nodes(G, str)
+    assert m.is_valid_solution() and len(solution["paths"]) <= k
+    assert all(H.has_edge(*e) for path in solution["paths"] for e in zip(path, path[1:]))
+    assert m.get_objective_value() == cost(H, solution["paths"], solution["weights"], factors, power)
+
+
+@pytest.mark.parametrize("cls,solver", [(cls, s) for cls in (fp.kLeastAbsErrors, fp.kLeastSquares) for s in REFUTATION_SOLVERS
+                                        if cls is fp.kLeastAbsErrors or s != "highs"])
+@pytest.mark.parametrize("seed", range(8))
+def test_refutation(seed, cls, solver):
+    """The same optimum with and without the refutation, also with ignored edges (factor 0), and if the local search does not find the optimum."""
+    G, k = random_dag(seed, noise=8), 2 + seed % 3
+    factors = {(str(u), str(v)): 0 for u, v in G.edges if (u + v) % 5 == 0} if seed % 2 else {}
+    models = {}
+    for on in (False, True):
+        models[on] = m = refutation(G, k, on, solver, cls, error_scaling=factors)
+        assert m.solve()
+        check(G, m, k, factors)
+    assert models[True].get_objective_value() == models[False].get_objective_value()
+    phase = models[True].solve_statistics["loss_local_search"]
+    if phase["rebuilt"]:
+        assert phase["refutation"] and not models[False].solve_statistics["loss_local_search"]["refutation"]
+        proven = phase.get("known_solution_proven_optimal", False)
+        assert proven == (phase["search_objective"] == models[True].get_objective_value())
+    assert models[True].solve()  # (a second time: no change)
+    check(G, models[True], k, factors)
+
+
+@pytest.mark.parametrize("cls,solver", [(fp.kLeastAbsErrors, "cpsat"), (fp.kLeastSquares, "cpsat")])
+def test_refutation_of_a_bad_solution(monkeypatch, cls, solver):
+    """The known solution is not optimal: the rebuilt model finds a better one."""
+    found = 0
+    for seed in range(6):
+        G = random_dag(seed, noise=8)
+        optimum = refutation(G, 3, False, solver, cls)
+        optimum.solve()
+        with monkeypatch.context() as patch:
+            def bad(self, k, time_limit, start=None, target=0):
+                graph = nx.DiGraph(self.edges)
+                path = nx.shortest_path(graph, *[next(v for v in graph if degree(v) == 0) for degree in (graph.in_degree, graph.out_degree)])
+                return float("inf"), [path] * k, [0] * k
+            patch.setattr(losslocalsearch.LossLocalSearch, "run", bad)
+            m = refutation(G, 3, True, solver, cls)
+            assert m.solve()
+        check(G, m, 3)
+        assert m.get_objective_value() == optimum.get_objective_value()
+        phase = m.solve_statistics["loss_local_search"]
+        found += bool(phase.get("refutation")) and not phase.get("known_solution_proven_optimal", False)
+    assert found > 0
+
+
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
+def test_refutation_at_the_time_limit(monkeypatch, cls):
+    """If the solver stops, the known solution is the incumbent."""
+    G = random_dag(5, n=40, p=0.25, num_paths=25, noise=20)
+    m = refutation(G, 14, True, "cpsat", cls)
+    m.solver_options["time_limit"] = 6
+    m = cls(nx.relabel_nodes(G, str), "flow", k=14, weight_type=int, optimization_options=m._init_kwargs["optimization_options"],
+            solver_options={"external_solver": "cpsat", "time_limit": 6, "threads": 1}, **({"exact": True} if cls is fp.kLeastSquares else {}))
+    assert not m.solve() and not m.is_solved() and m.has_incumbent_solution()
+    phase = m.solve_statistics["loss_local_search"]
+    assert phase["refutation"] and m.get_incumbent_objective_value() <= phase["search_objective"]
+    paths = m.get_incumbent_solution_paths()
+    weights = m.solver.get_values(m.path_weights_vars)
+    assert len(paths) == 14
+    H = nx.relabel_nodes(G, str)
+    assert cost(H, paths, [round(weights[i]) for i in range(14)], power=2 if cls is fp.kLeastSquares else 1) == m.get_incumbent_objective_value()
+    assert m.solver.get_model_status() == "kTimeLimit"
+    with pytest.raises(Exception):
+        m.get_solution()
+
+
+def test_refutation_only_for_integers():
+    for kwargs in ({"weight_type": float}, {"weight_type": int, "error_scaling": {("0", "1"): 0.5}}):
+        m = model(random_dag(5, n=12, noise=6), 4, True, "highs", {**AT_ONCE, "loss_local_search_refutation": True}, **kwargs)
+        assert m.solve()
+        assert not m.solve_statistics["loss_local_search"].get("refutation", False)
+
+
+@pytest.mark.parametrize("value", ["yes", 1, 0.5])
+def test_refutation_invalid_option(value):
+    with pytest.raises(ValueError):
+        model(random_dag(3, noise=6), 3, True, options={"loss_local_search_refutation": value})

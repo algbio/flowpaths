@@ -40,6 +40,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     loss_local_search_start_time = 2.0
     loss_local_search_start_time_by_solver = {"highs": 5.0}
     optimize_with_loss_local_search = True
+    loss_local_search_refutation_solvers = ("cpsat", "gurobi")
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
     # (see _init_sparse_upper_bound()). None (default): all uses with HiGHS; with the other solvers only the use
     # "objective_bound", and only together with the flow-trusted edges (see flowpaths/utils/flowtrust.py): the smaller upper bound

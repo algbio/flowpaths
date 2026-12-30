@@ -96,6 +96,19 @@ class CertifiedSolver:
         pass
 
 
+class StoppedSolver(CertifiedSolver):
+    """The same for a model whose solver stopped, for example at the time limit, with a known solution as its incumbent."""
+
+    def __init__(self, certified: CertifiedSolver, status: str):
+        super().__init__(certified.get_objective_value(), certified.external_solver, certified.time_limit)
+        self._status = status
+
+    def get_model_status(self, raw=False):
+        if raw and self._status == "kTimeLimit":
+            return {"gurobi": 9, "cpsat": "FEASIBLE"}.get(self.external_solver, self._status)
+        return self._status
+
+
 # ------------------------------------------------------------------------------------------------ options
 def init_options(model, optimization_options: dict):
     """Reads the options of this module into `model` (the error models on DAGs)."""
