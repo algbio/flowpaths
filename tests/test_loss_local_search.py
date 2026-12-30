@@ -73,6 +73,42 @@ def test_search_solutions(seed, real):
     assert value <= cost(G, *start)
 
 
+@pytest.mark.parametrize("move", ["_transfer_weight", "_exchange_segment"])
+@pytest.mark.parametrize("real", [False, True])
+def test_moves_of_two_paths(move, real):
+    """The change that a move returns is the change of the cost, and no transfer / exchange is better."""
+    rng = random.Random(7)
+    num_improved = 0
+    for seed in range(60):
+        G = random_dag(seed, n=8, real=real)
+        terms = {e: (G.edges[e]["flow"], rng.choice((1, 1, 2, 0))) for e in G.edges}
+        max_weight = rng.choice((25, 10 ** 6))
+        search = losslocalsearch.LossLocalSearch(G, 0, 7, terms, max_weight=max_weight, integer=not real)
+        factors = {e: c for e, (_, c) in terms.items()}
+        paths = rng.sample(list(nx.all_simple_paths(G, 0, 7)), 2)
+        weights = [rng.randint(0, 25) for _ in paths]
+        solution = [(w, [search.position[e] for e in zip(p, p[1:])]) for p, w in zip(paths, weights)]
+        residual = search._residual(solution)
+        before = cost(G, paths, weights, factors)
+        change = getattr(search, move)(solution, 0, 1, residual)
+        new_paths = [[0] + [search.edges[e][1] for e in p] for _, p in solution]
+        new_weights = [w for w, _ in solution]
+        assert all(G.has_edge(*e) for p in new_paths for e in zip(p, p[1:])) and all(p[-1] == 7 for p in new_paths)
+        assert all(0 <= w <= max_weight for w in new_weights) and sum(new_weights) == pytest.approx(sum(weights))
+        assert search.cost(residual) == pytest.approx(before + change) == pytest.approx(cost(G, new_paths, new_weights, factors))
+        num_improved += change < 0
+        if move == "_transfer_weight":
+            others = [cost(G, paths, [weights[0] + d, weights[1] - d], factors) for d in range(-weights[0], weights[1] + 1)
+                      if max(weights[0] + d, weights[1] - d) <= max_weight]
+        else:
+            p, q = paths
+            common = [v for v in p if v in q]
+            others = [cost(G, [p[:p.index(a)] + q[q.index(a):q.index(b)] + p[p.index(b):], q[:q.index(a)] + p[p.index(a):p.index(b)] + q[q.index(b):]], weights, factors)
+                      for a, b in itertools.combinations(common, 2)]
+        assert before + change <= min(others) + 1e-6
+    assert num_improved > 10
+
+
 def test_target_and_max_weight():
     G = random_dag(1, n=12)
     terms = {e: (G.edges[e]["flow"], 1) for e in G.edges}
