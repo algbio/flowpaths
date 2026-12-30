@@ -1729,19 +1729,19 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         `solve_statistics["loss_local_search_decision"]`. Must be called after `_apply_objective_bound_trusted_edges()` and before the (M)ILP
         is built, because the given-weights safety is off by default if the local search applies.
         """
-        cls = ObjectiveBoundPathsMixin
         self._loss_local_search_deferred = False
         on = self.optimization_options.get("optimize_with_loss_local_search", None)
         on = type(self).optimize_with_loss_local_search if on is None else on
         if not isinstance(on, bool):
             logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
             raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
+        self.loss_local_search_start_time = self.optimization_options.get("loss_local_search_start_time", type(self).loss_local_search_start_time)
+        self.loss_local_search_time_limit = self.optimization_options.get("loss_local_search_time_limit", type(self).loss_local_search_time_limit)
         for key in ("loss_local_search_start_time", "loss_local_search_time_limit"):
-            value = self.optimization_options.get(key, getattr(cls, key))
+            value = getattr(self, key)
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
                 logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
                 raise ValueError(f"{key} must be a non-negative number, not {value!r}")
-            setattr(self, key, value)
         self.optimize_with_loss_local_search = on
         if not on:
             reason = "off: optimize_with_loss_local_search = False"

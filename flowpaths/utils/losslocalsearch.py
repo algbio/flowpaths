@@ -22,6 +22,10 @@ import numpy as np
 
 # At most this many weights are tried in one move (otherwise evenly spaced ones among the sorted values)
 MAX_WEIGHTS = 256
+# The search stops early if the last improvement was before a fraction 1 / STAGNATION_FACTOR of the elapsed time, but not in the first
+# STAGNATION_MIN_TIME seconds
+STAGNATION_FACTOR = 2.0
+STAGNATION_MIN_TIME = 0.3
 
 
 class LossLocalSearch:
@@ -129,10 +133,11 @@ class LossLocalSearch:
 
     def run(self, k: int, time_limit: float, start: tuple = None, target: float = 0) -> tuple:
         """
-        Searches for at most `time_limit` seconds, or until the cost is at most `target` (a lower bound). `start`: `(paths, weights)` of a
+        Searches for at most `time_limit` seconds, or until it stagnates, or until the cost is at most `target` (a lower bound). `start`: `(paths, weights)` of a
         solution with at most `k` paths (lists of nodes from the source to the sink). Returns `(cost, paths, weights)`, with `k` paths.
         """
-        end = time.perf_counter() + time_limit
+        begin = time.perf_counter()
+        end = begin + time_limit
         any_path = self.best_path(self.flow, np.zeros(1, dtype=self.flow.dtype))[2]
         solution = []
         if start is not None:
@@ -148,7 +153,8 @@ class LossLocalSearch:
         residual, cost = self._descend(solution, residual, self.cost(residual), end)
         best = (cost, list(solution))
         current = (cost, solution, residual)
-        while time.perf_counter() < end and best[0] > target:
+        last_improvement = time.perf_counter() - begin
+        while time.perf_counter() < min(end, begin + max(STAGNATION_MIN_TIME, STAGNATION_FACTOR * last_improvement)) and best[0] > target:
             self.kicks += 1
             solution, residual = list(current[1]), current[2].copy()
             removed = self.random.sample(range(k), min(k, self.random.choice((2, 2, 3))))
@@ -165,6 +171,7 @@ class LossLocalSearch:
             residual, cost = self._descend(solution, residual, self.cost(residual), end)
             if cost < best[0]:
                 best = (cost, list(solution))
+                last_improvement = time.perf_counter() - begin
             if cost <= current[0] or self.random.random() < 0.02:
                 current = (cost, solution, residual)
             if self.kicks % 200 == 0:  # back to the best solution
