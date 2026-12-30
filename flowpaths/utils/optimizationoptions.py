@@ -140,6 +140,10 @@ OPTIMIZATION_OPTIONS = {
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
     "given_weights_safety_deferral_time",
+    # kLeastAbsErrors: upper bound from a local search (flowpaths/utils/losslocalsearch.py)
+    "optimize_with_loss_local_search",
+    "loss_local_search_start_time",
+    "loss_local_search_time_limit",
     # kLeastSquares on DAGs: upper bound from SparseFlowDecomp (flowpaths/utils/sparseupperbound.py)
     "optimize_with_sparse_upper_bound",
     # MinPathsMinDiscordantNodes (flowpaths/utils/constraintclosure.py)
@@ -173,7 +177,7 @@ INTERNAL_OPTIMIZATION_OPTIONS = {
     # the objective cutoff of the model for k + 1 (set by NumPathsOptimization, see its optimize_with_delta_bounds)
     "objective_cutoff",
     # a solution (walks, weights) installed as heuristic solution of the objective bound (set by the deferral of the
-    # given-weights safety of kLeastAbsErrors: the incumbent of its first solve)
+    # given-weights safety of kLeastAbsErrors: the incumbent of its first solve; or by its local search)
     "objective_upper_bound_solution",
     # the sparse upper bound already computed for the same instance (set by the deferral of the given-weights safety
     # of kLeastSquares for the model that it rebuilds, see flowpaths/utils/sparseupperbound.py)

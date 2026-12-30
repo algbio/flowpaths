@@ -1600,26 +1600,36 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         """
         The deferral of the given-weights safety (`given_weights_safety_deferral_time` > 0; by default 2 s for
         kLeastSquares, and for kLeastAbsErrors with Gurobi): the model was built without R_agg, and is first solved for
-        at most `given_weights_safety_deferral_time` seconds (and at most 10% of its time limit). If that proves
-        optimality (or infeasibility), the result is returned. Otherwise the model is rebuilt with R_agg within the
+        at most `given_weights_safety_deferral_time` seconds; if that does not finish, it is rebuilt with R_agg (see
+        `_solve_briefly_and_rebuild`). The outcome is in `solve_statistics["given_weights_safety_deferral"]`.
+        """
+        return self._solve_briefly_and_rebuild("given_weights_safety_deferral", float(self.given_weights_safety_deferral_time))
+
+    def _solve_briefly_and_rebuild(self, name: str, first: float, improve=None) -> bool:
+        """
+        The model is first solved for at most `first` seconds (and at most 10% of its time limit). If that proves
+        optimality (or infeasibility), the result is returned. Otherwise the model is rebuilt within the
         remaining time (the solver of the rebuilt model gets the time limit minus all the time since this method was
         called, including the rebuilding), with the incumbent of the solver (if it improves U) as the upper bound U, as
         the heuristic solution of R_agg and as a MIP start, and the rebuilt model is solved; this model then becomes the
         rebuilt one. Exact: both models have the same optimum. The incumbent is evaluated with the model's own objective
         on its paths and weights (for the piecewise-linear approximation of kLeastSquares: the least-squares objective,
         which is at least the piecewise-linear one, so it is still an upper bound of the model that is solved). The
-        outcome is in `solve_statistics["given_weights_safety_deferral"]`.
+        outcome is in `solve_statistics[name]`.
+
+        `improve(incumbent, remaining, phase)`, if given, is called before the rebuilding with the incumbent `(value, walks,
+        weights)` or `None`, and returns a solution of the same form, at least as good (or `None`).
         """
         self._given_weights_safety_deferred = False
+        self._loss_local_search_deferred = False
         start_time = time.perf_counter()
         current_limit = self.solver.time_limit
         # The time limit of the whole solve (that of the solver, if the model reduced it)
         time_limit = min(float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)), float(current_limit))
-        first = float(self.given_weights_safety_deferral_time)
         if time_limit != float("inf"):
             first = min(first, 0.1 * time_limit)
         phase = {"time_limit": first}
-        self.solve_statistics["given_weights_safety_deferral"] = phase
+        self.solve_statistics[name] = phase
         self.solver.set_time_limit(first)
         solved = self.solve()
         status = self.solver.get_model_status()
@@ -1644,17 +1654,23 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
                         phase["incumbent_objective"] = value
             except Exception as e:  # the incumbent is only a start
                 logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
+        if improve is not None:
+            incumbent = improve(incumbent, remaining, phase)
         kwargs = dict(self._init_kwargs)
         kwargs["k"] = self.k
         options = dict(kwargs.get("optimization_options") or {})
         options["given_weights_safety_deferral_time"] = 0
+        if improve is not None:
+            options["optimize_with_loss_local_search"] = False
+            if self.optimize_with_given_weights_safety is None:
+                options["optimize_with_given_weights_safety"] = False
         # The sparse upper bound of this model (kLeastSquares, see utils/sparseupperbound.py), if computed, is not
         # computed again by the rebuilt model (the same instance)
         if getattr(self, "_sparse_upper_bound_result", None) is not None:
             options["sparse_upper_bound_solution"] = self._sparse_upper_bound_result
         upper_bound = self.solve_statistics.get("objective_upper_bound")
-        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound):
-            # (the heuristics give larger upper bounds)
+        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound or (improve is not None and incumbent[0] <= upper_bound)):
+            # (the heuristics give no smaller upper bounds)
             options["objective_bound_heuristics"] = []
             options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
         kwargs["optimization_options"] = options
@@ -1681,7 +1697,10 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
                 phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
         solved = rebuilt.solve()
         phase["total_time"] = time.perf_counter() - start_time
-        rebuilt.solve_statistics["given_weights_safety_deferral"] = phase
+        rebuilt.solve_statistics[name] = phase
+        if improve is not None:
+            rebuilt.solve_statistics["loss_local_search_decision"] = self.solve_statistics["loss_local_search_decision"]
+            rebuilt.solve_statistics["optimizations_applied"].add("optimize_with_loss_local_search")
         # Keep the entire winning model: solver variables and contracted edges are phase-specific.
         if not solved and self.has_incumbent_solution():
             previous = self.get_incumbent_objective_value()
@@ -1694,6 +1713,87 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         self.__dict__.clear()
         self.__dict__.update(rebuilt.__dict__)
         return solved
+
+    # ------------------------------------------------------------------ local search for the upper bound U
+    # The model supports `optimize_with_loss_local_search` (see flowpaths/utils/losslocalsearch.py)
+    supports_loss_local_search = False
+    optimize_with_loss_local_search = False
+    # The search starts after a first solve of at most this many seconds, and takes at most this many seconds (each at
+    # most 10% of the time limit)
+    loss_local_search_start_time = 1.0
+    loss_local_search_time_limit = 2.0
+
+    def _init_loss_local_search(self):
+        """
+        Reads the options of the local search (see `flowpaths/utils/losslocalsearch.py`) and decides whether it applies; the decision is in
+        `solve_statistics["loss_local_search_decision"]`. Must be called after `_apply_objective_bound_trusted_edges()` and before the (M)ILP
+        is built, because the given-weights safety is off by default if the local search applies.
+        """
+        cls = ObjectiveBoundPathsMixin
+        self._loss_local_search_deferred = False
+        on = self.optimization_options.get("optimize_with_loss_local_search", None)
+        on = type(self).optimize_with_loss_local_search if on is None else on
+        if not isinstance(on, bool):
+            logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
+            raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
+        for key in ("loss_local_search_start_time", "loss_local_search_time_limit"):
+            value = self.optimization_options.get(key, getattr(cls, key))
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+                logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
+                raise ValueError(f"{key} must be a non-negative number, not {value!r}")
+            setattr(self, key, value)
+        self.optimize_with_loss_local_search = on
+        if not on:
+            reason = "off: optimize_with_loss_local_search = False"
+        elif not self.supports_loss_local_search:
+            reason = "off: not supported by this model"
+        elif not str(self.solve_statistics.get("objective_bound_trust", "")).startswith("on"):
+            reason = "off: no use of an upper bound on the objective"
+        elif self.num_input_subpath_constraints > 0 or len(self.additional_edges) > 0 or self.external_safe_paths:
+            reason = "off: subpath constraints, additional edges or external safe paths"
+        else:
+            reason = "on"
+            self._loss_local_search_deferred = True
+            self._freeze_init_kwargs()
+        self.solve_statistics["loss_local_search_decision"] = reason
+
+    def _solve_loss_local_search_deferred(self) -> bool:
+        """
+        The option `optimize_with_loss_local_search`: the model is first solved for at most `loss_local_search_start_time` seconds. If that
+        does not finish, a local search improves the best known solution, and the model is rebuilt with it (see
+        `_solve_briefly_and_rebuild`). The outcome is in `solve_statistics["loss_local_search"]`.
+        """
+        return self._solve_briefly_and_rebuild("loss_local_search", float(self.loss_local_search_start_time), self._run_loss_local_search)
+
+    def _run_loss_local_search(self, incumbent, remaining: float, phase: dict):
+        from flowpaths.utils import losslocalsearch
+        start_time = time.perf_counter()
+        best = incumbent
+        if self._objective_bound_heuristic_solution is not None and self._objective_bound_heuristic_weights:
+            value, walks = self._objective_bound_heuristic_solution
+            if best is None or value < best[0]:
+                best = (value, walks, self._objective_bound_heuristic_weights)
+        phase["search_start_objective"] = None if best is None else best[0]
+        time_limit = min(self.loss_local_search_time_limit, 0.1 * remaining)
+        lower_bound = self.solve_statistics.get("nearest_flow_objective")
+        try:
+            source, sink = self.G.source, self.G.sink
+            start = None if best is None else ([[source, *walk, sink] for walk in best[1]], best[2])
+            terms = {e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)) for e in self._objective_bound_counted_edges()}
+            search = losslocalsearch.LossLocalSearch(
+                self.G, source, sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int)
+            _, paths, weights = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
+            phase["search_kicks"] = search.kicks
+            walks = [path[1:-1] for path in paths]
+            value = self._objective_bound_evaluate(walks, weights)
+            if value is not None and (best is None or value < best[0]):
+                best = (value, walks, list(self._objective_bound_last_evaluated_weights))
+        except Exception as e:  # a heuristic only
+            logger.warning(f"{__name__}: the local search failed: {e}")
+            phase["search_error"] = f"{type(e).__name__}: {e}"
+        phase["search_objective"] = None if best is None else best[0]
+        phase["search_time"] = time.perf_counter() - start_time
+        return best
 
 class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
     """

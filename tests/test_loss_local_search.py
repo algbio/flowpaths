@@ -1,0 +1,181 @@
+"""The local search for the upper bound of kLeastAbsErrors (option optimize_with_loss_local_search)."""
+import itertools
+import random
+
+import networkx as nx
+import pytest
+
+import flowpaths as fp
+from flowpaths.utils import losslocalsearch
+from flowpaths.utils import solverwrapper as sw
+
+SOLVERS = ["highs", "cpsat"]
+
+
+def random_dag(seed, n=9, p=0.4, num_paths=5, noise=3, real=False):
+    rng = random.Random(seed)
+    G = nx.DiGraph()
+    for v in range(n - 1):
+        G.add_edge(v, v + 1, flow=0)
+    for u, v in itertools.combinations(range(n), 2):
+        if v > u + 1 and rng.random() < p:
+            G.add_edge(u, v, flow=0)
+    for _ in range(num_paths):
+        w, v = rng.randint(1, 30), 0
+        while v != n - 1:
+            u = rng.choice(list(G.successors(v)))
+            G[v][u]["flow"] += w
+            v = u
+    for u, v in G.edges:
+        G[u][v]["flow"] = max(0, G[u][v]["flow"] + (rng.uniform(-noise, noise) if real else rng.randint(-noise, noise)))
+    return G
+
+
+def cost(G, paths, weights, factors=None):
+    explained = {e: 0 for e in G.edges}
+    for path, weight in zip(paths, weights):
+        for e in zip(path, path[1:]):
+            explained[e] += weight
+    return sum((factors or {}).get(e, 1) * abs(G.edges[e]["flow"] - explained[e]) for e in G.edges)
+
+
+def model(G, k, on, solver="cpsat", options=None, time_limit=60, **kwargs):
+    """The model on `G` with the nodes as strings."""
+    options = {"optimize_with_smallk_loss_dp": False, "optimize_with_loss_local_search": on, **(options or {})}
+    return fp.kLeastAbsErrors(nx.relabel_nodes(G, str), "flow", k=k, optimization_options=options,
+                              solver_options={"external_solver": solver, "time_limit": time_limit, "threads": 1}, **kwargs)
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_best_path_is_optimal(seed):
+    """One path: the search is exact (all paths, all weights)."""
+    G = random_dag(seed, n=7)
+    terms = {e: (G.edges[e]["flow"], 1 + (i + seed) % 3) for i, e in enumerate(G.edges)}
+    factors = {e: c for e, (_, c) in terms.items()}
+    search = losslocalsearch.LossLocalSearch(G, 0, 6, terms)
+    value, paths, weights = search.run(1, 0.05)
+    best = min(cost(G, [path], [w], factors) for path in nx.all_simple_paths(G, 0, 6) for w in range(0, 200))
+    assert value == best == cost(G, paths, weights, factors)
+
+
+@pytest.mark.parametrize("real", [False, True])
+@pytest.mark.parametrize("seed", range(4))
+def test_search_solutions(seed, real):
+    G = random_dag(seed, n=12, real=real)
+    terms = {e: (G.edges[e]["flow"], 1) for e in G.edges}
+    search = losslocalsearch.LossLocalSearch(G, 0, 11, terms, integer=not real)
+    start = ([list(range(12))], [3])
+    value, paths, weights = search.run(4, 0.2, start)
+    assert len(paths) == len(weights) == 4
+    assert all(path[0] == 0 and path[-1] == 11 and all(G.has_edge(*e) for e in zip(path, path[1:])) for path in paths)
+    assert all(w >= 0 for w in weights) and (real or all(isinstance(w, int) for w in weights))
+    assert value == pytest.approx(cost(G, paths, weights))
+    assert value <= cost(G, *start)
+
+
+def test_target_and_max_weight():
+    G = random_dag(1, n=12)
+    terms = {e: (G.edges[e]["flow"], 1) for e in G.edges}
+    search = losslocalsearch.LossLocalSearch(G, 0, 11, terms, max_weight=4)
+    value, _, weights = search.run(3, 5, target=10 ** 9)
+    assert search.kicks == 0 and max(weights) <= 4
+
+
+# The local search starts at once (the first solve has almost no time)
+AT_ONCE = {"loss_local_search_start_time": 1e-4, "loss_local_search_time_limit": 0.2}
+
+
+@pytest.mark.parametrize("solver", SOLVERS)
+@pytest.mark.parametrize("weight_type", [int, float])
+@pytest.mark.parametrize("seed", range(5))
+def test_same_optimum(seed, weight_type, solver):
+    G = random_dag(seed)
+    k = 3 + seed % 2
+    ignore = [("3", "4")] if seed % 2 else []
+    scaling = {("0", "1"): 0.5, ("1", "2"): 0} if seed % 3 == 0 else {}
+    kwargs = dict(weight_type=weight_type, elements_to_ignore=ignore, error_scaling=scaling)
+    off = model(G, k, False, solver, **kwargs)
+    on = model(G, k, True, solver, AT_ONCE, **kwargs)
+    assert off.solve() and on.solve()
+    assert on.get_objective_value() == pytest.approx(off.get_objective_value(), abs=1e-3)
+    assert on.is_valid_solution()
+    # (without a decision: solved without an (M)ILP, by the certificate of the nearest flow)
+    assert on.solve_statistics.get("loss_local_search_decision", "on") == "on"
+
+
+def rebuilt_model(**kwargs):
+    for seed in range(20):
+        G = random_dag(100 + seed, n=14, num_paths=8, noise=6)
+        m = model(G, 5, True, options={**AT_ONCE, **kwargs})
+        if m.solve() and m.solve_statistics.get("loss_local_search", {}).get("rebuilt"):
+            return G, m
+    pytest.fail("no instance reached the local search")
+
+
+def test_statistics():
+    G, m = rebuilt_model()
+    phase = m.solve_statistics["loss_local_search"]
+    assert phase["search_objective"] <= phase["search_start_objective"]
+    assert "search_error" not in phase
+    assert m.solve_statistics["objective_upper_bound"] == phase["search_objective"] >= m.get_objective_value() - 1e-6
+    assert m.solve_statistics["given_weights_safety"].startswith("off")
+    assert "given_weights_safety_deferral" not in m.solve_statistics
+
+
+def test_given_weights_safety_on_request():
+    G, m = rebuilt_model(optimize_with_given_weights_safety=True, given_weights_safety_min_size=0)
+    assert m.solve_statistics["given_weights_safety"].startswith("on")
+
+
+def test_a_failure_of_the_search_is_harmless(monkeypatch):
+    def fail(*args, **kwargs):
+        raise RuntimeError("test")
+    monkeypatch.setattr(losslocalsearch.LossLocalSearch, "run", fail)
+    G, m = rebuilt_model()
+    assert m.solve_statistics["loss_local_search"]["search_error"] == "RuntimeError: test"
+    off = model(G, 5, False)
+    assert off.solve() and off.get_objective_value() == pytest.approx(m.get_objective_value(), abs=1e-3)
+
+
+def test_input_changed_before_solve():
+    """The rebuilt model uses the input of the constructor."""
+    G = nx.relabel_nodes(random_dag(103, n=11, num_paths=6, noise=6), str)
+    expected = model(G, 4, False)
+    assert expected.solve()
+    options = {"optimize_with_smallk_loss_dp": False, "optimize_with_loss_local_search": True, **AT_ONCE}
+    m = fp.kLeastAbsErrors(G, "flow", k=4, optimization_options=options, solver_options={"external_solver": "cpsat", "threads": 1})
+    for e in G.edges:
+        G.edges[e]["flow"] = 1
+    assert m.solve() and m.get_objective_value() == pytest.approx(expected.get_objective_value(), abs=1e-3)
+
+
+@pytest.mark.parametrize("kwargs, reason", [
+    (dict(subpath_constraints=[[("0", "1"), ("1", "2")]]), "off: subpath constraints"),
+    (dict(additional_starts=["3"]), "on"),
+    (dict(solution_weights_superset=[1, 2, 3, 4]), "off: no use of an upper bound"),
+])
+def test_decision(kwargs, reason):
+    G = random_dag(3, noise=6)
+    m = model(G, 3, True, options=AT_ONCE, **kwargs)
+    assert m.solve_statistics.get("loss_local_search_decision", reason).startswith(reason)
+    assert m.solve()
+
+
+@pytest.mark.parametrize("options", [{"optimize_with_loss_local_search": 1}, {"loss_local_search_start_time": -1},
+                                     {"loss_local_search_time_limit": True}])
+def test_invalid_options(options):
+    with pytest.raises(ValueError):
+        model(random_dag(3, noise=6), 3, True, options=options)
+
+
+def test_time_limit():
+    """The first solve, the search and the rebuilt model share the time limit."""
+    import time
+    G = random_dag(5, n=40, p=0.25, num_paths=25, noise=20)
+    m = model(G, 14, True, time_limit=4)
+    start = time.perf_counter()
+    m.solve()
+    assert time.perf_counter() - start < 8
+    phase = m.solve_statistics.get("loss_local_search")
+    if phase is not None and phase.get("rebuilt"):
+        assert phase["time_limit"] <= 0.4 + 1e-9 and phase["search_time"] < 1.5

@@ -963,6 +963,16 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
 
+    def _freeze_init_kwargs(self):
+        """Copies the inputs of a model that may be rebuilt later (once), preserving the identity of the nodes across the graph and constraints."""
+        if getattr(self, "_init_kwargs_are_frozen", False):
+            return
+        graph = self._init_kwargs["G"]
+        memo = {id(node): node for node in graph}
+        memo[id(graph)] = graph.copy()
+        self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
+        self._init_kwargs_are_frozen = True
+
     def _given_weights_safety_deferral_default(self) -> float:
         """The default of `given_weights_safety_deferral_time` (child classes override it)."""
         return type(self).given_weights_safety_deferral_time_default
@@ -1020,6 +1030,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         instance = self._given_weights_safety_instance()
         if isinstance(instance, str):
             return skip("off: " + instance)
+        if option is None and getattr(self, "_loss_local_search_deferred", False):
+            return skip("off: with the local search (optimize_with_loss_local_search)")
         if option is None:
             on, reason = self._given_weights_safety_default()
             if not on:
@@ -1029,11 +1041,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
             decision = "on: optimize_with_given_weights_safety = True"
         if self.given_weights_safety_deferral_time > 0 and hasattr(self, "_solve_given_weights_safety_deferred"):
             # R_agg costs many small ILPs: the model is first solved without it (see given_weights_safety_deferral_time)
-            # Freeze deferred inputs once, preserving node identity across the graph and constraints.
-            graph = self._init_kwargs["G"]
-            memo = {id(node): node for node in graph}
-            memo[id(graph)] = graph.copy()
-            self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
+            self._freeze_init_kwargs()
             self._given_weights_safety_deferred = True
             return skip(decision + "; deferred to after a first solve of at most "
                                    f"{self.given_weights_safety_deferral_time} s without it")

@@ -36,6 +36,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # With Gurobi, R_agg is deferred to after a first solve of at most this many seconds without it (see
     # ObjectiveBoundPathsMixin._solve_given_weights_safety_deferred; with HiGHS the deferral lost an instance)
     given_weights_safety_deferral_time_gurobi = 2.0
+    # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
+    supports_loss_local_search = True
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
@@ -446,6 +448,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         self._apply_objective_bound_trusted_edges()
         if self._try_nearest_flow_certificate():
             return
+        self._init_loss_local_search()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -906,6 +909,8 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
         if getattr(self, "_smallk_loss_infeasible", False):
             return False
+        if getattr(self, "_loss_local_search_deferred", False):
+            return self._solve_loss_local_search_deferred()
         if getattr(self, "_given_weights_safety_deferred", False):
             return self._solve_given_weights_safety_deferred()
         self._set_heuristic_mip_start()
