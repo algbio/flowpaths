@@ -1628,6 +1628,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         time_limit = min(float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)), float(current_limit))
         if time_limit != float("inf"):
             first = min(first, 0.1 * time_limit)
+        first = max(first, 1e-3)  # (the solvers need a positive time limit)
         phase = {"time_limit": first}
         self.solve_statistics[name] = phase
         self.solver.set_time_limit(first)

@@ -249,6 +249,14 @@ def test_start_time(cls, solver, expected):
     assert m.loss_local_search_start_time == 3
 
 
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
+@pytest.mark.parametrize("solver", SOLVERS + (["gurobi"] if GUROBI_OK else []))
+def test_start_time_zero(cls, solver):
+    G = random_dag(103, n=14, num_paths=8, noise=6)
+    m = model(G, 5, True, solver, {"loss_local_search_start_time": 0}, cls=cls, weight_type=int)
+    assert m.solve() and m.is_valid_solution() and "loss_local_search" in m.solve_statistics
+
+
 def test_given_weights_safety_on_request():
     G, m = rebuilt_model(optimize_with_given_weights_safety=True, given_weights_safety_min_size=0)
     assert m.solve_statistics["given_weights_safety"].startswith("on")
