@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+All of this is in the mode `"extended"`, which HiGHS always uses; the mode `"auto"` with CP-SAT and Gurobi is unchanged. The optimal values are the same.
+
+- `kLeastAbsErrors` (CP-SAT) and `kLeastSquares` (CP-SAT, Gurobi) with integer weights: after the local search, the solver only looks for better solutions than the known one
+  (`"loss_local_search_refutation"`). About 1.4&times; to 1.55&times; faster on hard graphs. See
+  [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
+- `kMinPathError` (CP-SAT, and HiGHS with real weights): a local search for a good solution, and then the solver only looks for better ones
+  (`"optimize_with_slack_local_search"`). About 1.4&times; to 1.6&times; faster on hard graphs. See
+  [the documentation](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror).
+
 ## 0.6.1 (2026-12-30)
 
 Replaces 0.6.0 (2026-12-29), which had everything below except the local search and the equal-flow splits.

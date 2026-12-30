@@ -147,6 +147,7 @@ Both modes are exact and give the same optimal objective value. An option that y
 | `MinFlowDecomp` | the equal-flow splits: `"optimize_with_equal_flow_splits"`; the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
 | `kLeastAbsErrors` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
 | `kLeastSquares` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"` |
+| `kMinPathError` | the local search `"optimize_with_slack_local_search"` (CP-SAT) |
 | `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
 | `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
 
@@ -760,6 +761,30 @@ Held-out benchmark of `kLeastSquares` (the mode `"extended"` without &rarr; with
 (300 s), CP-SAT (`exact=True`) solved 40 instead of 24 (2.3&times; faster), Gurobi 37 instead of 32 (1.6&times;), and HiGHS 38 instead of 30 (1.7&times;). On 509 mostly easy
 instances (60 s), CP-SAT and Gurobi solved 501 instead of 498 (1.07&times; and 1.06&times;), and HiGHS 497 in both cases (1.02&times;); HiGHS with real weights 495
 instead of 493 (1.02&times;). The optimal values agree.
+
+### 2.5l Local search for the upper bound (kMinPathError)
+
+Read by `kMinPathError` (`flowpaths/utils/slacksearch.py`). The model is first solved for a short time. If this does not finish, a local search improves the best
+known solution, of value U, and then the solver only looks for better ones:
+
+- With integer weights, only for the solutions of value at most U &minus; 1 (the slacks are integers, too). If there are none, the known solution is optimal.
+- With real weights, only for the solutions of value at most U (plus a tolerance), and the known one is the start of the solver.
+
+For fixed paths, the best weights and slacks are the optimum of a small linear program. The paths come from the local search of `kLeastAbsErrors` (Section 2.5k), where every
+edge has a factor that changes during the search: it is multiplied by 3 if the edge has flow but is on no path, and by 1.5 if the edge determines the slacks (its inequality is tight in the
+linear program). The search does not change the optimum.
+
+- `"optimize_with_slack_local_search"` (default `None`: in the mode `"extended"`, Section 2.0, on with CP-SAT, and with HiGHS for real weights). Gurobi
+  finds good solutions quickly by itself; with it, the search was not faster. It is not used with subpath constraints, additional edges, path length factors, external safe paths, given
+  weights, or an objective cutoff.
+- `"slack_local_search_start_time"` (default `1.0`, seconds): the time of the first solve.
+- `"slack_local_search_time_limit"` (default `0.5`, seconds): the time of the search.
+
+Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["slack_local_search_decision"]`, the outcome in `solve_statistics["slack_local_search"]`.
+
+Held-out benchmark (the mode `"extended"` without &rarr; with the search, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s), CP-SAT with integer weights solved 57 in
+both cases, 1.5&times; faster (2.1&times; on those that take at least 10 s), CP-SAT with real weights 59 instead of 58, 1.6&times; faster (2.6&times;), and HiGHS with real weights 54 instead
+of 53, 1.4&times; faster (1.7&times;). On 509 mostly easy instances (60 s) there is little change: 1.02&times;, 1.04&times; and 0.97&times;.
 
 ### 2.6 Internal keys
 

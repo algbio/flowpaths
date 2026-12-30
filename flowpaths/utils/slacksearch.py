@@ -149,27 +149,28 @@ def search(model, time_limit: float, start: list) -> tuple:
 def init_options(model):
     """Reads the options and decides whether the search applies (`solve_statistics["slack_local_search_decision"]`)."""
     from flowpaths.utils import optimizationmode
-    options = model.optimization_options
-    on = options.get("optimize_with_slack_local_search", None)
+    optimization_options = model.optimization_options
+    on = optimization_options.get("optimize_with_slack_local_search", None)
     if on is not None and not isinstance(on, bool):
         utils.logger.error(f"{__name__}: optimize_with_slack_local_search must be None, True or False, not {on!r}")
         raise ValueError(f"optimize_with_slack_local_search must be None, True or False, not {on!r}")
-    for key in ("slack_local_search_start_time", "slack_local_search_time_limit"):
-        value = options.get(key, getattr(type(model), key))
+    times = {"slack_local_search_start_time": optimization_options.get("slack_local_search_start_time", model.slack_local_search_start_time),
+             "slack_local_search_time_limit": optimization_options.get("slack_local_search_time_limit", model.slack_local_search_time_limit)}
+    for key, value in times.items():
         if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
             utils.logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
             raise ValueError(f"{key} must be a non-negative number, not {value!r}")
         setattr(model, key, value)
     if on is None:
         solver = model.solver_options.get("external_solver", solverwrapper.SolverWrapper.external_solver)
-        on = optimizationmode.effective_mode(options, model.solver_options) == "extended" and (solver, model.weight_type) in type(model).slack_local_search_default
+        on = optimizationmode.effective_mode(optimization_options, model.solver_options) == "extended" and (solver, model.weight_type) in type(model).slack_local_search_default
     if not on:
         reason = "off"
     elif model.solution_weights_superset is not None or len(model._input_subpath_constraints()) > 0 or model.external_safe_paths:
         reason = "off: given weights, subpath constraints or external safe paths"
     elif len(model.additional_edges) > 0 or len(model.path_length_factors) > 0:
         reason = "off: additional edges or path length factors"
-    elif options.get("objective_cutoff") is not None or model.solver_options.get("objective_cutoff") is not None:
+    elif optimization_options.get("objective_cutoff") is not None or model.solver_options.get("objective_cutoff") is not None:
         reason = "off: an objective cutoff is given"
     else:
         reason = "on"
