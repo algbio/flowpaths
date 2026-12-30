@@ -725,7 +725,8 @@ does not finish, a local search improves the best known solution, and the model 
 
 One move of the search takes one path out, and puts in the best path with the best weight for the flow that the other paths do not explain.
 This pair is found exactly: the best weight is one of the values of this remaining flow, and for a given weight the best path is
-a shortest path in the graph. If no single path can be improved, two or three paths are taken out, and put back one by one, first with random weights.
+a shortest path in the graph. If no single path can be improved, two paths exchange the segments between two common nodes, or
+one gives weight to the other. If this does not help either, two or three paths are taken out, and put back one by one, first with random weights.
 The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
 optimum.
 
@@ -737,6 +738,11 @@ optimum.
 Both times are at most 10% of the solver time limit. The decision is in `solve_statistics["loss_local_search_decision"]`, the outcome in
 `solve_statistics["loss_local_search"]`: among others, the objective values before and after the search (`"search_start_objective"`,
 `"search_objective"`) and its time.
+
+Held-out benchmark (0.6.0 &rarr; with the local search, CP-SAT, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s) it
+solved 42 instead of 38, 2.9&times; faster; on 509 mostly easy instances (60 s) 502 instead of 501, 1.05&times; faster (1.25&times; on those that take
+at least 1 s). With 4 threads, 502 in both cases (1.02&times;). With Gurobi (89 instances, 60 s) 86 in both cases, 1.2&times; faster; with
+HiGHS 84 instead of 79.
 
 ### 2.6 Internal keys
 
