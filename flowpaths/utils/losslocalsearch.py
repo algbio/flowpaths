@@ -1,5 +1,5 @@
 """
-A local search for a good solution of `kLeastAbsErrors` (option `optimize_with_loss_local_search`): it gives an **upper bound** U on the
+A local search for a good solution of `kLeastAbsErrors` and `kLeastSquares` (option `optimize_with_loss_local_search`): it gives an **upper bound** U on the
 optimum, from which the flow trust (`flowpaths/utils/flowtrust.py`) derives the edges and paths of all optimal solutions. The closer U is to
 the optimum, the more variables are fixed, so the search saves much more time than it costs on hard instances. It never affects the
 correctness: the model evaluates the solution itself, and only uses its objective value as U, and the solution as a start for the solver.
@@ -19,6 +19,10 @@ path can be improved.
 
 **Kick.** Two or three paths are taken out and put back one after the other, all but the last one with a random value of the residual as weight.
 Then the moves are repeated; the new solution is kept if it is not worse (and rarely if it is).
+
+**Squares** (`squared=True`). The same moves, with $c_e((r_e - w)^2 - r_e^2)$. For a fixed path the best $w$ is now the weighted mean of the $r_e$, which need not be
+one of them. So after trying the values $r_e$, the weight is replaced by this mean, and the path by the best one for the new weight, as long as this is better. The best
+transfer is a weighted mean, too.
 """
 
 import random
@@ -36,13 +40,19 @@ STAGNATION_KICKS = 10
 class LossLocalSearch:
     """
     The search on the DAG `G` with one source and one sink. `terms[e] = (f, c)`: the edge `e` costs `c * |f - explained|` (the other edges cost
-    nothing); `max_weight`: the largest weight of a path; `integer`: whether the weights must be integers.
+    nothing), or `c * (f - explained) ** 2` if `squared`; `max_weight`: the largest weight of a path; `integer`: whether the weights must be
+    integers.
     """
 
-    def __init__(self, G: nx.DiGraph, source, sink, terms: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0):
+    def __init__(self, G: nx.DiGraph, source, sink, terms: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0,
+                 squared: bool = False):
         self.edges = list(G.edges)
         self.position = {e: i for i, e in enumerate(self.edges)}
         exact = all(float(x).is_integer() for f, c in terms.values() for x in (f, c))
+        if squared:  # (the best weights are means; and no overflow of the squares)
+            exact = exact and integer and sum(float(c) * float(f) ** 2 for f, c in terms.values()) * len(terms) < 2 ** 60
+        self.squared = squared
+        self.loss = np.square if squared else np.abs
         dtype = np.int64 if exact else np.float64
         self.flow = np.array([terms[e][0] if e in terms else 0 for e in self.edges], dtype=dtype)
         self.factor = np.array([terms[e][1] if e in terms else 0 for e in self.edges], dtype=dtype)
@@ -62,7 +72,7 @@ class LossLocalSearch:
         self.kicks = 0
 
     def cost(self, residual) -> float:
-        return (self.factor * np.abs(residual)).sum().item()
+        return (self.factor * self.loss(residual)).sum().item()
 
     def _weights(self, residual):
         """The weights to try: the positive values of the residual on the edges that cost something."""
@@ -77,7 +87,7 @@ class LossLocalSearch:
 
     def best_path(self, residual, weights):
         """`(change of the cost, weight, positions of the edges)` of the best path with a weight in `weights`."""
-        change = self.factor[:, None] * (np.abs(residual[:, None] - weights[None, :]) - np.abs(residual)[:, None])
+        change = self.factor[:, None] * (self.loss(residual[:, None] - weights[None, :]) - self.loss(residual)[:, None])
         distance = np.zeros((len(self.incoming), len(weights)), dtype=change.dtype)  # (distance[v, j]: from the source to v, for weight j)
         for v, (edges, nodes) in enumerate(self.incoming):
             if len(edges) == 1:
@@ -93,6 +103,12 @@ class LossLocalSearch:
             path.append(e)
         return distance[self.sink], weights[j].item(), path[::-1]
 
+    def _mean(self, values, factors):
+        """The minimum of `sum(factors * (values - x) ** 2)` (among the integers, for integer weights)."""
+        total = factors.sum().item()
+        mean = (values * factors).sum().item() / total if total > 0 else 0
+        return round(mean) if self.integer else mean
+
     def _insert(self, solution, i, residual, weights=None) -> float:
         """Path `i` becomes the best one for the residual (weight 0 if none is better than nothing), which is updated. Returns the change."""
         forced = weights is not None
@@ -101,6 +117,14 @@ class LossLocalSearch:
             solution[i] = (0, solution[i][1])
             return 0
         change, weight, path = self.best_path(residual, weights)
+        while self.squared and not forced:  # (the best weight for the path, then the best path for the weight)
+            new_weight = min(self.max_weight, self._mean(residual[path], self.factor[path]))
+            if new_weight == weight or new_weight <= 0:
+                break
+            new_change, new_weight, new_path = self.best_path(residual, np.array([new_weight], dtype=residual.dtype))
+            if new_change >= change - 1e-9 * abs(change):
+                break
+            change, weight, path = new_change, new_weight, new_path
         if change >= 0 and not forced:
             solution[i] = (0, path)
             return 0
@@ -120,18 +144,21 @@ class LossLocalSearch:
         (weight_i, path_i), (weight_j, path_j) = solution[i], solution[j]
         only_i, only_j = np.array(path_i), np.array(path_j)
         only_i, only_j = only_i[self._not_in(only_i, only_j)], only_j[self._not_in(only_j, only_i)]
-        # delta more on only_i, delta less on only_j: the sum of factor * |value - delta|
+        # delta more on only_i, delta less on only_j: the sum of factor * loss(value - delta)
         values = np.concatenate([residual[only_i], -residual[only_j]])
         factors = np.concatenate([self.factor[only_i], self.factor[only_j]])
-        order = values.argsort()
-        sums = factors[order].cumsum()
-        if len(sums) == 0 or sums[-1] == 0:
-            return 0
-        delta = values[order[np.searchsorted(sums, sums[-1] / 2)]].item()
-        if self.integer and not isinstance(delta, int):
-            delta = float(round(delta))
+        if self.squared:
+            delta = self._mean(values, factors)
+        else:
+            order = values.argsort()
+            sums = factors[order].cumsum()
+            if len(sums) == 0 or sums[-1] == 0:
+                return 0
+            delta = values[order[np.searchsorted(sums, sums[-1] / 2)]].item()
+            if self.integer and not isinstance(delta, int):
+                delta = float(round(delta))
         delta = max(-weight_i, weight_j - self.max_weight, min(weight_j, self.max_weight - weight_i, delta))
-        change = (factors * (np.abs(values - delta) - np.abs(values))).sum().item()
+        change = (factors * (self.loss(values - delta) - self.loss(values))).sum().item()
         if change >= 0:
             return 0
         residual[only_i] -= delta
@@ -152,7 +179,7 @@ class LossLocalSearch:
         edges_i, edges_j = np.array(path_i), np.array(path_j)
         for path, other, d in ((edges_i, edges_j, delta), (edges_j, edges_i, -delta)):
             values = residual[path]
-            sums.append([0] + (self.factor[path] * self._not_in(path, other) * (np.abs(values + d) - np.abs(values))).cumsum().tolist())
+            sums.append([0] + (self.factor[path] * self._not_in(path, other) * (self.loss(values + d) - self.loss(values))).cumsum().tolist())
         changes = [sums[0][p] + sums[1][q] for p, q in common]
         best, start, end, highest = 0, 0, 0, 0
         for c in range(1, len(common)):

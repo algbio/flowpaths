@@ -22,6 +22,13 @@ ON = {"optimize_with_given_weights_safety": True, "given_weights_safety_min_size
 OFF = {"optimize_with_given_weights_safety": False, "optimize_with_smallk_loss_dp": False}
 
 
+@pytest.fixture(autouse=True)
+def without_local_search(monkeypatch):
+    """The local search replaces R_agg in its default rule: off here, so that the rule of R_agg itself is tested."""
+    monkeypatch.setattr(fp.kLeastAbsErrors, "optimize_with_loss_local_search", False)
+    monkeypatch.setattr(fp.kLeastSquares, "optimize_with_loss_local_search", False)
+
+
 def make(model, G, k, options, solver="highs", **kwargs):
     cls = fp.kLeastAbsErrors if model == "lae" else fp.kLeastSquares
     return cls(G, flow_attr="flow", k=k, weight_type=int, optimization_options=dict(options),

@@ -1,4 +1,4 @@
-"""The local search for the upper bound of kLeastAbsErrors (option optimize_with_loss_local_search)."""
+"""The local search for the upper bound of kLeastAbsErrors and kLeastSquares (option optimize_with_loss_local_search)."""
 import itertools
 import random
 
@@ -7,7 +7,8 @@ import pytest
 
 import flowpaths as fp
 from flowpaths.utils import losslocalsearch
-from flowpaths.utils import solverwrapper as sw
+
+from test_cpsat_backend import GUROBI_OK
 
 SOLVERS = ["highs", "cpsat"]
 
@@ -31,18 +32,18 @@ def random_dag(seed, n=9, p=0.4, num_paths=5, noise=3, real=False):
     return G
 
 
-def cost(G, paths, weights, factors=None):
+def cost(G, paths, weights, factors=None, power=1):
     explained = {e: 0 for e in G.edges}
     for path, weight in zip(paths, weights):
         for e in zip(path, path[1:]):
             explained[e] += weight
-    return sum((factors or {}).get(e, 1) * abs(G.edges[e]["flow"] - explained[e]) for e in G.edges)
+    return sum((factors or {}).get(e, 1) * abs(G.edges[e]["flow"] - explained[e]) ** power for e in G.edges)
 
 
-def model(G, k, on, solver="cpsat", options=None, time_limit=60, **kwargs):
+def model(G, k, on, solver="cpsat", options=None, time_limit=60, cls=fp.kLeastAbsErrors, **kwargs):
     """The model on `G` with the nodes as strings."""
     options = {"optimize_with_smallk_loss_dp": False, "optimize_with_loss_local_search": on, **(options or {})}
-    return fp.kLeastAbsErrors(nx.relabel_nodes(G, str), "flow", k=k, optimization_options=options,
+    return cls(nx.relabel_nodes(G, str), "flow", k=k, optimization_options=options,
                               solver_options={"external_solver": solver, "time_limit": time_limit, "threads": 1}, **kwargs)
 
 
@@ -58,54 +59,71 @@ def test_best_path_is_optimal(seed):
     assert value == best == cost(G, paths, weights, factors)
 
 
+@pytest.mark.parametrize("integer", [False, True])
+@pytest.mark.parametrize("seed", range(6))
+def test_best_path_for_squares(seed, integer):
+    """One path, squares: no better weight for the path, no better path for the weight."""
+    G = random_dag(seed, n=7, real=not integer)
+    terms = {e: (G.edges[e]["flow"], 1 + (i + seed) % 3) for i, e in enumerate(G.edges)}
+    factors = {e: c for e, (_, c) in terms.items()}
+    search = losslocalsearch.LossLocalSearch(G, 0, 6, terms, integer=integer, squared=True)
+    value, [path], [weight] = search.run(1, 0.05)
+    assert value == pytest.approx(cost(G, [path], [weight], factors, 2))
+    others = [cost(G, [p], [weight], factors, 2) for p in nx.all_simple_paths(G, 0, 6)]
+    others += [cost(G, [path], [weight + d], factors, 2) for d in ((-1, 1) if integer else (-0.01, 0.01))]
+    assert value <= min(others) + 1e-6
+
+
+@pytest.mark.parametrize("squared", [False, True])
 @pytest.mark.parametrize("real", [False, True])
 @pytest.mark.parametrize("seed", range(4))
-def test_search_solutions(seed, real):
+def test_search_solutions(seed, real, squared):
     G = random_dag(seed, n=12, real=real)
     terms = {e: (G.edges[e]["flow"], 1) for e in G.edges}
-    search = losslocalsearch.LossLocalSearch(G, 0, 11, terms, integer=not real)
+    search = losslocalsearch.LossLocalSearch(G, 0, 11, terms, integer=not real, squared=squared)
     start = ([list(range(12))], [3])
     value, paths, weights = search.run(4, 0.2, start)
     assert len(paths) == len(weights) == 4
     assert all(path[0] == 0 and path[-1] == 11 and all(G.has_edge(*e) for e in zip(path, path[1:])) for path in paths)
     assert all(w >= 0 for w in weights) and (real or all(isinstance(w, int) for w in weights))
-    assert value == pytest.approx(cost(G, paths, weights))
-    assert value <= cost(G, *start)
+    assert value == pytest.approx(cost(G, paths, weights, power=1 + squared))
+    assert value <= cost(G, *start, power=1 + squared)
 
 
 @pytest.mark.parametrize("move", ["_transfer_weight", "_exchange_segment"])
+@pytest.mark.parametrize("squared", [False, True])
 @pytest.mark.parametrize("real", [False, True])
-def test_moves_of_two_paths(move, real):
+def test_moves_of_two_paths(move, real, squared):
     """The change that a move returns is the change of the cost, and no transfer / exchange is better."""
-    rng = random.Random(7)
+    rng, power = random.Random(7), 1 + squared
     num_improved = 0
     for seed in range(60):
         G = random_dag(seed, n=8, real=real)
         terms = {e: (G.edges[e]["flow"], rng.choice((1, 1, 2, 0))) for e in G.edges}
         max_weight = rng.choice((25, 10 ** 6))
-        search = losslocalsearch.LossLocalSearch(G, 0, 7, terms, max_weight=max_weight, integer=not real)
+        search = losslocalsearch.LossLocalSearch(G, 0, 7, terms, max_weight=max_weight, integer=not real, squared=squared)
         factors = {e: c for e, (_, c) in terms.items()}
         paths = rng.sample(list(nx.all_simple_paths(G, 0, 7)), 2)
         weights = [rng.randint(0, 25) for _ in paths]
         solution = [(w, [search.position[e] for e in zip(p, p[1:])]) for p, w in zip(paths, weights)]
         residual = search._residual(solution)
-        before = cost(G, paths, weights, factors)
+        before = cost(G, paths, weights, factors, power)
         change = getattr(search, move)(solution, 0, 1, residual)
         new_paths = [[0] + [search.edges[e][1] for e in p] for _, p in solution]
         new_weights = [w for w, _ in solution]
         assert all(G.has_edge(*e) for p in new_paths for e in zip(p, p[1:])) and all(p[-1] == 7 for p in new_paths)
         assert all(0 <= w <= max_weight for w in new_weights) and sum(new_weights) == pytest.approx(sum(weights))
-        assert search.cost(residual) == pytest.approx(before + change) == pytest.approx(cost(G, new_paths, new_weights, factors))
+        assert search.cost(residual) == pytest.approx(before + change) == pytest.approx(cost(G, new_paths, new_weights, factors, power))
         num_improved += change < 0
         if move == "_transfer_weight":
-            others = [cost(G, paths, [weights[0] + d, weights[1] - d], factors) for d in range(-weights[0], weights[1] + 1)
+            others = [cost(G, paths, [weights[0] + d, weights[1] - d], factors, power) for d in range(-weights[0], weights[1] + 1)
                       if max(weights[0] + d, weights[1] - d) <= max_weight]
         else:
             p, q = paths
             common = [v for v in p if v in q]
-            others = [cost(G, [p[:p.index(a)] + q[q.index(a):q.index(b)] + p[p.index(b):], q[:q.index(a)] + p[p.index(a):p.index(b)] + q[q.index(b):]], weights, factors)
+            others = [cost(G, [p[:p.index(a)] + q[q.index(a):q.index(b)] + p[p.index(b):], q[:q.index(a)] + p[p.index(a):p.index(b)] + q[q.index(b):]], weights, factors, power)
                       for a, b in itertools.combinations(common, 2)]
-        assert before + change <= min(others) + 1e-6
+        assert before + change <= min(others) * (1 + 1e-9) + 1e-6
     assert num_improved > 10
 
 
@@ -115,6 +133,12 @@ def test_target_and_max_weight():
     search = losslocalsearch.LossLocalSearch(G, 0, 11, terms, max_weight=4)
     value, _, weights = search.run(3, 5, target=10 ** 9)
     assert search.kicks == 0 and max(weights) <= 4
+
+
+def test_no_overflow_of_the_squares():
+    G = random_dag(1, n=12)
+    terms = {e: (G.edges[e]["flow"] * 10 ** 9, 1) for e in G.edges}
+    assert losslocalsearch.LossLocalSearch(G, 0, 11, terms, squared=True).run(3, 0.1)[0] >= 0
 
 
 # The local search starts at once (the first solve has almost no time)
@@ -137,6 +161,24 @@ def test_same_optimum(seed, weight_type, solver):
     assert on.is_valid_solution()
     # (without a decision: solved without an (M)ILP, by the certificate of the nearest flow)
     assert on.solve_statistics.get("loss_local_search_decision", "on") == "on"
+
+
+@pytest.mark.parametrize("solver, weight_type, exact", [("highs", int, None), ("highs", float, None), ("cpsat", int, True)] + (
+    [("gurobi", int, True), ("gurobi", float, True), ("gurobi", int, False)] if GUROBI_OK else []))
+@pytest.mark.parametrize("seed", range(5))
+def test_same_optimum_squares(seed, solver, weight_type, exact):
+    G = random_dag(seed)
+    kwargs = dict(weight_type=weight_type, exact=exact, elements_to_ignore=[("3", "4")] if seed % 2 else [],
+                  error_scaling={("0", "1"): 0.5, ("1", "2"): 0} if seed % 3 == 0 and solver != "cpsat" else {}, cls=fp.kLeastSquares)
+    off = model(G, 3, False, solver, **kwargs)
+    on = model(G, 3, True, solver, AT_ONCE, **kwargs)
+    assert off.solve() and on.solve() and on.is_valid_solution()
+    if off.exact:
+        assert on.get_objective_value() == pytest.approx(off.get_objective_value(), rel=1e-4, abs=1e-2)
+    elif not (off.solve_statistics["nearest_flow_certificate"] or on.solve_statistics["nearest_flow_certificate"]):
+        # the approximation is the same (its optimum can have different true objective values)
+        assert on.solver.get_objective_value() == pytest.approx(off.solver.get_objective_value(), rel=1e-4, abs=1e-2)
+    assert "search_error" not in on.solve_statistics.get("loss_local_search", {})
 
 
 def rebuilt_model(**kwargs):

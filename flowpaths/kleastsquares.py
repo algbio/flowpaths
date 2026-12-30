@@ -33,6 +33,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # The given-weights safety R_agg (see flowpaths/utils/givenweightssafety.py) is deferred to after a first solve of
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
+    # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
+    supports_loss_local_search = True
+    loss_local_search_squared = True
+    optimize_with_loss_local_search = True
     # The upper bound of a solution built from SparseFlowDecomp (see flowpaths/utils/sparseupperbound.py), and its uses
     # (see _init_sparse_upper_bound()). None (default): all uses with HiGHS; with the other solvers only the use
     # "objective_bound", and only together with the flow-trusted edges (see flowpaths/utils/flowtrust.py): the smaller upper bound
@@ -44,7 +48,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
 
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety", "optimize_with_loss_local_search")
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float
@@ -520,6 +524,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if self._try_nearest_flow_certificate():
             self.solve_statistics["approximate"] = False
             return
+        self._init_loss_local_search()
 
         # This method is called from the super class AbstractPathModelDAG
         self.create_solver_and_paths()
@@ -677,12 +682,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         self._sparse_upper_bound_cutoff = cutoff
         self.solve_statistics["sparse_upper_bound_cutoff"] = cutoff
         self.solve_statistics["optimizations_applied"].add("optimize_with_sparse_upper_bound")
-        if not getattr(self, "_given_weights_safety_deferred", False):
-            # (the deferral of the given-weights safety has already frozen them)
-            graph = self._init_kwargs["G"]
-            memo = {id(node): node for node in graph}
-            memo[id(graph)] = graph.copy()
-            self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
+        self._freeze_init_kwargs()
 
     def _set_sparse_upper_bound_mip_start(self):
         """The use `"mip_start"` of the sparse upper bound: before the first solve, the best known heuristic solution is
@@ -1148,6 +1148,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
         if getattr(self, "_smallk_loss_infeasible", False):
             return False
+        if getattr(self, "_loss_local_search_deferred", False):
+            return self._solve_loss_local_search_deferred()
         if getattr(self, "_given_weights_safety_deferred", False):
             return self._solve_given_weights_safety_deferred()
         self._sparse_upper_bound_solve_start = time.perf_counter()

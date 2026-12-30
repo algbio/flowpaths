@@ -1717,6 +1717,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
     # ------------------------------------------------------------------ local search for the upper bound U
     # The model supports `optimize_with_loss_local_search` (see flowpaths/utils/losslocalsearch.py)
     supports_loss_local_search = False
+    loss_local_search_squared = False
     optimize_with_loss_local_search = False
     # The search starts after a first solve of at most this many seconds, and takes at most this many seconds (each at
     # most 10% of the time limit)
@@ -1781,7 +1782,8 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             start = None if best is None else ([[source, *walk, sink] for walk in best[1]], best[2])
             terms = {e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)) for e in self._objective_bound_counted_edges()}
             search = losslocalsearch.LossLocalSearch(
-                self.G, source, sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int)
+                self.G, source, sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int,
+                squared=self.loss_local_search_squared)
             _, paths, weights = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
             phase["search_kicks"] = search.kicks
             walks = [path[1:-1] for path in paths]
