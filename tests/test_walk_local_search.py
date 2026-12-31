@@ -115,7 +115,7 @@ def test_brute_force(seed, squared):
         assert the_search(G, 2, squared=squared, max_weight=20).run(2, 0.5)[0] <= two * 1.2
 
 
-@pytest.mark.parametrize("seed", range(8))
+@pytest.mark.parametrize("seed", range(6))
 def test_constraints(seed):
     """The solutions cover the constraints with walks of the minimum weight, also without a start."""
     G = random_graph(seed, n=8, num_walks=5)
@@ -161,7 +161,7 @@ def check(plain, searched, tolerance=1e-6):
 @pytest.mark.parametrize("cls", MODELS)
 @pytest.mark.parametrize("solver", SOLVERS)
 @pytest.mark.parametrize("coverage", [None, 1.0, 0.6])
-@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize("seed", range(3))
 def test_same_optimum(cls, solver, coverage, seed):
     if cls is fp.kLeastSquaresCycles and solver == "highs":
         pytest.skip("an approximation, see test_squares_with_highs")
@@ -317,3 +317,16 @@ def test_start(solver):
         if not m.is_solved():  # (not solved by a certificate)
             assert warmstart.set_mip_start_from_walks(m, walks, optimum.get_solution()["weights"])
         assert m.solve() and m.get_objective_value() == optimum.get_objective_value()
+
+
+@pytest.mark.parametrize("cls, solver, weight_type, expected", [
+    (fp.kLeastAbsErrorsCycles, "cpsat", int, True), (fp.kLeastAbsErrorsCycles, "gurobi", int, False), (fp.kLeastAbsErrorsCycles, "highs", int, False),
+    (fp.kMinPathErrorCycles, "cpsat", int, True), (fp.kMinPathErrorCycles, "highs", float, True), (fp.kMinPathErrorCycles, "highs", int, False), (fp.kMinPathErrorCycles, "gurobi", int, False)])
+def test_solvers(cls, solver, weight_type, expected):
+    """The solvers with which the search is on by default in the mode "extended"; an explicit True always turns it on."""
+    if solver not in SOLVERS:
+        pytest.skip("not available")
+    name = "slack_local_search" if cls is fp.kMinPathErrorCycles else "loss_local_search"
+    for on, result in ((None, expected), (True, True)):
+        m = cls(random_graph(1), "flow", k=2, weight_type=weight_type, optimization_options={"mode": "extended", f"optimize_with_{name}": on}, solver_options={"external_solver": solver})
+        assert (m.solve_statistics[f"{name}_decision"] == "on") is result

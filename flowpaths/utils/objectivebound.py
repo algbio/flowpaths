@@ -1688,6 +1688,7 @@ class LossLocalSearchMixin:
     # most 10% of the time limit)
     loss_local_search_start_time = 1.0
     loss_local_search_start_time_by_solver = {}  # (other values for some solvers)
+    loss_local_search_solvers = None  # (the solvers with which it is on by default; None: all)
     loss_local_search_time_limit = 2.0
     # None: with the solvers of `loss_local_search_refutation_solvers`
     loss_local_search_refutation = None
@@ -1701,7 +1702,9 @@ class LossLocalSearchMixin:
         """
         self._loss_local_search_deferred = False
         on = self.optimization_options.get("optimize_with_loss_local_search", None)
-        on = type(self).optimize_with_loss_local_search if on is None else on
+        not_faster = on is None and type(self).loss_local_search_solvers is not None and \
+            self.solver_options.get("external_solver", sw.SolverWrapper.external_solver) not in type(self).loss_local_search_solvers
+        on = type(self).optimize_with_loss_local_search and not not_faster if on is None else on
         if not isinstance(on, bool):
             logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
             raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
@@ -1721,7 +1724,7 @@ class LossLocalSearchMixin:
             raise ValueError(f"loss_local_search_refutation must be None, True or False, not {self.loss_local_search_refutation!r}")
         self.optimize_with_loss_local_search = on
         if not on:
-            reason = "off: optimize_with_loss_local_search = False"
+            reason = "off: not faster with this solver" if not_faster else "off: optimize_with_loss_local_search = False"
         elif not self.supports_loss_local_search:
             reason = "off: not supported by this model"
         elif not str(self.solve_statistics.get("objective_bound_trust", "")).startswith("on"):

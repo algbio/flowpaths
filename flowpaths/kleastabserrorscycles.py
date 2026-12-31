@@ -26,6 +26,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
     supports_loss_local_search = True
     optimize_with_loss_local_search = True
+    loss_local_search_solvers = ("cpsat",)
     loss_local_search_refutation_solvers = ("cpsat",)
     options_only_in_extended_mode = ("optimize_with_loss_local_search",)
 
@@ -344,6 +345,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        self.solve_statistics["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, solver_options)
         self.solve_time_start = time.perf_counter()
         
         # If we get subset constraints, and the coverage fraction is 1

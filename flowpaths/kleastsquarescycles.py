@@ -402,6 +402,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        self.solve_statistics["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, solver_options)
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
         self.solve_time_start = time.perf_counter()
