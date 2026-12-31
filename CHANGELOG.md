@@ -16,6 +16,9 @@
   [the documentation](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror).
 - The local searches of `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` are now also used with subpath constraints, with full or partial coverage. On hard graphs with constraints,
   `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
+- Graphs with cycles: a local search on walks in `kLeastAbsErrorsCycles` (CP-SAT) and `kLeastSquaresCycles` (all solvers), whose solution the solver then only has to improve or prove optimal, and
+  in `kMinPathErrorCycles` (CP-SAT with integer weights, HiGHS with real weights), whose solution is a start for the solver. On hard graphs about 1.4&times; to 2.2&times; faster. See
+  [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
 
 ### Fixed
 - `kLeastAbsErrors` and `kLeastSquares` with `trusted_edges_for_safety`: the local search (0.6.1: with HiGHS, or in the mode `"extended"`) could return a solution that does not use these edges, or none,

@@ -43,6 +43,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
     # Its default: the solvers and weight types for which it was faster (not with Gurobi, nor with HiGHS and integer weights); in the mode
     # "auto" only with one thread
     slack_local_search_default = (("cpsat", int), ("cpsat", float), ("highs", float))
+    slack_local_search_on_walks = False
+    # Integer weights: "refutation", the solver only looks for better solutions than the known one
+    slack_local_search_use = "refutation"
 
     def __init__(
         self,

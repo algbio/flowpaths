@@ -965,16 +965,6 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         self.given_weights_safety_paths = []
         self._given_weights_safety_certificate = None
 
-    def _freeze_init_kwargs(self):
-        """Copies the inputs of a model that may be rebuilt later (once), preserving the identity of the nodes across the graph and constraints."""
-        if getattr(self, "_init_kwargs_are_frozen", False):
-            return
-        graph = self._init_kwargs["G"]
-        memo = {id(node): node for node in graph}
-        memo[id(graph)] = graph.copy()
-        self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
-        self._init_kwargs_are_frozen = True
-
     def _given_weights_safety_deferral_default(self) -> float:
         """The default of `given_weights_safety_deferral_time` (child classes override it)."""
         return type(self).given_weights_safety_deferral_time_default

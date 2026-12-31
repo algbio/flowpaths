@@ -10,6 +10,7 @@ import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import objectivebound
+from flowpaths.utils import optimizationmode
 import copy
 import numpy as np
 import time
@@ -18,6 +19,13 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     # optimize_with_product_flow_conservation is on unless given (see flowpaths/utils/productflowconservation.py):
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
+
+    # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
+    supports_loss_local_search = True
+    loss_local_search_squared = True
+    optimize_with_loss_local_search = True
+    loss_local_search_refutation_solvers = ("cpsat", "gurobi")
+    options_only_in_extended_mode = ("optimize_with_loss_local_search",)
 
     # The final breakpoints depend on the upper bound of the objective value (see _get_explained_flow_upper_values()). With the
     # larger residual ranges before, the tangents are at most the final ones in the final ranges, so the flow trust is valid for the
@@ -208,6 +216,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             - If `least_squares_breakpoints` or `objective_upper_bound` are invalid.
         """
 
+        # The arguments, to rebuild the model with a better upper bound (see solve())
+        self._init_kwargs = {key: value for key, value in locals().items() if key not in ("self", "__class__")}
+
         # Least-squares specific options
         solver_options = lsutils.choose_solver(self, exact, weight_type, solver_options)
         self.exact = lsutils.resolve_exact(exact, solver_options, __name__)
@@ -358,7 +369,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
                 solver_options=solver_options,
             ))
         # We copy the dict, since we add entries to it below
-        self.optimization_options = dict(optimization_options or {})
+        self.optimization_options = optimizationmode.apply_mode(
+            optimization_options, solver_options, type(self).options_only_in_extended_mode)
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
@@ -398,6 +410,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         self._lowerbound_k = None
 
         self.solve_statistics = weighttype.model_statistics(self)
+        self.solve_statistics["optimization_mode"] = optimizationmode.effective_mode(self.optimization_options, solver_options)
         self.solve_statistics["approximate"] = not self.exact
         self.solve_statistics["least_squares_method"] = ("integer_squares" if cpsatbackend.is_cpsat(solver_options) else "miqp") if self.exact else "pwl"
         self.solve_time_start = time.perf_counter()
@@ -446,6 +459,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         if len(self._explained_flow_upper_values) > 0:
             self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
         self._apply_flow_interval_multiplicities()
+        self._init_loss_local_search()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -679,7 +693,12 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         In addition, it stores in `solve_statistics` the same least-squares statistics as
         [kLeastSquares.solve](k-least-squares.md): `"approximate"`, `"true_objective_value"`,
         `"pwl_objective_value"`, `"pwl_relative_gap"` and `"incumbent_true_objective_value"`.
+
+        With the option `"optimize_with_loss_local_search"`, the model is solved in two parts, with a search for a good solution between them (see
+        [Solver options and optimizations](solver-options-optimizations.md), Section 2.5k).
         """
+        if self._loss_local_search_deferred:
+            return self._solve_loss_local_search_deferred()
         solved = super().solve()
         if solved:
             true_objective_value = self.get_objective_value()
@@ -922,6 +941,11 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     # _encode_leastsquares_decomposition(): weights w_max, products edge_upper_bounds[e] * w_max
     def _objective_bound_product_ub(self, edge) -> float:
         return self.edge_upper_bounds[edge] * self.w_max
+
+    def _install_solution(self, walks: list, weights: list, errors: dict, status: str):
+        explained = self._get_explained_flows(walks, weights)
+        self._model_residual_vars = {e: self.G.edges[e][self.flow_attr] - explained[e] for e in self.edge_indexes_basic}
+        self._install_walks(walks, weights, self._get_least_squares_objective(walks, weights), status)
 
     def _objective_bound_solution_walks_and_weights(self):
         solution = self.get_solution(remove_empty_walks=False)

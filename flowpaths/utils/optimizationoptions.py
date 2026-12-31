@@ -143,12 +143,13 @@ OPTIMIZATION_OPTIONS = {
     "given_weights_safety_time_limit",
     "given_weights_safety_min_size",
     "given_weights_safety_deferral_time",
-    # kLeastAbsErrors, kLeastSquares: upper bound from a local search (flowpaths/utils/losslocalsearch.py)
+    # kLeastAbsErrors, kLeastSquares and their models on graphs with cycles: upper bound from a local search
+    # (flowpaths/utils/losslocalsearch.py, walklocalsearch.py)
     "optimize_with_loss_local_search",
     "loss_local_search_start_time",
     "loss_local_search_time_limit",
     "loss_local_search_refutation",
-    # kMinPathError: upper bound from a local search (flowpaths/utils/slacksearch.py)
+    # kMinPathError, kMinPathErrorCycles: upper bound from a local search (flowpaths/utils/slacksearch.py)
     "optimize_with_slack_local_search",
     "slack_local_search_start_time",
     "slack_local_search_time_limit",
