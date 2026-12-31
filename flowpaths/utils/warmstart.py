@@ -140,6 +140,23 @@ def _assign_to_layers(k: int, candidates: list, fits) -> list:
     return result
 
 
+def walks_edge_counts(model, walks: list) -> list:
+    """
+    For every walk (a list of nodes of `model.G`, without its global source and sink), how many times it uses the edges of `model.G_model`, as a `Counter`; or
+    `None` if some walk is empty or is not a walk of the graph.
+    """
+    from collections import Counter
+    result = []
+    for walk in walks:
+        nodes = [model.G.source, *walk, model.G.sink]
+        counts = Counter(zip(nodes, nodes[1:]))
+        if len(walk) == 0 or not all(model.G.has_edge(*e) for e in counts):
+            return None
+        # (a walk uses all edges of an expansion equally often; `contract_path()` would lose the repetitions of a loop of the contracted graph)
+        result.append(Counter({e: counts[first] for e in model.G_model.edges() if (first := model.contraction.get_expansion(e)[0]) in counts}))
+    return result
+
+
 def set_mip_start_from_walks(model, walks: list, weights: list, slacks: list = None) -> bool:
     """
     The same for a model on graphs with cycles (see `AbstractWalkModelDiGraph`) with walk weights (and `slacks`, in `kMinPathErrorCycles`): passes
@@ -154,11 +171,11 @@ def set_mip_start_from_walks(model, walks: list, weights: list, slacks: list = N
         return False
     if not 0 < len(walks) <= k or len(weights) != len(walks):
         return False
-    walks_edges = _start_paths_edges(model, walks)
-    if walks_edges is None:
+    walks_counts = walks_edge_counts(model, walks)
+    if walks_counts is None:
         return False
     slacks = [0] * len(walks) if slacks is None else slacks
-    candidates = [(Counter(edges), weight, slack) for edges, weight, slack in zip(walks_edges, weights, slacks)]
+    candidates = [(counts, weight, slack) for counts, weight, slack in zip(walks_counts, weights, slacks)]
     candidates += [(candidates[0][0], 0, 0)] * (k - len(candidates))
 
     # The fixings of the layers by the safety optimizations (see `_apply_safety_optimizations()` of the model)

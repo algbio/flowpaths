@@ -58,7 +58,7 @@ class WalkLocalSearch:
 
     def __init__(self, G: nx.DiGraph, source, sink, terms: dict, limits: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0,
                  squared: bool = False, constraints: list = (), min_weight: float = 0):
-        self.squared, self.max_weight, self.integer = squared, max_weight, integer
+        self.squared, self.max_weight, self.integer = squared, min(max_weight, 2.0 ** 53), integer
         self.random = random.Random(seed)
         self.min_weight = math.ceil(min_weight - 1e-9) if integer else min_weight
         useful = (nx.descendants(G, source) | {source}) & (nx.ancestors(G, sink) | {sink})
@@ -110,6 +110,7 @@ class WalkLocalSearch:
                 self.contains[j, i] = count
         self.needed = np.array([needed for _, needed in self.constraints]) - 1e-6
         self.kicks = 0
+        self.must = None  # (a mask of chains that some walk must use, see `slacksearch.search_walks`)
 
     # ------------------------------------------------------------------ costs
     def _loss(self, residual):
@@ -408,6 +409,8 @@ class WalkLocalSearch:
         return (self.contains @ (X > 0) >= self.needed[:, None]) & (weights >= self.min_weight - 1e-12)
 
     def _satisfied(self, X, weights) -> bool:
+        if self.must is not None and not X[self.must].any(axis=1).all():
+            return False
         return len(self.constraints) == 0 or bool(self._covers(X, weights).any(axis=1).all())
 
     def _choose(self, j, x=None) -> list:
@@ -426,6 +429,9 @@ class WalkLocalSearch:
     def _lower_limits(self, X, weights):
         """`(L, needs)`: the lower limits of the multiplicities of all walks, and whether a walk needs the minimum weight, so that the constraints stay satisfied if one walk changes."""
         L, needs = np.zeros_like(X), np.zeros(X.shape[1], dtype=bool)
+        if self.must is not None:
+            used = X > 0
+            L[used & (self.must & (used.sum(axis=1) == 1))[:, None]] = 1
         if self.constraints:
             covers = self._covers(X, weights)
             for j in np.flatnonzero(covers.sum(axis=1) == 1).tolist():
@@ -457,11 +463,11 @@ class WalkLocalSearch:
     # ------------------------------------------------------------------ all walks
     def _descend(self, X, weights, residual, cost, end):
         """The moves, until none of them improves the solution. Changes the arrays `X`, `weights`, `residual`; returns the cost."""
-        k = X.shape[1]
+        k, limited = X.shape[1], len(self.constraints) > 0 or self.must is not None
         while time.perf_counter() < end:
             cost = self._improve_weights(X, weights, residual, cost)
             new_cost = self._cycle_moves(X, weights, residual, cost, end)
-            if self.constraints and new_cost >= cost - self._tolerance(cost):
+            if limited and new_cost >= cost - self._tolerance(cost):
                 new_cost = self._cycle_moves(X, weights, residual, cost, end, True)
             if new_cost < cost - self._tolerance(cost):
                 cost = new_cost
@@ -594,7 +600,7 @@ class WalkLocalSearch:
                 X[:, [i for i, _ in move]] = old
                 continue
             residual[:], cost = new, new_cost
-            if self.constraints and not free:
+            if (self.constraints or self.must is not None) and not free:
                 low, _ = self._lower_limits(X, weights)
         return cost
 
@@ -603,10 +609,13 @@ class WalkLocalSearch:
         k = X.shape[1]
         removed = self.random.sample(range(k), min(k, self.random.choice((2, 2, 3))))
         low, needs = np.zeros((self.number, len(removed)), dtype=np.int64), [False] * len(removed)
+        others = np.ones(k, dtype=bool)
+        others[removed] = False
+        if self.must is not None:  # (a chain stays with a walk that used it)
+            for i in np.flatnonzero(self.must & ~X[:, others].any(axis=1)).tolist():
+                low[i, self.random.choice([r for r, j in enumerate(removed) if X[i, j] > 0])] = 1
         if self.constraints:
             covers = self._covers(X, weights)
-            others = np.ones(k, dtype=bool)
-            others[removed] = False
             stay = self.random.random() < 0.5  # (every constraint stays with a walk that covered it)
             for j in np.flatnonzero(~covers[:, others].any(axis=1)).tolist():
                 options = [r for r, i in enumerate(removed) if covers[j, i]] if stay else range(len(removed))

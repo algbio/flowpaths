@@ -1138,7 +1138,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         values, read by `exactflow.CertifiedSolver.get_values()`; the child classes set those of their errors (or slacks) before.
         """
         from flowpaths.utils import exactflow, warmstart
-        counts = [Counter(edges) for edges in warmstart._start_paths_edges(self, walks)]
+        counts = warmstart.walks_edge_counts(self, walks)
         self._solution = None
         self._model_edge_vars_sol = {}
         self._model_edge_vars = {(u, v, i): counts[i][(u, v)] for i in range(self.k) for (u, v) in self.G_model.edges()}

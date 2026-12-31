@@ -191,6 +191,8 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
         return None
     flow, scaling = ls.flow, ls.factor.copy()
     must = flow * scaling > 0
+    needed = np.zeros(ls.number, dtype=bool)
+    needed[ls.chain_of[must]] = True
     best = None
 
     def lower_bounds(X, weights):
@@ -231,8 +233,6 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
         evaluate(X, np.zeros(k))
         weights = np.zeros(k) if best is None else best[2].copy()
     else:
-        needed = np.zeros(ls.number, dtype=bool)
-        needed[ls.chain_of[must]] = True
         X, weights = None if ls.constraints else ls.cover(k, needed, end), np.zeros(k)
         if X is None:
             first = ls._first_solution(k, end)
@@ -243,6 +243,8 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
     if not ls._satisfied(X, weights):
         weights = np.maximum(weights, lower_bounds(X, weights))
     rounds = 0
+    if best is not None:  # (from now on, every positive flow stays covered)
+        ls.must = needed
     while time.perf_counter() < end and (best is None or best[0] > 1e-9):
         rounds += 1
         step_end = min(end, time.perf_counter() + STEP_WALKS)
@@ -256,7 +258,8 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
         uncovered, tight = evaluate(X, weights)
         if tight is None:
             ls.factor[uncovered] *= FACTOR_UNCOVERED
-        elif tight.any():
+        else:
+            ls.must = needed
             ls.factor[tight] *= FACTOR_TIGHT
         ls.factor /= max(1e-300, ls.factor.mean())
     if best is None:
@@ -292,12 +295,22 @@ def init_options(model):
         reason = "off: subpath constraints and a large graph"
     elif len(model.additional_edges) > 0 or len(getattr(model, "path_length_factors", ())) > 0:
         reason = "off: additional edges or path length factors"
+    elif model.slack_local_search_on_walks and _has_other_trusted_edges(model):
+        reason = "off: trusted edges without flow"
     elif optimization_options.get("objective_cutoff") is not None or model.solver_options.get("objective_cutoff") is not None:
         reason = "off: an objective cutoff is given"
     else:
         reason = "on"
     model.solve_statistics["slack_local_search_decision"] = reason
     model._slack_local_search_is_on = reason == "on"
+
+
+def _has_other_trusted_edges(model) -> bool:
+    """Whether some trusted edge is not in every solution (by its flow or a constraint)."""
+    covered = {e for e in model.trusted_edges_for_safety if model.G.edges[e][model.flow_attr] > 0 and e not in model.edges_to_ignore}
+    if model.subset_constraints_coverage == 1:
+        covered.update(e for constraint in model.subset_constraints for e in constraint)
+    return not covered.issuperset(model.optimization_options.get("trusted_edges_for_safety") or ())
 
 
 def _cover(model, time_limit: float) -> list:
