@@ -367,7 +367,8 @@ def test_refutation(seed, cls, solver):
     assert models[True].get_objective_value() == models[False].get_objective_value()
     phase = models[True].solve_statistics["loss_local_search"]
     if phase["rebuilt"]:
-        assert phase["refutation"] and not models[False].solve_statistics["loss_local_search"]["refutation"]
+        # (no entry if the first solve of the other model finished)
+        assert phase["refutation"] and not models[False].solve_statistics["loss_local_search"].get("refutation", False)
         proven = phase.get("known_solution_proven_optimal", False)
         assert proven == (phase["search_objective"] == models[True].get_objective_value())
     assert models[True].solve()  # (a second time: no change)
