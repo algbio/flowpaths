@@ -263,7 +263,7 @@ def test_exact_true_with_highs_raises():
     with pytest.raises(ValueError, match="HiGHS cannot solve mixed-integer quadratic programs"):
         fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, exact=True, solver_options=HIGHS)
     with pytest.raises(ValueError, match="HiGHS cannot solve mixed-integer quadratic programs"):
-        fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, exact=True)  # HiGHS is the default solver
+        fp.kLeastSquares(tiny_dag(), flow_attr="flow", k=2, exact=True, weight_type=float)  # HiGHS is the default solver
     with pytest.raises(ValueError, match="HiGHS cannot solve mixed-integer quadratic programs"):
         fp.kLeastSquaresCycles(tiny_cyclic_graph(), flow_attr="flow", k=2, exact=True, solver_options=HIGHS)
     with pytest.raises(ValueError):
