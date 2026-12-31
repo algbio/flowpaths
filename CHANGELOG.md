@@ -13,6 +13,10 @@ All of this is in the mode `"extended"`, which HiGHS always uses; the mode `"aut
 - The local searches of `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` are now also used with subpath constraints, with full or partial coverage. On hard graphs with constraints,
   `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
 
+### Fixed
+- `kMinPathError` with a `length_attr` reported that there is no solution, or a solution that is not optimal, if the lengths of the edges are not integers. This also affected models without
+  `path_length_factors`. With `path_length_factors`, such lengths need HiGHS (chosen automatically) or Gurobi.
+
 ## 0.6.1 (2026-12-30)
 
 Replaces 0.6.0 (2026-12-29), which had everything below except the local search and the equal-flow splits.

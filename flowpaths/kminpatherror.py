@@ -167,6 +167,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
                 For example, if a path has length in the range [0, 15], its slack will be multiplied by 1.6 when comparing the 
                 flow value of the edge to the sum of path slacks, but this multiplier will have no effect on the objective function.
                 That is, in the objective function we still minimize the sum of path slacks, not the sum of scaled path slacks.
+
+            The length of every solution path must be in one of the ranges. If some edge lengths (`length_attr`) are not integers, then the ranges must not have
+            gaps such as the one between 15 and 16 above, unless no solution path should have such a length.
         
         - `path_length_factors: list`, optional
 
@@ -324,7 +327,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         solver_options = solverchoice.resolve_solver(
             self, solver_options, weight_type, {(u, v): f for (u, v, f) in self.G.edges(data=flow_attr) if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
             k=k, coefficients=[*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight, additional_edges_lambda, *self.edge_error_scaling.values()],
-            against="CP-SAT does not support path length factors that are not integers" if any(factor != int(factor) for factor in path_length_factors or [] if math.isfinite(factor)) else None)
+            against=None if len(path_length_factors or []) == 0 else
+                "CP-SAT does not support path length factors that are not integers" if any(factor != int(factor) for factor in path_length_factors if math.isfinite(factor)) else
+                "CP-SAT does not support path length factors with edge lengths that are not integers" if any(d.get(length_attr, 1) != int(d.get(length_attr, 1)) for _, _, d in self.G.edges(data=True)) else None)
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         self.weight_type = weight_type
 
@@ -413,7 +418,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             length_attr=self.length_attr,
             # The path lengths are needed for path_length_factors; the edge positions are not used
             encode_edge_position=False,
-            encode_path_length=True,
+            encode_path_length=len(self.path_length_factors) > 0,
             given_weights=self.solution_weights_superset,
             optimization_options=self.optimization_options,
             solver_options=solver_options,

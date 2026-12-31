@@ -821,8 +821,10 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         # path_length_vars[(i)] = length of path i
         if self.encode_path_length:
+            # (the lengths of the edges need not be integers)
+            integer_lengths = all(length == int(length) for length in edge_length.values())
             self.path_length_vars = self.solver.add_variables(
-                self.path_indexes, name_prefix="path_length", lb=0, ub=max_length, var_type="integer"
+                self.path_indexes, name_prefix="path_length", lb=0, ub=max_length, var_type="integer" if integer_lengths else "continuous"
             )
             for i in range(self.k):
                 self.solver.add_constraint(
@@ -1661,7 +1663,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                 for (u,v) in zip(path_temp[:-1], path_temp[1:]):
                     path_length += self.G[u][v].get(self.length_attr, 1)   
 
-                if round(path_length_sol[(path_index)]) != path_length:
+                if abs(path_length_sol[(path_index)] - path_length) > 0.001 * max(1, path_length):
                     return False
     
     
