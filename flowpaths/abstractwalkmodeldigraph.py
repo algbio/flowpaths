@@ -1131,6 +1131,24 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         self._is_solved = False
         return False
 
+    def _install_walks(self, walks: list, weights: list, objective_value: float, status: str = None):
+        """
+        The given k `walks` (lists of nodes of `self.G`, without its global source and sink) with their `weights` become the solution of the model, if they were
+        proven optimal (`status` is `None`), or its incumbent, if the solver stopped with the given `status`. The variables become dicts of their
+        values, read by `exactflow.CertifiedSolver.get_values()`; the child classes set those of their errors (or slacks) before.
+        """
+        from flowpaths.utils import exactflow, warmstart
+        counts = [Counter(edges) for edges in warmstart._start_paths_edges(self, walks)]
+        self._solution = None
+        self._model_edge_vars_sol = {}
+        self._model_edge_vars = {(u, v, i): counts[i][(u, v)] for i in range(self.k) for (u, v) in self.G_model.edges()}
+        self.path_weights_vars = dict(enumerate(weights))
+        exactflow.install_solver(self, objective_value)
+        self._is_solved = status is None
+        if status is not None:
+            self.solver = exactflow.StoppedSolver(self.solver, status)
+            self._store_incumbent_solution()
+
     def _store_incumbent_solution(self):
         """Capture the current solver incumbent into dedicated instance variables."""
         self._incumbent_edge_vars_sol = self.solver.get_values(self._model_edge_vars)

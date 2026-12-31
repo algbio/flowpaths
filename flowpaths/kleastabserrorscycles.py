@@ -10,6 +10,7 @@ from flowpaths.utils import contraction
 from flowpaths.utils import cpsatbackend
 from flowpaths.utils import solverchoice
 from flowpaths.utils import objectivebound
+from flowpaths.utils import optimizationmode
 import copy
 import numpy as np
 import time
@@ -22,7 +23,11 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     product_flow_conservation_default = True
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
-
+    # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
+    supports_loss_local_search = True
+    optimize_with_loss_local_search = True
+    loss_local_search_refutation_solvers = ("cpsat",)
+    options_only_in_extended_mode = ("optimize_with_loss_local_search",)
 
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
@@ -177,6 +182,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             - If `objective_upper_bound` is not a non-negative number.
         """
 
+        # The arguments, to rebuild the model with a better upper bound (see solve())
+        self._init_kwargs = {key: value for key, value in locals().items() if key not in ("self", "__class__")}
+
         # Validates objective_upper_bound (see utils/objectivebound.py)
         self._init_objective_bound(objective_upper_bound)
 
@@ -313,7 +321,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
                 subset_constraints_coverage=subset_constraints_coverage,
                 solver_options=solver_options,
             ))
-        self.optimization_options = dict(optimization_options or {})
+        self.optimization_options = optimizationmode.apply_mode(
+            optimization_options, solver_options, type(self).options_only_in_extended_mode)
 
         self.subset_constraints_coverage = subset_constraints_coverage
 
@@ -371,6 +380,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         if len(self._explained_flow_upper_values) > 0:
             self._set_edge_upper_bounds(self._get_traversal_limits(solver_options, self._explained_flow_upper_values))
         self._apply_flow_interval_multiplicities()
+        self._init_loss_local_search()
 
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
@@ -413,6 +423,15 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             return {}
         upper_bound = objectivebound.objective_upper_bound_with_slack(upper_bound + self._real_grid_loss())
         return {edge: f + upper_bound / self.edge_error_scaling.get(edge, 1) for edge, f in self._get_error_term_flow_values().items()}
+
+    def solve(self) -> bool:
+        """
+        Solves the model (see [AbstractWalkModelDiGraph.solve](abstract-walk-model.md)); with the option `"optimize_with_loss_local_search"`, in two parts, with a search
+        for a good solution between them (see [Solver options and optimizations](solver-options-optimizations.md), Section 2.5k).
+        """
+        if self._loss_local_search_deferred:
+            return self._solve_loss_local_search_deferred()
+        return super().solve()
 
     def _encode_leastabserrors_decomposition(self):
 
@@ -763,6 +782,11 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         if self._integer_edge_errors():
             return math.ceil(error - 1e-9)
         return error
+
+    def _install_solution(self, walks: list, weights: list, errors: dict, status: str):
+        self._model_edge_errors_vars = {representative: errors.get(representative, 0) for (_, _, _, representative) in self._edge_error_groups}
+        self._model_additional_edges_used_vars = {representative: 0 for (_, representative, _) in self._additional_edge_groups}
+        self._install_walks(walks, weights, sum(self.edge_error_scaling.get(e, 1) * errors[e] for e in self.edge_indexes_basic), status)
 
     def _objective_bound_solution_walks_and_weights(self):
         self.get_solution(remove_empty_walks=False)

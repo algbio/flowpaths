@@ -27,6 +27,7 @@ and the mixin classes implementing the optimization in the models. It also gives
 [NumPathsOptimization](numpathsoptimization.md).
 """
 
+import copy
 import heapq
 import math
 import numbers
@@ -39,6 +40,7 @@ import networkx as nx
 from .logging import logger
 from . import flowtrust
 from . import losslocalsearch
+from . import walklocalsearch
 from . import cpsatbackend
 from . import solverwrapper as sw
 
@@ -955,6 +957,11 @@ class ObjectiveBoundTrustedEdgesMixin:
             stats["nearest_flow_time"] = time.perf_counter() - start_time
         return self._flow_trust_analysis or None
 
+    def _nearest_flow_certificate_bound(self):
+        """A lower bound on the true objective of every solution (see `flowtrust`), exactly, or `None`."""
+        analysis = self._get_flow_trust_analysis()
+        return None if analysis is None else analysis.network.lower_bound()
+
     def _objective_bound_all_trusted_edges_for(self, upper_bound: float) -> set:
         """T(upper_bound) and, with `optimize_with_flow_trusted_edges`, the edges used by every flow of cost at most `upper_bound`."""
         trusted_edges = self._objective_bound_trusted_edges_for(upper_bound)
@@ -1461,7 +1468,316 @@ class LeastSquaresObjectiveBoundTrustedEdgesMixin(ObjectiveBoundTrustedEdgesMixi
             self.solve_statistics["objective_upper_bound_trusted_edges"] = len(self.edges_forced_by_objective_upper_bound)
 
 
-class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
+class LossLocalSearchMixin:
+    """
+    The option `optimize_with_loss_local_search` of `kLeastAbsErrors`, `kLeastSquares` and of the same models on graphs with cycles: a first short solve, a
+    search for a better solution, and a second solve that uses it (see `flowpaths/utils/losslocalsearch.py` and `walklocalsearch.py`). Part of
+    `ObjectiveBoundPathsMixin` and `ObjectiveBoundWalksMixin`, which have the hooks for paths and walks; also the deferral of the given-weights safety uses it.
+    """
+
+    def _freeze_init_kwargs(self):
+        """Copies the inputs of a model that may be rebuilt later (once), preserving the identity of the nodes across the graph and constraints."""
+        if getattr(self, "_init_kwargs_are_frozen", False):
+            return
+        graph = self._init_kwargs["G"]
+        memo = {id(node): node for node in graph}
+        memo[id(graph)] = graph.copy()
+        self._init_kwargs = copy.deepcopy(self._init_kwargs, memo)
+        self._init_kwargs_are_frozen = True
+
+    def _solve_briefly_and_rebuild(self, name: str, first: float, improve=None) -> bool:
+        """
+        The model is first solved for at most `first` seconds (and at most 10% of its time limit). If that proves
+        optimality (or infeasibility), the result is returned. Otherwise the model is rebuilt within the
+        remaining time (the solver of the rebuilt model gets the time limit minus all the time since this method was
+        called, including the rebuilding), with the incumbent of the solver (if it improves U) as the upper bound U, as
+        the heuristic solution of R_agg and as a MIP start, and the rebuilt model is solved; this model then becomes the
+        rebuilt one. Exact: both models have the same optimum. The incumbent is evaluated with the model's own objective
+        on its paths and weights (for the piecewise-linear approximation of kLeastSquares: the least-squares objective,
+        which is at least the piecewise-linear one, so it is still an upper bound of the model that is solved). The
+        outcome is in `solve_statistics[name]`.
+
+        `improve(incumbent, remaining, phase)`, if given, is called before the rebuilding with the incumbent `(value, walks,
+        weights)` or `None`, and returns a solution of the same form, at least as good (or `None`).
+        """
+        self._given_weights_safety_deferred = False
+        self._loss_local_search_deferred = False
+        start_time = time.perf_counter()
+        current_limit = self.solver.time_limit
+        # The time limit of the whole solve (that of the solver, if the model reduced it)
+        time_limit = min(float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)), float(current_limit))
+        if time_limit != float("inf"):
+            first = min(first, 0.1 * time_limit)
+        first = max(first, 1e-3)  # (the solvers need a positive time limit)
+        phase = {"time_limit": first}
+        self.solve_statistics[name] = phase
+        self.solver.set_time_limit(first)
+        solved = self.solve()
+        status = self.solver.get_model_status()
+        phase.update(time=time.perf_counter() - start_time, status=status)
+        if solved or status != "kTimeLimit":
+            self.solver.set_time_limit(current_limit)
+            phase["rebuilt"] = False
+            return solved
+        remaining = (time_limit - (time.perf_counter() - start_time)) if time_limit != float("inf") else time_limit
+        if remaining <= 0.1:
+            self.solver.set_time_limit(current_limit)
+            phase["rebuilt"] = False
+            return False
+        incumbent = None
+        if self.has_incumbent_solution():
+            try:
+                walks_weights = self._incumbent_walks_and_weights()
+                if walks_weights is not None:
+                    value = self._objective_bound_evaluate(*walks_weights)
+                    if value is not None:
+                        incumbent = (value, walks_weights[0], list(self._objective_bound_last_evaluated_weights))
+                        phase["incumbent_objective"] = value
+            except Exception as e:  # the incumbent is only a start
+                logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
+        if improve is not None:
+            incumbent = improve(incumbent, remaining, phase)
+        kwargs = dict(self._init_kwargs)
+        kwargs["k"] = self.k
+        options = dict(kwargs.get("optimization_options") or {})
+        if hasattr(self, "given_weights_safety_deferral_time"):
+            options["given_weights_safety_deferral_time"] = 0
+        if improve is not None:
+            options["optimize_with_loss_local_search"] = False
+            if getattr(self, "optimize_with_given_weights_safety", True) is None:
+                options["optimize_with_given_weights_safety"] = False
+        # The sparse upper bound of this model (kLeastSquares, see utils/sparseupperbound.py), if computed, is not
+        # computed again by the rebuilt model (the same instance)
+        if getattr(self, "_sparse_upper_bound_result", None) is not None:
+            options["sparse_upper_bound_solution"] = self._sparse_upper_bound_result
+        upper_bound = self.solve_statistics.get("objective_upper_bound")
+        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound or (improve is not None and incumbent[0] <= upper_bound)):
+            # (the heuristics give no smaller upper bounds)
+            options["objective_bound_heuristics"] = []
+            options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
+        kwargs["optimization_options"] = options
+        kwargs["solver_options"] = {**(kwargs.get("solver_options") or {}), "time_limit": remaining}
+        known = None
+        if improve is not None and self._refutation_applies(incumbent):
+            # Only the solutions better than the known one are of interest, of value at most U - 1: if there are none, the known one is optimal
+            better, bound = incumbent[0] - 1, self._nearest_flow_certificate_bound()
+            if better < 0 or (bound is not None and better < bound - 1e-6 * max(1, bound)):
+                phase["rebuilt"] = False
+                return self._install_known_solution(incumbent, phase, start_time)
+            refutation = {**kwargs, "objective_upper_bound": better,
+                          "optimization_options": {**options, "objective_bound_heuristics": []},
+                          "solver_options": {**kwargs["solver_options"], "objective_cutoff": better + 0.5}}
+            refutation["optimization_options"].pop("objective_upper_bound_solution", None)
+            try:
+                rebuilt = type(self)(**refutation)
+                known, incumbent = incumbent, None
+            except ValueError as e:  # (a model may reject a bound below the optimum)
+                logger.debug(f"{__name__}: no refutation of the value {better}: {e}")
+        phase["refutation"] = known is not None
+        if known is None:
+            rebuilt = type(self)(**kwargs)
+        phase["rebuilt"] = True
+        phase["rebuild_time"] = time.perf_counter() - start_time - phase["time"]
+        if incumbent is not None:
+            try:
+                phase["start_set"] = rebuilt._set_start_solution(incumbent[1], incumbent[2])
+                rebuilt._heuristic_mip_start_done = True
+            except Exception as e:  # a start only
+                logger.debug(f"{__name__}: the MIP start of the incumbent failed: {e}")
+        # Include construction and MIP start submission in the caller's wall-clock budget.
+        if time_limit != float("inf"):
+            elapsed = time.perf_counter() - start_time
+            if elapsed >= time_limit:
+                phase.update(total_time=elapsed, rebuilt_time_limit=0)
+                if known is not None:
+                    return self._install_known_solution(known, phase, start_time, "kTimeLimit")
+                self.solver.set_time_limit(current_limit)
+                return False
+            if isinstance(getattr(rebuilt, "solver", None), sw.SolverWrapper):
+                rebuilt.solver.set_time_limit(min(rebuilt.solver.time_limit, time_limit - elapsed))
+                phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
+        solved = rebuilt.solve()
+        phase["total_time"] = time.perf_counter() - start_time
+        if known is not None and not solved:
+            status = rebuilt.solver.get_model_status()
+            if status == "kInfeasible" or not rebuilt.has_incumbent_solution():
+                return self._install_known_solution(known, phase, start_time, None if status == "kInfeasible" else status)
+        rebuilt.solve_statistics[name] = phase
+        if improve is not None:
+            rebuilt.solve_statistics["loss_local_search_decision"] = self.solve_statistics["loss_local_search_decision"]
+            rebuilt.solve_statistics["optimizations_applied"].add("optimize_with_loss_local_search")
+        # Keep the entire winning model: solver variables and contracted edges are phase-specific.
+        if not solved and self.has_incumbent_solution():
+            previous = self.get_incumbent_objective_value()
+            current = rebuilt.get_incumbent_objective_value() if rebuilt.has_incumbent_solution() else None
+            if current is None or (previous is not None and previous <= current):
+                phase["retained_first_incumbent"] = True
+                self.solver.set_time_limit(current_limit)
+                return False
+        # This model becomes the rebuilt one
+        self.__dict__.clear()
+        self.__dict__.update(rebuilt.__dict__)
+        return solved
+
+    def _refutation_applies(self, known) -> bool:
+        """
+        The option `loss_local_search_refutation`: after the local search, the rebuilt model has only the solutions of value at most U - 1, where U
+        is the value of the `known` one. Only if every solution has an integer value.
+        """
+        on = self.loss_local_search_refutation
+        solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
+        if on is None:
+            on = solver in type(self).loss_local_search_refutation_solvers
+        if not on or known is None or self.weight_type != int or not float(known[0]).is_integer():
+            return False
+        if self.loss_local_search_squared and (solver == "highs" or not self.exact):
+            return False  # (an approximation of the squares)
+        if self.solver_options.get("objective_cutoff") is not None or self.optimization_options.get("objective_cutoff") is not None:
+            return False
+        return all(float(x).is_integer() for e in self._objective_bound_counted_edges()
+                   for x in (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
+
+    def _install_known_solution(self, known, phase: dict, start_time: float, status: str = None) -> bool:
+        """
+        The solution `known = (value, walks, weights)` becomes the solution of this model, if it was proven optimal (`status` is `None`), or its
+        incumbent, if the solver stopped with the given `status`. Returns whether the model is solved.
+        """
+        _, walks, weights = known
+        some_walk = next(list(walk) for walk in walks if len(walk) > 0)
+        pairs = [(list(walk), weight) for walk, weight in zip(walks, weights) if len(walk) > 0]
+        pairs += [(some_walk, 0)] * (self.k - len(pairs))
+        walks, weights = [walk for walk, _ in pairs], [weight for _, weight in pairs]
+        explained = defaultdict(int)
+        for walk, weight in pairs:
+            for e, multiplicity in walk_edge_counts(self.G, walk).items():
+                explained[e] += multiplicity * weight
+        errors = {e: self._objective_bound_edge_error(e, self.G.edges[e][self.flow_attr], explained.get(e, 0))
+                  for e in self._objective_bound_counted_edges()}
+        self._install_solution(walks, weights, errors, status)
+        phase["known_solution_proven_optimal"] = status is None
+        if self.loss_local_search_squared:
+            self.solve_statistics["true_objective_value" if status is None else "incumbent_true_objective_value"] = known[0]
+        phase["total_time"] = time.perf_counter() - start_time
+        self.solve_statistics["optimizations_applied"].add("optimize_with_loss_local_search")
+        self.solve_statistics[f"milp_solver_status_for_num_paths_{self.k}"] = "kOptimal" if status is None else status
+        return self._is_solved
+
+    # ------------------------------------------------------------------ hooks for paths and walks
+    def _set_start_solution(self, walks: list, weights: list) -> bool:
+        """Passes a solution (lists of nodes of `self.G`, without source and sink) to the solver as a start."""
+        raise NotImplementedError
+
+    def _install_solution(self, walks: list, weights: list, errors: dict, status: str):
+        """The given k paths (walks) become the solution of the model (`status` is `None`), or its incumbent."""
+        raise NotImplementedError
+
+    def _loss_local_search_obstacle(self) -> str:
+        """The reason why the local search does not apply to this instance, or `None`."""
+        return None
+
+    def _new_loss_local_search(self, terms: dict):
+        """The local search for the edge errors `terms` (`{edge: (flow value, factor)}`)."""
+        raise NotImplementedError
+
+    # ------------------------------------------------------------------ local search for the upper bound U
+    # The model supports `optimize_with_loss_local_search` (see flowpaths/utils/losslocalsearch.py)
+    supports_loss_local_search = False
+    loss_local_search_squared = False
+    optimize_with_loss_local_search = False
+    # The search starts after a first solve of at most this many seconds, and takes at most this many seconds (each at
+    # most 10% of the time limit)
+    loss_local_search_start_time = 1.0
+    loss_local_search_start_time_by_solver = {}  # (other values for some solvers)
+    loss_local_search_time_limit = 2.0
+    # None: with the solvers of `loss_local_search_refutation_solvers`
+    loss_local_search_refutation = None
+    loss_local_search_refutation_solvers = ()
+
+    def _init_loss_local_search(self):
+        """
+        Reads the options of the local search (see `flowpaths/utils/losslocalsearch.py`) and decides whether it applies; the decision is in
+        `solve_statistics["loss_local_search_decision"]`. Must be called after `_apply_objective_bound_trusted_edges()` and before the (M)ILP
+        is built, because the given-weights safety is off by default if the local search applies.
+        """
+        self._loss_local_search_deferred = False
+        on = self.optimization_options.get("optimize_with_loss_local_search", None)
+        on = type(self).optimize_with_loss_local_search if on is None else on
+        if not isinstance(on, bool):
+            logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
+            raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
+        solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
+        self.loss_local_search_start_time = self.optimization_options.get(
+            "loss_local_search_start_time", type(self).loss_local_search_start_time_by_solver.get(solver, type(self).loss_local_search_start_time))
+        self.loss_local_search_time_limit = self.optimization_options.get("loss_local_search_time_limit", type(self).loss_local_search_time_limit)
+        for key in ("loss_local_search_start_time", "loss_local_search_time_limit"):
+            value = getattr(self, key)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
+                logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
+                raise ValueError(f"{key} must be a non-negative number, not {value!r}")
+        self.loss_local_search_refutation = self.optimization_options.get("loss_local_search_refutation", None)
+        if self.loss_local_search_refutation not in (None, True, False) or isinstance(self.loss_local_search_refutation, (int, float)) \
+                and not isinstance(self.loss_local_search_refutation, bool):
+            logger.error(f"{__name__}: loss_local_search_refutation must be None, True or False, not {self.loss_local_search_refutation!r}")
+            raise ValueError(f"loss_local_search_refutation must be None, True or False, not {self.loss_local_search_refutation!r}")
+        self.optimize_with_loss_local_search = on
+        if not on:
+            reason = "off: optimize_with_loss_local_search = False"
+        elif not self.supports_loss_local_search:
+            reason = "off: not supported by this model"
+        elif not str(self.solve_statistics.get("objective_bound_trust", "")).startswith("on"):
+            reason = "off: no use of an upper bound on the objective"
+        elif len(self.additional_edges) > 0 or getattr(self, "external_safe_paths", None):
+            reason = "off: additional edges or external safe paths"
+        elif self._loss_local_search_obstacle() is not None:
+            reason = "off: " + self._loss_local_search_obstacle()
+        else:
+            reason = "on"
+            self._loss_local_search_deferred = True
+            self._freeze_init_kwargs()
+        self.solve_statistics["loss_local_search_decision"] = reason
+
+    def _solve_loss_local_search_deferred(self) -> bool:
+        """
+        The option `optimize_with_loss_local_search`: the model is first solved for at most `loss_local_search_start_time` seconds. If that
+        does not finish, a local search improves the best known solution, and the model is rebuilt with it (see
+        `_solve_briefly_and_rebuild`). The outcome is in `solve_statistics["loss_local_search"]`.
+        """
+        return self._solve_briefly_and_rebuild("loss_local_search", float(self.loss_local_search_start_time), self._run_loss_local_search)
+
+    def _run_loss_local_search(self, incumbent, remaining: float, phase: dict):
+        start_time = time.perf_counter()
+        best = incumbent
+        if self._objective_bound_heuristic_solution is not None and self._objective_bound_heuristic_weights:
+            value, walks = self._objective_bound_heuristic_solution
+            if best is None or value < best[0]:
+                best = (value, walks, self._objective_bound_heuristic_weights)
+        phase["search_start_objective"] = None if best is None else best[0]
+        time_limit = min(self.loss_local_search_time_limit, 0.1 * remaining)
+        lower_bound = self.solve_statistics.get("nearest_flow_objective")
+        try:
+            source, sink = self.G.source, self.G.sink
+            start = None if best is None else ([[source, *walk, sink] for walk in best[1]], best[2])
+            terms = {e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)) for e in self._objective_bound_counted_edges()}
+            search = self._new_loss_local_search(terms)
+            found = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
+            if found is None:
+                phase["search_status"] = "no start that satisfies the constraints"
+                return best
+            _, paths, weights = found
+            phase["search_kicks"] = search.kicks
+            walks = [path[1:-1] for path in paths]
+            value = self._objective_bound_evaluate(walks, weights)
+            if value is not None and (best is None or value < best[0]):
+                best = (value, walks, list(self._objective_bound_last_evaluated_weights))
+        except Exception as e:  # a heuristic only
+            logger.warning(f"{__name__}: the local search failed: {e}")
+            phase["search_error"] = f"{type(e).__name__}: {e}"
+        phase["search_objective"] = None if best is None else best[0]
+        phase["search_time"] = time.perf_counter() - start_time
+        return best
+
+
+class ObjectiveBoundPathsMixin(LossLocalSearchMixin, ObjectiveBoundTrustedEdgesMixin):
     """
     The hooks of the objective-bound trusted edges shared by the models on DAGs (`kLeastAbsErrors`, `kLeastSquares`),
     which derive from [`AbstractPathModelDAG`](abstract-path-model.md) and have the attributes `solution_weights_superset`
@@ -1528,12 +1844,37 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         return list(self.external_safe_paths or [])
 
 
-    # ------------------------------------------------------------------ the certificate of the nearest flow
-    def _nearest_flow_certificate_bound(self):
-        """A lower bound on the true objective of every solution (see `flowtrust`), exactly, or `None`."""
-        analysis = self._get_flow_trust_analysis()
-        return None if analysis is None else analysis.network.lower_bound()
+    # ------------------------------------------------------------------ hooks of LossLocalSearchMixin
+    def _set_start_solution(self, walks: list, weights: list) -> bool:
+        from flowpaths.utils import warmstart
+        return warmstart.set_mip_start_from_smaller_solution(self, walks, weights)
 
+    def _install_solution(self, walks: list, weights: list, errors: dict, status: str):
+        from flowpaths.utils import exactflow, warmstart
+        edges_of_paths = warmstart._start_paths_edges(self, walks)
+        self._solution = None
+        self._install_exact_flow_certificate(walks, weights, errors)
+        self._is_solved = status is None
+        if status is not None:
+            self.external_solution_paths = None
+            self.solver = exactflow.StoppedSolver(self.solver, status)
+            self._model_edge_vars = {(u, v, i): 0 for (u, v) in self.G_model.edges() for i in range(self.k)}
+            for i, edges in enumerate(edges_of_paths):
+                self._model_edge_vars.update({(u, v, i): 1 for (u, v) in edges})
+            self._store_incumbent_solution()
+
+    def _loss_local_search_obstacle(self) -> str:
+        if self.num_input_subpath_constraints > 0 and self.G.number_of_edges() > losslocalsearch.MAX_EDGES_WITH_CONSTRAINTS:
+            return "subpath constraints and a large graph"
+        return None
+
+    def _new_loss_local_search(self, terms: dict):
+        return losslocalsearch.LossLocalSearch(
+            self.G, self.G.source, self.G.sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int,
+            squared=self.loss_local_search_squared, constraints=losslocalsearch.constraints_of_model(self),
+            min_weight=self._objective_bound_min_weight())
+
+    # ------------------------------------------------------------------ the certificate of the nearest flow
     def _try_nearest_flow_certificate(self) -> bool:
         """
         The option `optimize_with_nearest_flow_certificate`: if the best heuristic solution costs as much as the nearest flow, which
@@ -1606,295 +1947,7 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         """
         return self._solve_briefly_and_rebuild("given_weights_safety_deferral", float(self.given_weights_safety_deferral_time))
 
-    def _solve_briefly_and_rebuild(self, name: str, first: float, improve=None) -> bool:
-        """
-        The model is first solved for at most `first` seconds (and at most 10% of its time limit). If that proves
-        optimality (or infeasibility), the result is returned. Otherwise the model is rebuilt within the
-        remaining time (the solver of the rebuilt model gets the time limit minus all the time since this method was
-        called, including the rebuilding), with the incumbent of the solver (if it improves U) as the upper bound U, as
-        the heuristic solution of R_agg and as a MIP start, and the rebuilt model is solved; this model then becomes the
-        rebuilt one. Exact: both models have the same optimum. The incumbent is evaluated with the model's own objective
-        on its paths and weights (for the piecewise-linear approximation of kLeastSquares: the least-squares objective,
-        which is at least the piecewise-linear one, so it is still an upper bound of the model that is solved). The
-        outcome is in `solve_statistics[name]`.
-
-        `improve(incumbent, remaining, phase)`, if given, is called before the rebuilding with the incumbent `(value, walks,
-        weights)` or `None`, and returns a solution of the same form, at least as good (or `None`).
-        """
-        self._given_weights_safety_deferred = False
-        self._loss_local_search_deferred = False
-        start_time = time.perf_counter()
-        current_limit = self.solver.time_limit
-        # The time limit of the whole solve (that of the solver, if the model reduced it)
-        time_limit = min(float(self.solver_options.get("time_limit", sw.SolverWrapper.time_limit)), float(current_limit))
-        if time_limit != float("inf"):
-            first = min(first, 0.1 * time_limit)
-        first = max(first, 1e-3)  # (the solvers need a positive time limit)
-        phase = {"time_limit": first}
-        self.solve_statistics[name] = phase
-        self.solver.set_time_limit(first)
-        solved = self.solve()
-        status = self.solver.get_model_status()
-        phase.update(time=time.perf_counter() - start_time, status=status)
-        if solved or status != "kTimeLimit":
-            self.solver.set_time_limit(current_limit)
-            phase["rebuilt"] = False
-            return solved
-        remaining = (time_limit - (time.perf_counter() - start_time)) if time_limit != float("inf") else time_limit
-        if remaining <= 0.1:
-            self.solver.set_time_limit(current_limit)
-            phase["rebuilt"] = False
-            return False
-        incumbent = None
-        if self.has_incumbent_solution():
-            try:
-                walks_weights = self._incumbent_walks_and_weights()
-                if walks_weights is not None:
-                    value = self._objective_bound_evaluate(*walks_weights)
-                    if value is not None:
-                        incumbent = (value, walks_weights[0], list(self._objective_bound_last_evaluated_weights))
-                        phase["incumbent_objective"] = value
-            except Exception as e:  # the incumbent is only a start
-                logger.debug(f"{__name__}: could not read the incumbent of the deferral phase: {e}")
-        if improve is not None:
-            incumbent = improve(incumbent, remaining, phase)
-        kwargs = dict(self._init_kwargs)
-        kwargs["k"] = self.k
-        options = dict(kwargs.get("optimization_options") or {})
-        options["given_weights_safety_deferral_time"] = 0
-        if improve is not None:
-            options["optimize_with_loss_local_search"] = False
-            if self.optimize_with_given_weights_safety is None:
-                options["optimize_with_given_weights_safety"] = False
-        # The sparse upper bound of this model (kLeastSquares, see utils/sparseupperbound.py), if computed, is not
-        # computed again by the rebuilt model (the same instance)
-        if getattr(self, "_sparse_upper_bound_result", None) is not None:
-            options["sparse_upper_bound_solution"] = self._sparse_upper_bound_result
-        upper_bound = self.solve_statistics.get("objective_upper_bound")
-        if incumbent is not None and (upper_bound is None or incumbent[0] < upper_bound or (improve is not None and incumbent[0] <= upper_bound)):
-            # (the heuristics give no smaller upper bounds)
-            options["objective_bound_heuristics"] = []
-            options["objective_upper_bound_solution"] = ([list(walk) for walk in incumbent[1]], list(incumbent[2]))
-        kwargs["optimization_options"] = options
-        kwargs["solver_options"] = {**(kwargs.get("solver_options") or {}), "time_limit": remaining}
-        known = None
-        if improve is not None and self._refutation_applies(incumbent):
-            # Only the solutions better than the known one are of interest, of value at most U - 1: if there are none, the known one is optimal
-            better, bound = incumbent[0] - 1, self._nearest_flow_certificate_bound()
-            if better < 0 or (bound is not None and better < bound - 1e-6 * max(1, bound)):
-                phase["rebuilt"] = False
-                return self._install_known_solution(incumbent, phase, start_time)
-            refutation = {**kwargs, "objective_upper_bound": better,
-                          "optimization_options": {**options, "objective_bound_heuristics": []},
-                          "solver_options": {**kwargs["solver_options"], "objective_cutoff": better + 0.5}}
-            refutation["optimization_options"].pop("objective_upper_bound_solution", None)
-            try:
-                rebuilt = type(self)(**refutation)
-                known, incumbent = incumbent, None
-            except ValueError as e:  # (a model may reject a bound below the optimum)
-                logger.debug(f"{__name__}: no refutation of the value {better}: {e}")
-        phase["refutation"] = known is not None
-        if known is None:
-            rebuilt = type(self)(**kwargs)
-        phase["rebuilt"] = True
-        phase["rebuild_time"] = time.perf_counter() - start_time - phase["time"]
-        if incumbent is not None:
-            from flowpaths.utils import warmstart
-            try:
-                phase["start_set"] = warmstart.set_mip_start_from_smaller_solution(rebuilt, incumbent[1], incumbent[2])
-                rebuilt._heuristic_mip_start_done = True
-            except Exception as e:  # a start only
-                logger.debug(f"{__name__}: the MIP start of the incumbent failed: {e}")
-        # Include construction and MIP start submission in the caller's wall-clock budget.
-        if time_limit != float("inf"):
-            elapsed = time.perf_counter() - start_time
-            if elapsed >= time_limit:
-                phase.update(total_time=elapsed, rebuilt_time_limit=0)
-                if known is not None:
-                    return self._install_known_solution(known, phase, start_time, "kTimeLimit")
-                self.solver.set_time_limit(current_limit)
-                return False
-            if isinstance(getattr(rebuilt, "solver", None), sw.SolverWrapper):
-                rebuilt.solver.set_time_limit(min(rebuilt.solver.time_limit, time_limit - elapsed))
-                phase["rebuilt_time_limit"] = rebuilt.solver.time_limit
-        solved = rebuilt.solve()
-        phase["total_time"] = time.perf_counter() - start_time
-        if known is not None and not solved:
-            status = rebuilt.solver.get_model_status()
-            if status == "kInfeasible" or not rebuilt.has_incumbent_solution():
-                return self._install_known_solution(known, phase, start_time, None if status == "kInfeasible" else status)
-        rebuilt.solve_statistics[name] = phase
-        if improve is not None:
-            rebuilt.solve_statistics["loss_local_search_decision"] = self.solve_statistics["loss_local_search_decision"]
-            rebuilt.solve_statistics["optimizations_applied"].add("optimize_with_loss_local_search")
-        # Keep the entire winning model: solver variables and contracted edges are phase-specific.
-        if not solved and self.has_incumbent_solution():
-            previous = self.get_incumbent_objective_value()
-            current = rebuilt.get_incumbent_objective_value() if rebuilt.has_incumbent_solution() else None
-            if current is None or (previous is not None and previous <= current):
-                phase["retained_first_incumbent"] = True
-                self.solver.set_time_limit(current_limit)
-                return False
-        # This model becomes the rebuilt one
-        self.__dict__.clear()
-        self.__dict__.update(rebuilt.__dict__)
-        return solved
-
-    def _refutation_applies(self, known) -> bool:
-        """
-        The option `loss_local_search_refutation`: after the local search, the rebuilt model has only the solutions of value at most U - 1, where U
-        is the value of the `known` one. Only if every solution has an integer value.
-        """
-        on = self.loss_local_search_refutation
-        solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
-        if on is None:
-            on = solver in type(self).loss_local_search_refutation_solvers
-        if not on or known is None or self.weight_type != int or not float(known[0]).is_integer():
-            return False
-        if self.loss_local_search_squared and solver == "highs":
-            return False  # (an approximation of the squares)
-        if self.solver_options.get("objective_cutoff") is not None or self.optimization_options.get("objective_cutoff") is not None:
-            return False
-        return all(float(x).is_integer() for e in self._objective_bound_counted_edges()
-                   for x in (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)))
-
-    def _install_known_solution(self, known, phase: dict, start_time: float, status: str = None) -> bool:
-        """
-        The solution `known = (value, walks, weights)` becomes the solution of this model, if it was proven optimal (`status` is `None`), or its
-        incumbent, if the solver stopped with the given `status`. Returns whether the model is solved.
-        """
-        from flowpaths.utils import exactflow, warmstart
-        _, walks, weights = known
-        some_walk = next(list(walk) for walk in walks if len(walk) > 0)
-        pairs = [(list(walk), weight) for walk, weight in zip(walks, weights) if len(walk) > 0]
-        pairs += [(some_walk, 0)] * (self.k - len(pairs))
-        walks, weights = [walk for walk, _ in pairs], [weight for _, weight in pairs]
-        explained = defaultdict(int)
-        for walk, weight in pairs:
-            for e in walk_edge_counts(self.G, walk):
-                explained[e] += weight
-        errors = {e: self._objective_bound_edge_error(e, self.G.edges[e][self.flow_attr], explained.get(e, 0))
-                  for e in self._objective_bound_counted_edges()}
-        edges_of_paths = warmstart._start_paths_edges(self, walks)
-        self._solution = None
-        self._install_exact_flow_certificate(walks, weights, errors)
-        self._is_solved = status is None
-        if status is not None:
-            self.external_solution_paths = None
-            self.solver = exactflow.StoppedSolver(self.solver, status)
-            self._model_edge_vars = {(u, v, i): 0 for (u, v) in self.G_model.edges() for i in range(self.k)}
-            for i, edges in enumerate(edges_of_paths):
-                self._model_edge_vars.update({(u, v, i): 1 for (u, v) in edges})
-            self._store_incumbent_solution()
-        phase["known_solution_proven_optimal"] = status is None
-        if self.loss_local_search_squared:
-            self.solve_statistics["true_objective_value" if status is None else "incumbent_true_objective_value"] = known[0]
-        phase["total_time"] = time.perf_counter() - start_time
-        self.solve_statistics["optimizations_applied"].add("optimize_with_loss_local_search")
-        self.solve_statistics[f"milp_solver_status_for_num_paths_{self.k}"] = "kOptimal" if status is None else status
-        return self._is_solved
-
-    # ------------------------------------------------------------------ local search for the upper bound U
-    # The model supports `optimize_with_loss_local_search` (see flowpaths/utils/losslocalsearch.py)
-    supports_loss_local_search = False
-    loss_local_search_squared = False
-    optimize_with_loss_local_search = False
-    # The search starts after a first solve of at most this many seconds, and takes at most this many seconds (each at
-    # most 10% of the time limit)
-    loss_local_search_start_time = 1.0
-    loss_local_search_start_time_by_solver = {}  # (other values for some solvers)
-    loss_local_search_time_limit = 2.0
-    # None: with the solvers of `loss_local_search_refutation_solvers`
-    loss_local_search_refutation = None
-    loss_local_search_refutation_solvers = ()
-
-    def _init_loss_local_search(self):
-        """
-        Reads the options of the local search (see `flowpaths/utils/losslocalsearch.py`) and decides whether it applies; the decision is in
-        `solve_statistics["loss_local_search_decision"]`. Must be called after `_apply_objective_bound_trusted_edges()` and before the (M)ILP
-        is built, because the given-weights safety is off by default if the local search applies.
-        """
-        self._loss_local_search_deferred = False
-        on = self.optimization_options.get("optimize_with_loss_local_search", None)
-        on = type(self).optimize_with_loss_local_search if on is None else on
-        if not isinstance(on, bool):
-            logger.error(f"{__name__}: optimize_with_loss_local_search must be None, True or False, not {on!r}")
-            raise ValueError(f"optimize_with_loss_local_search must be None, True or False, not {on!r}")
-        solver = self.solver_options.get("external_solver", sw.SolverWrapper.external_solver)
-        self.loss_local_search_start_time = self.optimization_options.get(
-            "loss_local_search_start_time", type(self).loss_local_search_start_time_by_solver.get(solver, type(self).loss_local_search_start_time))
-        self.loss_local_search_time_limit = self.optimization_options.get("loss_local_search_time_limit", type(self).loss_local_search_time_limit)
-        for key in ("loss_local_search_start_time", "loss_local_search_time_limit"):
-            value = getattr(self, key)
-            if isinstance(value, bool) or not isinstance(value, (int, float)) or not value >= 0:
-                logger.error(f"{__name__}: {key} must be a non-negative number, not {value!r}")
-                raise ValueError(f"{key} must be a non-negative number, not {value!r}")
-        self.loss_local_search_refutation = self.optimization_options.get("loss_local_search_refutation", None)
-        if self.loss_local_search_refutation not in (None, True, False) or isinstance(self.loss_local_search_refutation, (int, float)) \
-                and not isinstance(self.loss_local_search_refutation, bool):
-            logger.error(f"{__name__}: loss_local_search_refutation must be None, True or False, not {self.loss_local_search_refutation!r}")
-            raise ValueError(f"loss_local_search_refutation must be None, True or False, not {self.loss_local_search_refutation!r}")
-        self.optimize_with_loss_local_search = on
-        if not on:
-            reason = "off: optimize_with_loss_local_search = False"
-        elif not self.supports_loss_local_search:
-            reason = "off: not supported by this model"
-        elif not str(self.solve_statistics.get("objective_bound_trust", "")).startswith("on"):
-            reason = "off: no use of an upper bound on the objective"
-        elif len(self.additional_edges) > 0 or self.external_safe_paths:
-            reason = "off: additional edges or external safe paths"
-        elif self.num_input_subpath_constraints > 0 and self.G.number_of_edges() > losslocalsearch.MAX_EDGES_WITH_CONSTRAINTS:
-            reason = "off: subpath constraints and a large graph"
-        else:
-            reason = "on"
-            self._loss_local_search_deferred = True
-            self._freeze_init_kwargs()
-        self.solve_statistics["loss_local_search_decision"] = reason
-
-    def _solve_loss_local_search_deferred(self) -> bool:
-        """
-        The option `optimize_with_loss_local_search`: the model is first solved for at most `loss_local_search_start_time` seconds. If that
-        does not finish, a local search improves the best known solution, and the model is rebuilt with it (see
-        `_solve_briefly_and_rebuild`). The outcome is in `solve_statistics["loss_local_search"]`.
-        """
-        return self._solve_briefly_and_rebuild("loss_local_search", float(self.loss_local_search_start_time), self._run_loss_local_search)
-
-    def _run_loss_local_search(self, incumbent, remaining: float, phase: dict):
-        start_time = time.perf_counter()
-        best = incumbent
-        if self._objective_bound_heuristic_solution is not None and self._objective_bound_heuristic_weights:
-            value, walks = self._objective_bound_heuristic_solution
-            if best is None or value < best[0]:
-                best = (value, walks, self._objective_bound_heuristic_weights)
-        phase["search_start_objective"] = None if best is None else best[0]
-        time_limit = min(self.loss_local_search_time_limit, 0.1 * remaining)
-        lower_bound = self.solve_statistics.get("nearest_flow_objective")
-        try:
-            source, sink = self.G.source, self.G.sink
-            start = None if best is None else ([[source, *walk, sink] for walk in best[1]], best[2])
-            terms = {e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)) for e in self._objective_bound_counted_edges()}
-            search = losslocalsearch.LossLocalSearch(
-                self.G, source, sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int,
-                squared=self.loss_local_search_squared, constraints=losslocalsearch.constraints_of_model(self),
-                min_weight=self._objective_bound_min_weight())
-            found = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
-            if found is None:
-                phase["search_status"] = "no start that satisfies the constraints"
-                return best
-            _, paths, weights = found
-            phase["search_kicks"] = search.kicks
-            walks = [path[1:-1] for path in paths]
-            value = self._objective_bound_evaluate(walks, weights)
-            if value is not None and (best is None or value < best[0]):
-                best = (value, walks, list(self._objective_bound_last_evaluated_weights))
-        except Exception as e:  # a heuristic only
-            logger.warning(f"{__name__}: the local search failed: {e}")
-            phase["search_error"] = f"{type(e).__name__}: {e}"
-        phase["search_objective"] = None if best is None else best[0]
-        phase["search_time"] = time.perf_counter() - start_time
-        return best
-
-class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
+class ObjectiveBoundWalksMixin(LossLocalSearchMixin, ObjectiveBoundTrustedEdgesMixin):
     """
     The hooks of the objective-bound trusted edges shared by the models on graphs with cycles (`kLeastAbsErrorsCycles`,
     `kLeastSquaresCycles`), which derive from [`AbstractWalkModelDiGraph`](abstract-walk-model.md) and have the
@@ -1950,3 +2003,26 @@ class ObjectiveBoundWalksMixin(ObjectiveBoundTrustedEdgesMixin):
 
     def _objective_bound_constraint_sequences(self) -> list:
         return subset_constraint_sequences(self)
+
+    # ------------------------------------------------------------------ hooks of LossLocalSearchMixin
+    def _incumbent_walks_and_weights(self):
+        """The walks (lists of nodes of self.G, without source and sink) and the weights of the incumbent of the solver."""
+        weights = self.solver.get_values(self.path_weights_vars)
+        return self.get_incumbent_solution_walks(), [weights[i] for i in range(self.k)]
+
+    def _set_start_solution(self, walks: list, weights: list) -> bool:
+        from flowpaths.utils import warmstart
+        return warmstart.set_mip_start_from_walks(self, walks, weights)
+
+    def _loss_local_search_obstacle(self) -> str:
+        if self._has_user_trusted_edges:
+            return "trusted edges given by the user"  # (a better solution without them would not be one of the model)
+        if self.optimization_options.get("allow_empty_walks"):
+            return "empty walks are allowed"
+        return None
+
+    def _new_loss_local_search(self, terms: dict):
+        return walklocalsearch.WalkLocalSearch(
+            self.G, self.G.source, self.G.sink, terms, self.edge_upper_bounds, max_weight=self._objective_bound_weight_ub(),
+            integer=self.weight_type == int, squared=self.loss_local_search_squared, constraints=walklocalsearch.constraints_of_model(self),
+            min_weight=self._objective_bound_min_weight())
