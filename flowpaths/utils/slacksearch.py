@@ -292,9 +292,9 @@ def init_options(model):
         setattr(model, key, value)
     if on is None:
         solver = model.solver_options.get("external_solver", solverwrapper.SolverWrapper.external_solver)
-        # (mode "auto": only with one thread; with 4 threads it was not faster)
+        # (mode "auto": only with one thread, because with 4 threads it was not faster, and not on graphs with cycles)
         on = (solver, model.weight_type) in type(model).slack_local_search_default and (
-            model.solver_options.get("threads", solverwrapper.SolverWrapper.threads) == 1
+            model.solver_options.get("threads", solverwrapper.SolverWrapper.threads) == 1 and not model.slack_local_search_on_walks
             or optimizationmode.effective_mode(optimization_options, model.solver_options) == "extended")
     if not on:
         reason = "off"

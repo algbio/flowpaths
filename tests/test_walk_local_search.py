@@ -277,12 +277,12 @@ def test_a_failure_of_the_search_is_harmless(monkeypatch, cls):
 
 @pytest.mark.parametrize("cls", MODELS)
 def test_modes(cls):
-    """Off in the mode "auto" with CP-SAT."""
+    """In the mode "auto" with CP-SAT, only on in kLeastSquaresCycles."""
     G = random_graph(1)
     name = "slack_local_search" if cls is fp.kMinPathErrorCycles else "loss_local_search"
     for mode, expected in (("auto", False), ("extended", True)):
         m = cls(G, "flow", k=2, weight_type=int, optimization_options={"mode": mode}, solver_options={"external_solver": "cpsat"})
-        assert (m.solve_statistics[f"{name}_decision"] == "on") is expected
+        assert (m.solve_statistics[f"{name}_decision"] == "on") is (expected or cls is fp.kLeastSquaresCycles)
 
 
 @pytest.mark.parametrize("kwargs, options", [
@@ -321,7 +321,7 @@ def test_start(solver):
 
 @pytest.mark.parametrize("cls, solver, weight_type, expected", [
     (fp.kLeastAbsErrorsCycles, "cpsat", int, True), (fp.kLeastAbsErrorsCycles, "gurobi", int, False), (fp.kLeastAbsErrorsCycles, "highs", int, False),
-    (fp.kMinPathErrorCycles, "cpsat", int, True), (fp.kMinPathErrorCycles, "highs", float, True), (fp.kMinPathErrorCycles, "highs", int, False), (fp.kMinPathErrorCycles, "gurobi", int, False)])
+    (fp.kMinPathErrorCycles, "cpsat", int, True), (fp.kMinPathErrorCycles, "highs", float, False), (fp.kMinPathErrorCycles, "highs", int, False), (fp.kMinPathErrorCycles, "gurobi", int, False)])
 def test_solvers(cls, solver, weight_type, expected):
     """The solvers with which the search is on by default in the mode "extended"; an explicit True always turns it on."""
     if solver not in SOLVERS:

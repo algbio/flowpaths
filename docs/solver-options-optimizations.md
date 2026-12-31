@@ -149,7 +149,7 @@ Both modes are exact and give the same optimal objective value. An option that y
 | `kLeastSquares` | `"optimize_with_given_weights_safety"` (but the local search, on in both modes, turns it off, too), `"optimize_with_smallk_loss_dp"` |
 | `kMinPathError` | with more than one thread, the local search `"optimize_with_slack_local_search"` (CP-SAT; on in both modes with one thread) |
 | `kMinPathErrorCycles` | the local search `"optimize_with_slack_local_search"` (CP-SAT with integer weights) |
-| `kLeastAbsErrorsCycles`, `kLeastSquaresCycles` | the local search `"optimize_with_loss_local_search"` (`kLeastAbsErrorsCycles`: CP-SAT) |
+| `kLeastAbsErrorsCycles` | the local search `"optimize_with_loss_local_search"` (CP-SAT) |
 | `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
 | `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
 
@@ -804,18 +804,11 @@ the algorithm of Bellman and Ford. The moves are:
 If the edges of a walk are not connected after a move, the separate parts are left out, or connected by a detour. Every walk respects the upper bounds of Section 3 on the number of traversals, and the
 walks together satisfy the subset constraints. The search also stops if it found nothing better for some time. It is not used with trusted edges given by the user or additional edges.
 
-By default, the search is on in the mode `"extended"` (Section 2.0, thus with HiGHS) in `kLeastSquaresCycles`, and in `kLeastAbsErrorsCycles` only with CP-SAT, because there was no clear gain with the other solvers. The refutation is
+By default, the search is on in `kLeastSquaresCycles` in both modes, and in `kLeastAbsErrorsCycles` only with CP-SAT and in the mode `"extended"` (Section 2.0), because there was no clear gain otherwise. The refutation is
 on with CP-SAT, and with Gurobi in `kLeastSquaresCycles`. Without the search the refutation does not help, because the known solutions are too far from the optimum.
 
-Benchmark on the graphs used during the development (89 graphs, 24 of them for `kLeastSquaresCycles`; the mode `"auto"` &rarr; with the local search, 1 thread, 60 s, integer weights; all optimal objective values agree, for `kLeastSquaresCycles` with HiGHS up to
-its piecewise-linear approximation):
-
-| Model | Solver | Solved | Faster | Faster, if at least 10 s without the search |
-|---|---|---|---|---|
-| `kLeastAbsErrorsCycles` | CP-SAT | 79 &rarr; 80 of 89 | 1.08&times; | 1.55&times; |
-| `kLeastSquaresCycles` | CP-SAT | 3 &rarr; 12 of 24 | 2.2&times; | 2.2&times; |
-| `kLeastSquaresCycles` | Gurobi | 2 &rarr; 7 of 24 | 1.5&times; | 1.5&times; |
-| `kLeastSquaresCycles` | HiGHS | 2 &rarr; 6 of 24 | 1.45&times; | 1.45&times; |
+Held-out benchmark on 206 graphs with cycles (the mode `"auto"` without &rarr; with the local search, 1 thread, 60 s, integer weights; all optimal objective values agree): `kLeastSquaresCycles` with CP-SAT solved 169 instead of 108
+(3.0&times; faster), and with Gurobi 144 instead of 82 (2.6&times;). `kLeastAbsErrorsCycles` with CP-SAT solved 187 in both cases (1.00&times;).
 
 ### 2.5l Local search for the upper bound (kMinPathError)
 
@@ -853,9 +846,28 @@ There are three differences. The search starts at once (`"slack_local_search_sta
 components. It stops when it finds nothing better for a while (`"slack_local_search_time_limit"` is `1.0`). And the solver gets the known solution only as a start, also with integer weights: this was
 faster than to look only for better solutions.
 
-By default, the search is on with CP-SAT and integer weights (in the mode `"extended"`), and with HiGHS and real weights. Benchmark on the graphs used during the development (without &rarr; with the search, 1 thread, 60 s; all
-optimal objective values agree): CP-SAT with integer weights solved 74 instead of 73 of 83 graphs, 1.18&times; faster (1.4&times; on those that take at least 10 s); HiGHS with real weights 25 instead of 24 of 30 graphs,
-1.37&times; faster (1.55&times;). With Gurobi, and with HiGHS and integer weights, there was no clear gain.
+By default, the search is only on with CP-SAT and integer weights in the mode `"extended"`, because it was not clearly faster on graphs that were not used during its development: on 206 graphs (without &rarr; with the search, 1 thread,
+60 s; all optimal objective values agree), CP-SAT with integer weights solved 195 instead of 194 (0.95&times;, but 1.4&times; on those that take 1 to 5 s), and HiGHS with real weights 194 instead of 192 (1.01&times;; 1.3&times; from 5 s).
+
+### 2.5m Conditional anchors (kLeastAbsErrors, kLeastSquares, also on graphs with cycles)
+
+Read by `kLeastAbsErrors`, `kLeastSquares`, `kLeastAbsErrorsCycles` and `kLeastSquaresCycles` (`flowpaths/utils/conditionalanchors.py`). The safety optimizations fix safe sequences that no path can combine to different paths of the model, which removes most
+of the symmetry between the k paths. This needs edges that are proven to be in every optimal solution. The remaining paths can still be exchanged. For an edge that is not proven, but shares no path with the fixed sequences, one of these paths is
+chosen: *if* some path uses the edge, then so does the chosen one. This holds for several edges at once, with different chosen paths, if no path can combine two of these edges. Every solution satisfies these inequalities after its paths are
+reordered, so the optimum does not change. The proof is in the module; it is the same for walks.
+
+- `"optimize_with_conditional_anchors"` (default `None`: on in `kLeastAbsErrors` and `kLeastSquaresCycles` with CP-SAT and Gurobi, and in `kLeastSquares` with CP-SAT; `True` or `False`). It is not used with given weights,
+  empty paths, or the lexicographic order of the paths. `solve_statistics["conditional_anchors"]` is the number of these edges.
+
+Held-out benchmark (without &rarr; with the anchors, both with the local search, 1 thread, 60 s, integer weights; all optimal objective values agree):
+
+| Model | Solver | Graphs | Solved | Faster |
+|---|---|---|---|---|
+| `kLeastAbsErrors` | CP-SAT | 120 hard splice graphs | 105 &rarr; 114 | 1.21&times; |
+| `kLeastAbsErrors` | Gurobi | the same | 107 &rarr; 107 | 1.10&times; |
+| `kLeastSquares` | CP-SAT | the same | 99 &rarr; 110 | 1.17&times; |
+| `kLeastSquaresCycles` | CP-SAT | 206 graphs with cycles | 169 &rarr; 177 | 1.17&times; |
+| `kLeastSquaresCycles` | Gurobi | the same | 144 &rarr; 154 | 1.34&times; |
 
 ### 2.6 Internal keys
 

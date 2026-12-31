@@ -39,7 +39,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     given_weights_safety_deferral_time_gurobi = 2.0
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
     # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
-    conditional_anchors_default_solvers = ()
+    conditional_anchors_default_solvers = ("cpsat", "gurobi")
     supports_loss_local_search = True
     optimize_with_loss_local_search = True
     loss_local_search_refutation_solvers = ("cpsat",)

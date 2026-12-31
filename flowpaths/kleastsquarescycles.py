@@ -21,14 +21,14 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     # its rows make the explained flow of the LP relaxation a flow
     product_flow_conservation_default = True
 
-    # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
+    # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py)
     # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
-    conditional_anchors_default_solvers = ()
+    conditional_anchors_default_solvers = ("cpsat", "gurobi")
     supports_loss_local_search = True
     loss_local_search_squared = True
     optimize_with_loss_local_search = True
     loss_local_search_refutation_solvers = ("cpsat", "gurobi")
-    options_only_in_extended_mode = ("optimize_with_loss_local_search",)
+    options_only_in_extended_mode = ()
 
     # The final breakpoints depend on the upper bound of the objective value (see _get_explained_flow_upper_values()). With the
     # larger residual ranges before, the tangents are at most the final ones in the final ranges, so the flow trust is valid for the

@@ -36,7 +36,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     given_weights_safety_deferral_time_default = 2.0
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
     # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
-    conditional_anchors_default_solvers = ()
+    conditional_anchors_default_solvers = ("cpsat",)
     supports_loss_local_search = True
     loss_local_search_squared = True
     # (with an earlier start, the instances that HiGHS solves in a few seconds became slower)
