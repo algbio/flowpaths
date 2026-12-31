@@ -11,6 +11,7 @@ from flowpaths.utils import productflowconservation
 from flowpaths.utils import walkmultiplicity
 from flowpaths.utils import cpsatbackend
 from flowpaths.utils import solverchoice
+from flowpaths.utils import slacksearch
 import copy
 import numpy as np
 import time
@@ -24,6 +25,13 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
     auto_weight_type_on_integer_data = float
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
+    # The option optimize_with_slack_local_search (see flowpaths/utils/slacksearch.py), as in kMinPathError
+    slack_local_search_start_time = 0.0
+    slack_local_search_time_limit = 0.5
+    slack_local_search_default = (("cpsat", int),)
+    slack_local_search_on_walks = True
+    # "start": the known solution is only a start of the solver ("cutoff": also a bound on the objective value, "refutation": only better solutions are searched)
+    slack_local_search_use = "start"
 
     def __init__(
         self,
@@ -369,6 +377,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             solve_statistics=self.solve_statistics
         )
 
+        slacksearch.init_options(self)
+
         # This method is called from the super class AbstractWalkModelDiGraph
         self.create_solver_and_walks()
 
@@ -562,6 +572,15 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
                     >= -self.solver.quicksum(self._model_gamma_vars[(u, v, i)] for i in range(self.k)),
                     name=f"9ab_u={u}_v={v}_i={i}" if index == 0 else f"9ab_u={u}_v={v}_i={i}_{index}",
                 )
+
+    def solve(self) -> bool:
+        """
+        Solves the model (see `AbstractWalkModelDiGraph.solve()`). With the option `optimize_with_slack_local_search`, a search for a good solution
+        gives the solver a start (see `flowpaths/utils/slacksearch.py`).
+        """
+        if self._slack_local_search_is_on:
+            return slacksearch.solve(self, super().solve)
+        return super().solve()
 
     def _encode_objective(self):
 
