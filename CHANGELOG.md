@@ -18,6 +18,8 @@
   `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
 
 ### Fixed
+- `kLeastAbsErrors` and `kLeastSquares` with `trusted_edges_for_safety`: the local search (0.6.1: with HiGHS, or in the mode `"extended"`) could return a solution that does not use these edges, or none,
+  if no optimal solution uses them. It is now off if trusted edges are given.
 - `kMinPathError` with a `length_attr` reported that there is no solution, or a solution that is not optimal, if the lengths of the edges are not integers. This also affected models without
   `path_length_factors`. With `path_length_factors`, such lengths need HiGHS (chosen automatically) or Gurobi.
 

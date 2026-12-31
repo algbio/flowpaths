@@ -739,7 +739,7 @@ With subpath constraints (also with a coverage below 1, or by length), every sol
 cover them, too: it is a shortest path among those that contain the edges needed for this. With a coverage below 1, these edges are a random choice that suffices.
 
 - `"optimize_with_loss_local_search"` (default `None`: on). It is not used with additional edges, `cover_every_edge`, external safe
-  paths or given weights, nor with subpath constraints if the graph has more than 4000 edges. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
+  paths, given weights or `trusted_edges_for_safety` given by the user, nor with subpath constraints if the graph has more than 4000 edges. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
 - `"loss_local_search_start_time"` (default `1.0` in `kLeastAbsErrors`; in `kLeastSquares` `2.0`, and `5.0` with HiGHS; seconds): the time of the first solve.
 - `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
 - `"loss_local_search_refutation"` (default `None`: on with CP-SAT, and with Gurobi in `kLeastSquares`; only with integer weights, flow values and

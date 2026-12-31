@@ -288,6 +288,8 @@ def test_input_changed_before_solve():
 @pytest.mark.parametrize("kwargs, reason", [
     (dict(subpath_constraints=[[("0", "1"), ("1", "2")]]), "on"),
     (dict(additional_starts=["3"]), "on"),
+    (dict(trusted_edges_for_safety=[("0", "1")]), "off: trusted edges given by the user"),
+    (dict(trusted_edges_for_safety=[]), "on"),
     (dict(solution_weights_superset=[1, 2, 3, 4]), "off: no use of an upper bound"),
 ])
 def test_decision(kwargs, reason):
@@ -295,6 +297,19 @@ def test_decision(kwargs, reason):
     m = model(G, 3, True, options=AT_ONCE, **kwargs)
     assert m.solve_statistics.get("loss_local_search_decision", reason).startswith(reason)
     assert m.solve()
+
+
+@pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
+@pytest.mark.parametrize("seed", range(6))
+def test_trusted_edges_of_the_user(seed, cls):
+    """Edges that need not be in an optimal solution: the search must not return a solution without them that the model does not have."""
+    G = random_dag(seed, noise=6)
+    trusted = [tuple(map(str, e)) for e in random.Random(seed).sample(sorted(G.edges), 2)]
+    results = []
+    for on in (True, False):
+        m = model(G, 2, on, options=AT_ONCE if on else None, cls=cls, trusted_edges_for_safety=trusted, weight_type=int)
+        results.append((m.solve(), m.get_objective_value() if m.is_solved() else None))
+    assert results[0] == results[1]
 
 
 @pytest.mark.parametrize("options", [{"optimize_with_loss_local_search": 1}, {"loss_local_search_start_time": -1},

@@ -1843,6 +1843,8 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             reason = "off: no use of an upper bound on the objective"
         elif len(self.additional_edges) > 0 or self.external_safe_paths:
             reason = "off: additional edges or external safe paths"
+        elif self._init_kwargs.get("trusted_edges_for_safety"):
+            reason = "off: trusted edges given by the user"  # (a better solution without them would not be one of the model)
         elif self.num_input_subpath_constraints > 0 and self.G.number_of_edges() > losslocalsearch.MAX_EDGES_WITH_CONSTRAINTS:
             reason = "off: subpath constraints and a large graph"
         else:
