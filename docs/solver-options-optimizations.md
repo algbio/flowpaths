@@ -140,14 +140,15 @@ optimization_options = {"mode": "extended"}
 - **`"auto"`** (default). With CP-SAT and Gurobi, exactly the same small set of optimizations. With CP-SAT, it gives almost all of the speed-up. With HiGHS, the same as `"extended"`, because HiGHS solves clearly fewer hard minimum flow decompositions without the additional ones.
 - **`"extended"`**: all optimizations that can help. Each one is still applied only where its own default says so, and those that made a solver slower stay off for it.
 
-Both modes are exact and give the same optimal objective value. An option that you give yourself always wins over the mode, for example `{"optimize_with_split_weights": True}`. `solve_statistics["optimization_mode"]` tells which set was used, in `MinFlowDecomp`, `kLeastAbsErrors` and `kLeastSquares`. The models that are not in this table have the same optimizations in both modes, except that `kMinPathError` with Gurobi uses the product flow conservation rows always in the mode `"auto"`, and only if k is larger than the width in the mode `"extended"`.
+Both modes are exact and give the same optimal objective value. An option that you give yourself always wins over the mode, for example `{"optimize_with_split_weights": True}`. `solve_statistics["optimization_mode"]` tells which set was used, in `MinFlowDecomp`, `kLeastAbsErrors`, `kLeastSquares` and the last two on graphs with cycles. The models that are not in this table have the same optimizations in both modes, except that `kMinPathError` with Gurobi uses the product flow conservation rows always in the mode `"auto"`, and only if k is larger than the width in the mode `"extended"`.
 
 | Model | Only in the mode `"extended"` (with CP-SAT and Gurobi) |
 |---|---|
 | `MinFlowDecomp` | the equal-flow splits: `"optimize_with_equal_flow_splits"`; the heuristics for an upper bound: `"optimize_with_mfdw"`, `"optimize_with_catfish"`, `"optimize_with_junction_refinement"`, `"optimize_with_junction_mfdw_rescue"`, `"optimize_with_fdsc_heuristic"`, `"optimize_with_restricted_weights_probe"`; the split weights: `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`, `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`, `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`; the route exchanges: `"optimize_with_affine_decomposition"`; the additional lower bounds: `"use_flow_width_lowerbound"`, `"use_weighted_cut_lowerbound"`, `"use_safe_lists_lowerbound"` |
 | `kLeastAbsErrors` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"`, `"optimize_with_heuristic_mip_start"` |
 | `kLeastSquares` | the local search `"optimize_with_loss_local_search"` (instead of the given-weights safety, `"optimize_with_given_weights_safety"`), `"optimize_with_smallk_loss_dp"` |
-| `kMinPathError` | the local search `"optimize_with_slack_local_search"` (CP-SAT) |
+| `kMinPathError`, `kMinPathErrorCycles` | the local search `"optimize_with_slack_local_search"` (CP-SAT) |
+| `kLeastAbsErrorsCycles`, `kLeastSquaresCycles` | the local search `"optimize_with_loss_local_search"` (`kLeastAbsErrorsCycles`: CP-SAT) |
 | `kFlowDecompCycles`, `MinFlowDecompCycles` | `"optimize_with_weight_order_rules"` |
 | `kMinDiscordantNodes`, `MinPathsMinDiscordantNodes` | the MIP start from a path cover (Gurobi) |
 
@@ -723,7 +724,7 @@ is smaller; in `kLeastAbsErrorsCycles` with Gurobi it is within the noise.
 
 ### 2.5k Local search for the upper bound (kLeastAbsErrors, kLeastSquares)
 
-Read by `kLeastAbsErrors` and `kLeastSquares` (`flowpaths/utils/losslocalsearch.py`). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
+Read by `kLeastAbsErrors` and `kLeastSquares` (`flowpaths/utils/losslocalsearch.py`), and by `kLeastAbsErrorsCycles` and `kLeastSquaresCycles` (see the end of this section). The closer the upper bound U of Section 2.5d is to the optimum, the more edges
 and paths the flow trust (Section 2.5j) proves to be in every optimal solution. The model is first solved for a short time. If this
 does not finish, a local search improves the best known solution, and the model is rebuilt with it, as U and as a start for the solver.
 
@@ -780,9 +781,35 @@ splice graphs, 300 s):
 With coverage 0.75 and CP-SAT, `kLeastAbsErrors` solved 50 instead of 33 (3.9&times;) and `kLeastSquares` 44 instead of 21 (3.5&times;). The optimal values agree (for `kLeastSquares` with HiGHS, up to
 its piecewise-linear approximation).
 
+**Graphs with cycles.** `kLeastAbsErrorsCycles` and `kLeastSquaresCycles` have the same options, with a search on walks (`flowpaths/utils/walklocalsearch.py`). A walk is stored as
+the numbers of its traversals of the edges. The search changes them only by cycles in which every arc is one traversal more or one less of an edge, so the result is again a walk, if its edges
+are connected. For a fixed weight, the cost is convex in these numbers, so a walk is the best one if there is no such cycle of negative cost; the search finds these cycles with
+the algorithm of Bellman and Ford. The moves are:
+
+- a cycle for one walk, or for two walks together (one gets what the other one loses, or both change in the same way);
+- another weight for a walk, or weight that goes from one walk to another;
+- a walk is taken out, and the best walk found for one of several weights is put in;
+- if nothing helps, two or three walks are taken out, and put back one by one.
+
+If the edges of a walk are not connected after a move, the separate parts are left out, or connected by a detour. Every walk respects the upper bounds of Section 3 on the number of traversals, and the
+walks together satisfy the subset constraints. The search also stops if it found nothing better for some time. It is not used with trusted edges given by the user or additional edges.
+
+By default, the search is on in the mode `"extended"` (Section 2.0, thus with HiGHS) in `kLeastSquaresCycles`, and in `kLeastAbsErrorsCycles` only with CP-SAT, because there was no clear gain with the other solvers. The refutation is
+on with CP-SAT, and with Gurobi in `kLeastSquaresCycles`. Without the search the refutation does not help, because the known solutions are too far from the optimum.
+
+Benchmark on the graphs used during the development (89 graphs, 24 of them for `kLeastSquaresCycles`; the mode `"auto"` &rarr; with the local search, 1 thread, 60 s, integer weights; all optimal objective values agree, for `kLeastSquaresCycles` with HiGHS up to
+its piecewise-linear approximation):
+
+| Model | Solver | Solved | Faster | Faster, if at least 10 s without the search |
+|---|---|---|---|---|
+| `kLeastAbsErrorsCycles` | CP-SAT | 79 &rarr; 80 of 89 | 1.08&times; | 1.55&times; |
+| `kLeastSquaresCycles` | CP-SAT | 3 &rarr; 12 of 24 | 2.2&times; | 2.2&times; |
+| `kLeastSquaresCycles` | Gurobi | 2 &rarr; 7 of 24 | 1.5&times; | 1.5&times; |
+| `kLeastSquaresCycles` | HiGHS | 2 &rarr; 6 of 24 | 1.45&times; | 1.45&times; |
+
 ### 2.5l Local search for the upper bound (kMinPathError)
 
-Read by `kMinPathError` (`flowpaths/utils/slacksearch.py`). The model is first solved for a short time. If this does not finish, a local search improves the best
+Read by `kMinPathError` (`flowpaths/utils/slacksearch.py`), and by `kMinPathErrorCycles` (see the end of this section). The model is first solved for a short time. If this does not finish, a local search improves the best
 known solution, of value U, and then the solver only looks for better ones:
 
 - With integer weights, only for the solutions of value at most U &minus; 1 (the slacks are integers, too). If there are none, the known solution is optimal.
@@ -806,6 +833,15 @@ of 53, 1.4&times; faster (1.7&times;). On 509 mostly easy instances (60 s) there
 
 With subpath constraints (one constraint of 4 consecutive edges from every true path; 60 hard splice graphs, 300 s) the gain is smaller: CP-SAT with integer weights 58 in both cases, 1.18&times; faster
 (1.26&times; with coverage 0.75), with real weights 58 in both cases, 1.22&times; faster, and HiGHS with real weights 56 instead of 54, 1.16&times; faster.
+
+**Graphs with cycles.** `kMinPathErrorCycles` has the same options, with the walks from the search of Section 2.5k. The linear program then counts how many times a walk traverses an edge.
+There are three differences. The search starts at once (`"slack_local_search_start_time"` is `0`), from a cover of the edges by k walks, which is a minimum flow in the graph of the strongly connected
+components. It stops when it finds nothing better for a while (`"slack_local_search_time_limit"` is `1.0`). And the solver gets the known solution only as a start, also with integer weights: this was
+faster than to look only for better solutions.
+
+By default, the search is on with CP-SAT and integer weights (in the mode `"extended"`), and with HiGHS and real weights. Benchmark on the graphs used during the development (without &rarr; with the search, 1 thread, 60 s; all
+optimal objective values agree): CP-SAT with integer weights solved 74 instead of 73 of 83 graphs, 1.18&times; faster (1.4&times; on those that take at least 10 s); HiGHS with real weights 25 instead of 24 of 30 graphs,
+1.37&times; faster (1.55&times;). With Gurobi, and with HiGHS and integer weights, there was no clear gain.
 
 ### 2.6 Internal keys
 

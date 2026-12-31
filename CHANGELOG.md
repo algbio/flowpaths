@@ -12,6 +12,9 @@ All of this is in the mode `"extended"`, which HiGHS always uses; the mode `"aut
   [the documentation](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror).
 - The local searches of `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` are now also used with subpath constraints, with full or partial coverage. On hard graphs with constraints,
   `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
+- Graphs with cycles: a local search on walks in `kLeastAbsErrorsCycles` (CP-SAT) and `kLeastSquaresCycles` (all solvers), whose solution the solver then only has to improve or prove optimal, and
+  in `kMinPathErrorCycles` (CP-SAT with integer weights, HiGHS with real weights), whose solution is a start for the solver. On hard graphs about 1.4&times; to 2.2&times; faster. See
+  [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
 
 ### Fixed
 - `kMinPathError` with a `length_attr` reported that there is no solution, or a solution that is not optimal, if the lengths of the edges are not integers. This also affected models without
