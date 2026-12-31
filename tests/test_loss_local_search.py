@@ -285,7 +285,7 @@ def test_input_changed_before_solve():
 
 
 @pytest.mark.parametrize("kwargs, reason", [
-    (dict(subpath_constraints=[[("0", "1"), ("1", "2")]]), "off: subpath constraints"),
+    (dict(subpath_constraints=[[("0", "1"), ("1", "2")]]), "on"),
     (dict(additional_starts=["3"]), "on"),
     (dict(solution_weights_superset=[1, 2, 3, 4]), "off: no use of an upper bound"),
 ])

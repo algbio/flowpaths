@@ -22,6 +22,7 @@ new best solution.
 
 import time
 
+import networkx as nx
 import numpy as np
 
 import flowpaths.utils as utils
@@ -34,10 +35,11 @@ FACTOR_UNCOVERED = 3
 FACTOR_TIGHT = 1.5
 
 
-def best_weights_and_slacks(paths: np.ndarray, flow: np.ndarray, scaling: np.ndarray, integer: bool, max_weight: float = float("inf"), time_limit: float = 10):
+def best_weights_and_slacks(paths: np.ndarray, flow: np.ndarray, scaling: np.ndarray, integer: bool, max_weight: float = float("inf"), time_limit: float = 10,
+                             min_weights=None):
     """
     The best `(sum of the slacks, weights, slacks)` for the given paths, or `None` if some edge of positive flow is on no path. `paths[e, i]`: whether
-    path `i` contains edge `e` (only the edges that have an error).
+    path `i` contains edge `e` (only the edges that have an error). `min_weights`: lower bounds of the weights.
     """
     import highspy
     k = paths.shape[1]
@@ -61,7 +63,8 @@ def best_weights_and_slacks(paths: np.ndarray, flow: np.ndarray, scaling: np.nda
             upper.append(row_upper)
     lp = highspy.HighsLp()
     lp.num_col_, lp.num_row_ = 2 * k, len(lower)
-    lp.col_cost_, lp.col_lower_ = np.r_[np.zeros(k), np.ones(k)], np.zeros(2 * k)
+    lp.col_cost_ = np.r_[np.zeros(k), np.ones(k)]
+    lp.col_lower_ = np.r_[np.zeros(k) if min_weights is None else np.asarray(min_weights, dtype=float), np.zeros(k)]
     lp.col_upper_ = np.r_[np.full(k, min(max_weight, infinity)), np.full(k, infinity)]
     lp.row_lower_, lp.row_upper_ = np.array(lower), np.array(upper)
     lp.a_matrix_.format_ = highspy.MatrixFormat.kRowwise
@@ -95,7 +98,9 @@ def search(model, time_limit: float, start: list) -> tuple:
     G, k, integer = model.G, model.k, model.weight_type == int
     terms = {e: (G.edges[e][model.flow_attr], 1) for e in G.edges if e not in model.edges_to_ignore}
     max_weight = model.path_weights_ub
-    ls = losslocalsearch.LossLocalSearch(G, G.source, G.sink, terms, max_weight=max_weight, integer=integer)
+    min_weight = model._get_subpath_constraints_min_weight(model.weight_type)
+    ls = losslocalsearch.LossLocalSearch(G, G.source, G.sink, terms, max_weight=max_weight, integer=integer,
+                                         constraints=losslocalsearch.constraints_of_model(model), min_weight=min_weight)
     ls.flow, ls.factor = ls.flow.astype(np.float64), ls.factor.astype(np.float64)
     counted = np.array([e in terms for e in ls.edges])
     scaling = np.array([model.edge_error_scaling.get(e, 1) if e in terms else 0 for e in ls.edges], dtype=np.float64)
@@ -103,7 +108,19 @@ def search(model, time_limit: float, start: list) -> tuple:
     ls.factor = scaling.copy()
     best, best_start, rounds = None, None, 0
 
-    def evaluate(paths):
+    def lower_bounds(paths, weights):
+        """The path of largest weight covering a constraint gets at least the minimum weight. `None` if some constraint is not covered."""
+        if not ls.constraints:
+            return None
+        result = np.zeros(len(paths))
+        covers = np.array([ls._covers([ls.position[e] for e in zip(path, path[1:])]) for path in paths])
+        for j in range(len(ls.constraints)):
+            covering = np.flatnonzero(covers[:, j])
+            if not (result[covering] > 0).any():
+                result[max(covering, key=lambda i: weights[i])] = ls.min_weight
+        return result
+
+    def evaluate(paths, weights):
         """The slacks of the linear program for the paths (lists of nodes with source and sink); a better solution is stored."""
         nonlocal best
         on = np.zeros((len(ls.edges), len(paths)), dtype=bool)
@@ -112,26 +129,32 @@ def search(model, time_limit: float, start: list) -> tuple:
         uncovered = must & ~on.any(axis=1)
         if uncovered.any():
             return uncovered, None
+        bounds = lower_bounds(paths, weights)
         # (a time limit for the integer program only; at least a little time, so that the start is always evaluated)
-        result = best_weights_and_slacks(on[counted], flow, scaling[counted], False, max_weight)
+        result = best_weights_and_slacks(on[counted], flow, scaling[counted], False, max_weight, min_weights=bounds)
         if result is None:
             return uncovered, None
         slack = on @ result[2]
         tight = counted & (slack > 1e-6) & (scaling * np.abs(ls.flow - on @ result[1]) > slack - 1e-6)
         if best is None or (np.ceil(result[0] - 1e-6) if integer else result[0]) < best[0] - 1e-9 * max(1, best[0]):
             if integer:
-                result = best_weights_and_slacks(on[counted], flow, scaling[counted], True, max_weight, max(0.1, end - time.perf_counter()))
+                result = best_weights_and_slacks(on[counted], flow, scaling[counted], True, max_weight, max(0.1, end - time.perf_counter()), bounds)
             if result is not None and (best is None or result[0] < best[0]):
                 best = (result[0], [path[1:-1] for path in paths], *(x.tolist() for x in result[1:]))
         return uncovered, tight
 
     paths = [[G.source, *path, G.sink] for path in start]
-    evaluate(paths + [paths[0]] * (k - len(paths)))
+    paths += [paths[0]] * (k - len(paths))
+    evaluate(paths, [0] * k)
     current = None
+    if ls.constraints:  # (the search needs a start that satisfies them)
+        if best is None:
+            return None
+        current = (paths, best[2])
     while time.perf_counter() < end:
         _, paths, weights = ls.run(k, min(STEP, max(1e-3, end - time.perf_counter())), current)
         current, rounds = (paths, weights), rounds + 1
-        uncovered, tight = evaluate(paths)
+        uncovered, tight = evaluate(paths, weights)
         if tight is None:
             ls.factor[uncovered] *= FACTOR_UNCOVERED
         elif tight.any():
@@ -166,8 +189,10 @@ def init_options(model):
         on = optimizationmode.effective_mode(optimization_options, model.solver_options) == "extended" and (solver, model.weight_type) in type(model).slack_local_search_default
     if not on:
         reason = "off"
-    elif model.solution_weights_superset is not None or len(model._input_subpath_constraints()) > 0 or model.external_safe_paths:
-        reason = "off: given weights, subpath constraints or external safe paths"
+    elif model.solution_weights_superset is not None or model.external_safe_paths:
+        reason = "off: given weights or external safe paths"
+    elif model.num_input_subpath_constraints > 0 and model.G.number_of_edges() > losslocalsearch.MAX_EDGES_WITH_CONSTRAINTS:
+        reason = "off: subpath constraints and a large graph"
     elif len(model.additional_edges) > 0 or len(model.path_length_factors) > 0:
         reason = "off: additional edges or path length factors"
     elif optimization_options.get("objective_cutoff") is not None or model.solver_options.get("objective_cutoff") is not None:
@@ -176,6 +201,25 @@ def init_options(model):
         reason = "on"
     model.solve_statistics["slack_local_search_decision"] = reason
     model._slack_local_search_is_on = reason == "on"
+
+
+def _cover(model, time_limit: float) -> list:
+    """Paths of `model.G` that cover all edges of positive flow and all subpath constraints, as few as possible, or `None`."""
+    ignored = model.edges_to_ignore | model.G.get_zero_flow_edges(model.flow_attr)
+    constraints = [constraint for constraint in model.subpath_constraints[:model.num_input_subpath_constraints] if len(constraint) > 0]
+    if len(constraints) == 0:
+        return model.G.get_min_edge_cover_paths(edges_to_ignore=list(ignored))
+    from flowpaths.minpathcover import MinPathCover
+    source, sink = model.G.source, model.G.sink
+    G = nx.DiGraph()
+    G.add_edges_from((u, v, data) for u, v, data in model.G.edges(data=True) if u != source and v != sink)
+    cover = MinPathCover(
+        G, elements_to_ignore=[e for e in ignored if e in G.edges], subpath_constraints=constraints,
+        additional_starts=[v for v in model.G.successors(source) if G.in_degree(v) > 0],
+        additional_ends=[v for v in model.G.predecessors(sink) if G.out_degree(v) > 0],
+        subpath_constraints_coverage=model.subpath_constraints_coverage, subpath_constraints_coverage_length=model.subpath_constraints_coverage_length,
+        length_attr=model.length_attr, solver_options={**model.solver_options, "threads": 1, "time_limit": max(0.05, time_limit)})
+    return cover.get_solution()["paths"] if cover.solve() else None
 
 
 def solve(model, solve_model) -> bool:
@@ -198,8 +242,7 @@ def solve(model, solve_model) -> bool:
         if model.has_incumbent_solution():
             start = [path for path in model.get_incumbent_solution_paths() if len(path) > 0]
         else:
-            ignored = model.edges_to_ignore | model.G.get_zero_flow_edges(model.flow_attr)
-            start = model.G.get_min_edge_cover_paths(edges_to_ignore=list(ignored)) or []
+            start = _cover(model, min(model.slack_local_search_time_limit, 0.1 * remaining)) or []
         if 0 < len(start) <= model.k:
             known = search(model, min(model.slack_local_search_time_limit, 0.1 * remaining), start)
     except Exception as e:  # a heuristic only

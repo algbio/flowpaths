@@ -158,7 +158,7 @@ def test_decisions():
             expected = "on" if solver == "cpsat" else "off"
             assert decision(on=None, solver=solver, weight_type=weight_type, optimization_options={"mode": "extended"}) == expected
     edge = next(iter(G.edges))
-    assert decision(subpath_constraints=[[edge]]).startswith("off: ")
+    assert decision(subpath_constraints=[[edge]]) == "on"  # (see test_local_search_constraints.py)
     assert decision(path_length_ranges=[[0, 100]], path_length_factors=[1]).startswith("off: ")
     assert decision(solution_weights_superset=[1, 2, 3, 4, 5, 6, 7, 8]).startswith("off: ")
     assert decision(solver_options={"objective_cutoff": 1000}).startswith("off: ")

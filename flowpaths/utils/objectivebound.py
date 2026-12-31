@@ -38,6 +38,7 @@ import networkx as nx
 
 from .logging import logger
 from . import flowtrust
+from . import losslocalsearch
 from . import cpsatbackend
 from . import solverwrapper as sw
 
@@ -1840,8 +1841,10 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             reason = "off: not supported by this model"
         elif not str(self.solve_statistics.get("objective_bound_trust", "")).startswith("on"):
             reason = "off: no use of an upper bound on the objective"
-        elif self.num_input_subpath_constraints > 0 or len(self.additional_edges) > 0 or self.external_safe_paths:
-            reason = "off: subpath constraints, additional edges or external safe paths"
+        elif len(self.additional_edges) > 0 or self.external_safe_paths:
+            reason = "off: additional edges or external safe paths"
+        elif self.num_input_subpath_constraints > 0 and self.G.number_of_edges() > losslocalsearch.MAX_EDGES_WITH_CONSTRAINTS:
+            reason = "off: subpath constraints and a large graph"
         else:
             reason = "on"
             self._loss_local_search_deferred = True
@@ -1857,7 +1860,6 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
         return self._solve_briefly_and_rebuild("loss_local_search", float(self.loss_local_search_start_time), self._run_loss_local_search)
 
     def _run_loss_local_search(self, incumbent, remaining: float, phase: dict):
-        from flowpaths.utils import losslocalsearch
         start_time = time.perf_counter()
         best = incumbent
         if self._objective_bound_heuristic_solution is not None and self._objective_bound_heuristic_weights:
@@ -1873,8 +1875,13 @@ class ObjectiveBoundPathsMixin(ObjectiveBoundTrustedEdgesMixin):
             terms = {e: (self.G.edges[e][self.flow_attr], self.edge_error_scaling.get(e, 1)) for e in self._objective_bound_counted_edges()}
             search = losslocalsearch.LossLocalSearch(
                 self.G, source, sink, terms, max_weight=self._objective_bound_weight_ub(), integer=self.weight_type == int,
-                squared=self.loss_local_search_squared)
-            _, paths, weights = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
+                squared=self.loss_local_search_squared, constraints=losslocalsearch.constraints_of_model(self),
+                min_weight=self._objective_bound_min_weight())
+            found = search.run(self.k, time_limit, start, target=0 if lower_bound is None else lower_bound)
+            if found is None:
+                phase["search_status"] = "no start that satisfies the constraints"
+                return best
+            _, paths, weights = found
             phase["search_kicks"] = search.kicks
             walks = [path[1:-1] for path in paths]
             value = self._objective_bound_evaluate(walks, weights)

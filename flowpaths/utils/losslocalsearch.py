@@ -24,8 +24,15 @@ Then the moves are repeated; the new solution is kept if it is not worse (and ra
 one of them. So after trying the values $r_e$, the weight is replaced by this mean, and the path by the best one for the new weight, as long as this is better. The best
 transfer is a weighted mean, too. After every new path, the weights of all paths are replaced by the best ones for these paths (a linear system): one
 weight at a time, this takes many small steps.
+
+**Subpath constraints** (`constraints`). Every solution of the search satisfies them; the start must do so, too. If path $i$ is the only one that covers some of
+them, the path that replaces it must cover them, too, and gets at least the minimum weight. It contains given edges $R$ (those of the constraints; with partial
+coverage, enough of them) if and only if all its edges are comparable to all edges of $R$: one of the two edges can be reached from the other. So the best such path is again a shortest path,
+in the graph without the other edges. The moves of two paths are undone if they violate a constraint. In a kick, the constraints that lost their path are
+divided among the new paths.
 """
 
+import math
 import random
 import time
 
@@ -36,6 +43,22 @@ import numpy as np
 MAX_WEIGHTS = 256
 # The search stops early (stagnation) after at least this many kicks per path, if the second half of all kicks gave no improvement
 STAGNATION_KICKS = 10
+# With subpath constraints, the search needs a matrix with this many rows and columns
+MAX_EDGES_WITH_CONSTRAINTS = 4000
+
+
+def constraints_of_model(model) -> list:
+    """The subpath constraints given as input to `model` (on a DAG), as `LossLocalSearch` takes them (the coverage condition of the model)."""
+    result = []
+    for constraint in model.subpath_constraints[:model.num_input_subpath_constraints]:
+        lengths = {}
+        for u, v in constraint:
+            by_length = model.subpath_constraints_coverage_length is not None
+            lengths[u, v] = lengths.get((u, v), 0) + (model.G[u][v].get(model.length_attr, 1) if by_length else 1)
+        coverage = model.subpath_constraints_coverage if model.subpath_constraints_coverage_length is None else model.subpath_constraints_coverage_length
+        if len(lengths) > 0:
+            result.append((lengths, sum(lengths.values()) * coverage))
+    return result
 
 
 class LossLocalSearch:
@@ -46,7 +69,8 @@ class LossLocalSearch:
     """
 
     def __init__(self, G: nx.DiGraph, source, sink, terms: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0,
-                 squared: bool = False):
+                 squared: bool = False, constraints: list = (), min_weight: float = 0):
+        """`constraints`: pairs `({edge: length}, required length)`; some path of weight at least `min_weight` must contain edges of at least this length."""
         self.edges = list(G.edges)
         self.position = {e: i for i, e in enumerate(self.edges)}
         exact = all(float(x).is_integer() for f, c in terms.values() for x in (f, c))
@@ -71,6 +95,113 @@ class LossLocalSearch:
         self.head = [index.get(v, -1) for _, v in self.edges]
         self.marked = np.zeros(len(self.edges), dtype=bool)
         self.kicks = 0
+        self.constraints = [({self.position[e]: length for e, length in lengths.items()}, required) for lengths, required in constraints]
+        self.min_weight = math.ceil(min_weight - 1e-9) if integer else min_weight
+        if self.constraints:
+            self._init_constraints(order, index)
+
+    # ------------------------------------------------------------------ subpath constraints
+    def _init_constraints(self, order, index):
+        self.lengths = np.zeros((len(self.constraints), len(self.edges)))
+        for j, (lengths, _) in enumerate(self.constraints):
+            for e, length in lengths.items():
+                self.lengths[j, e] = length
+        self.required_lengths = np.array([required for _, required in self.constraints]) - 1e-6
+        # Which nodes reach which ones, and thus which edges can be on a common path
+        reach = np.eye(len(order), dtype=bool)
+        for v in range(len(order) - 1, -1, -1):
+            for w in self._successors(v):
+                reach[v] |= reach[w]
+        tail = np.array([index.get(u, -1) for u, _ in self.edges])
+        head = np.array(self.head)
+        useful = (tail >= 0) & (head >= 0)
+        after = reach[np.ix_(head, tail)] & useful[:, None] & useful[None, :]
+        self.comparable = after | after.T | np.diag(useful)
+        self._covered, self._restricted = {}, {}
+
+    def _successors(self, v):
+        if not hasattr(self, "_successor_lists"):
+            self._successor_lists = [[] for _ in self.incoming]
+            for w, (_, nodes) in enumerate(self.incoming):
+                for u in nodes:
+                    self._successor_lists[u].append(w)
+        return self._successor_lists[v]
+
+    def _covers(self, path) -> np.ndarray:
+        """For every constraint, whether `path` covers it."""
+        key = tuple(path)
+        if key not in self._covered:
+            if len(self._covered) > 20000:
+                self._covered.clear()
+            self._covered[key] = self.lengths[:, path].sum(axis=1) >= self.required_lengths
+        return self._covered[key]
+
+    def _uncovered(self, solution, without=()) -> np.ndarray:
+        """For every constraint, whether no path covers it, except those with an index in `without`."""
+        uncovered = np.ones(len(self.constraints), dtype=bool)
+        for i, (weight, path) in enumerate(solution):
+            if i not in without and weight >= self.min_weight - 1e-12:
+                uncovered &= ~self._covers(path)
+        return uncovered
+
+    def _choose_edges(self, j, path=None) -> list:
+        """Edges of constraint `j` that suffice to cover it: all of them if this is necessary; otherwise a random choice, among those on `path` if given."""
+        lengths, _ = self.constraints[j]
+        edges = [e for e in lengths if path is None or e in path]
+        total = sum(lengths[e] for e in edges)
+        self.random.shuffle(edges)
+        for e in list(edges):
+            if total - lengths[e] >= self.required_lengths[j]:
+                total -= lengths[e]
+                edges.remove(e)
+        return edges
+
+    def _required(self, solution, i) -> tuple:
+        """The edges that a path must contain if it replaces path `i`, so that it covers all constraints that only path `i` covers; `None`: no such constraint."""
+        only = np.flatnonzero(self._uncovered(solution, (i,)))
+        if len(only) == 0:
+            return None
+        path = set(solution[i][1])
+        return tuple(sorted({e for j in only for e in self._choose_edges(j, path)}))
+
+    def _divide(self, solution, removed):
+        """
+        Divides the constraints that only the paths `removed` cover among them, at random: for each one, the edges that the new path must contain (or `None`). Returns `None` if
+        this fails.
+        """
+        uncovered = np.flatnonzero(self._uncovered(solution, removed)).tolist()
+        self.random.shuffle(uncovered)
+        old = self.random.random() < 0.5  # (every constraint stays with a path that covered it)
+        edges, any_constraint = [[] for _ in removed], [False] * len(removed)
+        for j in uncovered:
+            order = list(range(len(removed)))
+            self.random.shuffle(order)
+            for r in order:
+                path = solution[removed[r]][1]
+                if old and not (solution[removed[r]][0] >= self.min_weight - 1e-12 and self._covers(path)[j]):
+                    continue
+                new = self._choose_edges(j, set(path) if old else None)
+                both = edges[r] + new
+                if self.comparable[np.ix_(new, both)].all():
+                    edges[r], any_constraint[r] = both, True
+                    break
+            else:
+                return None
+        return [tuple(sorted(set(e))) if c else None for e, c in zip(edges, any_constraint)]
+
+    def _incoming(self, required):
+        """`self.incoming` with only the edges that can be on a path containing the edges `required`, and the nodes on such paths."""
+        if required not in self._restricted:
+            if len(self._restricted) > 2000:
+                self._restricted.clear()
+            allowed = self.comparable[list(required)].all(axis=0).tolist()
+            alive, incoming = [], []
+            for v, (edges, nodes) in enumerate(self.incoming):
+                pairs = [(e, u) for e, u in zip(edges, nodes) if allowed[e] and alive[u]]
+                alive.append(len(pairs) > 0 or len(edges) == 0)
+                incoming.append(([e for e, _ in pairs], [u for _, u in pairs]))
+            self._restricted[required] = incoming
+        return self._restricted[required]
 
     def cost(self, residual) -> float:
         return (self.factor * self.loss(residual)).sum().item()
@@ -86,11 +217,12 @@ class LossLocalSearch:
             weights = weights[np.linspace(0, len(weights) - 1, MAX_WEIGHTS).astype(int)]
         return weights
 
-    def best_path(self, residual, weights):
-        """`(change of the cost, weight, positions of the edges)` of the best path with a weight in `weights`."""
+    def best_path(self, residual, weights, required=None):
+        """`(change of the cost, weight, positions of the edges)` of the best path with a weight in `weights` (that contains the edges `required`)."""
+        incoming = self._incoming(required) if required else self.incoming
         change = self.factor[:, None] * (self.loss(residual[:, None] - weights[None, :]) - self.loss(residual)[:, None])
         distance = np.zeros((len(self.incoming), len(weights)), dtype=change.dtype)  # (distance[v, j]: from the source to v, for weight j)
-        for v, (edges, nodes) in enumerate(self.incoming):
+        for v, (edges, nodes) in enumerate(incoming):
             if len(edges) == 1:
                 np.add(distance[nodes[0]], change[edges[0]], out=distance[v])
             elif len(edges) > 1:
@@ -99,8 +231,8 @@ class LossLocalSearch:
         distance, change = distance[:, j].tolist(), change[:, j].tolist()
         path = []
         v = self.sink
-        while len(self.incoming[v][0]) > 0:
-            e, v = min(zip(*self.incoming[v]), key=lambda edge: distance[edge[1]] + change[edge[0]])
+        while len(incoming[v][0]) > 0:
+            e, v = min(zip(*incoming[v]), key=lambda edge: distance[edge[1]] + change[edge[0]])
             path.append(e)
         return distance[self.sink], weights[j].item(), path[::-1]
 
@@ -140,23 +272,32 @@ class LossLocalSearch:
             solution[i] = (solution[i][0] + d, solution[i][1])
         return change
 
-    def _insert(self, solution, i, residual, weights=None) -> float:
-        """Path `i` becomes the best one for the residual (weight 0 if none is better than nothing), which is updated. Returns the change."""
+    def _insert(self, solution, i, residual, weights=None, required=None) -> float:
+        """
+        Path `i` becomes the best one for the residual (weight 0 if none is better than nothing), which is updated. Returns the change. If it must contain the edges
+        `required` (not `None`), it has at least the minimum weight.
+        """
         forced = weights is not None
         weights = self._weights(residual) if weights is None else weights
+        if required is not None:
+            weights = np.unique(np.append(weights[weights >= self.min_weight], np.array([self.min_weight], dtype=residual.dtype)))
+            if forced:  # (one given weight)
+                weights = weights[-1:]
         if len(weights) == 0:
             solution[i] = (0, solution[i][1])
             return 0
-        change, weight, path = self.best_path(residual, weights)
+        change, weight, path = self.best_path(residual, weights, required)
         while self.squared and not forced:  # (the best weight for the path, then the best path for the weight)
             new_weight = min(self.max_weight, self._mean(residual[path], self.factor[path]))
+            if required is not None:
+                new_weight = max(self.min_weight, new_weight)
             if new_weight == weight or new_weight <= 0:
                 break
-            new_change, new_weight, new_path = self.best_path(residual, np.array([new_weight], dtype=residual.dtype))
+            new_change, new_weight, new_path = self.best_path(residual, np.array([new_weight], dtype=residual.dtype), required)
             if new_change >= change - 1e-9 * abs(change):
                 break
             change, weight, path = new_change, new_weight, new_path
-        if change >= 0 and not forced:
+        if change >= 0 and not forced and required is None:
             solution[i] = (0, path)
             return 0
         solution[i] = (weight, path)
@@ -239,8 +380,13 @@ class LossLocalSearch:
             for i, j in pairs:
                 if time.perf_counter() >= end:
                     break
-                cost += self._transfer_weight(solution, i, j, residual)
-                cost += self._exchange_segment(solution, i, j, residual)
+                for move in (self._transfer_weight, self._exchange_segment):
+                    old = (solution[i], solution[j], residual.copy()) if self.constraints else None
+                    change = move(solution, i, j, residual)
+                    if change < 0 and self.constraints and self._uncovered(solution).any():
+                        solution[i], solution[j], residual[:] = old
+                        change = 0
+                    cost += change
             if cost >= before - 1e-9 * max(1, abs(cost)) or time.perf_counter() >= end:
                 return residual, cost
 
@@ -254,11 +400,17 @@ class LossLocalSearch:
             old = solution[i]
             without = residual.copy()
             without[old[1]] += old[0]
-            new_cost = self.cost(without) + self._insert(solution, i, without)
+            required = self._required(solution, i) if self.constraints else None
+            new_cost = self.cost(without) + self._insert(solution, i, without, required=required)
             if new_cost < cost - 1e-9 * max(1, abs(cost)):
                 residual, cost = without, new_cost
                 if self.squared:
-                    cost += self._refit(solution, residual)
+                    old = (list(solution), residual.copy()) if self.constraints else None
+                    change = self._refit(solution, residual)
+                    if self.constraints and self._uncovered(solution).any():
+                        solution[:], residual[:] = old
+                        change = 0
+                    cost += change
                 self.random.shuffle(todo)
                 position = 0
             else:
@@ -275,7 +427,8 @@ class LossLocalSearch:
     def run(self, k: int, time_limit: float, start: tuple = None, target: float = 0) -> tuple:
         """
         Searches for at most `time_limit` seconds, or until it stagnates, or until the cost is at most `target` (a lower bound). `start`: `(paths, weights)` of a
-        solution with at most `k` paths (lists of nodes from the source to the sink). Returns `(cost, paths, weights)`, with `k` paths.
+        solution with at most `k` paths (lists of nodes from the source to the sink). Returns `(cost, paths, weights)`, with `k` paths, or `None` if there are
+        constraints that the start does not satisfy.
         """
         end = time.perf_counter() + time_limit
         any_path = self.best_path(self.flow, np.zeros(1, dtype=self.flow.dtype))[2]
@@ -287,6 +440,8 @@ class LossLocalSearch:
             for path, weight in zip(*start):
                 solution.append((number(weight), [self.position[e] for e in zip(path, path[1:])]))
         residual = self._residual(solution)
+        if self.constraints and self._uncovered(solution).any():
+            return None
         while len(solution) < k:
             solution.append((0, any_path))
             self._insert(solution, len(solution) - 1, residual)
@@ -298,16 +453,23 @@ class LossLocalSearch:
             self.kicks += 1
             solution, residual = list(current[1]), current[2].copy()
             removed = self.random.sample(range(k), min(k, self.random.choice((2, 2, 3))))
+            required = [None] * len(removed)
+            if self.constraints:
+                required = self._divide(solution, removed)
+                if required is None:
+                    continue
             for i in removed:
                 residual[solution[i][1]] += solution[i][0]
-            for i in removed[:-1]:
+            for i, edges in zip(removed[:-1], required):
                 weights = self._weights(residual)
                 if len(weights) > 0:
                     chosen = self.random.randrange(len(weights))
-                    self._insert(solution, i, residual, weights[chosen:chosen + 1])
+                    self._insert(solution, i, residual, weights[chosen:chosen + 1], edges)
+                elif edges is not None:
+                    self._insert(solution, i, residual, required=edges)
                 else:
                     solution[i] = (0, solution[i][1])
-            self._insert(solution, removed[-1], residual)
+            self._insert(solution, removed[-1], residual, required=required[-1])
             residual, cost = self._descend(solution, residual, self.cost(residual), end)
             if cost < best[0]:
                 best = (cost, list(solution))
