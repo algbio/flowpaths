@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-All of this is in the mode `"extended"`, which HiGHS always uses; the mode `"auto"` with CP-SAT and Gurobi is unchanged. The optimal values are the same.
-
+- The local searches of `kLeastAbsErrors` and `kLeastSquares` are now also on in the mode `"auto"` (the default) with CP-SAT and Gurobi, and that of `kMinPathError` with CP-SAT and one thread.
+  On hard graphs, `kLeastAbsErrors` and `kLeastSquares` are 1.5&times; to 3.7&times; faster, and `kMinPathError` 1.3&times; to 1.45&times;. The optimal values are the same.
+- `kLeastSquares` and `kLeastSquaresCycles` with `weight_type=int` and integer flow values: the default solver is now CP-SAT, which is exact, instead of HiGHS, which minimizes an approximation. So the
+  solutions can be better than before. `exact=False`, `least_squares_breakpoints`, or `solver_options={"external_solver": "highs"}` give the approximation. Real weights (the default) are unchanged.
 - `kLeastAbsErrors` (CP-SAT) and `kLeastSquares` (CP-SAT, Gurobi) with integer weights: after the local search, the solver only looks for better solutions than the known one
   (`"loss_local_search_refutation"`). About 1.4&times; to 1.55&times; faster on hard graphs. See
   [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).

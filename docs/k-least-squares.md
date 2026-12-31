@@ -32,8 +32,8 @@ $$
     The objective is quadratic. 
 
     - With [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) (`solver_options={"external_solver": "gurobi"}`), the model is solved **exactly**, as a mixed-integer quadratic program (MIQP).
-    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**: pass `exact=True` and `weight_type=int`. It is slow in graphs with cycles and large flow values.
-    - The default solver [HiGHS](https://highs.dev) cannot solve MIQPs. With HiGHS, the model minimizes a **piecewise-linear outer approximation** of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation). The returned solution is feasible, and `get_objective_value()` returns its true least-squares objective value, computed exactly.
+    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**. It is the default solver for `weight_type=int`. It can be slow in graphs with cycles and large flow values.
+    - The solver [HiGHS](https://highs.dev), the default for real weights, cannot solve MIQPs. With HiGHS, the model minimizes a **piecewise-linear outer approximation** of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation). The returned solution is feasible, and `get_objective_value()` returns its true least-squares objective value, computed exactly.
 
 !!! note "Real weights by default"
     By default (`weight_type="auto"`), the weights are real numbers, also if all flow values are integers. In most other models, `"auto"` means integer weights for integer flow values, but here integer weights are slower and often increase the minimum error (see [Weight type](weight-type.md)). Pass `weight_type=int` for integer weights.
@@ -109,8 +109,8 @@ After solving, `solve_statistics` contains:
 
 You can control the choice of the model with the parameter `exact`:
 
-- `exact=None` (default): exact MIQP with Gurobi, piecewise-linear approximation with HiGHS.
-- `exact=True`: exact MIQP; this raises a `ValueError` with HiGHS.
+- `exact=None` (default): exact with Gurobi (MIQP) and CP-SAT, piecewise-linear approximation with HiGHS. If no solver is given, CP-SAT is used for `weight_type=int` and integer flow values, unless `least_squares_breakpoints` are given, and HiGHS otherwise.
+- `exact=True`: exact, with Gurobi or CP-SAT; this raises a `ValueError` with HiGHS.
 - `exact=False`: piecewise-linear approximation, also with Gurobi.
 
 ## 4. Exact reductions from an upper bound on the optimum
@@ -138,7 +138,7 @@ graph.add_edge("c", "d", flow=6)
 graph.add_edge("c", "t", flow=7)
 graph.add_edge("d", "t", flow=5)
 
-# HiGHS (default solver): piecewise-linear outer approximation
+# HiGHS (default solver for real weights): piecewise-linear outer approximation
 model = fp.kLeastSquares(graph, flow_attr="flow", k=2, weight_type=int)
 model.solve()
 if model.is_solved():

@@ -47,7 +47,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_heuristic_mip_start", "optimize_with_loss_local_search")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_heuristic_mip_start")
     # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
     cpsat_real_weights = True
 

@@ -225,10 +225,11 @@ def test_statistics():
 
 @pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
 def test_modes(cls):
-    """On by default in the mode "extended" (also the default of HiGHS), off in "auto"."""
+    """On by default in both modes, off if asked for; the given-weights safety is then off."""
     G = random_dag(103, n=14, num_paths=8, noise=6)
-    for solver, mode, expected in [("cpsat", "auto", False), ("cpsat", "extended", True), ("highs", "auto", True)]:
-        m = model(G, 5, None, solver, {"mode": mode}, cls=cls, weight_type=int)
+    for solver, mode, given in [("cpsat", "auto", None), ("cpsat", "auto", False), ("cpsat", "extended", None), ("highs", "auto", None)]:
+        expected = given is None
+        m = model(G, 5, given, solver, {"mode": mode}, cls=cls, weight_type=int)
         assert m.optimize_with_loss_local_search is expected
         assert (m.solve_statistics["loss_local_search_decision"] == "on") is expected
         if cls is fp.kLeastAbsErrors or solver == "highs":  # (CP-SAT has no given-weights safety for squares)
@@ -237,11 +238,11 @@ def test_modes(cls):
 
 @pytest.mark.parametrize("cls, solver, expected", [
     (fp.kLeastAbsErrors, "cpsat", 1), (fp.kLeastAbsErrors, "highs", 1), (fp.kLeastSquares, "cpsat", 2), (fp.kLeastSquares, "highs", 5),
-    (fp.kLeastAbsErrors, "auto", 1), (fp.kLeastSquares, "auto", 5), (fp.kLeastSquares, None, 5)])
+    (fp.kLeastAbsErrors, "auto", 1), (fp.kLeastSquares, "auto", 2), (fp.kLeastSquares, None, 2)])
 def test_start_time(cls, solver, expected):
     G = nx.relabel_nodes(random_dag(103, n=14, num_paths=8, noise=6), str)
     options = {} if solver is None else {"external_solver": solver}
-    m = cls(G, "flow", k=5, weight_type=int, solver_options=options)  # (kLeastSquares: "auto" is HiGHS unless exact=True)
+    m = cls(G, "flow", k=5, weight_type=int, solver_options=options)  # ("auto" is CP-SAT)
     assert m.loss_local_search_start_time == expected
     m = cls(G, "flow", k=5, weight_type=float)  # (HiGHS)
     assert m.loss_local_search_start_time == (5 if cls is fp.kLeastSquares else 1)

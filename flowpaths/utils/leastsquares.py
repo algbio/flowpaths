@@ -31,8 +31,8 @@ OBJECTIVE_UPPER_BOUND_RELATIVE_SLACK = 1e-9
 def choose_solver(model, exact, weight_type, solver_options: dict) -> dict:
     """
     The solver options of a least-squares model. If no solver is given (or `"auto"`): CP-SAT for `exact=True` with
-    `weight_type=int` (if OR-Tools is installed), since HiGHS cannot solve the exact model; HiGHS otherwise. The choice and its
-    reason are set in `model`, as by `solverchoice.resolve_solver`.
+    `weight_type=int` (if OR-Tools is installed), since HiGHS cannot solve the exact model; HiGHS otherwise, which
+    `choose_solver_for_integer_weights` can change later. The choice and its reason are set in `model`, as by `solverchoice.resolve_solver`.
     """
     from flowpaths.utils import solverchoice
     from flowpaths.utils.solverwrapper import SolverWrapper
@@ -47,6 +47,21 @@ def choose_solver(model, exact, weight_type, solver_options: dict) -> dict:
         model.external_solver_reason = "given"
     model.external_solver = options["external_solver"]
     return options
+
+
+def choose_solver_for_integer_weights(model, exact, breakpoints, weight_type, solver_options: dict, flows: dict, k, coefficients: list) -> tuple:
+    """
+    The second part of `choose_solver`, when the graph is known: with integer weights, and no solver, `exact` or `breakpoints` given, CP-SAT
+    replaces HiGHS if it supports the data (see `solverchoice.resolve_solver` for the arguments). Returns the solver options, and whether the model is exact.
+    """
+    from flowpaths.utils import solverchoice
+    if exact is not None or breakpoints is not None or weight_type is not int or not model.external_solver_reason.startswith("auto: the default"):
+        return solver_options, model.exact
+    # (the model adds the squares of the errors)
+    largest = max((abs(f) for f in flows.values() if f is not None), default=0)
+    options = {key: value for key, value in solver_options.items() if key != "external_solver"}
+    options = solverchoice.resolve_solver(model, options, weight_type, flows, k=k, integer_flows=True, coefficients=[*coefficients, largest ** 2])
+    return options, resolve_exact(exact, options, type(model).__name__)
 
 
 def resolve_exact(exact, solver_options: dict, caller: str) -> bool:

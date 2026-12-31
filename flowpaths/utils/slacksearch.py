@@ -186,7 +186,10 @@ def init_options(model):
         setattr(model, key, value)
     if on is None:
         solver = model.solver_options.get("external_solver", solverwrapper.SolverWrapper.external_solver)
-        on = optimizationmode.effective_mode(optimization_options, model.solver_options) == "extended" and (solver, model.weight_type) in type(model).slack_local_search_default
+        # (mode "auto": only with one thread; with 4 threads it was not faster)
+        on = (solver, model.weight_type) in type(model).slack_local_search_default and (
+            model.solver_options.get("threads", solverwrapper.SolverWrapper.threads) == 1
+            or optimizationmode.effective_mode(optimization_options, model.solver_options) == "extended")
     if not on:
         reason = "off"
     elif model.solution_weights_superset is not None or model.external_safe_paths:

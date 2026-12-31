@@ -51,8 +51,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # The uses of optimize_with_sparse_upper_bound = True: all of them
     sparse_upper_bound_default_uses = sparse_upper_bound_uses
 
+    # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/leastsquares.py)
+    automatic_solver = "cpsat"
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety", "optimize_with_loss_local_search")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety")
     # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
     # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
     auto_weight_type_on_integer_data = float
@@ -91,7 +93,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         the paths that go through it.
 
         The objective is quadratic. With Gurobi (`solver_options={"external_solver": "gurobi"}`) the model is solved
-        exactly, as a mixed-integer quadratic program (MIQP). HiGHS (the default solver) cannot solve MIQPs, so with HiGHS
+        exactly, as a mixed-integer quadratic program (MIQP), and also with CP-SAT, the default solver for integer weights and
+        integer flow values. HiGHS (the default solver for real weights) cannot solve MIQPs, so with HiGHS
         the model minimizes a piecewise-linear convex *outer approximation* of the squares (see `least_squares_breakpoints`
         below, and [the documentation](k-least-squares.md#3-solving-with-highs-piecewise-linear-outer-approximation)).
         In this case `solve_statistics["approximate"]` is `True`, and `get_objective_value()` returns the true
@@ -222,7 +225,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
             Whether to solve the exact quadratic model. Default is `None`. Options:
 
-            - `None`: exact if `solver_options["external_solver"]` is `"gurobi"` (MIQP) or `"cpsat"`, piecewise-linear approximation otherwise (HiGHS).
+            - `None`: exact with Gurobi (MIQP) and CP-SAT, piecewise-linear approximation with HiGHS. If no solver is given: CP-SAT with
+              `weight_type=int` and integer flow values, HiGHS otherwise (also if `least_squares_breakpoints` are given).
             - `True`: exact. With `weight_type=int` and integer flow values, CP-SAT is used if no solver is given. Real weights need Gurobi.
               Raises `ValueError` with HiGHS.
             - `False`: piecewise-linear approximation, also with Gurobi (not with CP-SAT).
@@ -390,6 +394,10 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
         if weight_type not in [int, float]:
             utils.logger.error(f"{__name__}: weight_type must be either int or float, not {weight_type}")
             raise ValueError(f"weight_type must be either int or float, not {weight_type}")
+        solver_options, self.exact = lsutils.choose_solver_for_integer_weights(
+            self, exact, least_squares_breakpoints, weight_type, solver_options,
+            {(u, v): f for (u, v, f) in self.G.edges(data=self.flow_attr) if (u, v) not in self.edges_to_ignore and (u, v) not in self.additional_edges},
+            k, [*([d.get(length_attr) for _, _, d in self.G.edges(data=True)] if length_attr is not None else []), subpath_constraints_coverage, subpath_constraints_coverage_length, subpath_constraints_min_weight, additional_edges_lambda, *self.edge_error_scaling.values()])
         cpsatbackend.check_weight_type(weight_type, solver_options, type(self).__name__)
         cpsatbackend.check_integer_flows(
             {(u, v): f for (u, v, f) in self.G.edges(data=self.flow_attr)

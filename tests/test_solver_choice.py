@@ -118,6 +118,38 @@ def test_models_without_the_choice_use_highs():
 
 
 @needs_ortools
+@pytest.mark.parametrize("cls", [fp.kLeastSquares, fp.kLeastSquaresCycles])
+def test_least_squares(cls):
+    """CP-SAT for integer weights and integer flow values, unless something else is asked for; the exact optimum."""
+    cycle = cls is fp.kLeastSquaresCycles
+    def model(G=None, **kwargs):
+        G = _graph(error=1) if G is None else G
+        if cycle:
+            G.add_edge("c", "b", flow=2)
+        return cls(G, "flow", k=2, **{"weight_type": int, **kwargs})
+    chosen = model()
+    assert (chosen.external_solver, chosen.external_solver_reason, chosen.exact) == ("cpsat", "auto: integer weights", True)
+    values = []
+    for m in (chosen, model(exact=True), model(solver_options={"external_solver": "cpsat"})):
+        m.solve()
+        assert m.is_solved() and m.is_valid_solution() and m.solve_statistics["approximate"] is False
+        values.append(m.get_objective_value())
+    assert len(set(values)) == 1
+    fractional, large = _graph(error=0.5), _graph(scale=10 ** 9)
+    for kwargs in ({"weight_type": float}, {"weight_type": "auto"}, {"exact": False}, {"least_squares_breakpoints": 1.5}, {"solver_options": {"external_solver": "highs"}},
+                   {"solver_options": {"presolve": "off"}}, {"G": fractional}, {"G": large}):
+        m = model(**kwargs)
+        assert m.external_solver == "highs" and m.exact is False, kwargs
+        if kwargs.get("G") is not large:
+            m.solve()
+            assert m.is_solved() and m.is_valid_solution()
+            if m.weight_type is int and "G" not in kwargs:
+                assert m.get_objective_value() >= values[0] - 1e-6  # (HiGHS minimizes an approximation)
+    # an ignored edge can have any flow value
+    assert model(fractional, elements_to_ignore=[("a", "b")]).external_solver == "cpsat"
+
+
+@needs_ortools
 def test_num_paths_optimization():
     model = fp.NumPathsOptimization(model_type=fp.kLeastAbsErrors, stop_on_first_feasible=True, G=_graph(error=1), flow_attr="flow")
     assert model.solve() and model.model.external_solver == "cpsat"
