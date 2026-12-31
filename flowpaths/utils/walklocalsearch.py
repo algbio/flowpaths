@@ -39,6 +39,8 @@ import numpy as np
 from . import graphutils
 
 STAGNATION_KICKS = 10
+# With constraints of several edges: the kicks without an improvement before a restart
+RESTART_KICKS = 12
 # The number of weights tried for the replacement of one walk
 MAX_WEIGHTS = 24
 
@@ -53,13 +55,14 @@ class WalkLocalSearch:
     """
     The search on the graph `G` with one source and one sink. `terms[e] = (f, c)`: the edge `e` costs `c * |f - explained|`, or `c * (f - explained) ** 2` if `squared`
     (the other edges cost nothing); `limits[e]`: the largest number of traversals of `e` by one walk; `max_weight`: the largest weight; `integer`: whether the weights
-    must be integers; `constraints`: pairs `(edges, needed)`, some walk of weight at least `min_weight` must contain `needed` of the edges.
+    must be integers; `constraints`: pairs `(edges, needed)`, some walk of weight at least `min_weight` must contain `needed` of the edges;
+    `patience`: `run()` stops if it found nothing better for this time (seconds) plus the time until the last improvement.
     """
 
     def __init__(self, G: nx.DiGraph, source, sink, terms: dict, limits: dict, max_weight: float = float("inf"), integer: bool = True, seed: int = 0,
-                 squared: bool = False, constraints: list = (), min_weight: float = 0):
+                 squared: bool = False, constraints: list = (), min_weight: float = 0, patience: float = float("inf")):
         self.squared, self.max_weight, self.integer = squared, min(max_weight, 2.0 ** 53), integer
-        self.random = random.Random(seed)
+        self.random, self.patience = random.Random(seed), patience
         self.min_weight = math.ceil(min_weight - 1e-9) if integer else min_weight
         useful = (nx.descendants(G, source) | {source}) & (nx.ancestors(G, sink) | {sink})
         H = nx.DiGraph([(u, v) for u, v in G.edges if u in useful and v in useful])
@@ -109,6 +112,7 @@ class WalkLocalSearch:
             for i, count in chains.items():
                 self.contains[j, i] = count
         self.needed = np.array([needed for _, needed in self.constraints]) - 1e-6
+        self.long = [j for j, (chains, _) in enumerate(self.constraints) if len(chains) > 1]
         self.kicks = 0
         self.must = None  # (a mask of chains that some walk must use, see `slacksearch.search_walks`)
 
@@ -427,7 +431,10 @@ class WalkLocalSearch:
         return result
 
     def _lower_limits(self, X, weights, must=True):
-        """`(L, needs)`: the lower limits of the multiplicities of all walks, and whether a walk needs the minimum weight, so that the constraints stay satisfied if one walk changes."""
+        """
+        `(L, needs)`: the lower limits of the multiplicities of all walks, and whether a walk needs the minimum weight, so that the constraints stay satisfied if one walk
+        changes. Without `must`: if one walk gets what another one loses (then a chain stays used, but a constraint of several chains may be divided).
+        """
         L, needs = np.zeros_like(X), np.zeros(X.shape[1], dtype=bool)
         if must and self.must is not None:
             used = X > 0
@@ -437,7 +444,8 @@ class WalkLocalSearch:
             for j in np.flatnonzero(covers.sum(axis=1) == 1).tolist():
                 i = int(covers[j].argmax())
                 needs[i] = True
-                L[self._choose(j, X[:, i]), i] = 1
+                if must or len(self.constraints[j][0]) > 1:
+                    L[self._choose(j, X[:, i]), i] = 1
         return L, needs
 
     def _lead_through(self, x, low):
@@ -611,6 +619,10 @@ class WalkLocalSearch:
         """Takes out two or three walks, and puts them back one after the other. Returns whether the constraints are satisfied."""
         k = X.shape[1]
         removed = self.random.sample(range(k), min(k, self.random.choice((2, 2, 3))))
+        moved = self.random.choice(self.long) if self.long and k > 1 and self.random.random() < 0.5 else None  # (a constraint that another walk will cover)
+        if moved is not None:
+            covering = self.random.choice(np.flatnonzero(self._covers(X, weights)[moved]).tolist())
+            removed = [covering] + [i for i in removed if i != covering][:max(1, len(removed) - 1)]
         low, needs = np.zeros((self.number, len(removed)), dtype=np.int64), [False] * len(removed)
         others = np.ones(k, dtype=bool)
         others[removed] = False
@@ -619,13 +631,12 @@ class WalkLocalSearch:
                 low[i, self.random.choice([r for r, j in enumerate(removed) if X[i, j] > 0])] = 1
         if self.constraints:
             covers = self._covers(X, weights)
-            stay = self.random.random() < 0.5  # (every constraint stays with a walk that covered it)
-            for j in np.flatnonzero(~covers[:, others].any(axis=1)).tolist():
-                options = [r for r, i in enumerate(removed) if covers[j, i]] if stay else range(len(removed))
-                r = self.random.choice(list(options))
-                low[self._choose(j, X[:, removed[r]] if stay else None), r] = 1
+            for j in np.flatnonzero(~covers[:, others].any(axis=1)).tolist():  # (the other constraints stay with a walk that covered them)
+                options = [r for r, i in enumerate(removed) if (i != covering if j == moved else covers[j, i])]
+                r = self.random.choice(options)
+                low[self._choose(j, None if j == moved else X[:, removed[r]]), r] = 1
                 needs[r] = True
-            if not stay:
+            if moved is not None:
                 for r, i in enumerate(removed):
                     x = self._lead_through(X[:, i], low[:, r])
                     if x is None:
@@ -771,7 +782,8 @@ class WalkLocalSearch:
         solution with at most `k` walks (lists of nodes from the source to the sink); without it, the search finds one. Returns `(cost, walks, weights)`, with `k` walks, or
         `None` if there are constraints that the start does not satisfy, or no start was found.
         """
-        end = time.perf_counter() + time_limit
+        begin = time.perf_counter()
+        end = begin + time_limit
         if start is None:
             first = self._first_solution(k, end)
             if first is None:
@@ -789,9 +801,23 @@ class WalkLocalSearch:
         if cost < best[0]:
             best = (cost, X.copy(), weights.copy())
         current = (cost, X, weights, residual)
-        self.kicks = last_improvement = 0
+        self.kicks = last_improvement = last_restart = 0
+        improved, known = time.perf_counter(), best[0]
         while time.perf_counter() < end and self.kicks < max(STAGNATION_KICKS * k, 2 * last_improvement) and best[0] > target:
+            if best[0] < known:
+                improved, known = time.perf_counter(), best[0]
+            elif time.perf_counter() - improved > improved - begin + self.patience:
+                break
             self.kicks += 1
+            if self.long and self.kicks - max(last_improvement, last_restart) > RESTART_KICKS:
+                # Another assignment of the constraints to the walks
+                last_restart, first = self.kicks, self._first_solution(k, end)
+                if first is not None:
+                    X, weights = first
+                    residual = self.flow - self._explained(X) @ weights
+                    current = (self._descend(X, weights, residual, self.cost(residual), end), X, weights, residual)
+                    if current[0] < best[0]:
+                        best, last_improvement = (current[0], X.copy(), weights.copy()), self.kicks
             X, weights, residual = (array.copy() for array in current[1:])
             if not self._kick(X, weights, residual, end):
                 continue
@@ -799,9 +825,12 @@ class WalkLocalSearch:
             if cost < best[0]:
                 best = (cost, X.copy(), weights.copy())
                 last_improvement = self.kicks
+            if cost < current[0] - self._tolerance(cost):
+                last_restart = self.kicks
             if cost <= current[0] or self.random.random() < 0.02:
                 current = (cost, X, weights, residual)
             if self.kicks % 200 == 0:
                 current = (best[0], best[1], best[2], self.flow - self._explained(best[1]) @ best[2])
+                last_restart = self.kicks
         number = int if self.integer else float
         return best[0], [self.walk(x) for x in best[1].T], [number(w) for w in best[2]]

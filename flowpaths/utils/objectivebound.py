@@ -1954,6 +1954,9 @@ class ObjectiveBoundWalksMixin(LossLocalSearchMixin, ObjectiveBoundTrustedEdgesM
     attributes `edge_upper_bounds` and `additional_edges`. See `ObjectiveBoundPathsMixin`.
     """
 
+    # The local search stops after this time (seconds) plus the time until its last improvement
+    loss_local_search_patience = 0.3
+
     def _objective_bound_trusted_edges_are_used(self) -> bool:
         # The safety optimizations of the walk models that use the trusted edges
         return bool(
@@ -2025,4 +2028,4 @@ class ObjectiveBoundWalksMixin(LossLocalSearchMixin, ObjectiveBoundTrustedEdgesM
         return walklocalsearch.WalkLocalSearch(
             self.G, self.G.source, self.G.sink, terms, self.edge_upper_bounds, max_weight=self._objective_bound_weight_ub(),
             integer=self.weight_type == int, squared=self.loss_local_search_squared, constraints=walklocalsearch.constraints_of_model(self),
-            min_weight=self._objective_bound_min_weight())
+            min_weight=self._objective_bound_min_weight(), patience=self.loss_local_search_patience)
