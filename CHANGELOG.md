@@ -10,6 +10,8 @@ All of this is in the mode `"extended"`, which HiGHS always uses; the mode `"aut
 - `kMinPathError` (CP-SAT, and HiGHS with real weights): a local search for a good solution, and then the solver only looks for better ones
   (`"optimize_with_slack_local_search"`). About 1.4&times; to 1.6&times; faster on hard graphs. See
   [the documentation](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror).
+- The local searches of `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` are now also used with subpath constraints, with full or partial coverage. On hard graphs with constraints,
+  `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
 
 ## 0.6.1 (2026-12-30)
 

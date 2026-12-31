@@ -735,8 +735,11 @@ one gives weight to the other. If this does not help either, two or three paths 
 The search stops when it finds nothing better for a while. The model evaluates the solution itself, so the search cannot change the
 optimum.
 
-- `"optimize_with_loss_local_search"` (default `None`: on in the mode `"extended"`, Section 2.0, thus with HiGHS; off in the mode `"auto"` with CP-SAT and Gurobi). It is not used with subpath constraints, additional edges, `cover_every_edge`, external safe
-  paths or given weights. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
+With subpath constraints (also with a coverage below 1, or by length), every solution of the search satisfies them. If a path is the only one that covers some constraints, the path that replaces it must
+cover them, too: it is a shortest path among those that contain the edges needed for this. With a coverage below 1, these edges are a random choice that suffices.
+
+- `"optimize_with_loss_local_search"` (default `None`: on in the mode `"extended"`, Section 2.0, thus with HiGHS; off in the mode `"auto"` with CP-SAT and Gurobi). It is not used with additional edges, `cover_every_edge`, external safe
+  paths or given weights, nor with subpath constraints if the graph has more than 4000 edges. With it, the given-weights safety R<sub>agg</sub> (Section 2.5g) is off unless it is `True`.
 - `"loss_local_search_start_time"` (default `1.0` in `kLeastAbsErrors`; in `kLeastSquares` `2.0`, and `5.0` with HiGHS; seconds): the time of the first solve.
 - `"loss_local_search_time_limit"` (default `2.0`, seconds): the longest time of the search.
 - `"loss_local_search_refutation"` (default `None`: on with CP-SAT, and with Gurobi in `kLeastSquares`; only with integer weights, flow values and
@@ -762,6 +765,21 @@ Held-out benchmark of `kLeastSquares` (the mode `"extended"` without &rarr; with
 instances (60 s), CP-SAT and Gurobi solved 501 instead of 498 (1.07&times; and 1.06&times;), and HiGHS 497 in both cases (1.02&times;); HiGHS with real weights 495
 instead of 493 (1.02&times;). The optimal values agree.
 
+Held-out benchmark with subpath constraints (the mode `"extended"` without &rarr; with the local search, 1 thread, integer weights; one constraint of 4 consecutive edges from every true path; 60 hard
+splice graphs, 300 s):
+
+| Model | Solver | Solved | Faster |
+|---|---|---|---|
+| `kLeastAbsErrors` | CP-SAT | 46 &rarr; 54 | 3.5&times; |
+| `kLeastAbsErrors` | Gurobi | 50 &rarr; 53 | 1.5&times; |
+| `kLeastAbsErrors` | HiGHS | 40 &rarr; 46 | 2.0&times; |
+| `kLeastSquares` | CP-SAT | 32 &rarr; 46 | 4.6&times; |
+| `kLeastSquares` | Gurobi | 40 &rarr; 49 | 2.0&times; |
+| `kLeastSquares` | HiGHS | 39 &rarr; 44 | 2.0&times; |
+
+With coverage 0.75 and CP-SAT, `kLeastAbsErrors` solved 50 instead of 33 (3.9&times;) and `kLeastSquares` 44 instead of 21 (3.5&times;). The optimal values agree (for `kLeastSquares` with HiGHS, up to
+its piecewise-linear approximation).
+
 ### 2.5l Local search for the upper bound (kMinPathError)
 
 Read by `kMinPathError` (`flowpaths/utils/slacksearch.py`). The model is first solved for a short time. If this does not finish, a local search improves the best
@@ -772,11 +790,11 @@ known solution, of value U, and then the solver only looks for better ones:
 
 For fixed paths, the best weights and slacks are the optimum of a small linear program. The paths come from the local search of `kLeastAbsErrors` (Section 2.5k), where every
 edge has a factor that changes during the search: it is multiplied by 3 if the edge has flow but is on no path, and by 1.5 if the edge determines the slacks (its inequality is tight in the
-linear program). The search does not change the optimum.
+linear program). Subpath constraints are handled as there. The search does not change the optimum.
 
 - `"optimize_with_slack_local_search"` (default `None`: in the mode `"extended"`, Section 2.0, on with CP-SAT, and with HiGHS for real weights). Gurobi
-  finds good solutions quickly by itself; with it, the search was not faster. It is not used with subpath constraints, additional edges, path length factors, external safe paths, given
-  weights, or an objective cutoff.
+  finds good solutions quickly by itself; with it, the search was not faster. It is not used with additional edges, path length factors, external safe paths, given
+  weights, or an objective cutoff, nor with subpath constraints if the graph has more than 4000 edges.
 - `"slack_local_search_start_time"` (default `1.0`, seconds): the time of the first solve.
 - `"slack_local_search_time_limit"` (default `0.5`, seconds): the time of the search.
 
@@ -785,6 +803,9 @@ Both times are at most 10% of the solver time limit. The decision is in `solve_s
 Held-out benchmark (the mode `"extended"` without &rarr; with the search, 1 thread; all optimal objective values agree): on 60 hard splice graphs (300 s), CP-SAT with integer weights solved 57 in
 both cases, 1.5&times; faster (2.1&times; on those that take at least 10 s), CP-SAT with real weights 59 instead of 58, 1.6&times; faster (2.6&times;), and HiGHS with real weights 54 instead
 of 53, 1.4&times; faster (1.7&times;). On 509 mostly easy instances (60 s) there is little change: 1.02&times;, 1.04&times; and 0.97&times;.
+
+With subpath constraints (one constraint of 4 consecutive edges from every true path; 60 hard splice graphs, 300 s) the gain is smaller: CP-SAT with integer weights 58 in both cases, 1.18&times; faster
+(1.26&times; with coverage 0.75), with real weights 58 in both cases, 1.22&times; faster, and HiGHS with real weights 56 instead of 54, 1.16&times; faster.
 
 ### 2.6 Internal keys
 
