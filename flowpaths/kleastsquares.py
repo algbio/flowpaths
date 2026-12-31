@@ -12,6 +12,7 @@ import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
 from flowpaths.utils import contraction
+from flowpaths.utils import conditionalanchors
 from flowpaths.utils import objectivebound
 from flowpaths.utils import exactflow
 from flowpaths.utils import smallklossdispatch
@@ -34,6 +35,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
+    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    conditional_anchors_default_solvers = ()
     supports_loss_local_search = True
     loss_local_search_squared = True
     # (with an earlier start, the instances that HiGHS solves in a few seconds became slower)
@@ -901,6 +904,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         # A path covering a subpath constraint must have weight at least subpath_constraints_min_weight
         self._encode_subpath_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+        conditionalanchors.apply(self)
 
         for (u, v) in self._residual_model_edges:
 

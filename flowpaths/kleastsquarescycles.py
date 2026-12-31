@@ -9,6 +9,7 @@ from flowpaths.utils import nativenumbers
 import flowpaths.utils.leastsquares as lsutils
 import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import solverwrapper as sw
+from flowpaths.utils import conditionalanchors
 from flowpaths.utils import objectivebound
 from flowpaths.utils import optimizationmode
 import copy
@@ -21,6 +22,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
     product_flow_conservation_default = True
 
     # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
+    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    conditional_anchors_default_solvers = ()
     supports_loss_local_search = True
     loss_local_search_squared = True
     optimize_with_loss_local_search = True
@@ -577,6 +580,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+        conditionalanchors.apply(self)
 
         for (u, v) in self.edge_indexes_basic:
 

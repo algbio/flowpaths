@@ -13,6 +13,7 @@ start is given.
 """
 
 import flowpaths.utils as utils
+from flowpaths.utils import conditionalanchors
 
 
 def _start_paths_edges(model, paths: list) -> list:
@@ -93,8 +94,13 @@ def set_mip_start_from_smaller_solution(model, paths: list, weights: list) -> bo
         if assignment[i] is None:
             utils.logger.debug(f"{__name__}: no path of the start satisfies the fixings of layer {i}; no MIP start")
             return False
+    # (the layer of a conditional anchor gets a path that uses its edge, if there is one, see flowpaths/utils/conditionalanchors.py)
+    for i, e in conditionalanchors.required_edges(model, [edges for edges, _ in candidates]).items():
+        assignment[i] = next((c for c, (edges, _) in enumerate(candidates) if not used[c] and e in edges), None)
+        if assignment[i] is not None:
+            used[assignment[i]] = True
     remaining = [c for c in range(len(candidates)) if not used[c]]
-    for i, c in zip(free_layers, remaining):
+    for i, c in zip([i for i in free_layers if assignment[i] is None], remaining):
         assignment[i] = c
 
     start_values = dict()
@@ -187,7 +193,8 @@ def set_mip_start_from_walks(model, walks: list, weights: list, slacks: list = N
     zeros = [set() for _ in range(k)]
     for (u, v, i) in getattr(model, "edges_set_to_zero", {}):
         zeros[i].add((u, v))
-    assignment = _assign_to_layers(k, candidates, lambda i, candidate: all(
+    required = conditionalanchors.required_edges(model, [candidate[0] for candidate in candidates])
+    assignment = _assign_to_layers(k, candidates, lambda i, candidate: (i not in required or required[i] in candidate[0]) and all(
         candidate[0][e] >= m for e, m in fixed[i].items()) and not any(e in candidate[0] for e in zeros[i]))
     if assignment is None:
         utils.logger.debug(f"{__name__}: the walks of the start do not satisfy the fixings of the layers; no MIP start")

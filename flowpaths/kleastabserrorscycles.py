@@ -9,6 +9,7 @@ import flowpaths.nodeexpandeddigraph as nedg
 from flowpaths.utils import contraction
 from flowpaths.utils import cpsatbackend
 from flowpaths.utils import solverchoice
+from flowpaths.utils import conditionalanchors
 from flowpaths.utils import objectivebound
 from flowpaths.utils import optimizationmode
 import copy
@@ -24,6 +25,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
     # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
+    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    conditional_anchors_default_solvers = ()
     supports_loss_local_search = True
     optimize_with_loss_local_search = True
     loss_local_search_solvers = ("cpsat",)
@@ -466,6 +469,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         # A walk covering a subset constraint must have weight at least subset_constraints_min_weight
         self._encode_subset_constraints_min_weight(self.weight_type, path_weights_vars=self.path_weights_vars)
+        conditionalanchors.apply(self)
 
         self.edge_indexes_basic = [(u,v) for (u,v) in self.G.edges() if (u,v) not in self.edges_to_ignore and (u,v) not in self.additional_edges]
         # The error variables, one for every edge of the model graph and every distinct flow value of the edges of self.G

@@ -124,6 +124,8 @@ OPTIMIZATION_OPTIONS = {
     "optimize_with_flow_trusted_paths",
     "optimize_with_flow_intervals",
     "optimize_with_nearest_flow_certificate",
+    # kLeastAbsErrors, kLeastSquares and their models on graphs with cycles (flowpaths/utils/conditionalanchors.py)
+    "optimize_with_conditional_anchors",
     "flow_trust_time_limit",
     # kLeastAbsErrors, kLeastSquares, kMinPathError on DAGs: zero-error certificate on exact flows (utils/exactflow.py)
     "optimize_with_exact_flow_certificate",
