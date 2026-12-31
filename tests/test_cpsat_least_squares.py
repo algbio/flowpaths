@@ -58,10 +58,16 @@ def test_errors_and_default():
         with pytest.raises(ValueError):
             cls(G, "flow", k=1, weight_type=int, exact=False, solver_options=CPSAT)
         with pytest.raises(ValueError):
-            cls(G, "flow", k=1, exact=True)  # real weights by default
+            cls(G, "flow", k=1, exact=True, weight_type=float)
         model = cls(G, "flow", k=1, weight_type=int)
+        assert model.exact is True and (model.external_solver, model.external_solver_reason) == ("cpsat", "auto: integer weights")
+        model = cls(G, "flow", k=1, exact=True)  # integer weights by default
+        assert model.exact is True and model.weight_type is int and model.external_solver == "cpsat"
+        model = cls(G, "flow", k=1, weight_type=float)
         assert model.exact is False and (model.external_solver, model.external_solver_reason) == ("highs", f"auto: the default of {cls.__name__}")
         assert cls(G, "flow", k=1, solver_options={"external_solver": "highs"}).external_solver_reason == "given"
     G.edges["s", "a"]["flow"] = 2.5
+    with pytest.raises(ValueError):
+        fp.kLeastSquares(G, "flow", k=1, exact=True)  # real weights: only with Gurobi
     with pytest.raises(ValueError, match="not an integer"):
         fp.kLeastSquares(G, "flow", k=1, weight_type=int, solver_options=CPSAT)

@@ -4,8 +4,10 @@
 
 - The local searches of `kLeastAbsErrors` and `kLeastSquares` are now also on in the mode `"auto"` (the default) with CP-SAT and Gurobi, and that of `kMinPathError` with CP-SAT and one thread.
   On hard graphs, `kLeastAbsErrors` and `kLeastSquares` are 1.5&times; to 3.7&times; faster, and `kMinPathError` 1.3&times; to 1.45&times;. The optimal values are the same.
-- `kLeastSquares` and `kLeastSquaresCycles` with `weight_type=int` and integer flow values: the default solver is now CP-SAT, which is exact, instead of HiGHS, which minimizes an approximation. So the
-  solutions can be better than before. `exact=False`, `least_squares_breakpoints`, or `solver_options={"external_solver": "highs"}` give the approximation. Real weights (the default) are unchanged.
+- **`kLeastSquares` and `kLeastSquaresCycles`: with integer flow values, the weights are now integers by default** (`weight_type="auto"`), as in most other models. The minimum error is slightly larger than with
+  real weights (0.05% in the median of 495 graphs). **For the previous behaviour, pass `weight_type=float`.** See [Weight type](docs/weight-type.md).
+- `kLeastSquares` and `kLeastSquaresCycles` with integer weights and integer flow values: the default solver is now CP-SAT, which is exact, instead of HiGHS, which minimizes an approximation.
+  `exact=False`, `least_squares_breakpoints`, or `solver_options={"external_solver": "highs"}` give the approximation.
 - `kLeastAbsErrors` (CP-SAT) and `kLeastSquares` (CP-SAT, Gurobi) with integer weights: after the local search, the solver only looks for better solutions than the known one
   (`"loss_local_search_refutation"`). About 1.4&times; to 1.55&times; faster on hard graphs. See
   [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).

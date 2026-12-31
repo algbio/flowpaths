@@ -295,7 +295,8 @@ def test_default_rule():
     # with the flow-trusted edges: only the gap, and a longer deferral
     for kind in ("lae", "ls"):
         m = fp.__dict__["kLeastAbsErrors" if kind == "lae" else "kLeastSquares"](
-            G, flow_attr="flow", k=3, weight_type=int, optimization_options={"given_weights_safety_min_size": 0})
+            G, flow_attr="flow", k=3, weight_type=int, optimization_options={"given_weights_safety_min_size": 0},
+            solver_options={} if kind == "lae" else {"external_solver": "highs"})  # (off in kLeastSquares with CP-SAT)
         assert m.given_weights_safety_deferral_time == 5
         assert m.solve_statistics["given_weights_safety"].startswith("on: plain greedy U")
         assert "deferred" in m.solve_statistics["given_weights_safety"]

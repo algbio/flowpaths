@@ -4,13 +4,13 @@ The decomposition models have a parameter `weight_type`, the type of the weights
 
 | `weight_type` | The weights are |
 |---|---|
-| `"auto"` (default) | integers if all input values are integers, and real numbers otherwise; always real numbers in [*k*-Minimum Path Error](k-min-path-error.md) and [*k*-Least Squares](k-least-squares.md) (also with cycles) |
+| `"auto"` (default) | integers if all input values are integers, and real numbers otherwise; always real numbers in [*k*-Minimum Path Error](k-min-path-error.md) (also with cycles) |
 | `int` | integers |
 | `float` | real numbers |
 
 !!! warning "Changed in version 0.5.0"
 
-    Before, the default was `float` in most models, and `int` in `MinFlowDecompCycles`, `kInexactFlowDecomp` and `MinInexactFlowDecomp`. **With integer input values, the models for flow decomposition, least absolute errors and discordant nodes now return integer weights by default, and their optimal value can be worse than with real weights** (see [below](#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for the previous behaviour. Nothing changes in `kMinPathError(Cycles)` and `kLeastSquares(Cycles)`.
+    Before, the default was `float` in most models, and `int` in `MinFlowDecompCycles`, `kInexactFlowDecomp` and `MinInexactFlowDecomp`. **With integer input values, the models for flow decomposition, least absolute errors and discordant nodes now return integer weights by default, and their optimal value can be worse than with real weights** (see [below](#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for the previous behaviour. Nothing changes in `kMinPathError(Cycles)`, and in `kLeastSquares(Cycles)` this holds only after version 0.6.1 (in 0.5.0 to 0.6.1, `"auto"` means real weights there).
 
 ```python
 import flowpaths as fp
@@ -47,7 +47,7 @@ A value of 0 is an integer. If no value counts (all elements are ignored), the t
 
 ## 2. The models
 
-In `kMinPathError`, `kMinPathErrorCycles`, `kLeastSquares` and `kLeastSquaresCycles`, `"auto"` always means `float`, also for integer input values: there, integer weights give a larger error, and are slower with HiGHS and Gurobi (see [the measurements](#3-when-integer-weights-change-the-answer)). Pass `weight_type=int` if you need integer weights, for example with `path_length_factors` in `kMinPathError`, or for the exact least squares with CP-SAT (see [the choice of the solver](solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver)).
+In `kMinPathError` and `kMinPathErrorCycles`, `"auto"` always means `float`, also for integer input values: there, integer weights give a larger error, and are slower with HiGHS and Gurobi (see [the measurements](#3-when-integer-weights-change-the-answer)). Pass `weight_type=int` if you need integer weights, for example with `path_length_factors` in `kMinPathError`.
 
 The rule is the same in all other models, with these remarks:
 
@@ -63,7 +63,7 @@ The rule is the same in all other models, with these remarks:
 Integer weights are a restriction, so the optimum can only get worse. How often this happens depends on the model:
 
 - **[Minimum Path Error](k-min-path-error.md): often** (so `"auto"` means `float`). Already with one path and two edges of values 1 and 2, the best weight is 1.5, with slack 0.5, and with integer weights the slack is 1. With integer weights the *slacks* are integers too, also when the errors are multiplied by fractional error scaling factors.
-- **[Least Squares](k-least-squares.md): almost always** (so `"auto"` means `float`), since the best weights are averages.
+- **[Least Squares](k-least-squares.md): almost always, but little**, since the best weights are averages. On 495 splice graphs with integer flow values, the sum of the squared errors was larger on 384 of them, by 0.05% in the median. The increase is large only relative to a very small error: it was at most 17 in total, and above 1% on 118 graphs, nearly all with an error below 1000. With real weights, use `weight_type=float`.
 - **[Least Absolute Errors](k-least-absolute-errors.md): rarely**, and in our tests only with constraints (below) or cycles.
 - **[Minimum Discordant Nodes](k-min-discordant-nodes.md): sometimes**, for small flow values: the interval $[0.9 \cdot 4, 1.1 \cdot 4]$ contains only the integer 4.
 - **[Minimum Flow Decomposition](minimum-flow-decomposition.md) without constraints: we know of no example.** An integer flow always has a decomposition into paths with integer weights, but we have no proof that the minimum number of paths is the same for both types.
@@ -81,7 +81,7 @@ The table compares both types on graphs from RNA data and simulations with integ
 | | Gurobi | 40 | 38 / 37 | 0.84 | 30 of 35 (median 1.23%, at most 6.5%) |
 | *k*-Least Squares | Gurobi | 30 | 27 / 23 | 0.71 | 17 of 22 (median 0.20%, at most 12.0%) |
 
-This is why `"auto"` means `float` in *k*-Minimum Path Error and *k*-Least Squares. We did not measure the speed of the models for graphs with cycles, discordant nodes, inexact flows and Minimum Error Flow; they follow the general rule, except the versions of these two models with cycles.
+This is why `"auto"` means `float` in *k*-Minimum Path Error. In *k*-Least Squares, integer weights are not slower any more: on 89 graphs, Gurobi was equally fast with both types, and CP-SAT, which needs integer weights, solves the model exactly, while HiGHS only approximates it. We did not measure the speed of the models for graphs with cycles, discordant nodes, inexact flows and Minimum Error Flow; they follow the general rule, except *k*-Minimum Path Error with cycles.
 
 !!! tip "Which type should I use?"
 
@@ -98,4 +98,4 @@ If some value is fractional, `"auto"` means `float`. For most models this was al
 
 The rule is implemented once, in `flowpaths/utils/weighttype.py`. A model calls `resolve_weight_type()` in its constructor, before anything depends on the type, and stores the result: `self.weight_type` is always `int` or `float`.
 
-Every model states in its class attribute `auto_weight_type_on_integer_data` what `"auto"` means for integer input values: `int`, or `float`, with which `"auto"` always means `float` in this model (as in `kMinPathError`, `kLeastSquares`, their versions with cycles, and `SparseFlowDecomp`).
+Every model states in its class attribute `auto_weight_type_on_integer_data` what `"auto"` means for integer input values: `int`, or `float`, with which `"auto"` always means `float` in this model (as in `kMinPathError`, `kMinPathErrorCycles` and `SparseFlowDecomp`).

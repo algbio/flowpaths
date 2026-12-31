@@ -32,11 +32,11 @@ $$
     The objective is quadratic. 
 
     - With [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) (`solver_options={"external_solver": "gurobi"}`), the model is solved **exactly**, as a mixed-integer quadratic program (MIQP).
-    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**. It is the default solver for `weight_type=int`. It can be slow in graphs with cycles and large flow values.
+    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**. It is the default solver for integer weights. It can be slow in graphs with cycles and large flow values.
     - The solver [HiGHS](https://highs.dev), the default for real weights, cannot solve MIQPs. With HiGHS, the model minimizes a **piecewise-linear outer approximation** of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation). The returned solution is feasible, and `get_objective_value()` returns its true least-squares objective value, computed exactly.
 
-!!! note "Real weights by default"
-    By default (`weight_type="auto"`), the weights are real numbers, also if all flow values are integers. In most other models, `"auto"` means integer weights for integer flow values, but here integer weights are slower and often increase the minimum error (see [Weight type](weight-type.md)). Pass `weight_type=int` for integer weights.
+!!! note "Integer weights by default, if the flow values are integers"
+    By default (`weight_type="auto"`), the weights are integers if all flow values are integers, as in most other models. The minimum error is then slightly larger than with real weights (see [Weight type](weight-type.md#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for real weights.
 
 ## 2. Generalizations
 

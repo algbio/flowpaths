@@ -26,9 +26,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/leastsquares.py)
     automatic_solver = "cpsat"
-    # The type that weight_type="auto" means if all input values are integers. Here float (so "auto" always means float):
-    # integer weights make this model slower and its optimum worse. See flowpaths/utils/weighttype.py and docs/weight-type.md.
-    auto_weight_type_on_integer_data = float
+    # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
+    # float). See flowpaths/utils/weighttype.py.
+    auto_weight_type_on_integer_data = int
 
     def __init__(
         self,
@@ -174,7 +174,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
             - `None`: exact with Gurobi (MIQP) and CP-SAT, piecewise-linear approximation with HiGHS. If no solver is given: CP-SAT with
               `weight_type=int` and integer flow values, HiGHS otherwise (also if `least_squares_breakpoints` are given).
-            - `True`: exact. With `weight_type=int` and integer flow values, CP-SAT is used if no solver is given. Real weights need Gurobi.
+            - `True`: exact. With integer weights and flow values, CP-SAT is used if no solver is given. Real weights need Gurobi.
               Raises `ValueError` with HiGHS.
             - `False`: piecewise-linear approximation, also with Gurobi (not with CP-SAT).
 

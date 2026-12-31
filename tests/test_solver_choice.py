@@ -136,7 +136,7 @@ def test_least_squares(cls):
         values.append(m.get_objective_value())
     assert len(set(values)) == 1
     fractional, large = _graph(error=0.5), _graph(scale=10 ** 9)
-    for kwargs in ({"weight_type": float}, {"weight_type": "auto"}, {"exact": False}, {"least_squares_breakpoints": 1.5}, {"solver_options": {"external_solver": "highs"}},
+    for kwargs in ({"weight_type": float}, {"exact": False}, {"least_squares_breakpoints": 1.5}, {"solver_options": {"external_solver": "highs"}},
                    {"solver_options": {"presolve": "off"}}, {"G": fractional}, {"G": large}):
         m = model(**kwargs)
         assert m.external_solver == "highs" and m.exact is False, kwargs
@@ -147,6 +147,8 @@ def test_least_squares(cls):
                 assert m.get_objective_value() >= values[0] - 1e-6  # (HiGHS minimizes an approximation)
     # an ignored edge can have any flow value
     assert model(fractional, elements_to_ignore=[("a", "b")]).external_solver == "cpsat"
+    # the default weight type: integers for integer flow values
+    assert model(weight_type="auto").external_solver == "cpsat" and model(fractional, weight_type="auto").weight_type is float
 
 
 @needs_ortools

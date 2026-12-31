@@ -110,7 +110,7 @@ CLASSES = sorted({model[0] for model in MODELS.values()} | {fp.MinGenSet, fp.Min
 
 
 # The models in which "auto" means float also for integer input values
-FLOAT_CLASSES = {fp.kMinPathError, fp.kMinPathErrorCycles, fp.kLeastSquares, fp.kLeastSquaresCycles, fp.SparseFlowDecomp}
+FLOAT_CLASSES = {fp.kMinPathError, fp.kMinPathErrorCycles, fp.SparseFlowDecomp}
 
 
 def _on_integer_data(cls):

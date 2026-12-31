@@ -28,8 +28,8 @@ $$
 !!! warning "Solvers"
     As for [k-Least Squares in DAGs](k-least-squares.md), with Gurobi, and with CP-SAT for integer weights and integer flow values, the model is solved exactly, while with HiGHS (which cannot solve mixed-integer quadratic programs) the model minimizes a piecewise-linear outer approximation of the squares, controlled by the parameters `exact` and `least_squares_breakpoints`. See [Section 3 of k-Least Squares](k-least-squares.md#3-solving-with-highs-piecewise-linear-outer-approximation). In both cases, `get_objective_value()` returns the least-squares objective value of the returned solution, computed exactly.
 
-!!! note "Real weights by default"
-    By default (`weight_type="auto"`), the weights are real numbers, also if all flow values are integers. In most other models, `"auto"` means integer weights for integer flow values, but here integer weights are slower and often increase the minimum error (see [Weight type](weight-type.md)). Pass `weight_type=int` for integer weights.
+!!! note "Integer weights by default, if the flow values are integers"
+    By default (`weight_type="auto"`), the weights are integers if all flow values are integers, as in most other models. The minimum error is then slightly larger than with real weights (see [Weight type](weight-type.md#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for real weights.
 
 ## 2. Generalizations
 
