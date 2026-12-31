@@ -426,10 +426,10 @@ class WalkLocalSearch:
                 result.append(i)
         return result
 
-    def _lower_limits(self, X, weights):
+    def _lower_limits(self, X, weights, must=True):
         """`(L, needs)`: the lower limits of the multiplicities of all walks, and whether a walk needs the minimum weight, so that the constraints stay satisfied if one walk changes."""
         L, needs = np.zeros_like(X), np.zeros(X.shape[1], dtype=bool)
-        if self.must is not None:
+        if must and self.must is not None:
             used = X > 0
             L[used & (self.must & (used.sum(axis=1) == 1))[:, None]] = 1
         if self.constraints:
@@ -463,11 +463,11 @@ class WalkLocalSearch:
     # ------------------------------------------------------------------ all walks
     def _descend(self, X, weights, residual, cost, end):
         """The moves, until none of them improves the solution. Changes the arrays `X`, `weights`, `residual`; returns the cost."""
-        k, limited = X.shape[1], len(self.constraints) > 0 or self.must is not None
+        k = X.shape[1]
         while time.perf_counter() < end:
             cost = self._improve_weights(X, weights, residual, cost)
             new_cost = self._cycle_moves(X, weights, residual, cost, end)
-            if limited and new_cost >= cost - self._tolerance(cost):
+            if self.constraints and new_cost >= cost - self._tolerance(cost):
                 new_cost = self._cycle_moves(X, weights, residual, cost, end, True)
             if new_cost < cost - self._tolerance(cost):
                 cost = new_cost
@@ -555,8 +555,10 @@ class WalkLocalSearch:
         checked at the end of a move, so that a constraint can change from one walk to the other.
         """
         k = X.shape[1]
-        low = np.zeros_like(X) if free else self._lower_limits(X, weights)[0]
-        can_more, can_less = X < self.limit[:, None], X > low
+        # (if one walk gets what the other one loses, no chain is left by both)
+        limits = lambda: [np.zeros_like(X)] * 2 if free else [self._lower_limits(X, weights, must)[0] for must in (True, False)]
+        low, low_exchange = limits()
+        can_more, can_less, can_give = X < self.limit[:, None], X > low, X > low_exchange
         first, second = np.triu_indices(k, 1)
         swap = weights[first] < weights[second]
         first, second = np.where(swap, second, first), np.where(swap, first, second)
@@ -567,8 +569,8 @@ class WalkLocalSearch:
             return cost
         more, less = self._chain_costs(residual, delta), self._chain_costs(residual, -delta)
         a, b, c, d = first[differ], second[differ], first[both], second[both]
-        more[~np.concatenate([can_more[:, single], can_more[:, a] & can_less[:, b], can_more[:, c] & can_more[:, d]], axis=1)] = np.inf
-        less[~np.concatenate([can_less[:, single], can_less[:, a] & can_more[:, b], can_less[:, c] & can_less[:, d]], axis=1)] = np.inf
+        more[~np.concatenate([can_more[:, single], can_more[:, a] & can_give[:, b], can_more[:, c] & can_more[:, d]], axis=1)] = np.inf
+        less[~np.concatenate([can_less[:, single], can_give[:, a] & can_more[:, b], can_less[:, c] & can_less[:, d]], axis=1)] = np.inf
         moves = [((i, 1),) for i in single.tolist()] + [((i, 1), (j, -1)) for i, j in zip(a.tolist(), b.tolist())] + [((i, 1), (j, 1)) for i, j in zip(c.tolist(), d.tolist())]
         found = [(cycle, move) for cycle, move in zip(self._negative_cycles(more, less, self._tolerance(cost), k), moves) if cycle is not None]
         found.sort(key=lambda option: option[0][0])
@@ -576,7 +578,8 @@ class WalkLocalSearch:
             if time.perf_counter() >= end:
                 break
             direction = self._direction(cycle)
-            step = min(self._largest_step(X[:, i], sign * direction, low[:, i], self.limit) for i, sign in move)
+            least = low if sum(sign for _, sign in move) else low_exchange
+            step = min(self._largest_step(X[:, i], sign * direction, least[:, i], self.limit) for i, sign in move)
             if step < 1:
                 continue
             change = sum(sign * weights[i] for i, sign in move) * self._explained(direction)
@@ -589,7 +592,7 @@ class WalkLocalSearch:
                 without = new + weights[i] * self._explained(X[:, i])
                 x = X[:, i] + step * sign * direction
                 if len(self._parts(x)) > 1:
-                    x = self._connect(x, weights[i], without, low[:, i])
+                    x = self._connect(x, weights[i], without, least[:, i])
                     if x is None:
                         failed = True
                         break
@@ -601,7 +604,7 @@ class WalkLocalSearch:
                 continue
             residual[:], cost = new, new_cost
             if (self.constraints or self.must is not None) and not free:
-                low, _ = self._lower_limits(X, weights)
+                low, low_exchange = limits()
         return cost
 
     def _kick(self, X, weights, residual, end) -> bool:

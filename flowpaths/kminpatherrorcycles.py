@@ -27,7 +27,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
     automatic_solver = "cpsat"
     # The option optimize_with_slack_local_search (see flowpaths/utils/slacksearch.py), as in kMinPathError
     slack_local_search_start_time = 0.0
-    slack_local_search_time_limit = 0.5
+    slack_local_search_time_limit = 1.0
     slack_local_search_default = (("cpsat", int),)
     slack_local_search_on_walks = True
     # "start": the known solution is only a start of the solver ("cutoff": also a bound on the objective value, "refutation": only better solutions are searched)

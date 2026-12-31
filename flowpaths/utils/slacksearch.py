@@ -36,6 +36,8 @@ import flowpaths.utils.walklocalsearch as walklocalsearch
 # The seconds of the search for absolute errors between two changes of the factors
 STEP = 0.005
 STEP_WALKS = 0.05
+# The search for walks stops after this many changes of the factors without a better solution
+STAGNATION_ROUNDS = 5
 FACTOR_UNCOVERED = 3
 FACTOR_TIGHT = 1.5
 
@@ -242,7 +244,7 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
         evaluate(X, weights)
     if not ls._satisfied(X, weights):
         weights = np.maximum(weights, lower_bounds(X, weights))
-    rounds = 0
+    rounds, last, last_improvement = 0, best, 0
     if best is not None:  # (from now on, every positive flow stays covered)
         ls.must = needed
     while time.perf_counter() < end and (best is None or best[0] > 1e-9):
@@ -262,6 +264,10 @@ def search_walks(model, time_limit: float, start: list = None) -> tuple:
             ls.must = needed
             ls.factor[tight] *= FACTOR_TIGHT
         ls.factor /= max(1e-300, ls.factor.mean())
+        if best is not last:
+            last, last_improvement = best, rounds
+        elif best is not None and rounds - last_improvement >= STAGNATION_ROUNDS:
+            break
     if best is None:
         return None
     number = int if integer else float
