@@ -106,8 +106,10 @@ def test_starts_satisfy_the_rows(cls):
     (fp.kLeastAbsErrorsCycles, "cpsat", False), (fp.kLeastSquaresCycles, "cpsat", True), (fp.kLeastSquaresCycles, "highs", False),
 ])
 def test_defaults(cls, solver, on):
-    m = cls(random_graph(1, cls in CYCLES), "flow", k=3, weight_type=int, solver_options={"external_solver": solver})
-    assert conditionalanchors.is_on(m) == on
+    """With CP-SAT only in the mode "extended"."""
+    for mode, expected in (("auto", False), ("extended", on)):
+        m = cls(random_graph(1, cls in CYCLES), "flow", k=3, weight_type=int, optimization_options={"mode": mode}, solver_options={"external_solver": solver})
+        assert conditionalanchors.is_on(m) == expected
 
 
 def test_not_with_other_orders_of_the_paths():

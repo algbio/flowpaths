@@ -155,9 +155,9 @@ def test_decisions():
         assert decision(solver=solver) == "on"
         for weight_type in (int, float):
             expected = "on" if solver == "cpsat" else "off"
-            # the mode "auto": only with one thread
-            assert decision(on=None, solver=solver, weight_type=weight_type, solver_options={"threads": 1}) == expected
-            assert decision(on=None, solver=solver, weight_type=weight_type, solver_options={"threads": 4}) == "off"
+            # not in the mode "auto"
+            for threads in (1, 4):
+                assert decision(on=None, solver=solver, weight_type=weight_type, solver_options={"threads": threads}) == "off"
             assert decision(on=None, solver=solver, weight_type=weight_type, optimization_options={"mode": "extended"}) == expected
     edge = next(iter(G.edges))
     assert decision(subpath_constraints=[[edge]]) == "on"  # (see test_local_search_constraints.py)

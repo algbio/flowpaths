@@ -277,12 +277,12 @@ def test_a_failure_of_the_search_is_harmless(monkeypatch, cls):
 
 @pytest.mark.parametrize("cls", MODELS)
 def test_modes(cls):
-    """In the mode "auto" with CP-SAT, only on in kLeastSquaresCycles."""
+    """With CP-SAT, only on in the mode "extended"."""
     G = random_graph(1)
     name = "slack_local_search" if cls is fp.kMinPathErrorCycles else "loss_local_search"
     for mode, expected in (("auto", False), ("extended", True)):
         m = cls(G, "flow", k=2, weight_type=int, optimization_options={"mode": mode}, solver_options={"external_solver": "cpsat"})
-        assert (m.solve_statistics[f"{name}_decision"] == "on") is (expected or cls is fp.kLeastSquaresCycles)
+        assert (m.solve_statistics[f"{name}_decision"] == "on") is expected
 
 
 @pytest.mark.parametrize("kwargs, options", [

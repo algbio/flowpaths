@@ -25,7 +25,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     # The model supports the unitig contraction (see flowpaths/utils/contraction.py)
     supports_contraction = True
     # The local search for the upper bound (see flowpaths/utils/walklocalsearch.py), only in the mode "extended"
-    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    # The solvers with which optimize_with_conditional_anchors is on in the mode "extended" (see flowpaths/utils/conditionalanchors.py)
     conditional_anchors_default_solvers = ()
     supports_loss_local_search = True
     optimize_with_loss_local_search = True

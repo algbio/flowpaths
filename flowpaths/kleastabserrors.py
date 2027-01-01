@@ -38,7 +38,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # ObjectiveBoundPathsMixin._solve_given_weights_safety_deferred; with HiGHS the deferral lost an instance)
     given_weights_safety_deferral_time_gurobi = 2.0
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
-    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    # The solvers with which optimize_with_conditional_anchors is on in the mode "extended" (see flowpaths/utils/conditionalanchors.py)
     conditional_anchors_default_solvers = ("cpsat", "gurobi")
     supports_loss_local_search = True
     optimize_with_loss_local_search = True
@@ -50,7 +50,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/solverchoice.py)
     automatic_solver = "cpsat"
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_heuristic_mip_start")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_heuristic_mip_start", "optimize_with_loss_local_search", "optimize_with_conditional_anchors")
     # CP-SAT supports real weights in this model, on a grid (see flowpaths/utils/cpsatbackend.py)
     cpsat_real_weights = True
 

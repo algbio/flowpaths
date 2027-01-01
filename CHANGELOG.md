@@ -2,24 +2,21 @@
 
 ## Unreleased
 
-- The local searches of `kLeastAbsErrors` and `kLeastSquares` are now also on in the mode `"auto"` (the default) with CP-SAT and Gurobi, and that of `kMinPathError` with CP-SAT and one thread.
-  On hard graphs, `kLeastAbsErrors` and `kLeastSquares` are 1.5&times; to 3.7&times; faster, and `kMinPathError` 1.3&times; to 1.45&times;. The optimal values are the same.
+### Changes in behaviour
 - **`kLeastSquares` and `kLeastSquaresCycles`: with integer flow values, the weights are now integers by default** (`weight_type="auto"`), as in most other models. The minimum error is slightly larger than with
   real weights (0.05% in the median of 495 graphs). **For the previous behaviour, pass `weight_type=float`.** See [Weight type](docs/weight-type.md).
 - `kLeastSquares` and `kLeastSquaresCycles` with integer weights and integer flow values: the default solver is now CP-SAT, which is exact, instead of HiGHS, which minimizes an approximation.
   `exact=False`, `least_squares_breakpoints`, or `solver_options={"external_solver": "highs"}` give the approximation.
-- `kLeastAbsErrors` (CP-SAT) and `kLeastSquares` (CP-SAT, Gurobi) with integer weights: after the local search, the solver only looks for better solutions than the known one
-  (`"loss_local_search_refutation"`). About 1.4&times; to 1.55&times; faster on hard graphs. See
-  [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares).
-- `kMinPathError` (CP-SAT, and HiGHS with real weights): a local search for a good solution, and then the solver only looks for better ones
-  (`"optimize_with_slack_local_search"`). About 1.4&times; to 1.6&times; faster on hard graphs. See
-  [the documentation](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror).
-- The local searches of `kLeastAbsErrors`, `kLeastSquares` and `kMinPathError` are now also used with subpath constraints, with full or partial coverage. On hard graphs with constraints,
-  `kLeastAbsErrors` and `kLeastSquares` are about 1.5&times; to 4.6&times; faster, and `kMinPathError` about 1.2&times;.
-- Graphs with cycles: a local search on walks in `kLeastSquaresCycles`, whose solution the solver then only has to improve or prove optimal. On 206 graphs (60 s) 3.0&times; faster with CP-SAT and 2.6&times; with Gurobi. See
-  [the documentation](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares). In the mode `"extended"`, similar searches also in `kLeastAbsErrorsCycles` (CP-SAT) and `kMinPathErrorCycles`.
-- **Conditional anchors** (`"optimize_with_conditional_anchors"`): inequalities that remove symmetries between the paths in `kLeastAbsErrors`, `kLeastSquares` and `kLeastSquaresCycles`; 1.1&times; to 1.3&times; faster on hard graphs. See
-  [the documentation](docs/solver-options-optimizations.md#25m-conditional-anchors-kleastabserrors-kleastsquares-also-on-graphs-with-cycles).
+
+### The experimental mode `"extended"`
+- `optimization_options={"mode": "extended"}` has further optimizations for hard graphs. They are not in the default mode `"auto"` with CP-SAT and Gurobi, and do not change the optimal values:
+    - local searches for a good first solution, now also on graphs with cycles and with subpath constraints, in `kLeastAbsErrors`, `kLeastSquares`, `kMinPathError` and their versions for graphs with cycles
+      (with HiGHS also in the default mode, where the two modes are the same). See
+      [Section 2.5k](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares) and
+      [Section 2.5l](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror);
+    - after such a search, the solver only looks for better solutions than the known one (`"loss_local_search_refutation"`);
+    - conditional anchors (`"optimize_with_conditional_anchors"`), inequalities that remove symmetries between the paths, in `kLeastAbsErrors`, `kLeastSquares` and `kLeastSquaresCycles`. See
+      [Section 2.5m](docs/solver-options-optimizations.md#25m-conditional-anchors-kleastabserrors-kleastsquares-also-on-graphs-with-cycles).
 
 ### Fixed
 - `kLeastAbsErrors` and `kLeastSquares` with `trusted_edges_for_safety`: the local search (0.6.1: with HiGHS, or in the mode `"extended"`) could return a solution that does not use these edges, or none,

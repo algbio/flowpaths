@@ -35,7 +35,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # at most this many seconds without it, with every solver (R_agg made the easy instances slower)
     given_weights_safety_deferral_time_default = 2.0
     # A local search gives the upper bound U after a short first solve (see flowpaths/utils/losslocalsearch.py)
-    # The solvers with which optimize_with_conditional_anchors is on by default (see flowpaths/utils/conditionalanchors.py)
+    # The solvers with which optimize_with_conditional_anchors is on in the mode "extended" (see flowpaths/utils/conditionalanchors.py)
     conditional_anchors_default_solvers = ("cpsat",)
     supports_loss_local_search = True
     loss_local_search_squared = True
@@ -57,7 +57,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
     # The solver chosen by external_solver="auto" for integer weights (see flowpaths/utils/leastsquares.py)
     automatic_solver = "cpsat"
     # Off in the mode "auto" with CP-SAT and Gurobi (see flowpaths/utils/optimizationmode.py)
-    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety")
+    options_only_in_extended_mode = ("optimize_with_smallk_loss_dp", "optimize_with_given_weights_safety",
+                                     "optimize_with_loss_local_search", "optimize_with_conditional_anchors")
     # The type that weight_type="auto" means if all input values are integers: int, or float (then "auto" always means
     # float). See flowpaths/utils/weighttype.py.
     auto_weight_type_on_integer_data = int

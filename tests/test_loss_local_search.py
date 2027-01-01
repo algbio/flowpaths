@@ -225,10 +225,10 @@ def test_statistics():
 
 @pytest.mark.parametrize("cls", [fp.kLeastAbsErrors, fp.kLeastSquares])
 def test_modes(cls):
-    """On by default in both modes, off if asked for; the given-weights safety is then off."""
+    """With CP-SAT only on in the mode "extended", or if asked for; the given-weights safety is then off."""
     G = random_dag(103, n=14, num_paths=8, noise=6)
-    for solver, mode, given in [("cpsat", "auto", None), ("cpsat", "auto", False), ("cpsat", "extended", None), ("highs", "auto", None)]:
-        expected = given is None
+    for solver, mode, given in [("cpsat", "auto", None), ("cpsat", "auto", True), ("cpsat", "extended", None), ("cpsat", "extended", False), ("highs", "auto", None)]:
+        expected = given is True or given is None and (solver, mode) != ("cpsat", "auto")
         m = model(G, 5, given, solver, {"mode": mode}, cls=cls, weight_type=int)
         assert m.optimize_with_loss_local_search is expected
         assert (m.solve_statistics["loss_local_search_decision"] == "on") is expected
