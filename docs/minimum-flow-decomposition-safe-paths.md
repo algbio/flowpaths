@@ -7,13 +7,13 @@
 
 ## 1. Definition
 
-A flow can have several minimum decompositions, and a solver returns an arbitrary one of them. A path is *safe* if it can be trusted whichever of them is the true one:
+A flow can have several minimum decompositions, and a solver returns an arbitrary one of them. A path is *safe* if it is in all of them. We thus define the problem:
 
 - **INPUT**: A directed **acyclic** graph with a flow, as for [Minimum Flow Decomposition](minimum-flow-decomposition.md), and optionally a number $k$ of paths (by default, the minimum number of paths of a decomposition).
 
 - **OUTPUT**: All *maximal safe paths*: the paths that are contained, as contiguous subpaths, in some path of **every** decomposition of the flow into $k$ weighted paths, and that are not contained in a longer such path.
 
-For example, in the graph below there are two minimum decompositions, both with $k = 3$ paths: the paths of weight 2 through `a` and `c` can be continued through `d` and `e`, or through `e` and `d`. The path `s, b, t` of weight 3 is in both, so it is safe. It is not in every decomposition into more paths: `s, a, b, t` and `s, b, d, t` can be used instead.
+For example, the graph below has two minimum decompositions, both with $k = 3$ paths. The path `s, b, t` of weight 3 is in both, so it is safe.
 
 ``` python
 import flowpaths as fp
@@ -33,39 +33,29 @@ print(model.get_solution())     # also k (3), and one decomposition
 ```
 
 !!! success "Note"
-    - The inputs are those of [Minimum Flow Decomposition](minimum-flow-decomposition.md): **flow values on nodes** (`flow_attr_origin = "node"`), with additional start and end nodes, [subpath constraints](subpath-constraints.md) (with full or partial coverage), [ignored edges or nodes](ignoring-edges.md), several sources and sinks, and edges of flow 0 are supported. With subpath constraints, a path must be contained in every decomposition *that satisfies the constraints*, so there are in general more, or longer, safe paths. A path of weight 0 is not a path of a decomposition, so `subpath_constraints_min_weight` must be positive.
+    - The inputs are those of [Minimum Flow Decomposition](minimum-flow-decomposition.md), including flow values on nodes, [subpath constraints](subpath-constraints.md) and [ignored edges or nodes](ignoring-edges.md). With subpath constraints, a path is safe if it is in every decomposition *satisfying the constraints*.
     - Graphs with cycles are not supported.
 
-## 2. Integer and float weights, and larger $k$
+## 2. Integer and real weights, and larger $k$
 
-- With `weight_type=int`, the decompositions are those with positive **integer** weights; with `weight_type=float`, those with positive real weights. The default `"auto"` means `int` if all input values are integers, and `float` otherwise (see [Weight type](weight-type.md)). These are different sets of decompositions, and also the minimum number of paths can be different, so the safe paths can be different. With float weights, a path covering a subpath constraint has weight at least `subpath_constraints_min_weight` (default 1e-4), and decompositions that differ from the flow by less than the tolerance of the solver are handled as explained in [Section 4](#4-correctness).
-- If `k` is given and it is larger than the minimum, the decompositions are those with **at most** `k` paths. There are more of them, so the safe paths are fewer or shorter, but they do not rely on the assumption that the true decomposition has the minimum number of paths. If there is no decomposition into `k` paths, `solve()` returns `False` with the status `"infeasible"`.
+- With `weight_type=int`, only the decompositions with integer weights are considered, and with `weight_type=float` those with real weights. The safe paths can thus be different. By default, the weights are integers if all input values are integers (see [Weight type](weight-type.md)).
+- If you pass a `k` larger than the minimum, all decompositions into **at most** `k` paths are considered. Then there are fewer or shorter safe paths, but you do not need to assume that the true decomposition is a minimum one. If there is no decomposition into `k` paths, `solve()` returns `False`.
 
 ## 3. Time limit
 
-`solver_options={"time_limit": 60}` limits the time of the entire `solve()`. If `solve()` returns `False`, then `is_solved()` is `False`, `get_solution()["complete"]` is `False`, and
+If the time limit is reached, `solve()` returns `False`. In this case:
 
-- `get_safe_paths()` returns only paths that were **proven** to be safe. These are at least the maximal paths safe for *all* flow decompositions, of any number of paths (the paths of positive *excess flow*, computed without a solver), and, with the top-down scheme, also the windows proven safe by the tests that were completed. They may not be maximal, and others may be missing.
-- `get_unproven_paths()` returns the remaining candidates: every safe path is contained in one of these paths or in a path of `get_safe_paths()`, but these paths themselves are not known to be safe.
-- `solve_statistics["status"]` is the reason: `"time_limit"`, `"infeasible"`, `"unverified"` or `"solver_error"`.
+- `get_safe_paths()` returns only paths that are proven to be safe. They may not be maximal, and some may be missing.
+- `get_unproven_paths()` returns the other candidates. Every safe path is contained in a path of one of these two lists.
+- `solve_statistics["status"]` is `"time_limit"`. Its other values are `"infeasible"`, `"unverified"` and `"solver_error"`.
 
-## 4. Correctness
+## 4. Solution method
 
-The safe paths are found with *group tests* ([Dias et al., 2023](https://doi.org/10.1093/bioinformatics/btad640)): an (M)ILP whose solutions are all decompositions into (at most) $k$ paths, and which asks for one avoiding some path of a given set of paths. If there is none, all the paths in the set are safe.
+The safe paths are found with *group tests* ([Dias et al., 2023](https://doi.org/10.1093/bioinformatics/btad640)). We keep a set of paths that could be safe, starting with the paths of one decomposition. Then we solve an (M)ILP to find a decomposition that avoids at least one of them. If there is one, we replace the paths by their common subpaths with this decomposition, and repeat. Otherwise, all paths in the set are safe. This is analogous to computing the *backbone* of a propositional formula ([Janota et al., 2015](https://doi.org/10.3233/AIC-140640)).
 
-**Scheme `"pool"`** (default). It keeps a set $W$ of paths: at first, the paths of one minimum decomposition; then, after every new decomposition, the maximal common subpaths of the paths in $W$ and of its paths. Every test asks for a decomposition avoiding at least one path of $W$. A safe path is contained in some path of every decomposition, and thus always in some path of $W$; when there is no decomposition avoiding a path of $W$, all paths of $W$ are safe, so they are exactly the maximal safe paths. There is only one test with the answer "no", the last one. This is a known algorithm for the *backbone* of a propositional formula, i.e. the literals true in all models (Zhu et al., 2011; Algorithm 4 of [Janota et al., 2015](https://doi.org/10.3233/AIC-140640)), applied to paths instead of literals.
+With `scheme="top-down"`, the algorithm of Dias et al. is used instead. It gives the same result with more tests.
 
-**Scheme `"top-down"`**: the algorithm AllMaxSafe-TopDown of Dias et al., which shortens the unsafe paths of one decomposition by one node at a time. It gives the same result with more tests, and is included for comparison.
-
-With `group_test="any"` (default) a test looks for a decomposition avoiding at least one path; with `"max"`, for one avoiding as many as possible. Paths of positive excess flow are never tested.
-
-Not every optimization of the models is allowed in the group tests, because the model must keep *all* decompositions. The [safety optimizations](solver-options-optimizations.md) do keep them, up to the order of the paths (they fix, to distinct paths of the solution, subpaths that are in every decomposition), and so do the unitig contraction, the bounds on the weights, the filling of the constraint gaps and the product flow conservation. The greedy decomposition, the heuristics, and paths passed by the user as safe are not used in the tests. They can be used to find the first decomposition.
-
-A wrong answer of a solver could make this class return a path that is not safe, so:
-
-- every decomposition returned by a solver is checked exactly, in integer or rational arithmetic (the weights are recomputed from the paths, if needed). If it is not a decomposition, then it is excluded and the test is repeated (`solve_statistics["num_rejected_decompositions"]`), or the status is `"unverified"`. Only if the flow values are fractional floats that are not exactly conserved, the check has a tolerance;
-- the model of a test always has a solution, also when all the paths are safe (it maximizes the number of avoided paths, which can be 0). Therefore, an answer "infeasible" of the solver is known to be wrong, and never makes a path safe. This does happen: HiGHS 1.15.1 and 1.16.1 have an error in the presolve of MIPs. HiGHS is then run again without presolve (`solve_statistics["num_false_infeasible"]`); otherwise the status is `"solver_error"`;
-- the answer "at most 0 paths can be avoided" is trusted, as for any other optimum computed by a solver. To check it with a second solver, use `confirm_solver_options`, for example:
+Every decomposition returned by the solver is checked. You can also check the last answer of the solver, namely that all paths are safe, with a second solver:
 
 ``` python
 model = fp.MinFlowDecompSafePaths(
@@ -73,8 +63,6 @@ model = fp.MinFlowDecompSafePaths(
     solver_options={"external_solver": "highs"},
     confirm_solver_options={"external_solver": "gurobi"})
 ```
-
-The minimality of $k$ is also an answer of the solver (that there is no decomposition into $k-1$ paths). If it were wrong, the paths returned would still be contained in every minimum decomposition, because the test considers all decompositions into *at most* $k$ paths, but they might not be maximal.
 
 ## 5. References
 

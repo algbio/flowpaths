@@ -127,7 +127,7 @@ if mfd_model.is_solved():
 ```
 
 !!! warning "Constraints and integer weights"
-    The path covering a constraint must have a positive weight, so that a path of weight 0 cannot cover it: by default at least 1 with integer weights, and at least 0.0001 with real weights (set it with `subpath_constraints_min_weight`). For integer flow values the weights are integers by default (see [Weight type](weight-type.md)), and then a flow decomposition satisfying the constraints may not exist: for example, if two constraints need different paths through an edge of flow value 1. In this case, pass `weight_type=float`.
+    A path covering a constraint must have a positive weight. If the weights are integers (the default for integer flow values, see [Weight type](weight-type.md)), a flow decomposition satisfying the constraints may not exist. For example, this happens if two constraints need different paths through an edge of flow value 1. In this case, pass `weight_type=float`. The minimum weight of these paths can be set with `subpath_constraints_min_weight`.
 
 ## 3. Relaxing the constraint coverage
 

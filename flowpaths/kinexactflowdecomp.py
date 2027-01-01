@@ -444,8 +444,8 @@ class kInexactFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         A path with a safe list fixed has most of its edge variables fixed (the list, and the edges that no path
         through it can use), so its products are nearly determined by its weight and the rows add little; they pay off
-        on the free paths. On the development half of the benchmark of `docs/solver-options-optimizations.md`
-        (Section 2.2c; 162 instances, 60 s, two runs), the time ratio with / without the rows was 1.05-1.07 (Gurobi)
+        on the free paths. On the development half of the benchmark
+        (162 instances, 60 s, two runs), the time ratio with / without the rows was 1.05-1.07 (Gurobi)
         and 0.99-1.02 (HiGHS) on the 85 instances without a free path (and the rows cost 17-20% more model building
         time), 1.04-1.06 / 0.95-1.04 with one free path, 0.89-0.93 / 0.99-1.04 with two, and 0.68-0.71 / 0.91-0.99
         with three or more (shifted geometric means). The effect on one instance is reproducible for a solver, but

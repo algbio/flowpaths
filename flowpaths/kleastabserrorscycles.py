@@ -108,7 +108,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
             the constraint need to be covered by some solution walk). 
-            See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
+            See [subset constraints documentation](subset-constraints.md)
         
         - `subset_constraints_min_weight: float`, optional
 
@@ -432,7 +432,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
     def solve(self) -> bool:
         """
         Solves the model (see [AbstractWalkModelDiGraph.solve](abstract-walk-model.md)); with the option `"optimize_with_loss_local_search"`, in two parts, with a search
-        for a good solution between them (see [Solver options and optimizations](solver-options-optimizations.md), Section 2.5k).
+        for a good solution between them (see [Solver options and optimizations](solver-options-optimizations.md), Section 2.4).
         """
         if self._loss_local_search_deferred:
             return self._solve_loss_local_search_deferred()

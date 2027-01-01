@@ -7,7 +7,7 @@
 
 # k-Least Squares
 
-Least squares is the most popular objective for explaining observed coverages with weighted paths in RNA transcript assembly, used for example by IsoLasso (Li et al., J Comput Biol 2011), SLIDE (Li et al., PNAS 2011), iReckon (Mezlini et al., Genome Res 2013), Traph (Tomescu et al., BMC Bioinformatics 2013), CIDANE (Canzar et al., Genome Biol 2016) and Ryūtō (Gatter and Stadler, BMC Bioinformatics 2019). The k-Least Squares problem also appears in [Dias and Tomescu, IEEE/ACM TCBB 2024](https://doi.org/10.1109/TCBB.2024.3433523) and [Sena, Rizzi and Tomescu, ESA 2025](https://doi.org/10.4230/LIPIcs.ESA.2025.55).
+Least squares is a popular objective in RNA transcript assembly, used for example by IsoLasso (Li et al., J Comput Biol 2011), SLIDE (Li et al., PNAS 2011), iReckon (Mezlini et al., Genome Res 2013), Traph (Tomescu et al., BMC Bioinformatics 2013), CIDANE (Canzar et al., Genome Biol 2016) and Ryūtō (Gatter and Stadler, BMC Bioinformatics 2019). See also [Dias and Tomescu, IEEE/ACM TCBB 2024](https://doi.org/10.1109/TCBB.2024.3433523) and [Sena, Rizzi and Tomescu, ESA 2025](https://doi.org/10.4230/LIPIcs.ESA.2025.55).
 
 ## 1. Definition
 
@@ -28,15 +28,17 @@ $$
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
     - You can pass `k=None` to automatically set `k` to the graph width. If `subpath_constraints` are provided, width is computed under those constraints.
 
-!!! warning "Solvers"
-    The objective is quadratic. 
+!!! note "Solvers"
+    The objective is quadratic, so the solvers differ:
 
-    - With [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) (`solver_options={"external_solver": "gurobi"}`), the model is solved **exactly**, as a mixed-integer quadratic program (MIQP).
-    - With integer weights and integer flow values, the open-source solver CP-SAT also solves the model **exactly**. It is the default solver for integer weights. It can be slow in graphs with cycles and large flow values.
-    - The solver [HiGHS](https://highs.dev), the default for real weights, cannot solve MIQPs. With HiGHS, the model minimizes a **piecewise-linear outer approximation** of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation). The returned solution is feasible, and `get_objective_value()` returns its true least-squares objective value, computed exactly.
+    - CP-SAT solves the model exactly if the weights and the flow values are integers. It is the default in this case.
+    - [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) solves the model exactly for all weights.
+    - [HiGHS](https://highs.dev), the default for real weights, minimizes an approximation of the squares, see [Section 3](#3-solving-with-highs-piecewise-linear-outer-approximation).
 
-!!! note "Integer weights by default, if the flow values are integers"
-    By default (`weight_type="auto"`), the weights are integers if all flow values are integers, as in most other models. The minimum error is then slightly larger than with real weights (see [Weight type](weight-type.md#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for real weights.
+    In all cases, `get_objective_value()` returns the exact sum of squared errors of the solution.
+
+!!! note "Integer weights by default"
+    If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give a smaller error.
 
 ## 2. Generalizations
 
@@ -70,57 +72,39 @@ This class implements a more general version, as follows:
 
 ## 3. Solving with HiGHS: piecewise-linear outer approximation
 
-For every edge $e \in E'$, the model has a *residual* variable $d_e = f(e) - \phi_e$, where $\phi_e = \sum_{i : e \in P_i} w_i$ is the flow explained by the paths. With Gurobi, the model minimizes $\sum_{e \in E'} \lambda_e d_e^2$ (plus the additional edges term) exactly.
-
-HiGHS cannot solve mixed-integer quadratic programs: with highspy 1.15.1 and 1.16.1, a model with integer variables and a quadratic objective makes `run()` return `HighsStatus.kError` (log: *"Cannot solve MIQP problems with HiGHS"*), and the highspy modelling layer rejects products of variables (*"Only linear expressions are allowed."*). Therefore, with HiGHS, every square $d_e^2$ is replaced by a variable $t_e$ which is at least the tangent line of $d_e^2$ at every *breakpoint* $a \in A_e$:
+HiGHS cannot minimize a quadratic function over integer variables. Let $d_e$ be the error of the edge $e$. We replace its square $d_e^2$ by a new variable $t_e$, which is above the tangents of the square at some *breakpoints* $a \in A_e$:
 $$
-t_e \geq 2 a\, d_e - a^2, \quad \forall a \in A_e,
+t_e \geq 2 a\, d_e - a^2, \quad \forall a \in A_e.
 $$
-and the model minimizes $\sum_{e \in E'} \lambda_e t_e$ (plus the additional edges term). This is a convex *outer* approximation (the epigraph of $d_e^2$ is contained in the feasible region), with these properties:
 
-- At an optimum, $t_e = \max_{a \in A_e}(2 a d_e - a^2) \leq d_e^2$, with equality when $d_e \in A_e$ (**exact at the breakpoints**). Between two consecutive breakpoints $a < b$, the under-estimation is at most $(b-a)^2/4$; for breakpoints in geometric progression with ratio $r$, it is at most a fraction $((r-1)/(r+1))^2$ of $d_e^2$ (e.g. $1/9$ for $r = 2$, and $1/81$ for $r = 1.25$).
-- Since the approximation under-estimates every square, the optimal value of the piecewise-linear model is a **lower bound** on the optimal least-squares value, and the returned solution, being feasible, gives an **upper bound**. Both are reported, see below.
-- With **integer weights**, the residuals are integers (for integer flow values), so placing a breakpoint at every integer value of the reachable range makes the approximation exact. This is large, so it is not the default.
+The tangents are below the square, and touch it at the breakpoints. Therefore, the optimal value of this model is a **lower bound** on the minimum sum of squared errors, and the returned solution gives an **upper bound**. 
 
-The breakpoints are set with the parameter `least_squares_breakpoints` (used only when the model is not exact):
+You can set the breakpoints with the parameter `least_squares_breakpoints`. More breakpoints give a better approximation, but a larger model.
 
-| `least_squares_breakpoints` | Breakpoints $A_e$ (values of the residual $d_e$) |
+| `least_squares_breakpoints` | Breakpoints |
 |---|---|
-| `None` or `"geometric"` (default) | An adaptive grid around $f(e)$ (i.e. around $d_e = 0$) with geometric spacing: $0$, $f(e)$ (the edge is not covered), the smallest reachable residual, and $\pm\delta, \pm 2\delta, \pm 4\delta, \dots$ within the reachable range, where $\delta = 1$ for integer weights, and $\delta = \min(1, 2^{-10} \max_e f(e))$ for float weights. With integer weights, the breakpoints are moved to the nearest reachable residuals. |
-| a number $r > 1$ | The same grid, with ratio $r$ instead of $2$. |
-| `"integer"` | Every residual $f(e) - j$ for integers $j$ from $0$ to the maximum explained flow: exact for integer weights. |
-| a list of numbers | These residuals, plus $0$ and $f(e)$, for every edge. |
-| a dict `{edge: spec}` (or `{node: spec}` if `flow_attr_origin="node"`) | Per edge (node) any of the above; the other edges get the default. |
+| `None` or `"geometric"` (default) | $0, \pm\delta, \pm 2\delta, \pm 4\delta, \dots$, and $f(e)$, where $\delta = 1$ for integer weights |
+| a number $r > 1$ | The same, with ratio $r$ instead of $2$ |
+| `"integer"` | All integer errors. This is exact for integer weights and flow values. |
+| a list of numbers | These numbers, $0$, and $f(e)$ |
+| a dictionary | For every edge (or node), one of the above |
 
-!!! tip "Choosing the breakpoints"
-    Finer grids give solutions closer to the optimum, but larger models. In a small experiment on 25 transcript graphs 
-    (IsoQuant, mouse PacBio reads, widths 4-8, integer weights, $k$ = width), comparing with the exact optimum computed by Gurobi, 
-    the default grid (ratio 2) returned solutions within 5% of the optimum (median 1%, certified gap at most 10%), while ratio `1.25` 
-    returned solutions within 0.07% of the optimum (certified gap at most 0.5%), with running times a median 1.75 times larger (up to 6.5 times).
+With the parameter `exact`, you can choose between the exact model (`True`, not with HiGHS) and the approximation (`False`, with any solver). By default (`None`), the model is exact if the solver allows it. If you set `least_squares_breakpoints` without choosing a solver, HiGHS is used.
 
 After solving, `solve_statistics` contains:
 
-- `"approximate"`: `True` for the piecewise-linear approximation, `False` for the exact MIQP.
-- `"true_objective_value"`: the least-squares objective value of the returned solution, computed exactly (also returned by `get_objective_value()`).
-- `"pwl_objective_value"`: the objective value of the piecewise-linear model (if solved to optimality, a lower bound on the optimal least-squares value).
-- `"pwl_relative_gap"`: $(\text{true} - \text{pwl}) / \text{true}$. If the model was solved to optimality, then $\text{pwl} \leq OPT$, so this *certifies* the quality of the returned solution: $(\text{true} - OPT) / \text{true} \leq$ `pwl_relative_gap`, without solving the exact model.
-- `"pwl_tangents"`: the number of tangent constraints.
-- `"incumbent_true_objective_value"`: if the solver stopped at the time limit with an incumbent, its least-squares objective value (computed exactly from its paths and weights).
-
-You can control the choice of the model with the parameter `exact`:
-
-- `exact=None` (default): exact with Gurobi (MIQP) and CP-SAT, piecewise-linear approximation with HiGHS. If no solver is given, CP-SAT is used for `weight_type=int` and integer flow values, unless `least_squares_breakpoints` are given, and HiGHS otherwise.
-- `exact=True`: exact, with Gurobi or CP-SAT; this raises a `ValueError` with HiGHS.
-- `exact=False`: piecewise-linear approximation, also with Gurobi.
+- `"approximate"`: whether the approximation was used.
+- `"true_objective_value"`: the sum of squared errors of the solution.
+- `"pwl_objective_value"`: the objective value of the approximation, which is a lower bound on the optimum if the model was solved to optimality.
+- `"pwl_relative_gap"`: the relative difference between these two values. The solution is at most this far from the optimum.
+- `"pwl_tangents"`: the number of tangents.
+- `"incumbent_true_objective_value"`: the sum of squared errors of the best solution found, if the time limit was reached.
 
 ## 4. Exact reductions from an upper bound on the optimum
 
-As in [k-Least Absolute Errors](k-least-absolute-errors.md), the safety optimizations use by default only the edges in `trusted_edges_for_safety` and the edges of the subpath constraints (when these must be fully covered). In addition, if you know an upper bound $U \geq OPT$ on the optimal objective value, pass it as `objective_upper_bound`. Good choices of $U$ are the objective value of any feasible solution, for example the one returned by the piecewise-linear approximation with HiGHS, or the least-squares objective of a k-Least Absolute Errors solution with the same $k$.
+If you know a solution, you can pass its objective value $U$ as `objective_upper_bound`. If a solution does not use an edge $e$, its objective value is at least $\lambda_e f(e)^2$. Thus, every edge with $\lambda_e f(e)^2 > U$ is in every optimal solution, and the model can use it for the [safety optimizations](solver-options-optimizations.md#2-optimizations). Moreover, the error of every edge is at most $\sqrt{U / \lambda_e}$.
 
-!!! success "Every edge $e$ with $\lambda_e f(e)^2 > U$ is covered by every optimal solution"
-    If a solution does not cover the edge $e \in E'$, then $\phi_e = 0$, and its objective value is at least $\lambda_e (f(e) - 0)^2 > U \geq OPT$ (all terms of the objective are non-negative), so the solution is not optimal.
-
-Therefore, these edges are added to the trusted edges for the safety optimizations, which remain exact. Moreover, in every optimal solution $\lambda_e d_e^2 \leq OPT \leq U$, so the model also bounds $|d_e| \leq \sqrt{U / \lambda_e}$ (this also makes the above edges covered by every feasible solution of the piecewise-linear model). The number of edges added to the trusted edges is stored in `solve_statistics["objective_upper_bound_trusted_edges"]`. By default, `objective_upper_bound=None`, and these reductions are not applied. If $U < OPT$, the model can become infeasible, or return a non-optimal solution.
+The number of such edges is in `solve_statistics["objective_upper_bound_trusted_edges"]`. If $U$ is smaller than the optimum, the model can be infeasible, or return a solution that is not optimal.
 
 ## 5. Example
 
@@ -138,30 +122,22 @@ graph.add_edge("c", "d", flow=6)
 graph.add_edge("c", "t", flow=7)
 graph.add_edge("d", "t", flow=5)
 
-# HiGHS (default solver for real weights): piecewise-linear outer approximation
-model = fp.kLeastSquares(graph, flow_attr="flow", k=2, weight_type=int)
+# Integer flow values: CP-SAT, exact
+model = fp.kLeastSquares(graph, flow_attr="flow", k=2)
 model.solve()
 if model.is_solved():
     print(model.get_solution())
-    # {'paths': [['s', 'b', 'c', 't'], ['s', 'a', 'c', 'd', 't']], 'weights': [8, 6], 
-    #  'edge_errors': {('s', 'a'): 0, ('s', 'b'): 1, ('a', 'b'): 2, ('a', 'c'): 1, ('b', 'c'): 1, ('c', 'd'): 0, ('c', 't'): 1, ('d', 't'): 1}}
-    print(model.get_objective_value())                    # 9, the true least-squares objective
+    print(model.get_objective_value())                    # 9
+    print(model.solve_statistics["approximate"])          # False
+
+# HiGHS: piecewise-linear approximation
+model = fp.kLeastSquares(graph, flow_attr="flow", k=2,
+                         solver_options={"external_solver": "highs"})
+model.solve()
+if model.is_solved():
+    print(model.get_objective_value())                    # 9, the exact sum of squared errors
     print(model.solve_statistics["approximate"])          # True
     print(model.solve_statistics["pwl_objective_value"])  # 9.0, a lower bound on the optimum
-
-# Gurobi: exact mixed-integer quadratic program
-exact_model = fp.kLeastSquares(graph, flow_attr="flow", k=2, weight_type=int,
-                               solver_options={"external_solver": "gurobi"})
-exact_model.solve()
-print(exact_model.get_objective_value())                  # 9
-print(exact_model.solve_statistics["approximate"])        # False
-
-# The objective value of any solution is an upper bound U >= OPT
-bounded_model = fp.kLeastSquares(graph, flow_attr="flow", k=2, weight_type=int,
-                                 objective_upper_bound=model.get_objective_value(),
-                                 solver_options={"external_solver": "gurobi"})
-bounded_model.solve()
-print(bounded_model.solve_statistics["objective_upper_bound_trusted_edges"]) # 7 (all edges with flow >= 4)
 ```
 
 ::: flowpaths.kleastsquares

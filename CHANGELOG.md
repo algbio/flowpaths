@@ -3,26 +3,15 @@
 ## Unreleased
 
 ### Changes in behaviour
-- **`kLeastSquares` and `kLeastSquaresCycles`: with integer flow values, the weights are now integers by default** (`weight_type="auto"`), as in most other models. The minimum error is slightly larger than with
-  real weights (0.05% in the median of 495 graphs). **For the previous behaviour, pass `weight_type=float`.** See [Weight type](docs/weight-type.md).
-- `kLeastSquares` and `kLeastSquaresCycles` with integer weights and integer flow values: the default solver is now CP-SAT, which is exact, instead of HiGHS, which minimizes an approximation.
-  `exact=False`, `least_squares_breakpoints`, or `solver_options={"external_solver": "highs"}` give the approximation.
+- **`kLeastSquares` and `kLeastSquaresCycles` now return integer weights by default if all flow values are integers**, as most other models do. For the previous behaviour, pass `weight_type=float`. See [Weight type](docs/weight-type.md).
+- With integer weights and flow values, these two models are now solved by CP-SAT, which is exact. Before, the default solver was HiGHS, which minimizes an approximation. To keep HiGHS, pass `solver_options={"external_solver": "highs"}`.
 
-### The experimental mode `"extended"`
-- `optimization_options={"mode": "extended"}` has further optimizations for hard graphs. They are not in the default mode `"auto"` with CP-SAT and Gurobi, and do not change the optimal values:
-    - local searches for a good first solution, now also on graphs with cycles and with subpath constraints, in `kLeastAbsErrors`, `kLeastSquares`, `kMinPathError` and their versions for graphs with cycles
-      (with HiGHS also in the default mode, where the two modes are the same). See
-      [Section 2.5k](docs/solver-options-optimizations.md#25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares) and
-      [Section 2.5l](docs/solver-options-optimizations.md#25l-local-search-for-the-upper-bound-kminpatherror);
-    - after such a search, the solver only looks for better solutions than the known one (`"loss_local_search_refutation"`);
-    - conditional anchors (`"optimize_with_conditional_anchors"`), inequalities that remove symmetries between the paths, in `kLeastAbsErrors`, `kLeastSquares` and `kLeastSquaresCycles`. See
-      [Section 2.5m](docs/solver-options-optimizations.md#25m-conditional-anchors-kleastabserrors-kleastsquares-also-on-graphs-with-cycles).
+### Experimental
+- The mode `"extended"` (`optimization_options={"mode": "extended"}`) has further optimizations that we are still testing. New in this version are local searches in `kMinPathError`, on graphs with cycles, and with subpath constraints (`"optimize_with_loss_local_search"`, `"loss_local_search_refutation"`, `"optimize_with_slack_local_search"`), and constraints that remove symmetric solutions (`"optimize_with_conditional_anchors"`). With HiGHS, the two modes are the same. See [Solver options and optimizations](docs/solver-options-optimizations.md#20-the-modes-auto-and-extended).
 
 ### Fixed
-- `kLeastAbsErrors` and `kLeastSquares` with `trusted_edges_for_safety`: the local search (0.6.1: with HiGHS, or in the mode `"extended"`) could return a solution that does not use these edges, or none,
-  if no optimal solution uses them. It is now off if trusted edges are given.
-- `kMinPathError` with a `length_attr` reported that there is no solution, or a solution that is not optimal, if the lengths of the edges are not integers. This also affected models without
-  `path_length_factors`. With `path_length_factors`, such lengths need HiGHS (chosen automatically) or Gurobi.
+- `kMinPathError` with a `length_attr` could report that there is no solution, or return one that is not optimal, if the edge lengths are not integers. With `path_length_factors`, such lengths need HiGHS (chosen automatically) or Gurobi.
+- `kLeastAbsErrors` and `kLeastSquares` with `trusted_edges_for_safety` could return a solution that does not use these edges, or none, if no optimal solution uses them (with HiGHS, or in the mode `"extended"`).
 
 ## 0.6.1 (2026-12-30)
 

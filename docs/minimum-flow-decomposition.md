@@ -66,8 +66,8 @@ flowchart LR
     linkStyle 9,10,11 stroke:blue,stroke-width:3;
 ```
 
-!!! warning "Integer weights by default"
-    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, for example if a decomposition with [subpath constraints](subpath-constraints.md) is infeasible with integer weights.
+!!! note "Integer weights by default"
+    If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, for example if there is no solution with your [subpath constraints](subpath-constraints.md).
 
 ## 2. Solving the problem
 
@@ -107,36 +107,18 @@ if mfd_model.is_solved():
     # 'weights': [7, 4, 2]} 
 ```
 
-!!! info "Lower bounds on the number of paths"
-    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for $k = L, L+1, \dots$, and returns the first solution found. The lower bound $L$ is the maximum of the edge width of the graph (the minimum number of paths covering all edges; Vatinlen et al. 2008, Proposition 12) and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values, since $k$ paths can generate at most $2^k$ distinct sums of weights (Vatinlen et al. 2008, Proposition 16). Further lower bounds can be enabled with the [optimization options](solver-options-optimizations.md). With integer weights, a decomposition found before the search by the linear MFD-with-given-weights model (MFDW; Grigorjew et al., SEA 2024) is an upper bound: it is returned as soon as $k$ reaches its number of paths (option `"optimize_with_mfdw"`), and so is the decomposition of the catfish heuristic (Shao and Kingsford, TCBB 2019; option `"optimize_with_catfish"`), whose path weights are also given to MFDW. At every $k$, before the kFlowDecomp model, MFDW with exactly $k$ paths and weights among the flow values (and their differences at a node) may already find a decomposition, which is then optimal (option `"optimize_with_restricted_weights_probe"`). With integer weights, $k$ paths must split the flow values of every one-crossing cut (e.g. a maximum antichain) into $k$ parts: for $k$ up to the width plus 2, this excludes $k$ combinatorially or decides it with a compact exact model (options `"use_split_weights_lowerbound"`, `"optimize_with_split_weights"`). An antichain whose edges need extra *free* paths (their flow value is not a sum of other parts) raises the lower bound and, when the gap to the best known decomposition is one path, anchors an exact decision at that antichain (options `"use_mandatory_free_lowerbound"`, `"optimize_with_anchored_split"`). With contiguous subpath constraints of full coverage and integer weights, the bridge reduction of Williams, Tomescu and Mumey (TCBB 2023) gives a decomposition satisfying the constraints, likewise an upper bound (option `"optimize_with_fdsc_heuristic"`). With integer weights and few source-to-sink routes, a minimum decomposition is often found before the search, without an ILP, by optimizing over the integer exchanges between routes (option `"optimize_with_affine_decomposition"`). On hard integer instances (width at least 10 and a greedy decomposition at least 2 paths above the lower bound), the antichain bound is also checked at every one-crossing cut, with exact pairing exclusions, and k is decided at a saturated cut by routing the complete finite domains of the free path weights (options `"use_split_cut_scan_lowerbound"`, `"optimize_with_split_weight_classes"`). On these instances, the catfish decomposition is also improved by re-coupling path segments at one or two junctions (option `"optimize_with_junction_refinement"`), and, when this leaves a gap of one path and brings a new path weight, MFDW is retried once with it (option `"optimize_with_junction_mfdw_rescue"`).
+!!! info "How it is solved"
+    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for increasing values of $k$, and returns the first solution found. The search starts from a lower bound: the maximum of the width of the graph and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values (Vatinlen et al., 2008). If a greedy decomposition has as many paths as the lower bound, it is returned immediately. See [Solver options and optimizations](solver-options-optimizations.md) for the other optimizations.
 
-!!! info "Which method answered: `solve_statistics` and `fd_model`"
-    Because of these methods, the answer of `MinFlowDecomp` may come from different models. After `solve()`,
-    `solve_statistics` always has the following keys (`MinFlowDecomp.MFD_STATISTICS_KEYS`), whatever answered:
+!!! info "Statistics"
+    After solving, `solve_statistics` contains:
 
-    - `"mfd_method"`: which method answered: `"kFlowDecomp"` (the [k-Flow Decomposition](k-flow-decomposition.md) model
-      at $k$), `"affine_decomposition"`, `"component_split"`, `"given_weights"`, a decomposition known before the search
-      and accepted at $k$ (`"mfdw"`, `"catfish"` (possibly improved by the junction refinement), `"fdsc_heuristic"`,
-      `"junction_mfdw_rescue"`), `"restricted_weights_probe"`, `"split_weight_classes"`, `"anchored_split"`,
-      `"split_weights"` or `"equal_flow_splits"` (the `kFlowDecomp` model on a graph with split nodes); `None` if not solved;
-    - `"mfd_model"`: the class name of `fd_model`;
-    - `"mfd_k"`: the number of paths of the solution;
-    - `"mfd_lowerbound_k"` and `"mfd_upperbound_k"`: lower and upper bounds on the minimum number of paths (both equal
-      to `"mfd_k"` when solved; otherwise every $k$ below the lower bound was proven infeasible, and the upper bound
-      is the fewest paths of a known decomposition, or `None`);
-    - `"optimizations_applied"`: the set of optimizations applied by the answering model (if it records them, as
-      `kFlowDecomp` does; with the component split, those of the component models), plus the option of the method
-      that answered (e.g. `"optimize_with_mfdw"`);
-    - `"mfd_solve_time"`: the time of `solve()`, in seconds.
-
-    The other keys depend on the method. The attribute `fd_model` is the model whose solution was accepted: a
-    `kFlowDecomp`, or one of the models of the methods above (`MFDWModel`, `CatfishModel`, `FDSCHeuristicModel`,
-    `AffineDecomposition`, `SplitMFDWModel`, or a plain validated solution for the weight classes); with the component split it is `None` (the solution is the union of
-    those of the components). Only `fd_model.get_solution(remove_empty_paths=True)`, `fd_model.is_solved()`,
-    `fd_model.is_valid_solution()` and `fd_model.solve_statistics` are guaranteed: attributes of `kFlowDecomp` such
-    as `solver`, `edge_vars` or `path_weights_vars` exist only when `"mfd_method"` is `"kFlowDecomp"` or
-    `"given_weights"`. To always get a `kFlowDecomp` model, switch the other methods off (see
-    [optimization options](solver-options-optimizations.md)).
+    - `"mfd_k"`: the number of paths.
+    - `"mfd_lowerbound_k"` and `"mfd_upperbound_k"`: bounds on the minimum number of paths. They are also useful if the time limit was reached.
+    - `"mfd_method"`: the method that found the solution, such as `"kFlowDecomp"` (`None` if not solved).
+    - `"mfd_model"`: the class name of the model with the solution, which is in the attribute `fd_model`. It is not always a `kFlowDecomp` model, so use `get_solution()` to get the paths and weights.
+    - `"optimizations_applied"`: the optimizations that were used.
+    - `"mfd_solve_time"`: the running time, in seconds.
 
 ## 3. References
 

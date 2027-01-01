@@ -22,7 +22,7 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 ## The installation fails because of `ortools`. What can I do?
 
-- OR-Tools (the solver CP-SAT) is skipped automatically where it has no package: very recent Python versions, 32-bit systems and Windows on ARM. This is not possible for Alpine Linux, where `pip install flowpaths` fails. OR-Tools is optional, so install flowpaths there without it: `pip install --no-deps flowpaths` and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
+- OR-Tools (the solver CP-SAT) is optional. Usually, it is skipped automatically if there is no package for your system. This does not work on Alpine Linux. There, install flowpaths without it: `pip install --no-deps flowpaths`, and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
 
 ## What does a solution look like?
 
@@ -81,10 +81,9 @@ See “[Models implemented](index.md)” on the Home page and links in the top n
 
 ## Why are the weights integers, and why is the optimum worse than before?
 
-- By default (`weight_type="auto"`), the models look for integer weights if all input values are integers (`5.0` is one too), and for real weights otherwise. In k-Minimum Path Error (also with cycles) they always look for real weights. Up to version 0.4.1, the default of most models was `weight_type=float`.
-- Integer weights are faster in Minimum Flow Decomposition and k-Least Absolute Errors, but the optimum can be worse: a larger error (mainly with constraints or cycles), more discordant nodes, or no solution (a flow decomposition with subpath constraints through edges of small flow value).
-- To get the previous behaviour, pass `weight_type=float`. The type used, and why, is in `model.solve_statistics["weight_type"]` and `["weight_type_reason"]`.
-- See “[Weight type](weight-type.md)”.
+- By default, the weights are integers if all input values are integers, because such models are usually faster to solve. Up to version 0.4.1, most models used real weights.
+- With integer weights, the optimum can be worse, and with subpath constraints there may be no solution.
+- Pass `weight_type=float` for real weights. See “[Weight type](weight-type.md)”.
 
 ## What about graphs with cycles?
 

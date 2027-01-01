@@ -46,8 +46,8 @@ flowchart LR
     b --> t
 ```
 
-!!! warning "Integer weights by default"
-    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights for integer flow values, which can give fewer discordant nodes if the flow values are small.
+!!! note "Integer weights by default"
+    If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.
 
 ## 2. Solving the problem
 

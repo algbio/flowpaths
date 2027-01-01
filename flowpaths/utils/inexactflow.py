@@ -518,8 +518,7 @@ def catfish_default(instance: InexactFlowInstance, greedy_num_paths, lowerbound,
       may not satisfy them, so this case stays on);
     - not if the greedy decomposition has more than `catfish_max_gap` (3) paths above the lower bound: the minimum is
       then found by the (M)ILPs well before the search reaches a Catfish decomposition. On the 1,821 screened benchmark
-      instances outside the held-out graphs (notes of the benchmark: docs/solver-options-optimizations.md, Section
-      2.2c), Catfish gave the answer 29 times, always with a gap of at most 3, and never on the 316 instances with a
+      instances outside the held-out graphs, Catfish gave the answer 29 times, always with a gap of at most 3, and never on the 316 instances with a
       gap of at least 4, which spend most of the heuristic time.
 
     Without a greedy decomposition (`optimize_with_greedy` False), Catfish is on.

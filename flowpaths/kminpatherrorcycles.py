@@ -102,7 +102,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
             the constraint need to be covered by some solution walk). 
-            See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
+            See [subset constraints documentation](subset-constraints.md)
         
         - `subset_constraints_min_weight: float`, optional
 

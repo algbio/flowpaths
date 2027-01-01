@@ -22,8 +22,8 @@ $$
 !!! success "Note"
     - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
 
-!!! warning "Integer flow values by default"
-    If all input values are integers, the corrected values are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.1 the default was `weight_type=float`. The minimum error is the same: for integer input values, some optimal flow is integral.
+!!! note "Integer flow values by default"
+    If all input values are integers, the corrected values are also integers by default, otherwise real numbers (see [Weight type](weight-type.md)). The minimum error is the same in both cases.
 
 ## 2. Examples
 

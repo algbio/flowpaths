@@ -49,12 +49,12 @@ flowchart LR
     f(u,v) = \sum_{i=0}^{k-1} x_i \cdot w_i, ~~\forall (u,v) \in E.
     $$
     Note that in the above $f(u,v)$ is a constant. Moreover, $x_i \cdot w_i$ is not a linear term (as required by an Integer Linear Program), but it can be easily linearized via additional variables and constraints. However, our `SolverWrapper` class provides the method [`add_binary_continuous_product_constraint()`](solver-wrapper.md#flowpaths.utils.solverwrapper.SolverWrapper.add_binary_continuous_product_constraint) to directly encode such a non-linear constraint, without bothering to manually set up these additional variables and constraints.
-    Inside a child class, the helper `self._encode_weight_product(u, v, i, product_var, weight_var, weight_ub, name)` encodes this product (binary), with the edges fixed by the safety optimizations, and records it, so that the product flow conservation (`optimize_with_product_flow_conservation`, see [Solver options and optimizations](solver-options-optimizations.md)) applies to the model; see `flowpaths/utils/weightproducts.py`.
+    Inside a child class, you can encode this product with `self._encode_weight_product(u, v, i, product_var, weight_var, weight_ub, name)`. Then the optimization `optimize_with_product_flow_conservation` also applies to your model.
 
 !!! info "The $x_{u,v,i}$ variables are implemented as `edge_vars[(u, v, i)]`, see the class documentation below."
 
 !!! info "Unitig contraction"
-    The (M)ILP is built on the graph `self.G_model`, which is `self.G` unless the unitig contraction is applied (`optimize_with_unitig_contraction`, see [Solver options and optimizations](solver-options-optimizations.md)): then every edge of `G_model` stands for a chain of edges of `G` (`self.contraction`, see `flowpaths/utils/contraction.py`), and the edge variables are keyed by the edges of `G_model`. A child class supporting it sets `supports_contraction = True` and encodes on every model edge the terms `self.contraction.get_terms(edge)` of the edges of `G`; the subpath constraints, the trusted edges and the solution paths are mapped by the parent class.
+    With the optimization `optimize_with_unitig_contraction`, every chain of edges of `self.G` becomes one edge of `self.G_model`, and the variables are defined for the edges of `self.G_model`. Without it, the two graphs are the same. To support it in a child class, set `supports_contraction = True`, and see `flowpaths/utils/contraction.py`.
 
 ::: flowpaths.abstractpathmodeldag
     options:

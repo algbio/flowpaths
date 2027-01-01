@@ -23,12 +23,10 @@ k_0 = \max\left(\text{min\_num\_paths},\ \text{lowerbound}(k)\right)
 $$
 and increases $k$ until one of the stopping conditions in `NumPathsOptimization` is met.
 
-Subsequence constraints implied by other constraints are removed, and the others are replaced by their *closure* (the
-nodes that every path containing them must contain); this is exact, see the option `"optimize_with_constraint_closure"`
-in [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
+Before solving, the subsequence constraints are simplified without changing the solutions, see [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
 
-!!! warning "Integer weights by default"
-    If all flow values are integers after they are divided by `flow_values_divisor` and rounded, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Since the values are rounded by default, the weights are integers by default. With a divisor different from 1 they are real numbers (integers would be multiples of the divisor). Up to version 0.4.1 the default was `weight_type=float`: pass it to allow fractional weights, which can give fewer discordant nodes.
+!!! note "Integer weights by default"
+    The flow values are rounded to integers by default, and then the weights are also integers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.
 
 ## 2. Solving the problem
 

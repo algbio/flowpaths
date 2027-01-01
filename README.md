@@ -75,7 +75,7 @@ if mfd_solver.is_solved():
 1. **Easy to use**: You pass a directed graph (as a [networkx](https://networkx.org) [DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html)), and the solvers return optimal weighted paths (or walks for cyclic models). See the [examples/](https://github.com/algbio/flowpaths/tree/main/examples) folder.
  
 2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solvers [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) (used for integer weights) and [HiGHS](https://highs.dev), which get installed once you install this package. 
-    - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver instead of them by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
+    - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
 
 3. **Easy to implement other decomposition models**: 
     - For DAGs, use the abstract class `AbstractPathModelDAG`, which encodes a given number of paths. See docs: [Abstract Path Model](https://algbio.github.io/flowpaths/abstract-path-model.html).
@@ -90,15 +90,15 @@ if mfd_solver.is_solved():
 ### Models currently implemented
 - [**Minimum Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-flow-decomposition.html): Given a graph with flow values on its edges (i.e. at every node different from source or sink the flow entering the node is equal to the flow exiting the node), find the minimum number of weighted paths / walks such that, for every edge, the sum of the weights of the paths going through the edge equals the flow value of the edge.
     
-- [**Safe Paths of Minimum Flow Decompositions**](https://algbio.github.io/flowpaths/minimum-flow-decomposition-safe-paths.html): Find all maximal paths that are contained in some path of *every* minimum flow decomposition (or of every decomposition into at most $k$ paths), i.e. the parts of the solution that do not depend on which optimal solution is returned (on DAGs).
+- [**Safe Paths of Minimum Flow Decompositions**](https://algbio.github.io/flowpaths/minimum-flow-decomposition-safe-paths.html): Find all maximal paths that are contained in some path of *every* minimum flow decomposition (on DAGs).
 
-- [**Inexact Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-inexact-flow-decomposition.html): Given a graph with an interval [lb, ub] on every edge (an *inexact flow*), find a minimum number (or a given number $k$) of weighted paths such that, for every edge, the sum of the weights of the paths going through the edge lies in its interval.
+- [**Inexact Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-inexact-flow-decomposition.html): Given a graph with an interval on every edge, find the minimum number of weighted paths such that, for every edge, the sum of the weights of the paths going through it is in its interval.
 
 - [**_k_-Least Absolute Errors**](https://algbio.github.io/flowpaths/k-least-absolute-errors.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of each edge is minimized. 
     - The *error of an edge* is defined as the weight of the edge minus the sum of the weights of the paths / walks going through it.
 
 - [**_k_-Least Squares**](https://algbio.github.io/flowpaths/k-least-squares.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the squared errors of the edges is minimized (the error of an edge is defined as in $k$-Least Absolute Errors above). 
-    - This is solved exactly with Gurobi (as a mixed-integer quadratic program) and, for integer weights, with CP-SAT, and with HiGHS via a piecewise-linear outer approximation, which reports both the exact objective value of the returned solution and a lower bound on the optimum.
+    - This is solved exactly with CP-SAT (for integer weights) and with Gurobi, and approximately with HiGHS.
       
 - [**_k_-Minimum Path Error**](https://algbio.github.io/flowpaths/k-min-path-error.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks, with associated *slack* values, such that:
     - The error of each edge (defined as in $k$-Least Absolute Errors above) is at most the sum of the slacks of the paths / walks going through the edge, and

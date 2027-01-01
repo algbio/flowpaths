@@ -25,11 +25,11 @@ $$
     - The graph may have more than one source or sink nodes, in which case the solution walks are just required to start in any source node, and end in any sink node.
     - You can pass `k=None` to automatically set `k` to the graph width. If `subset_constraints` are provided, width is computed under those constraints.
 
-!!! warning "Solvers"
-    As for [k-Least Squares in DAGs](k-least-squares.md), with Gurobi, and with CP-SAT for integer weights and integer flow values, the model is solved exactly, while with HiGHS (which cannot solve mixed-integer quadratic programs) the model minimizes a piecewise-linear outer approximation of the squares, controlled by the parameters `exact` and `least_squares_breakpoints`. See [Section 3 of k-Least Squares](k-least-squares.md#3-solving-with-highs-piecewise-linear-outer-approximation). In both cases, `get_objective_value()` returns the least-squares objective value of the returned solution, computed exactly.
+!!! note "Solvers"
+    CP-SAT (for integer weights and flow values) and Gurobi solve the model exactly. HiGHS minimizes an approximation, see [Section 3 of k-Least Squares](k-least-squares.md#3-solving-with-highs-piecewise-linear-outer-approximation). In all cases, `get_objective_value()` returns the exact sum of squared errors of the solution. CP-SAT can be slow if the flow values are large.
 
-!!! note "Integer weights by default, if the flow values are integers"
-    By default (`weight_type="auto"`), the weights are integers if all flow values are integers, as in most other models. The minimum error is then slightly larger than with real weights (see [Weight type](weight-type.md#3-when-integer-weights-change-the-answer)). Pass `weight_type=float` for real weights.
+!!! note "Integer weights by default"
+    If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give a smaller error.
 
 ## 2. Generalizations
 
@@ -60,8 +60,8 @@ This class implements a more general version, as follows:
     - Both endpoints of each additional edge must be present in the graph.
     - Additional edges are not included in the edge-error term; they only contribute through the penalty term above.
 
-!!! success "Exact reductions from an upper bound on the optimum"
-    If you pass an upper bound $U \geq OPT$ as `objective_upper_bound` (e.g. the objective value of any feasible solution), then every edge $e \in E'$ with $\lambda_e f(e)^2 > U$ is added to the trusted edges for safety, because a solution not covering $e$ has objective value at least $\lambda_e f(e)^2 > U \geq OPT$. See [Section 4 of k-Least Squares](k-least-squares.md#4-exact-reductions-from-an-upper-bound-on-the-optimum).
+!!! note "Upper bound on the optimum"
+    If you know a solution, you can pass its objective value as `objective_upper_bound`, see [Section 4 of k-Least Squares](k-least-squares.md#4-exact-reductions-from-an-upper-bound-on-the-optimum).
 
 ::: flowpaths.kleastsquarescycles
     options:

@@ -53,7 +53,7 @@ class MinPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
             the constraint need to be covered by some solution walk). 
-            See [subset constraints documentation](subset-constraints.md#3-relaxing-the-constraint-coverage)
+            See [subset constraints documentation](subset-constraints.md)
 
         - `elements_to_ignore: list`, optional
 

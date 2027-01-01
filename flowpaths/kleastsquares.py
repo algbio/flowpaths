@@ -1160,7 +1160,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         If the given-weights safety is deferred (`given_weights_safety_deferral_time`, default 2 s), the model is first
         solved without it, and rebuilt with it only if this first solve does not finish (see
-        [Solver options and optimizations](solver-options-optimizations.md), Section 2.5g).
+        [Solver options and optimizations](solver-options-optimizations.md), Section 2.4).
         """
         # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
         if getattr(self, "_smallk_loss_infeasible", False):

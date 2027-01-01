@@ -93,8 +93,8 @@ flowchart LR
     linkStyle 3,7,8,9,10,11,12,13,14,15,16,17,18 stroke:red,stroke-width:3;
 ```
 
-!!! warning "Integer weights by default"
-    If all flow values are integers, the weights are integers, otherwise real numbers (`weight_type="auto"`, see [Weight type](weight-type.md)). Up to version 0.4.1 the default was `weight_type=int` also for fractional flow values, which have no decomposition into integer weights.
+!!! note "Integer weights by default"
+    If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights.
 
 ## 2. Solving the problem
 
