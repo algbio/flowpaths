@@ -86,6 +86,7 @@ theme:
     - navigation.tabs.sticky
     - navigation.expand
     - navigation.path
+    - toc.integrate
     - search.highlight
   logo: flowpaths-logo.svg  
   favicon: flowpaths-logo.svg
@@ -99,6 +100,7 @@ extra_javascript:
 
 extra_css:
   - https://unpkg.com/katex@0/dist/katex.min.css
+  - stylesheets/extra.css
 
 markdown_extensions:
   - pymdownx.highlight:
