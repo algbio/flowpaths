@@ -77,8 +77,6 @@ if kifd_model.is_solved():
 
 If there is no flow inside the intervals, `solve()` returns `False`, and `get_model_status()` returns `"kInfeasible"`.
 
-After solving, `solve_statistics["kifd_method"]` tells which method found the solution: the (M)ILP (`"kInexactFlowDecomp"`), or one of the faster methods below.
-
 ## 3. Optimizations
 
 The optimizations of [k-Flow Decomposition](k-flow-decomposition.md) are also used here, adapted to intervals. For example, every edge with a positive lower bound is in every solution, so it can be used for the safety optimizations. In addition, the model:

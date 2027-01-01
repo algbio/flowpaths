@@ -46,13 +46,6 @@ if mifd_model.is_solved():
 
 The class solves [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md) for increasing values of $k$, starting from a lower bound, and returns the first solution. If there is no flow inside the intervals, `solve()` returns `False`. See [Solver options and optimizations](solver-options-optimizations.md#22c-inexact-flow-decomposition-on-dags) for the optimizations that it uses.
 
-After solving, `solve_statistics` contains:
-
-- `"mifd_method"`: the method that found the solution (`None` if not solved).
-- `"mifd_k"`: the number of paths.
-- `"mifd_lowerbound_k"` and `"mifd_upperbound_k"`: bounds on the minimum number of paths.
-- `"mifd_solve_time"`: the running time, in seconds.
-
 ## 3. References
 
 1. Williams, Lucia, Gillian Reynolds, and Brendan Mumey. [**RNA Transcript Assembly Using Inexact Flows**](https://doi.org/10.1109/BIBM47256.2019.8983180). 2019 IEEE International Conference on Bioinformatics and Biomedicine (BIBM).

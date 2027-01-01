@@ -107,18 +107,8 @@ if mfd_model.is_solved():
     # 'weights': [7, 4, 2]} 
 ```
 
-!!! info "How it is solved"
-    `MinFlowDecomp` solves the [k-Flow Decomposition](k-flow-decomposition.md) problem for increasing values of $k$, and returns the first solution found. The search starts from a lower bound: the maximum of the width of the graph and $\lceil \log_2 D \rceil$, where $D$ is the number of distinct flow values (Vatinlen et al., 2008). If a greedy decomposition has as many paths as the lower bound, it is returned immediately. See [Solver options and optimizations](solver-options-optimizations.md) for the other optimizations.
-
-!!! info "Statistics"
-    After solving, `solve_statistics` contains:
-
-    - `"mfd_k"`: the number of paths.
-    - `"mfd_lowerbound_k"` and `"mfd_upperbound_k"`: bounds on the minimum number of paths. They are also useful if the time limit was reached.
-    - `"mfd_method"`: the method that found the solution, such as `"kFlowDecomp"` (`None` if not solved).
-    - `"mfd_model"`: the class name of the model with the solution, which is in the attribute `fd_model`. It is not always a `kFlowDecomp` model, so use `get_solution()` to get the paths and weights.
-    - `"optimizations_applied"`: the optimizations that were used.
-    - `"mfd_solve_time"`: the running time, in seconds.
+!!! note
+    `MinFlowDecomp` solves [k-Flow Decomposition](k-flow-decomposition.md) for increasing values of $k$, and returns the first solution found. See [Solver options and optimizations](solver-options-optimizations.md#23-flow-decomposition) for details.
 
 ## 3. References
 
@@ -130,9 +120,7 @@ There are several works on this problem, for example.
 
 3. Kloster, Kyle, et al. [**A practical fpt algorithm for flow decomposition and transcript assembly**](https://epubs.siam.org/doi/pdf/10.1137/1.9781611975055.7) 2018 Proceedings of the Twentieth Workshop on Algorithm Engineering and Experiments (ALENEX). Society for Industrial and Applied Mathematics, 2018.
 
-4. Shao, Mingfu, and Carl Kingsford. **Accurate assembly of transcripts through phase-preserving graph decomposition** (Scallop). Nature Biotechnology 35 (2017): 1167-1169.
-
-5. See also flowpaths [References](references.md), and the other papers cited by these works.
+4. See also flowpaths [References](references.md), and the other papers cited by these works.
 
 ::: flowpaths.MinFlowDecomp
     options:

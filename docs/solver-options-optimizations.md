@@ -148,7 +148,14 @@ For models on **graphs with cycles**:
 
 ### 2.3 Flow decomposition
 
-These options are for `kFlowDecomp` and `MinFlowDecomp`. The latter solves `kFlowDecomp` for increasing values of *k*, starting from a lower bound, and stops at the first value with a solution.
+These options are for `kFlowDecomp` and `MinFlowDecomp`. 
+
+`MinFlowDecomp` solves `kFlowDecomp` for increasing values of *k*, and stops at the first value with a solution. It starts from a lower bound on the number of paths, namely the maximum of:
+
+- the width of the graph, which is the minimum number of paths covering all edges;
+- log<sub>2</sub> *D*, rounded up, where *D* is the number of distinct flow values. Indeed, the sums of *k* weights have at most 2<sup>*k*</sup> distinct values.
+
+Both bounds are from [Vatinlen et al., 2008](references.md). If the greedy decomposition has as many paths as the lower bound, it is optimal, and no (M)ILP is solved.
 
 | Key | Default | What it does |
 |---|---|---|
@@ -157,6 +164,13 @@ These options are for `kFlowDecomp` and `MinFlowDecomp`. The latter solves `kFlo
 | `"optimize_with_weight_order_rules"` | `None` | Orders the paths by their weights, to remove symmetric solutions. Used with integer weights. |
 | `"weight_order_rules"` | `None` (all) | The list of rules to use: `"anchor_heaviest"`, `"free_sorted"`, `"anchor_lowerbound"`, `"positive_weights"`. |
 | `"optimize_with_component_split"` | `True` | Solves every connected component on its own. |
+
+After solving, `solve_statistics` of `MinFlowDecomp` contains:
+
+- `"mfd_k"`: the number of paths.
+- `"mfd_lowerbound_k"` and `"mfd_upperbound_k"`: the best known bounds on the minimum number of paths, also if the time limit was reached.
+- `"mfd_method"`: how the solution was found, for example `"kFlowDecomp"`.
+- `"mfd_solve_time"`: the running time, in seconds.
 
 !!! warning "Your own constraints"
     If you add constraints that treat the paths differently, such as "path 1 does not contain edge *e*", set `"optimize_with_weight_order_rules": False`.

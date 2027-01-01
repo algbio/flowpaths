@@ -279,11 +279,6 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
         - `optimization_options : dict`, optional
             
             Dictionary with the optimization options. Default is an empty dict. See [optimization options documentation](solver-options-optimizations.md).
-            This class also supports the optimization `"optimize_with_greedy": True` (this is the default value). This
-            will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,
-            then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,
-            meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in `elements_to_ignore`). This is a correct lowerbound 
-            because the paths of positive weight of any flow decomposition must cover all these edges.
 
         - `solver_options : dict`, optional
             
@@ -427,10 +422,9 @@ class MinFlowDecomp(pathmodel.AbstractPathModelDAG): # Note that we inherit from
 
         Note:
             This overloads the `solve()` method from `AbstractPathModelDAG` class.
-
-        Whatever method answered, `solve_statistics` has the keys of `MFD_STATISTICS_KEYS` (see
-        `_fill_mfd_statistics()`), and `fd_model` is the model whose solution was accepted.
         """
+        # Whatever method answered, `solve_statistics` has the keys of `MFD_STATISTICS_KEYS` (see
+        # `_fill_mfd_statistics()`), and `fd_model` is the model whose solution was accepted.
         self.solve_time_start = time.perf_counter()
         self._answer_method = None
         self._proven_lowerbound_k = None
