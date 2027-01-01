@@ -23,7 +23,7 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
         """
         This class finds, if possible, `k` walks covering the edges of a directed graph, possibly with cycles -- and generalizations of this problem, see the parameters below.
 
-        Moreover, among all such walk covers, it finds minimizing the sum of the lengths of the walks (in terms of total number of edges).
+        Moreover, among all such walk covers, it finds one minimizing the sum of the lengths of the walks (in terms of number of edges).
 
         Parameters
         ----------
@@ -33,7 +33,7 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `k: int`
             
-            The number of walks to decompose in.
+            The number of walks of the cover.
 
         - `cover_type : str`, optional
 
@@ -52,13 +52,13 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
 
             Coverage fraction of the subset constraints that must be covered by some solution walk.
 
-            Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
-            the constraint need to be covered by some solution walk).
+            Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `cover_type` is `"node"`) of
+            the constraint need to be covered by some solution walk.
             See [subset constraints documentation](subset-constraints.md)
         
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. 
+            List of edges (or nodes, if `cover_type` is `"node"`) that do not have to be covered by the solution walks.
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
         
         - `additional_starts: list`, optional
@@ -115,8 +115,8 @@ class kPathCoverCycles(walkmodel.AbstractWalkModelDiGraph):
             additional_starts_internal = additional_starts
             additional_ends_internal = additional_ends
         else:
-            utils.logger.error(f"flow_attr_origin must be either 'node' or 'edge', not {self.cover_type}")
-            raise ValueError(f"flow_attr_origin must be either 'node' or 'edge', not {self.cover_type}")
+            utils.logger.error(f"cover_type must be either 'node' or 'edge', not {self.cover_type}")
+            raise ValueError(f"cover_type must be either 'node' or 'edge', not {self.cover_type}")
 
         self.G = stdigraph.stDiGraph(self.G_internal, additional_starts=additional_starts_internal, additional_ends=additional_ends_internal)
         self.subset_constraints = subset_constraints_internal

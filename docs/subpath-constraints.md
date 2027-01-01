@@ -6,9 +6,9 @@
 
 ## 1. Definition
 
-To any of the models on directed acyclic graphs that are based on (or inherit from) the [AbstractPathModelDAG](abstract-path-model.md) class you can add *subpath constraints*. This means the following. Say that you have prior knowledge of some (shorter) paths that *must* appear in at least one solution path of you model. These *constrain* the space of possible solution paths.
+To any of the models on directed acyclic graphs that are based on (or inherit from) the [AbstractPathModelDAG](abstract-path-model.md) class you can add *subpath constraints*. This means the following. Say that you have prior knowledge of some (shorter) paths that *must* appear in at least one solution path of your model. These *constrain* the space of possible solution paths.
 
-Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition.md) problem, and let's take the example graph from there. Let's assume that you want the subpath `[a,c,t]` (which we draw in brown) to appear in at last one solution path. 
+Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition.md) problem, and let's take the example graph from there. Let's assume that you want the subpath `[a,c,t]` (which we draw in brown) to appear in at least one solution path. 
 
 ``` mermaid
 flowchart LR
@@ -89,7 +89,7 @@ flowchart LR
 ## 2. Example: Adding subpath constraints to Minimum Flow Decomposition
 
 !!! tip "Note 1"
-    Any existing decomposition model based on [AbstractPathModelDAG](abstract-path-model.md) supports subpath constraints.
+    Any existing decomposition model based on [AbstractPathModelDAG](abstract-path-model.md) supports subpath constraints. In the [Minimum Discordant Nodes](k-min-discordant-nodes.md) models, the constraints are sequences of nodes, and the parameter is `subsequence_constraints`.
 
 !!! tip "Note 2" 
     The models support adding non-contiguous subpath constraints. In mathematical terms, they can be sequences of edges that don't necessarily share endpoints. Then, at least one solution path is required to contain this sequence of edges. Since the graph is a DAG, then the edges also appear in the order they are in the sequence.
@@ -123,7 +123,12 @@ mfd_model = fp.MinFlowDecomp(
 mfd_model.solve() # We solve it
 if mfd_model.is_solved():
     print(mfd_model.get_solution())
-    # {'paths': [['s', 'a', 'b', 'c', 't'], ['s', 'a', 'c', 't'], ['s', 'b', 'c', 't'], ['s', 'b', 'c', 'd', 't']], 'weights': [2, 4, 1, 6]}
+    # {'paths': [
+    #   ['s', 'a', 'c', 't'], 
+    #   ['s', 'b', 'c', 't'], 
+    #   ['s', 'a', 'b', 'c', 't'], 
+    #   ['s', 'b', 'c', 'd', 't']], 
+    # 'weights': [4, 1, 2, 6]}
 ```
 
 !!! warning "Constraints and integer weights"
@@ -133,19 +138,19 @@ if mfd_model.is_solved():
 
 ### 3.1 Edge coverage fraction
 
-Suppose that you have have a subpath constraint, but you're not sure the subpath must appear entirely in a solution path. In this case, you can require that a give fraction of its edges appear in a solution path. For example, say you have the constraint `['s','a','c','t']`. Then, if you require that 50% of its edges appear in a solution path, the red path in the first flow decomposition on top (with 3 paths) contains `['s','a','c']`, thus 66% of its edges appea in the red path, and thus the decomposition satisfies this constraint. You can set this percentage via the parameter `subpath_constraints_coverage` $\in [0,1]$.
+Suppose that you have a subpath constraint, but you're not sure the subpath must appear entirely in a solution path. In this case, you can require that a given fraction of its edges appear in a solution path. For example, say you have the constraint `['s','a','c','t']`. Then, if you require that 50% of its edges appear in a solution path, the red path in the first flow decomposition on top (with 3 paths) contains `['s','a','c']`, thus 66% of its edges appear in the red path, and thus the decomposition satisfies this constraint. You can set this percentage via the parameter `subpath_constraints_coverage` $\in (0,1]$.
 
 ``` python
 mfd_model = fp.MinFlowDecomp(
         graph, 
         flow_attr="flow", 
         subpath_constraints=[[("s", "a"),("a", "c"),("c","t")]], 
-        subpath_constraints_coverage=0.75)
+        subpath_constraints_coverage=0.5)
 ```
 
 ### 3.2 Edge length coverage fraction
 
-If for every edge you also have an associated length, then you can specify the coverage constraint as a fraction of the total edge length of the contraint.
+If for every edge you also have an associated length, then you can specify the coverage constraint as a fraction of the total edge length of the constraint.
 
 For example, suppose we have a graph, where the attribute `length` stores the edge lengths.
 
@@ -161,7 +166,7 @@ graph2.add_edge("c", "t", flow=7, length=15) #
 graph2.add_edge("d", "t", flow=6, length=1)
 ```
 
-When initializing the solver, we pass `length_attr="length"` so that the solver knows from which edge attribute to get the lengths, and set the parameter `subpath_constraints_coverage_length` to say 0.6. The constraint has total length 1+20+15 = 36, and the length coverage fraction requires that 0.6 * 36 = 6 of the subpath length be covered by some solution path. This means that covering the edge `("s", "a")` alone is not enough to satisfy the constraint, as it could cover only length 1.
+When initializing the solver, we pass `length_attr="length"` so that the solver knows from which edge attribute to get the lengths, and set the parameter `subpath_constraints_coverage_length` to say 0.6. The constraint has total length 1+20+15 = 36, and the length coverage fraction requires that 0.6 * 36 = 21.6 of the subpath length be covered by some solution path. This means that covering the edge `("s", "a")` alone is not enough to satisfy the constraint, as it could cover only length 1.
 
 ``` python
 mfd_model = fp.MinFlowDecomp(

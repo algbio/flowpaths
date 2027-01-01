@@ -30,8 +30,8 @@ import networkx as nx
 
 G = nx.DiGraph()
 G.add_node("s", flow=5)
-G.add_node("a", flow=5)
-G.add_node("b", flow=5)
+G.add_node("a", flow=10)
+G.add_node("b", flow=10)
 G.add_node("t", flow=5)
 G.add_edge("s", "a")
 G.add_edge("a", "b")
@@ -48,11 +48,11 @@ model = fp.MinPathsMinDiscordantNodesCycles(
 model.solve()
 
 if model.is_solved():
-    sol = model.get_solution(remove_empty_paths=True)
-    print(model.model.k)  # selected k
-    print(sol["walks"])
-    print(sol["weights"])
-    print(sol["discordant_nodes"])
+    sol = model.get_solution()
+    print(model.model.k)            # 1, the selected k
+    print(sol["walks"])             # [['s', 'a', 'b', 'a', 'b', 't']]
+    print(sol["weights"])           # [5]
+    print(sol["discordant_nodes"])  # {'s': 0, 'a': 0, 'b': 0, 't': 0}
 ```
 
 Example search flow:

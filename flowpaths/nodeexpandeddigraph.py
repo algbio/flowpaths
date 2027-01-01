@@ -23,7 +23,7 @@ class NodeExpandedDiGraph(nx.DiGraph):
         !!! info "Using this class"
 
             - Create a `NodeExpandedDiGraph` object by passing a directed graph `G` and the attribute name `node_flow_attr` from where to get the flow values / weights on the nodes.
-            - Pass the edges from the `edges_to_ignore` attribute of this class to the decomposition models, in order to ignore all original edges of the graph,
+            - Pass the edges from the `edges_to_ignore` attribute of this class to the decomposition models (as `elements_to_ignore`), in order to ignore all original edges of the graph,
               and thus consider in the constraints only the new edges added in the expanded graph (which have flow values).
             - Solve the decomposition model on the expanded graph.
             - Use the `get_condensed_paths` method to condense the solution paths (which are in the expanded graph) to paths in the original graph.
@@ -43,7 +43,7 @@ class NodeExpandedDiGraph(nx.DiGraph):
 
         - `try_filling_in_missing_flow_attr : bool`, optional
 
-            If `True`, try filling in missing flow values in the expanded graph (i.e., if some original edge does not have the attribute specified by `node_flow_attr`), 
+            If `True`, try filling in missing flow values in the expanded graph (i.e., if some original node does not have the attribute specified by `node_flow_attr`), 
             by setting them to the flow values of a flow between the sources and the sinks of the original graph, such that for every edge where `node_flow_attr` is present,
             the demand and capacity are equal to the value specified by `node_flow_attr`.
             Default is `False`.
@@ -77,14 +77,14 @@ class NodeExpandedDiGraph(nx.DiGraph):
             mfd_model = fp.MinFlowDecomp(
                 ne_graph, 
                 flow_attr="flow",
-                edges_to_ignore=ne_graph.edges_to_ignore,
+                elements_to_ignore=ne_graph.edges_to_ignore,
                 )
             mfd_model.solve()
 
             if mfd_model.is_solved():
                 # Getting the solution in the expanded graph
                 solution = mfd_model.get_solution()
-                # Condensing the paths in the expanded graph to paths in the the original graph
+                # Condensing the paths in the expanded graph to paths in the original graph
                 original_paths = ne_graph.get_condensed_paths(solution["paths"])
                 print("Original paths:", original_paths)
                 print("Weights:", solution["weights"])

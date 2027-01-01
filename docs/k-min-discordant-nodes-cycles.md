@@ -19,7 +19,7 @@ The k-Minimum Discordant Nodes problem on a directed graph, possibly with cycles
     - A tolerance value $\tau \geq 0$.
     - $k \in \mathbb{Z}_+$.
 
-- **OUTPUT**: A list of $k$ walks $W_1,\dots,W_k$ and corresponding non-negative weights $w_1,\dots,w_k$, minimizing the number of discordant nodes.
+- **OUTPUT**: A list of $k$ walks $W_1,\dots,W_k$ and corresponding non-negative weights $w_1,\dots,w_k$, such that every edge and every node is in at least one walk, minimizing the number of discordant nodes.
 
 For each node $v$, let $W_i(v)$ denote the number of occurrences of $v$ in walk $W_i$.
 The explained flow at node $v$ is
@@ -32,19 +32,24 @@ $$
 $$
 The objective is to minimize the number of discordant nodes.
 
-For example, a cyclic input graph can be:
+!!! success "Note"
+    - Every edge and every node must be in at least one of the walks. Thus, $k$ must be at least the edge width of the graph, meaning the minimum number of walks to cover all the edges. Some of the walks can have weight 0.
+
+For example, the nodes of the graph below are labeled with their flow values.
 
 ``` mermaid
 flowchart LR
     s((s:5))
-    a((a:5))
-    b((b:5))
+    a((a:10))
+    b((b:10))
     t((t:5))
     s --> a
     a --> b
     b --> a
     b --> t
 ```
+
+The walk `s, a, b, a, b, t` of weight 5 goes twice through `a` and `b`. It thus explains all flow values, and no node is discordant.
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.
@@ -57,8 +62,8 @@ import networkx as nx
 
 G = nx.DiGraph()
 G.add_node("s", flow=5)
-G.add_node("a", flow=5)
-G.add_node("b", flow=5)
+G.add_node("a", flow=10)
+G.add_node("b", flow=10)
 G.add_node("t", flow=5)
 G.add_edge("s", "a")
 G.add_edge("a", "b")
@@ -68,16 +73,16 @@ G.add_edge("b", "t")
 model = fp.kMinDiscordantNodesCycles(
     G=G,
     flow_attr="flow",
-    k=2,
+    k=1,
     discordance_tolerance=0.1,
 )
 model.solve()
 
 if model.is_solved():
-    sol = model.get_solution(remove_empty_walks=True)
-    print(sol["walks"])
-    print(sol["weights"])
-    print(sol["discordant_nodes"])
+    sol = model.get_solution()
+    print(sol["walks"])             # [['s', 'a', 'b', 'a', 'b', 't']]
+    print(sol["weights"])           # [5]
+    print(sol["discordant_nodes"])  # {'s': 0, 'a': 0, 'b': 0, 't': 0}
 ```
 
 ## 3. References

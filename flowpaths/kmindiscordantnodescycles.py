@@ -53,6 +53,10 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             The input directed graph, as [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html),
             which can have cycles.
 
+        - `flow_attr: str`
+
+            The attribute name from where to get the flow values on the nodes. Nodes without this attribute are not counted as discordant.
+
         - `k: int`
 
             The number of walks to decompose in.
@@ -62,11 +66,15 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
             The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
             integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
+        - `discordance_tolerance: float`, optional
+
+            The relative difference allowed between the flow value of a node and the sum of the weights of the walks going through it
+            (see above). Default is `0.1`, i.e. 10%.
+
         - `subsequence_constraints: list`, optional
 
             List of subsequence constraints. Default is an empty list.
             Each constraint is a list of node names that must all be covered by some solution walk.
-            Internally, each node is mapped to its expanded edge ``(node.0, node.1)`` via ``NodeExpandedDiGraph``.
 
         - `subsequence_constraints_min_weight: float`, optional
 
@@ -424,7 +432,8 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def get_solution(self, remove_empty_walks=True):
         """
-        Retrieves the solution for the discordance minimization problem.
+        Retrieves the solution, as a dictionary containing the solution walks (key `"walks"`) and their corresponding weights (key `"weights"`),
+        and the discordant nodes (key `"discordant_nodes"`), as a dictionary with value 1 for the discordant nodes, and 0 for the other nodes.
         """
 
         if self._solution is not None:
@@ -466,7 +475,8 @@ class kMinDiscordantNodesCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def is_valid_solution(self, tolerance=0.001):
         """
-        Checks if the solution is valid by comparing walk-induced values and discordance labels.
+        Checks if the solution is valid, i.e. if the discordant nodes are exactly those for which the sum of the weights of the walks going
+        through the node is outside the interval above (up to `tolerance`), and if the subsequence constraints are covered.
         """
 
         if self._solution is None:

@@ -1,5 +1,6 @@
 !!! info inline end "See also"
 
+    - [k-Least Absolute Errors in General Graphs](k-least-absolute-errors-cycles.md)
     - [An Optimization Routine for the Number k of Paths](numpathsoptimization.md)
     - [Handling graphs with flows / weights on nodes](node-expanded-digraph.md)
 
@@ -12,15 +13,15 @@ The k-Least Absolute Errors problem on a directed **acyclic** graph (*DAG*) is d
 - **INPUT**: 
 
     - A directed graph $G = (V,E)$, and a *weight function* on $G$, namely weights $f(u,v)$ for every edge $(u,v)$ of $G$. The weights are arbitrary non-negative numbers and do not need to satisfy flow conservation.
-    - $k \in \mathbb{Z}$
+    - $k \in \mathbb{Z}_+$
 
-- **OUTPUT**: A list of $k$ of source-to-sink paths, $P_1,\dots,P_k$, with a weight $w_i$ associated to each $P_i$, that minimize the objective function:
+- **OUTPUT**: A list of $k$ source-to-sink paths, $P_1,\dots,P_k$, with a weight $w_i$ associated to each $P_i$, that minimize the objective function:
 $$
 \sum_{(u,v) \in E} \left|f(u,v) - \sum_{i \in \\{1,\dots,k\\} : (u,v) \in P_i }w_i\right|.
 $$
 
 !!! success "Note"
-    - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
+    - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
     - You can pass `k=None` to automatically set `k` to the graph width. If `subpath_constraints` are provided, width is computed under those constraints.
 

@@ -1,8 +1,13 @@
-Flowpaths implements various helper functions on graphs. They can be access with the prefix `flowpaths.utils.`
+# Various utils
+
+Flowpaths implements various helper functions on graphs. They can be accessed with the prefix `flowpaths.utils.`
 
 ## Graph visualization and drawing
 
-You can create drawing as this one
+!!! note "Graphviz"
+    These drawings need the program [Graphviz](https://graphviz.org/download/), which is not installed by `pip`.
+
+You can create drawings such as this one
 
 ![An example of the graph drawing](example_drawing.png)
 

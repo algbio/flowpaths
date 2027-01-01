@@ -23,8 +23,6 @@ k_0 = \max\left(\text{min\_num\_paths},\ \text{lowerbound}(k)\right)
 $$
 and increases $k$ until one of the stopping conditions in `NumPathsOptimization` is met.
 
-Before solving, the subsequence constraints are simplified without changing the solutions, see [Solver options and optimizations](solver-options-optimizations.md#25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags).
-
 !!! note "Integer weights by default"
     The flow values are rounded to integers by default, and then the weights are also integers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.
 
@@ -35,11 +33,16 @@ import flowpaths as fp
 import networkx as nx
 
 G = nx.DiGraph()
-G.add_node("s", flow=5)
-G.add_node("a", flow=10)
-G.add_node("t", flow=5)
+G.add_node("s", flow=8)
+G.add_node("a", flow=5)
+G.add_node("b", flow=3)
+G.add_node("c", flow=12)
+G.add_node("t", flow=8)
 G.add_edge("s", "a")
-G.add_edge("a", "t")
+G.add_edge("s", "b")
+G.add_edge("a", "c")
+G.add_edge("b", "c")
+G.add_edge("c", "t")
 
 model = fp.MinPathsMinDiscordantNodes(
     G=G,
@@ -51,11 +54,11 @@ model = fp.MinPathsMinDiscordantNodes(
 model.solve()
 
 if model.is_solved():
-    sol = model.get_solution(remove_empty_paths=True)
-    print(model.model.k)  # selected k
-    print(sol["paths"])
-    print(sol["weights"])
-    print(sol["discordant_nodes"])
+    sol = model.get_solution()
+    print(model.model.k)            # 2, the selected k
+    print(sol["paths"])             # [['s', 'a', 'c', 't'], ['s', 'b', 'c', 't']]
+    print(sol["weights"])           # [5, 3]
+    print(sol["discordant_nodes"])  # {'s': 0, 'a': 0, 'b': 0, 'c': 1, 't': 0}
 ```
 
 Example search flow:

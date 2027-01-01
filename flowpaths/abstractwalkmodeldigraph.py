@@ -280,7 +280,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             
             A list of lists, where each list is a *set* of edges (not necessarily contiguous). Defaults to an empty list.
 
-            Each set of edges must appear in at least one solution path; if you also pass `subset_constraints_coverage`, 
+            Each set of edges must appear in at least one solution walk; if you also pass `subset_constraints_coverage`, 
             then each set of edges must appear in at least `subset_constraints_coverage` fraction of some solution walk, see below.
 
         - `subset_constraints_coverage: float`, optional
@@ -300,7 +300,6 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
             
             Dictionary of optimization options. Defaults to `None`, in which case the default values are used. See the [available optimizations](solver-options-optimizations.md). 
             If you pass any safety optimizations, you must also pass the dict entry `"trusted_edges_for_safety"` (see below). 
-            If a child class has already solved the problem and has the solution paths, it can pass them via the dict entry `"external_solution_paths"` to skip the solver creation and encoding of paths (see below).
             
             - `"trusted_edges_for_safety": set`
         
@@ -325,8 +324,10 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         Raises
         ----------
 
-        - ValueError: If `trusted_edges_for_safety` is not provided when optimizing with `optimize_with_safe_sequences`.
+        - ValueError: If the graph has no edges, or if `k` is not positive.
         - ValueError: If `max_edge_repetition_dict` is provided but is missing any edge in `G`.
+        - ValueError: If the subset constraints are not lists of edges of the graph.
+        - ValueError: If `subset_constraints_coverage` is not in the interval (0, 1], or if `subset_constraints_min_weight` is negative.
         """
 
         self.G = G
@@ -1086,13 +1087,10 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
         ----------
         - True if the model is solved successfully, False otherwise.
 
-        The method first checks if an external solution is already provided. If so, it sets the
-        solved attribute to True and returns True.
-
-        If not, it optimizes the model using the solver, and records the solve time and solver status
-        in the solve_statistics dictionary. If the solver status indicates an optimal solution
-        (either 'kOptimal' (highs) or status code 2 (gurobi)), it sets the solved attribute to True and returns True.
-        Otherwise, it sets the solved attribute to False and returns False.
+        The method optimizes the model using the solver, and records the solve time and solver status
+        in the `solve_statistics` dictionary. If the solver status indicates an optimal solution
+        (`"kOptimal"`), it sets the solved attribute to `True` and returns `True`.
+        Otherwise, it sets the solved attribute to `False` and returns `False`.
         """
         utils.logger.info(f"{__name__}: solving...")
 
@@ -1193,15 +1191,15 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
     @abstractmethod
     def get_solution(self):
         """
-        Implement this class in the child class to return the full solution of the model.
-        The solution paths are obtained with the get_solution_paths method.
+        Implement this method in the child class to return the full solution of the model.
+        The solution walks are obtained with the `get_solution_walks` method.
         """
         pass
 
     @abstractmethod
     def get_lowerbound_k(self):
         """
-        Implement this class in the child class to return a lower bound on the number of solution paths to the model.
+        Implement this method in the child class to return a lower bound on the number of solution walks of the model.
         If you have no lower bound, you should implement this method to return 1.
         """
         pass
@@ -1333,7 +1331,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
     @abstractmethod
     def is_valid_solution(self) -> bool:
         """
-        Implement this class in the child class to perform a basic check whether the solution is valid.
+        Implement this method in the child class to perform a basic check whether the solution is valid.
         
         If you cannot perform such a check, provide an implementation that always returns True.
         """
@@ -1342,7 +1340,7 @@ class AbstractWalkModelDiGraph(weightproducts.WeightProductMixin, productflowcon
     @abstractmethod
     def get_objective_value(self):
         """
-        Implement this class in the child class to return the objective value of the model. This is needed to be able to
+        Implement this method in the child class to return the objective value of the model. This is needed to be able to
         compute the safe paths (i.e. those appearing any optimum solution) for any child class.
 
         A basic objective value is `k` (when we're trying to minimize the number of paths). If your model has a different

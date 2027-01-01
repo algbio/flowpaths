@@ -32,11 +32,11 @@ class MinErrorFlow():
             additional_ends: list = [],
             solver_options: dict = {},
             ):
-        """
-        This class implements a method to optimally correct the weights of a directed acyclic graph, so that:
+        r"""
+        This class implements a method to optimally correct the weights of a directed graph, so that:
 
-        - The resulting weights become a flow, i.e. they become a non-negative flow, namely they satisfy the flow conservation constraints.
-        - The resulting weights are as close as possible to the original weights, i.e. the sum of the absolute difference between an edge weight and the corrected flow value of the edge, for all edges, is minimized.
+        - The resulting weights are a non-negative flow, i.e. they satisfy the flow conservation constraints.
+        - The resulting weights are as close as possible to the original weights, i.e. the sum of the absolute differences between the weight of an edge and its corrected flow value, over all edges, is minimized.
 
         Parameters
         ----------
@@ -81,18 +81,17 @@ class MinErrorFlow():
 
         - `elements_to_ignore : list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) whose error is not counted in the objective.
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
             
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor (in [0,1]) of every edge, which scale the allowed difference between edge/node weight and path weights.
-            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. The factors are used to scale the 
-            difference between the flow value of the edge/node and the sum of the weights of the paths going through the edge/node. See [ignoring edges documentation](ignoring-edges.md)
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor (in [0,1]) of every edge/node, which multiplies its error in the objective.
+            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
 
         - `additional_starts: list`, optional
 
-            A list of nodes to be added as additional sources. **This applies only to acyclic graphs.** Flow is allowed to start start at these nodes, meaning that their out going flow can be greater than their incoming flow. Default is `[]`. See also [additional start/end nodes documentation](additional-start-end-nodes.md).
+            A list of nodes to be added as additional sources. **This applies only to acyclic graphs.** Flow is allowed to start at these nodes, meaning that their outgoing flow can be greater than their incoming flow. Default is `[]`. See also [additional start/end nodes documentation](additional-start-end-nodes.md).
 
         - `additional_ends: list`, optional
 
@@ -491,7 +490,7 @@ class MinErrorFlow():
             )
 
     def get_solution(self):
-        """
+        r"""
         Returns the solution to the problem, if the model was solved, as a dictionary containing the following keys:
 
         - `graph`: the corrected graph, as a networkx DiGraph.

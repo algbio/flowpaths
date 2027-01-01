@@ -124,7 +124,7 @@ class stDAG(AbstractSourceSinkGraph):
         - `on_failure`: what to do with subpath constraints when MinPathCover does not find the constrained width (e.g.
             time limit reached): `"raise"` (default) raises a `ValueError`; `"lower_bound"` returns a lower bound on it,
             the larger of the width without the constraints and the last k tried by MinPathCover (every smaller k was
-            proven infeasible), with a warning. Use `"lower_bound"` only where a lower bound is enough (E57).
+            proven infeasible), with a warning. Use `"lower_bound"` only where a lower bound is enough.
 
         Returns
         ----------

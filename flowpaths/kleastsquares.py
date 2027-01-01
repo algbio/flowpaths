@@ -131,9 +131,8 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         - `weight_type : type | str`, optional
 
-            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
-            all input values are integers: integer weights are slower here, and can increase the minimum error. See
-            [weight type](weight-type.md).
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
          - `subpath_constraints: list`, optional
 
@@ -146,14 +145,14 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
             Coverage fraction of the subpath constraints that must be covered by some solution paths.
 
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
-            the constraint need to be covered by some solution path).
+            the constraint need to be covered by some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_coverage_length: float`, optional
 
             Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`,
             and the coverage constraint is expressed in terms of the subpath constraint length.
-            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
+            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) that needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_min_weight: float`, optional
@@ -170,12 +169,12 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths.
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted paths.
             Default is an empty list. Ignored edges/nodes contribute no term to the objective. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
 
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor $c_e$ (in [0,1]) of every edge,
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor $c_e$ (in [0,1]) of every edge,
             which multiplies the squared error of the edge/node in the objective.
             Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
 
@@ -1157,11 +1156,9 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
           `(true_objective_value - OPT) / true_objective_value` of the returned solution, where `OPT` is the optimal least-squares objective value.
         - `"incumbent_true_objective_value"`: if the solver stopped at the time limit with a feasible incumbent,
           the least-squares objective value of this incumbent, computed exactly from its paths and weights.
-
-        If the given-weights safety is deferred (`given_weights_safety_deferral_time`, default 2 s), the model is first
-        solved without it, and rebuilt with it only if this first solve does not finish (see
-        [Solver options and optimizations](solver-options-optimizations.md), Section 2.4).
         """
+        # If the given-weights safety is deferred (given_weights_safety_deferral_time, default 2 s), the model is first solved
+        # without it, and rebuilt with it only if this first solve does not finish
         # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
         if getattr(self, "_smallk_loss_infeasible", False):
             return False
@@ -1337,7 +1334,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -1345,7 +1342,7 @@ class kLeastSquares(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesMixin, 
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
+        - `solve()` must be called before this method.
         - The solution is considered valid if, for every non-ignored edge, the flow value of the edge minus the flow from paths
             equals (up to `tolerance * num_paths_on_edges[(u, v)]`) the residual value in the solver, and
             if the exact objective value of the solution equals the solver objective value (for the exact model), or

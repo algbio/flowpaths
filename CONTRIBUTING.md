@@ -20,7 +20,7 @@ Recommended local setup (macOS / Linux / WSL):
 
 ```bash
 # 1) Fork the repo on GitHub, then clone your fork
-git clone https://github.com/algbio/flowpaths.git
+git clone https://github.com/<your-username>/flowpaths.git
 cd flowpaths
 
 # 2) Create and activate a virtual environment
@@ -34,9 +34,9 @@ pip install -e ".[dev]"
 # If you only want runtime deps, you can instead do:
 # pip install -e .
 
-# 5) (Optional) Install Gurobi solver support
+# 4) (Optional) Install Gurobi solver support
 # Only needed if you want to run examples/tests with solver_options selecting "gurobi".
-# (Default HiGHS support already works via highspy installed in step 3.)
+# (The default solvers, CP-SAT and HiGHS, were already installed in step 3.)
 pip install gurobipy
 # Obtain a (free for academic) license: https://www.gurobi.com/downloads/
 # After placing your license file (e.g. ~/gurobi.lic) set this if not auto-detected:
@@ -111,7 +111,7 @@ python examples/min_flow_decomp_cycles.py
 python examples/least_abs_errors.py
 ```
 
-If an example requires an external solver (e.g., Gurobi), it will mention it via `solver_options`. By default, the package uses the HiGHS solver (via `highspy`), which is installed when installing flowpaths.
+If an example requires an external solver (e.g., Gurobi), it will mention it via `solver_options`. By default, the package uses the solvers CP-SAT and HiGHS, which are installed together with flowpaths.
 
 ## Coding guidelines
 
@@ -133,10 +133,9 @@ pip install \
   mkdocs \
   mkdocs-material \
   mkdocs-material-extensions \
-  mkdocs-macros-plugin \
   mkdocstrings-python \
   mkdocs-autorefs \
-  pymdown-extensions \
+  "pymdown-extensions<12.2" \
   mkdocs-get-deps \
   black
 ```
@@ -162,9 +161,7 @@ mkdocs build
   ::: flowpaths.MinFlowDecomp
   ```
 
-MkDocs configuration references:
-- Theme and plugins: `mkdocs.yml`
-- Version macro: `docs/getversion.py` via `mkdocs-macros-plugin`
+The theme and the plugins are configured in `mkdocs.yml`.
 
 Before opening a PR that changes docs, please run `mkdocs serve` locally and check for warnings and broken links.
 

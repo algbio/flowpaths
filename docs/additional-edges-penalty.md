@@ -4,6 +4,8 @@ This page describes how `additional_edges` and `additional_edges_lambda` work in
 
 - [`kLeastAbsErrors`](k-least-absolute-errors.md) (acyclic model)
 - [`kLeastAbsErrorsCycles`](k-least-absolute-errors-cycles.md) (general directed graph model)
+- [`kLeastSquares`](k-least-squares.md) (acyclic model)
+- [`kLeastSquaresCycles`](k-least-squares-cycles.md) (general directed graph model)
 - [`kMinPathError`](k-min-path-error.md) (acyclic model)
 - [`kMinPathErrorCycles`](k-min-path-error-cycles.md) (general directed graph model)
 
@@ -23,7 +25,7 @@ The objective is the sum of:
 1. The original objective of the problem.
 2. A one-time penalty per additional edge used by at least one path/walk.
 
-For the least-absolute-errors models, the original objective is the sum of scaled edge errors.
+For the least-absolute-errors models, the original objective is the sum of scaled edge errors. For the least-squares models, it is the sum of scaled squared edge errors.
 
 For the k-minimum-path-error models, the original objective is the sum of path or walk slacks.
 

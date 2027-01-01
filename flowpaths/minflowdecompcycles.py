@@ -17,7 +17,7 @@ import copy
 
 class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
     """
-    A class to decompose a network flow if a general directed graph into a minimum number of weighted s-t walks.
+    A class to decompose a network flow of a general directed graph into a minimum number of weighted s-t walks.
     """
 
     # Default optimization parameters
@@ -83,7 +83,7 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             Coverage fraction of the subset constraints that must be covered by some solution walk. 
 
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
-            the constraint need to be covered by some solution walk).
+            the constraint need to be covered by some solution walk.
             See [subset constraints documentation](subset-constraints.md)
 
         - `subset_constraints_min_weight: float`, optional
@@ -93,16 +93,16 @@ class MinFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `elements_to_ignore : list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted walks. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `additional_starts: list`, optional
             
-            List of additional start nodes of the walks. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md).
+            List of additional start nodes of the walks. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md). **You can set this only if `flow_attr_origin` is `"node"`**.
 
         - `additional_ends: list`, optional
 
-            List of additional end nodes of the walks. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md).
+            List of additional end nodes of the walks. Default is an empty list. See [additional start/end nodes documentation](additional-start-end-nodes.md). **You can set this only if `flow_attr_origin` is `"node"`**.
 
         - `optimization_options : dict`, optional
             

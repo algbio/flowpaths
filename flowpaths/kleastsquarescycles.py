@@ -95,7 +95,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             The number of walks to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph, except those in `edges_to_ignore`).
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph, except those in `elements_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -106,9 +106,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         - `weight_type : type | str`, optional
 
-            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
-            all input values are integers: integer weights are slower here, and can increase the minimum error. See
-            [weight type](weight-type.md).
+            The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
+            integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
          - `subset_constraints: list`, optional
 
@@ -121,7 +120,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
             Coverage fraction of the subset constraints that must be covered by some solution walk.
 
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of
-            the constraint need to be covered by some solution walk).
+            the constraint need to be covered by some solution walk.
             See [subset constraints documentation](subset-constraints.md)
 
         - `subset_constraints_min_weight: float`, optional
@@ -131,12 +130,12 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks.
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted walks.
             Default is an empty list. Ignored edges/nodes contribute no term to the objective. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
 
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor $c_e$ (in [0,1]) of every edge,
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor $c_e$ (in [0,1]) of every edge,
             which multiplies the squared error of the edge/node in the objective.
             Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
 
@@ -177,8 +176,8 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         - `trusted_edges_for_safety_percentile: float`, optional
 
-            If set to a value different than `None`, this will be used to select edges to trust for safety (i.e. they are guaranteed to appear in any optimal solution).
-            Edges whose weight (`flow_attr`) is greater than or equal to the percentile value will be trusted for safety. Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
+            If set, the edges whose weight is at least this percentile of all edge weights are trusted to appear in an optimal solution.
+            Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
 
         - `exact: bool | None`, optional
 
@@ -698,10 +697,9 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
         In addition, it stores in `solve_statistics` the same least-squares statistics as
         [kLeastSquares.solve](k-least-squares.md): `"approximate"`, `"true_objective_value"`,
         `"pwl_objective_value"`, `"pwl_relative_gap"` and `"incumbent_true_objective_value"`.
-
-        With the option `"optimize_with_loss_local_search"`, the model is solved in two parts, with a search for a good solution between them (see
-        [Solver options and optimizations](solver-options-optimizations.md), Section 2.4).
         """
+        # With the option "optimize_with_loss_local_search", the model is solved in two parts, with a search for a good solution
+        # between them
         if self._loss_local_search_deferred:
             return self._solve_loss_local_search_deferred()
         solved = super().solve()
@@ -865,7 +863,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -873,7 +871,7 @@ class kLeastSquaresCycles(objectivebound.LeastSquaresObjectiveBoundTrustedEdgesM
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
+        - `solve()` must be called before this method.
         - The solution is considered valid if, for every non-ignored edge, the flow value of the edge minus the flow from walks
             equals (up to `tolerance * num_edge_walks_on_edges[(u, v)]`) the residual value in the solver, and
             if the exact objective value of the solution equals the solver objective value (for the exact model), or

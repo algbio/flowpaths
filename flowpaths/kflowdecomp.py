@@ -89,14 +89,14 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
             Coverage fraction of the subpath constraints that must be covered by some solution paths. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution path). 
+            the constraint need to be covered by some solution path. 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_coverage_length : float`, optional
             
             Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`, 
             and the coverage constraint is expressed in terms of the subpath constraint length. 
-            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
+            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) that needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_min_weight : float`, optional
@@ -113,7 +113,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         - `elements_to_ignore : list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted paths. Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `solution_weights_superset: list`, optional
 
@@ -124,11 +124,8 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         - `optimization_options : dict`, optional
             
             Dictionary with the optimization options. Default is `None`. See [optimization options documentation](solver-options-optimizations.md).
-            This class also supports the optimization `"optimize_with_greedy": True` (this is the default value). This
-            will use a greedy algorithm to solve the problem, and if the number of paths returned by it equals a lowerbound on the solution size,
-            then we know the greedy solution is optimum, and it will use that. The lowerbound used currently is the edge-width of the graph,
-            meaning the minimum number of paths needed to cover all edges with non-zero flow (except those in `elements_to_ignore`). This is a correct lowerbound 
-            because the paths of positive weight of any flow decomposition must cover all these edges.
+            With `"optimize_with_greedy": True` (the default), the model first computes a decomposition greedily, by taking a heaviest path at
+            every step. If it has at most `k` paths, then it is returned, without using the solver.
 
         - `solver_options : dict`, optional
             
@@ -569,7 +566,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
 
         - `remove_empty_paths: bool`, optional
 
-            If `True`, removes empty paths from the solution. Default is `False`. These can happen only if passed the optimization option `"allow_empty_paths" : True`.
+            If `True`, removes empty paths from the solution. Default is `False`. There can be empty paths only if you set `solution_weights_superset`.
 
         Returns
         -------
@@ -631,7 +628,7 @@ class kFlowDecomp(pathmodel.AbstractPathModelDAG):
         -------
         - get_solution() must be called before this method.
         - The solution is considered valid if the flow from paths is equal
-            (up to `TOLERANCE * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges, 
+            (up to `tolerance` times the number of paths through the edge) to the flow value of every graph edge that is not ignored,
             and if every subpath constraint is covered by a solution path of weight at least `subpath_constraints_min_weight`.
         """
 

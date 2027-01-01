@@ -1,19 +1,15 @@
 # Ignoring edges or nodes
 
-All decomposition models (except `MinFlowDecomp`) offer the option of ignoring some edges from the constraints that the solution paths need to satisfy, or dampening their effect on the constraints or on the objective value of the model. 
+Most models offer the option of ignoring some edges from the constraints that the solution paths need to satisfy, or dampening their effect on the constraints or on the objective value of the model. 
 
-The indented use-case is when some edges, or their weights, are not fully trusted. Intuitively, we want to keep them in the graph to e.g. allow the solution paths to go through them, but we do not want them to penalize the solution.
+The intended use-case is when some edges, or their weights, are not fully trusted. Intuitively, we want to keep them in the graph to e.g. allow the solution paths to go through them, but we do not want them to penalize the solution.
 
 ## 1. Implementation
 
 This is achieved via:
 
-1. Passing a list  of edges as `elements_to_ignore`. 
-2. Passing a dict `error_scaling` that associates to some edges `(u,v)` a scaling factor `error_scaling[(u,v,)]` in the interval [0,1]. If this factor is 0, then edges are completely ignored, if it is 1 they are fully trusted. Adding an edge to `elements_to_ignore` overrides the value it could be assigned via this dictionary (i.e. it is equivalent to setting its scaling factor to 0). 
-
-!!! note "See also"
-
-    For more details, see [k-Least Absolute Values](k-least-absolute-errors.md#2-generalizations), [k-Minimum Path Error](k-min-path-error.md#2-generalizations)
+1. Passing a list of edges (or nodes, if the weights are on nodes) as `elements_to_ignore`. All models support this, except the ones for [Minimum Discordant Nodes](k-min-discordant-nodes.md) and [Sparse Least-Squares Error](sparse-least-squares.md).
+2. Passing a dict `error_scaling` that associates to some edges `(u,v)` a scaling factor `error_scaling[(u,v)]` in the interval [0,1]. If this factor is 0, then edges are completely ignored, if it is 1 they are fully trusted. Adding an edge to `elements_to_ignore` overrides the value it could be assigned via this dictionary (i.e. it is equivalent to setting its scaling factor to 0). The models that minimize an error support this: [k-Least Absolute Errors](k-least-absolute-errors.md#2-generalizations), [k-Least Squares](k-least-squares.md#2-generalizations), [k-Minimum Path Error](k-min-path-error.md#2-generalizations), and [Correcting weights](minimum-error-flow.md#3-generalizations).
 
 ## 2. Example
 
@@ -42,7 +38,7 @@ flowchart LR
     linkStyle 5 stroke:brown,stroke-width:3;
 ```
 
-Notice that we now need at least 4 paths to have a feasible solution, and indeed we get the `['s', 'a', 'd', 't']` of weight 0 and slack 1, giving a total solution slack of 1.
+Notice that we now need at least 4 paths to have a feasible solution, and indeed we get the path `['s', 'a', 'd', 't']` of weight 0 and slack 1, giving a total solution slack of 1.
 
 ``` python
 import flowpaths as fp
@@ -73,7 +69,7 @@ if mpe_model.is_solved():
     # 'slacks': [0, 0, 1, 0]}
 ```
 
-Such a high difference in weights (or any other domain knowledge) might raise some red flags, so we can set `elements_to_ignore = [('a','d')]`. Noteice that in this case 3 paths are enough to cover all the edges except `('a','d')`.
+Such a high difference in weights (or any other domain knowledge) might raise some red flags, so we can set `elements_to_ignore = [('a','d')]`. Notice that in this case 3 paths are enough to cover all the edges except `('a','d')`.
 
 ``` python
 mpe_model_2 = fp.kMinPathError(

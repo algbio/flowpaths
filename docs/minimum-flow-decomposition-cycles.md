@@ -7,7 +7,7 @@
 
 ## 1. Definition
 
-The Minimum Flow Decomposition problem on a directed graph (**possibly with cycles**) is defined as follows. For a walk $W$ and an edge $(u,v)$, we denote by $W(u,v)$ the number of times that the walk goes through the edge $(u,v)$. If $W(u,v)$ does not contain $(u,v)$ , then $W(u,v) = 0$.
+The Minimum Flow Decomposition problem on a directed graph (**possibly with cycles**) is defined as follows. For a walk $W$ and an edge $(u,v)$, we denote by $W(u,v)$ the number of times that the walk goes through the edge $(u,v)$. If $W$ does not contain $(u,v)$, then $W(u,v) = 0$.
 
 - **INPUT**: 
 
@@ -22,8 +22,8 @@ f(u,v) = \sum_{i \in \\{1,\dots,k\\}}w_i \cdot W_i(u,v), ~~\forall (u,v) \in E.
 $$
 
 !!! success "Note"
-    - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
-    - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
+    - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
+    - The graph may have more than one source or sink nodes, in which case the solution walks are just required to start in any source node, and end in any sink node.
 
 For example, the directed graph below satisfies the flow conservation property, with $S = \{s\}$ and $T = \{t\}$:
 ``` mermaid
@@ -56,7 +56,7 @@ flowchart LR
 
 A decomposition into 3 walks, in red, orange and blue, of weights 4, 3 and 2, respectively is shown below. There is no decomposition into a smaller number of $s$-$t$ walks, and thus this decomposition is also a minimum flow decomposition.
 
-Note that the orange and blue walks do not repeat nodes or edges (they are *paths*), but the red walk $s$, $b$, $c$, $d$, $e$, $f$, $g$, $e$, $f$, $g$, $e$, $c$, $h$, $t$ is a proper walks in the sense that repeats both nodes and edges.
+Note that the orange and blue walks do not repeat nodes or edges (they are *paths*), but the red walk $s$, $b$, $c$, $d$, $e$, $f$, $g$, $e$, $f$, $g$, $e$, $c$, $h$, $t$ is a proper walk, in the sense that it repeats both nodes and edges.
 ``` mermaid
 flowchart LR
     s((s))
@@ -114,7 +114,6 @@ graph.add_edge("h", "t", flow=6)
 graph.add_edge("b", "c", flow=4)
 graph.add_edge("c", "d", flow=4)
 graph.add_edge("c", "h", flow=4)
-graph.add_edge("d", "h", flow=0)
 graph.add_edge("d", "e", flow=4)
 graph.add_edge("e", "c", flow=4)
 graph.add_edge("e", "f", flow=8)
@@ -136,23 +135,23 @@ if mfd_model.is_solved():
     print(solution)
     # {'walks': [
     #   ['s', 'b', 'c', 'd', 'e', 'f', 'g', 'e', 'f', 'g', 'e', 'c', 'h', 't'], 
-    #   ['s', 'a', 't'], 
-    #   ['s', 'b', 'a', 'h', 't']]
-    # 'weights': [4, 3, 2]}
+    #   ['s', 'b', 'a', 'h', 't'], 
+    #   ['s', 'a', 't']], 
+    # 'weights': [4, 2, 3]}
 ```
 
 ## 3. References
 
-There are several works on this problem, for example.
+There are several works on this problem, for example:
 
 1. Vatinlen, Benedicte, et al. [**Simple bounds and greedy algorithms for decomposing a flow into a minimal set of paths**](https://fc.isima.fr/~mahey/ejor_2008.pdf). European Journal of Operational Research 185.3 (2008): 1390-1401.
 
 2. Fernando H. C. Dias, Lucia Williams, Brendan Mumey, Alexandru I. Tomescu [**Minimum Flow Decomposition in Graphs with Cycles using Integer Linear Programming**](https://arxiv.org/abs/2209.00042), arXiv, 2022
 
-2. Francisco Sena, Alexandru I. Tomescu
+3. Francisco Sena, Alexandru I. Tomescu
 [**Fast and Flexible Flow Decompositions in General Graphs via Dominators**](https://arxiv.org/abs/2511.19153), arXiv, 2025
 
-3. See also flowpaths [References](references.md), and the other papers cited by these works.
+4. See also flowpaths [References](references.md), and the other papers cited by these works.
 
 ::: flowpaths.minflowdecompcycles
     options:

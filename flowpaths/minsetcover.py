@@ -137,7 +137,7 @@ class MinSetCover():
 
     def get_solution(self, as_subsets: bool = False):
         """
-        Returns the solution to the minimum generating set problem, if the model was solved. 
+        Returns the solution to the minimum set cover problem, if the model was solved.
 
         Parameters
         ----------

@@ -86,7 +86,8 @@ class SolverWrapper:
         Flexible configuration. Recognised keys (all optional):
 
     - ``external_solver`` (str): ``"highs"`` (default), ``"gurobi"`` or
-        ``"cpsat"`` (integer weights only; needs OR-Tools).
+        ``"cpsat"`` (for integer variables; continuous variables need
+        ``cpsat_real_step``, see below).
     - ``threads`` (int): Thread limit for solver (default: ``4``).
     - ``time_limit`` (float): Internal solver time limit in seconds
         (default: ``inf`` = no limit).
@@ -581,7 +582,7 @@ class SolverWrapper:
         - HiGHS: the values are passed with ``Highs.setSolution`` (as a sparse, possibly partial, solution) right
           before the next ``optimize()``, so that variables and constraints can still be added after this call.
           HiGHS completes a partial start by solving the model with the given values fixed, and ignores it if it is
-          infeasible. HiGHS' RENS heuristic stays off by default (``highs_run_rens``, E63).
+          infeasible. HiGHS' RENS heuristic stays off by default (``highs_run_rens``).
         - CP-SAT: the values are search hints of the next ``optimize()``, possibly partial and infeasible. A value that
           is not an integer (up to 1e-6) is ignored.
         - The start values do not change the optimal objective value, only (possibly) the solving time.

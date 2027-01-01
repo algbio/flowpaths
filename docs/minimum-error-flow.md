@@ -1,6 +1,6 @@
 # Minimum Correction of Weights to a Flow
 
-Often, the edge weights of a graph are not a flow (i.e. do not satisfy flow conservation for non- source/sink nodes). While the models [k-Minimum Path Error](k-min-path-error.md) or [k-Least Absolute Errors](k-least-absolute-errors.md) can decompose such graphs, as a less principled approach, one can first minimally correct the graph weights to become a flow, and then optimally decompose the resulting flow using the [Minimum Flow Decomposition](minimum-flow-decomposition.md) model. 
+Often, the edge weights of a graph are not a flow (i.e. do not satisfy flow conservation for nodes that are not sources or sinks). While models such as [k-Minimum Path Error](k-min-path-error.md) or [k-Least Absolute Errors](k-least-absolute-errors.md) can decompose such graphs, as a less principled approach, one can first minimally correct the graph weights to become a flow, and then optimally decompose the resulting flow using the [Minimum Flow Decomposition](minimum-flow-decomposition.md) model. 
 
 This is faster in practice, because the Minimum Flow Decomposition solver is faster than the ones decomposing graphs without flow conservation. We are thus delegating error correction to a pre-processing step, and then avoiding the error-handling difficulty when decomposing the resulting graph.
 
@@ -20,7 +20,7 @@ $$
 $$
 
 !!! success "Note"
-    - This class support also graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
+    - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
 
 !!! note "Integer flow values by default"
     If all input values are integers, the corrected values are also integers by default, otherwise real numbers (see [Weight type](weight-type.md)). The minimum error is the same in both cases.
@@ -65,7 +65,7 @@ graph.add_edge("c", "d", flow=7)
 graph.add_edge("c", "t", flow=7)
 graph.add_edge("d", "t", flow=6)
 
-# We create a the Minimum Error Flow solver with default settings
+# We create the Minimum Error Flow solver with default settings
 correction_model = fp.MinErrorFlow(graph, flow_attr="flow")
 correction_model.solve()
 ```
@@ -142,8 +142,9 @@ This class implements a more general version, as follows:
 
 1. For acyclic graphs, the corrected flow can start/end not only in source/sink nodes, but also in given sets of start/end nodes (set parameters `additional_starts` and `additional_ends`). See also [Additional start/end nodes](additional-start-end-nodes.md).
 2. The error can count only for a given subset $E' \subseteq E$ of the edges (set parameter `elements_to_ignore` to be $E \setminus E'$). See also [ignoring edges documentation](ignoring-edges.md).
-3. The error (i.e. the above absolute of the difference) of every edge can contribute differently to the objective function, according to a scale factor $\in [0,1]$. Set these via a dictionary that you pass to `error_scaling`, which stores the scale factor $\lambda_{(u,v)} \in [0,1]$ of each edge $(u,v)$ in the dictionary. Setting $\lambda_{(u,v)} = 0$ will add the edge $(u,v)$ to `elements_to_ignore`, because the constraint for $(u,v)$ becomes always true. See also [ignoring edges documentation](ignoring-edges.md).
-4. For acyclic graphs, one can also ensure some "sparsity" in the solution, meaning the total corrected flow exiting the source node is counts also in the minimization function, with a given multiplier $\lambda$ (see ref. [2]). If $\lambda = 0$, this has no effect.
+3. The error (i.e. the above absolute of the difference) of every edge can contribute differently to the objective function, according to a scale factor $\in [0,1]$. Set these via a dictionary that you pass to `error_scaling`, which stores the scale factor $\lambda_{(u,v)} \in [0,1]$ of each edge $(u,v)$ in the dictionary. Setting $\lambda_{(u,v)} = 0$ is equivalent to adding the edge $(u,v)$ to `elements_to_ignore`. See also [ignoring edges documentation](ignoring-edges.md).
+4. For acyclic graphs, one can also ensure some "sparsity" in the solution, meaning that the total corrected flow exiting the source nodes counts also in the minimization function, with a given multiplier $\lambda$ (see ref. [2]). If $\lambda = 0$, this has no effect.
+5. With `few_flow_values_epsilon` $\varepsilon$, the corrected flow has a minimum number of distinct values, among the flows whose error is at most $1+\varepsilon$ times the minimum error.
 
 !!! info "Generalized objective function"
     Formally, the objective function generalized as in 2., 3. and 4. above is:

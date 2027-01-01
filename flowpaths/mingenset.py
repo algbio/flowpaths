@@ -27,21 +27,21 @@ class MinGenSet():
             solver_options: dict = {}
             ):
         r"""
-        This class solves the minimum generating set problem. Given a list of numbers `a` and a total value `total`, 
+        This class solves the minimum generating set problem. Given a list `numbers` and a total value `total`,
         the goal is to find the smallest list of numbers `generating_set` such that:
         
         - the sum of the elements in `generating_set` equals `total`, and
-        - every element in `a` can be expressed as the sum of some elements in `generating_set`.
+        - every element of `numbers` can be expressed as the sum of some elements in `generating_set`.
 
         This class solves a more general problem, in which we are also given `max_multiplicity`, 
-        the maximum number of times each element in `generating_set` can be used to represent elements in `a`.
+        the maximum number of times each element in `generating_set` can be used to represent the elements of `numbers`.
 
         Parameters
         ----------
 
-        - `a` : list
+        - `numbers` : list
 
-            A list of numbers.
+            The list of numbers to be generated.
 
         - `total` : int | float
 
@@ -49,13 +49,13 @@ class MinGenSet():
             
         - `weight_type` : type
 
-            The type of the numbers in `generating_set`: `int`, `float`, or `"auto"` (the default), which means `int` if `a`,
+            The type of the numbers in `generating_set`: `int`, `float`, or `"auto"` (the default), which means `int` if `numbers`,
             `total` and the numbers in `partition_constraints` are integers (also as floats, such as `5.0`), and `float`
             otherwise. An integer generating set can need more elements. See [weight type](weight-type.md).
 
         - `max_multiplicity` : int
 
-            The maximum number of times each element in the generating set can be used to represent elements in `a`. Default is 1.
+            The maximum number of times each element in the generating set can be used to represent the elements of `numbers`. Default is 1.
 
         - `lowerbound` : int
 

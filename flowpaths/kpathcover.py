@@ -40,7 +40,7 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
 
         - `k: int`
             
-            The number of paths to decompose in.
+            The number of paths of the cover.
 
         - `cover_type : str`, optional
 
@@ -59,27 +59,27 @@ class kPathCover(pathmodel.AbstractPathModelDAG):
             
             Coverage fraction of the subpath constraints that must be covered by some solution paths. 
             
-            Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution path). 
+            Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `cover_type` is `"node"`) of 
+            the constraint need to be covered by some solution path. 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_coverage_length: float`, optional
             
             Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`, 
             and the coverage constraint is expressed in terms of the subpath constraint length. 
-            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
+            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) that needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `length_attr: str`, optional
             
-            The attribute name from where to get the edge lengths (or node length, if `flow_attr_origin` is `"node"`). Defaults to `None`.
+            The attribute name from where to get the edge lengths (or node length, if `cover_type` is `"node"`). Defaults to `None`.
             
             - If set, then the subpath lengths (above) are in terms of the edge/node lengths specified in the `length_attr` field of each edge/node.
             - If set, and an edge/node has a missing edge length, then it gets length 1.
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. 
+            List of edges (or nodes, if `cover_type` is `"node"`) that do not have to be covered by the solution paths.
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `additional_starts: list`, optional

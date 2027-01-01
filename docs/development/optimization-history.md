@@ -4,6 +4,11 @@ This page is the starting point for anyone who continues the work on the speed o
 what was ported to `main`, what was left out and why, which bugs are still open, and how a change should be
 evaluated.
 
+!!! warning "The defaults on this page are those of version 0.5.0"
+    Since version 0.6.0, flowpaths chooses the solver automatically (usually CP-SAT for integer weights), and has two
+    modes. With CP-SAT and Gurobi, many of the optimizations below are on only in the mode `"extended"`. For the
+    current defaults, see [Solver options and optimizations](../solver-options-optimizations.md).
+
 ## 1. Purpose and how to read this page
 
 Most optimizations below were first developed on a research branch with an *auto mode*. The auto mode computed

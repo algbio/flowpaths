@@ -82,7 +82,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             The number of walks to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `edges_to_ignore`).
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `elements_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -107,7 +107,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
             Coverage fraction of the subset constraints that must be covered by some solution walk. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution walk). 
+            the constraint need to be covered by some solution walk. 
             See [subset constraints documentation](subset-constraints.md)
         
         - `subset_constraints_min_weight: float`, optional
@@ -117,14 +117,14 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted walks. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
 
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor (in [0,1]) of every edge, which scale the allowed difference between edge/node weight and walk weights.
-            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. The factors are used to scale the 
-            difference between the flow value of the edge/node and the sum of the weights of the walks going through the edge/node. See [ignoring edges documentation](ignoring-edges.md)
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor (in [0,1]) of every edge/node, which multiplies
+            the difference between the flow value of the edge/node and the sum of the weights of the walks going through it.
+            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
         
         - `additional_starts: list`, optional
             
@@ -163,8 +163,8 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         - `trusted_edges_for_safety_percentile: float`, optional
 
-            If set to a value different than `None`, this will be used to select edges to trust for safety (i.e. they are guaranteed to appear in any optimal solution). 
-            Edges whose weight (`flow_attr`) is greater than or equal to the percentile value will be trusted for safety. Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
+            If set, the edges whose weight is at least this percentile of all edge weights are trusted to appear in an optimal solution.
+            Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
 
         - `objective_upper_bound: float`, optional
 
@@ -431,9 +431,9 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
     def solve(self) -> bool:
         """
-        Solves the model (see [AbstractWalkModelDiGraph.solve](abstract-walk-model.md)); with the option `"optimize_with_loss_local_search"`, in two parts, with a search
-        for a good solution between them (see [Solver options and optimizations](solver-options-optimizations.md), Section 2.4).
+        Solves the model (see [AbstractWalkModelDiGraph.solve](abstract-walk-model.md)).
         """
+        # With the option "optimize_with_loss_local_search", in two parts, with a search for a good solution between them
         if self._loss_local_search_deferred:
             return self._solve_loss_local_search_deferred()
         return super().solve()
@@ -605,7 +605,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
         Retrieves the solution for the flow decomposition problem.
 
         If the solution has already been computed and cached as `self.solution`, it returns the cached solution.
-        Otherwise, it checks if the problem has been solved, computes the solution walks, weights, slacks
+        Otherwise, it checks if the problem has been solved, computes the solution walks, weights, edge errors
         and caches the solution.
 
 
@@ -666,7 +666,7 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -674,9 +674,10 @@ class kLeastAbsErrorsCycles(objectivebound.ObjectiveBoundWalksMixin, walkmodel.A
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
-        - The solution is considered valid if the flow from walks is equal
-            (up to `TOLERANCE * num_edge_walks_on_edges[(u, v)]`) to the flow value of the graph edges.
+        - `solve()` must be called before this method.
+        - The solution is considered valid if, for every edge that is not ignored, the absolute difference between its flow value and
+            the sum of the weights of the walks going through it is at most the error of the edge in the solution (up to `tolerance` times the
+            number of passes of the walks through the edge), if the subset constraints are covered, and if the objective value equals the one of the solver.
         """
 
         if self._solution is None:

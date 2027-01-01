@@ -127,14 +127,14 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
             Coverage fraction of the subpath constraints that must be covered by some solution paths. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution path). 
+            the constraint need to be covered by some solution path. 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_coverage_length: float`, optional
             
             Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`, 
             and the coverage constraint is expressed in terms of the subpath constraint length. 
-            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) needs to appear in some solution path.
+            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`) that needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_min_weight: float`, optional
@@ -151,14 +151,14 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted paths. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
             
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor (in [0,1]) of every edge, which scale the allowed difference between edge/node weight and path weights.
-            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. The factors are used to scale the 
-            difference between the flow value of the edge/node and the sum of the weights of the paths going through the edge/node. See [ignoring edges documentation](ignoring-edges.md)
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor (in [0,1]) of every edge/node, which multiplies
+            the difference between the flow value of the edge/node and the sum of the weights of the paths going through it.
+            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
         
         - `additional_starts: list`, optional
             
@@ -728,7 +728,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
         Retrieves the solution for the flow decomposition problem.
 
         If the solution has already been computed and cached as `self.solution`, it returns the cached solution.
-        Otherwise, it checks if the problem has been solved, computes the solution paths, weights, slacks
+        Otherwise, it checks if the problem has been solved, computes the solution paths, weights, edge errors
         and caches the solution.
 
 
@@ -790,7 +790,7 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -798,9 +798,10 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
-        - The solution is considered valid if the flow from paths is equal
-            (up to `TOLERANCE * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges.
+        - `solve()` must be called before this method.
+        - The solution is considered valid if, for every edge that is not ignored, the absolute difference between its flow value and
+            the sum of the weights of the paths going through it is at most the error of the edge in the solution (up to `tolerance` times the
+            number of these paths), if the subpath constraints are covered, and if the objective value equals the one of the solver.
         """
 
         if self._solution is None:
@@ -906,12 +907,13 @@ class kLeastAbsErrors(objectivebound.ObjectiveBoundPathsMixin, pathmodel.Abstrac
 
     def solve(self) -> bool:
         """
-        Solves the model (see [AbstractPathModelDAG.solve](abstract-path-model.md)). Before the first solve, if the
-        optimization option `"optimize_with_heuristic_mip_start"` is true (default: only with subpath constraints), the
-        best solution of the heuristics of the objective-bound trusted edges (see utils/objectivebound.py; greedy paths
-        repaired to cover the constraints, with re-fitted weights) is passed to the solver as a MIP start (padded with
-        paths of weight 0). This does not change the optimum. The outcome is in `solve_statistics["heuristic_mip_start"]`.
+        Solves the model (see [AbstractPathModelDAG.solve](abstract-path-model.md)).
         """
+        # Before the first solve, if the optimization option "optimize_with_heuristic_mip_start" is true (default: only in the
+        # mode "extended", with subpath constraints), the best solution of the heuristics of the objective-bound trusted edges
+        # (see utils/objectivebound.py; greedy paths repaired to cover the constraints, with re-fitted weights) is passed to
+        # the solver as a MIP start (padded with paths of weight 0). This does not change the optimum. The outcome is in
+        # solve_statistics["heuristic_mip_start"].
         # Proven infeasible by a small-k loss dynamic program (see utils/smallklossdispatch.py): no (M)ILP to solve
         if getattr(self, "_smallk_loss_infeasible", False):
             return False

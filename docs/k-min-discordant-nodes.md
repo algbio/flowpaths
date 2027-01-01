@@ -19,7 +19,7 @@ The k-Minimum Discordant Nodes problem on a directed **acyclic** graph (*DAG*) i
     - A tolerance value $\tau \geq 0$.
     - $k \in \mathbb{Z}_+$.
 
-- **OUTPUT**: A list of $k$ source-to-sink paths $P_1,\dots,P_k$ with associated non-negative weights $w_1,\dots,w_k$, minimizing the number of discordant nodes.
+- **OUTPUT**: A list of $k$ source-to-sink paths $P_1,\dots,P_k$ with associated non-negative weights $w_1,\dots,w_k$, such that every edge and every node is in at least one path, minimizing the number of discordant nodes.
 
 For each node $v$, define the explained flow
 $$
@@ -32,23 +32,27 @@ $$
 The objective is to minimize the number of discordant nodes.
 
 !!! success "Note"
+    - Every edge and every node must be in at least one of the paths. Thus, $k$ must be at least the edge width of the graph, meaning the minimum number of paths to cover all the edges. Some of the paths can have weight 0.
     - This model takes node flow values as input (`flow_attr` on nodes) and uses the node-expanded graph construction internally.
     - The graph may have multiple sources and sinks.
 
-For example, in the graph below, all node flow values are shown on the nodes.
+For example, the nodes of the graph below are labeled with their flow values.
 
 ``` mermaid
 flowchart LR
-    s((s:5))
-    a((a:10))
-    b((b:5))
-    t((t:5))
+    s((s:8))
+    a((a:5))
+    b((b:3))
+    c((c:12))
+    t((t:8))
     s --> a
-    a --> b
-    b --> t
+    s --> b
+    a --> c
+    b --> c
+    c --> t
 ```
 
-With $k=1$, no single weighted path can explain all node flows exactly, so at least one node is discordant. With a larger $k$, discordance can decrease or remain the same.
+Two paths are needed to cover the graph: `s, a, c, t` and `s, b, c, t`. With weights 5 and 3, only node `c` is discordant, because its explained flow is 8 instead of 12.
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.
@@ -60,13 +64,16 @@ import flowpaths as fp
 import networkx as nx
 
 G = nx.DiGraph()
-G.add_node("s", flow=5)
-G.add_node("a", flow=10)
-G.add_node("b", flow=5)
-G.add_node("t", flow=5)
+G.add_node("s", flow=8)
+G.add_node("a", flow=5)
+G.add_node("b", flow=3)
+G.add_node("c", flow=12)
+G.add_node("t", flow=8)
 G.add_edge("s", "a")
-G.add_edge("a", "b")
-G.add_edge("b", "t")
+G.add_edge("s", "b")
+G.add_edge("a", "c")
+G.add_edge("b", "c")
+G.add_edge("c", "t")
 
 model = fp.kMinDiscordantNodes(
     G=G,
@@ -78,9 +85,9 @@ model.solve()
 
 if model.is_solved():
     sol = model.get_solution()
-    print(sol["paths"])
-    print(sol["weights"])
-    print(sol["discordant_nodes"])
+    print(sol["paths"])             # [['s', 'a', 'c', 't'], ['s', 'b', 'c', 't']]
+    print(sol["weights"])           # [5, 3]
+    print(sol["discordant_nodes"])  # {'s': 0, 'a': 0, 'b': 0, 'c': 1, 't': 0}
 ```
 
 ## 3. References

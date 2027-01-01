@@ -56,9 +56,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         trusted_edges_for_safety_percentile: float = None,
     ):
         """
-        This class implements the k-MinPathError problem on general directed graphs. Given an edge-weighted DAG, this model looks for k walks, with associated weights and slacks, such that for every edge (u,v), 
-        the sum of the weights of the walks going through (u,v) minus the flow value of (u,v) is at most 
-        the sum of the slacks of the walks going through (u,v). The objective is to minimize the sum of the slacks.
+        This class implements the k-MinPathError problem on general directed graphs, possibly with cycles. Given an edge-weighted directed graph, this model looks
+        for $k$ walks, with associated weights and slacks, such that for every edge $(u,v)$, the absolute difference between the flow value of $(u,v)$ and the sum
+        of the weights of the walks going through $(u,v)$ is at most the sum of the slacks of the walks going through $(u,v)$. Weights and slacks are counted
+        as many times as the walk passes through $(u,v)$. The objective is to minimize the sum of the slacks.
 
         Parameters
         ----------
@@ -75,7 +76,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             The number of walks to decompose in.
 
             !!! note "Unknown $k$"
-                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `edges_to_ignore`).
+                If you do not have a good guess for $k$, you can pass `k=None` and the model will set $k$ to the condensation width of the graph (i.e. the minimum number of $s$-$t$ walks needed to cover all the edges of the graph with non-zero flow, except those in `elements_to_ignore`).
 
         - `flow_attr_origin: str`, optional
 
@@ -87,8 +88,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
         - `weight_type : type | str`, optional
 
             The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
-            all input values are integers: integer weights are slower here, and can increase the minimum error. See
-            [weight type](weight-type.md).
+            all input values are integers, because integer weights can increase the minimum error. See [weight type](weight-type.md).
 
          - `subset_constraints: list`, optional
             
@@ -101,7 +101,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
             Coverage fraction of the subset constraints that must be covered by some solution walk. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution walk). 
+            the constraint need to be covered by some solution walk. 
             See [subset constraints documentation](subset-constraints.md)
         
         - `subset_constraints_min_weight: float`, optional
@@ -111,7 +111,7 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted walks. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `elements_to_ignore_percentile: float`, optional
@@ -124,9 +124,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `error_scaling: dict`, optional
 
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor (in [0,1]) of every edge, which scale the allowed difference between edge/node weight and walk weights.
-            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. The factors are used to scale the 
-            difference between the flow value of the edge/node and the sum of the weights of the walks going through the edge/node. See [ignoring edges documentation](ignoring-edges.md)
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor (in [0,1]) of every edge/node, which multiplies
+            the difference between the flow value of the edge/node and the sum of the weights of the walks going through it.
+            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
 
         - `additional_starts: list`, optional
             
@@ -159,9 +159,8 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `trusted_edges_for_safety_percentile: float`, optional
 
-            If set to a value different than `None`, this will be used to select edges to trust for safety (i.e. they are guaranteed to appear in any optimal solution). 
-            Edges whose weight (`flow_attr`) is greater than or equal to the percentile value will be trusted for safety. Default is `None`. This is ignored if `trusted_edges_for_safety` is set.
-
+            If set, the edges whose weight is at least this percentile of all edge weights are trusted to appear in an optimal solution, and the model
+            applies the safety optimizations only for these edges. Default is `None`, meaning all edges of non-zero weight that are not ignored.
 
         Raises
         ------
@@ -576,9 +575,10 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def solve(self) -> bool:
         """
-        Solves the model (see `AbstractWalkModelDiGraph.solve()`). With the option `optimize_with_slack_local_search`, a search for a good solution
-        gives the solver a start (see `flowpaths/utils/slacksearch.py`).
+        Solves the model (see [AbstractWalkModelDiGraph.solve](abstract-walk-model.md)).
         """
+        # With the option optimize_with_slack_local_search, a search for a good solution gives the solver a start
+        # (see flowpaths/utils/slacksearch.py)
         if self._slack_local_search_is_on:
             return slacksearch.solve(self, super().solve)
         return super().solve()
@@ -719,14 +719,14 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
     def is_valid_solution(self, tolerance=0.001):
         """
-        Checks if the solution is valid by checking of the weighted walks and their slacks satisfy the constraints of the problem. 
+        Checks if the solution is valid, by checking if the weighted walks and their slacks satisfy the constraints of the problem.
 
         !!! warning "Warning"
             Make sure you called `.solve()` before calling this method.
 
         Raises
         ------
-        - `ValueError`: If the solution is not available.
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -734,9 +734,9 @@ class kMinPathErrorCycles(walkmodel.AbstractWalkModelDiGraph):
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
-        - The solution is considered valid if the flow from walks is equal
-            (up to `tolerance * num_edge_walks_on_edges[(u, v)]`) to the flow value of the graph edges.
+        - The solution is considered valid if, for every edge that is not ignored, the absolute difference between its flow value and
+            the sum of the weights of the walks going through it is at most the sum of the slacks of these walks (up to `tolerance` times the
+            number of passes of the walks through the edge), if the subset constraints are covered, and if the objective value equals the one of the solver.
         """
 
         if self._solution is None:

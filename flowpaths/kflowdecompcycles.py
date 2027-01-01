@@ -85,7 +85,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
             Coverage fraction of the subset constraints that must be covered by some solution walk. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution walk). 
+            the constraint need to be covered by some solution walk. 
             See [subset constraints documentation](subset-constraints.md)
         
         - `subset_constraints_min_weight: float`, optional
@@ -95,7 +95,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted walks. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted walks. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
         
         - `additional_starts: list`, optional
@@ -476,7 +476,7 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -484,9 +484,10 @@ class kFlowDecompCycles(walkmodel.AbstractWalkModelDiGraph):
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
+        - `solve()` must be called before this method.
         - The solution is considered valid if the flow from walks is equal
-            (up to `TOLERANCE * num_edge_walks_on_edges[(u, v)]`) to the flow value of the graph edges.
+            (up to `tolerance` times the number of passes of the walks through the edge) to the flow value of every graph edge that is not ignored,
+            and if every subset constraint is covered by a solution walk of weight at least `subset_constraints_min_weight`.
         """
 
         if self._solution is None:

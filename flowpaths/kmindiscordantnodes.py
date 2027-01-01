@@ -51,6 +51,10 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             
             The input directed acyclic graph, as [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html).
 
+        - `flow_attr: str`
+            
+            The attribute name from where to get the flow values on the nodes. Nodes without this attribute are not counted as discordant.
+
         - `k: int`
             
             The number of paths to decompose in.
@@ -60,11 +64,15 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
             The type of the weights: `int`, `float`, or `"auto"` (the default), which means `int` if all input values are
             integers (also as floats, such as `5.0`), and `float` otherwise. See [weight type](weight-type.md).
 
+        - `discordance_tolerance: float`, optional
+
+            The relative difference allowed between the flow value of a node and the sum of the weights of the paths going through it
+            (see above). Default is `0.1`, i.e. 10%.
+
         - `subsequence_constraints: list`, optional
             
             List of subsequence constraints. Default is an empty list.
             Each constraint is a list of node names that must all be visited (in order) by some solution path.
-            Internally, each node is mapped to its expanded edge ``(node.0, node.1)`` via ``NodeExpandedDiGraph``.
 
         - `subsequence_constraints_min_weight: float`, optional
 
@@ -92,9 +100,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         - `ValueError`
             
             - If `weight_type` is not `int`, `float` or `"auto"`.
-            - If the edge error scaling factor is not in [0,1].
-            - If the flow attribute `flow_attr` is not specified in some edge.
-            - If the graph contains edges with negative flow values.
+            - If the graph contains nodes with negative flow values.
         """
     
         utils.logger.info(f"{__name__}: START initialized with graph id = {utils.fpid(G)}, k = {k}")
@@ -566,7 +572,7 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         Retrieves the solution for the flow decomposition problem.
 
         If the solution has already been computed and cached as `self.solution`, it returns the cached solution.
-        Otherwise, it checks if the problem has been solved, computes the solution paths, weights, slacks
+        Otherwise, it checks if the problem has been solved, computes the solution paths, weights, discordant nodes
         and caches the solution.
 
 
@@ -575,8 +581,8 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
         - `solution: dict`
         
             A dictionary containing the solution paths (key `"paths"`) and their corresponding
-            weights (key `"weights"`), and binary discordance indicators in the
-            original graph (key `"discordant_nodes"`, keyed by original nodes).
+            weights (key `"weights"`), and the discordant nodes (key `"discordant_nodes"`), as a dictionary with
+            value 1 for the discordant nodes, and 0 for the other nodes.
 
         Raises
         -------
@@ -624,11 +630,11 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
     def is_valid_solution(self, tolerance=0.001):
         """
-        Checks if the solution is valid by comparing the flow from paths with the flow attribute in the graph edges.
+        Checks if the solution is valid, by comparing the flow from paths with the flow values of the nodes.
 
         Raises
         ------
-        - ValueError: If the solution is not available (i.e., self.solution is None).
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -636,9 +642,9 @@ class kMinDiscordantNodes(pathmodel.AbstractPathModelDAG):
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
-        - The solution is considered valid if the flow from paths is equal
-            (up to `TOLERANCE * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges.
+        - `solve()` must be called before this method.
+        - The solution is considered valid if the discordant nodes are exactly those for which the sum of the weights of the paths going
+            through the node is outside the interval above (up to `tolerance`), and if the subsequence constraints are covered.
         """
 
         if self._solution is None:

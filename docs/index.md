@@ -63,42 +63,50 @@ if mfd_solver.is_solved():
 
 ### Design principles
 
-1. **Easy to use**: You pass a directed graph (as a [networkx](https://networkx.org) [DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html)), and the solvers return optimal weighted paths (or walks for cyclic models). See the [examples](examples/) folder.
+1. **Easy to use**: You pass a directed graph (as a [networkx](https://networkx.org) [DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html)), and the solvers return optimal weighted paths (or walks for cyclic models). See the [examples/](https://github.com/algbio/flowpaths/tree/main/examples) folder.
  
-2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solvers [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) (used for integer weights) and [HiGHS](https://highs.dev), which get installed once you install this package. 
+2. **It just works**: You do not need to install an (M)ILP solver. This is possible thanks to the fast open source solvers [CP-SAT](https://developers.google.com/optimization/cp/cp_solver) and [HiGHS](https://highs.dev), which get installed once you install this package. Flowpaths [chooses one of them automatically](solver-options-optimizations.md#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver), depending on the model and on the weights.
     - If you have a [Gurobi](https://www.gurobi.com/solutions/gurobi-optimizer/) license ([free for academic users](https://www.gurobi.com/features/academic-named-user-license/)), you can install the [gurobipy Python package](https://support.gurobi.com/hc/en-us/articles/360044290292-How-do-I-install-Gurobi-for-Python), and then you can run the Gurobi solver by just passing the entry `"external_solver": "gurobi"` in the `solver_options` dictionary.
 
 3. **Easy to implement other decomposition models**: 
-    - For DAGs, use the abstract class `AbstractPathModelDAG`, which encodes a given number of paths. See docs: [Abstract Path Model](https://algbio.github.io/flowpaths/abstract-path-model/).
-    - For general directed graphs with cycles, use `AbstractWalkModelDiGraph`, which encodes a given number of walks. See docs: [Abstract Walk Model](https://algbio.github.io/flowpaths/abstract-walk-model/).
+    - For DAGs, use the abstract class `AbstractPathModelDAG`, which encodes a given number of paths. See docs: [Abstract Path Model](abstract-path-model.md).
+    - For general directed graphs with cycles, use `AbstractWalkModelDiGraph`, which encodes a given number of walks. See docs: [Abstract Walk Model](abstract-walk-model.md).
     
     You can inherit from these classes to add weights and model-specific constraints/objectives. See [a basic example](https://github.com/algbio/flowpaths/blob/main/examples/custom_path_model.py). These abstract classes interface with a wrapper for popular MILP solvers, so you don't need to worry about solver-specific details.
 
 4. **Fast**: Having solvers implemented using `AbstractPathModelDAG` or `AbstractWalkModelDiGraph` means that any optimization to the path-/walk-finding mechanisms benefits **all** solvers that inherit from these classes. In particular, in these abstract classes we implement "safety optimizations" described in [this paper](https://doi.org/10.4230/LIPIcs.ESA.2025.55) (for DAGs) and [this paper](http://arxiv.org/abs/2511.19153) (for general graphs), based on ideas first introduced in [this paper](https://doi.org/10.4230/LIPIcs.SEA.2024.14). These can provide up to **1000x speedups**, depending on the graph instance, while preserving global optimality (under some simple assumptions).
 
-5. **Flexible inputs**: The models support graphs with flows/weights on either edges or nodes, and additional real use-case input features, such as [subpathconstraints](https://algbio.github.io/flowpaths/subpath-constraints.html) or [subset constraints](https://algbio.github.io/flowpaths/subset-constraints.html).
+5. **Flexible inputs**: The models support graphs with flows/weights on either edges or nodes, and additional real use-case input features, such as [subpath constraints](subpath-constraints.md) or [subset constraints](subset-constraints.md).
 
 ### Models currently implemented
-- [**Minimum Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-flow-decomposition.html): Given a graph with flow values on its edges (i.e. at every node different from source or sink the flow entering the node is equal to the flow exiting the node), find the minimum number of weighted paths / walks such that, for every edge, the sum of the weights of the paths going through the edge equals the flow value of the edge.
-    
-- [**Safe Paths of Minimum Flow Decompositions**](https://algbio.github.io/flowpaths/minimum-flow-decomposition-safe-paths.html): Find all maximal paths that are contained in some path of *every* minimum flow decomposition (on DAGs).
 
-- [**Inexact Flow Decomposition**](https://algbio.github.io/flowpaths/minimum-inexact-flow-decomposition.html): Given a graph with an interval on every edge, find the minimum number of weighted paths such that, for every edge, the sum of the weights of the paths going through it is in its interval.
+Walks are for the versions of the models for graphs with cycles.
 
-- [**_k_-Least Absolute Errors**](https://algbio.github.io/flowpaths/k-least-absolute-errors.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of each edge is minimized. 
+- [**Minimum Flow Decomposition**](minimum-flow-decomposition.md): Given a graph with flow values on its edges (i.e. at every node different from source or sink the flow entering the node is equal to the flow exiting the node), find the minimum number of weighted paths / walks such that, for every edge, the sum of the weights of the paths / walks going through the edge equals the flow value of the edge.
+
+- [**Safe Paths of Minimum Flow Decompositions**](minimum-flow-decomposition-safe-paths.md): Find all maximal paths that are contained in some path of *every* minimum flow decomposition (only for acyclic graphs).
+
+- [**Inexact Flow Decomposition**](minimum-inexact-flow-decomposition.md): Given an acyclic graph with an interval on every edge, find the minimum number of weighted paths such that, for every edge, the sum of the weights of the paths going through it is in its interval.
+
+- [**_k_-Least Absolute Errors**](k-least-absolute-errors.md): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks such that the sum of the absolute errors of the edges is minimized. 
     - The *error of an edge* is defined as the weight of the edge minus the sum of the weights of the paths / walks going through it.
 
-- [**Sparse Least-Squares Error**](https://algbio.github.io/flowpaths/sparse-least-squares.html): Given an acyclic graph with weights on its edges, find a sparse set of weighted paths such that the sum of the squared errors of each edge is minimized. It is solved with a Frank-Wolfe algorithm, without an (M)ILP solver and without fixing the number of paths in advance.
-      
-- [**_k_-Minimum Path Error**](https://algbio.github.io/flowpaths/k-min-path-error.html): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks, with associated *slack* values, such that:
-    - The error of each edge (defined as in $k$-Least Absolute Errors above) is at most the sum of the slacks of the paths / walks going through the edge, and
+- [**_k_-Least Squares**](k-least-squares.md): The same, but minimizing the sum of the squared errors of the edges. 
+    - This is solved exactly with CP-SAT (for integer weights) and with Gurobi, and approximately with HiGHS.
+
+- [**Sparse Least-Squares Error**](sparse-least-squares.md): Given an acyclic graph with weights on its edges, find a small set of weighted paths minimizing the sum of the squared errors of the edges. The number of paths is not fixed in advance. This is solved with a Frank-Wolfe algorithm, without an (M)ILP solver.
+
+- [**_k_-Minimum Path Error**](k-min-path-error.md): Given a graph with weights on its edges, and a number $k$, find $k$ weighted paths / walks, with associated *slack* values, such that:
+    - The absolute error of each edge (defined as in $k$-Least Absolute Errors above) is at most the sum of the slacks of the paths / walks going through the edge, and
     - The sum of path / walk slacks is minimized.
 
-- [**_k_-Minimum Discordant Nodes**](https://algbio.github.io/flowpaths/k-min-discordant-nodes.html): Given a graph with flows on nodes and a number $k$, find $k$ weighted paths / walks minimizing the number of nodes whose explained flow deviates from the observed node flow beyond a tolerance.
+- [**_k_-Minimum Discordant Nodes**](k-min-discordant-nodes.md): Given a graph with weights on its nodes, and a number $k$, find $k$ weighted paths / walks covering the graph and minimizing the number of *discordant* nodes, i.e. nodes whose weight differs by more than a given tolerance from the sum of the weights of the paths / walks going through it.
 
-- [**Minimum-Paths Minimum Discordant Nodes**](https://algbio.github.io/flowpaths/min-paths-min-discordant-nodes.html): Automatically optimize over $k$ (with `NumPathsOptimization`) for the k-Minimum Discordant Nodes objective, in both DAG and cyclic-graph variants.
- 
-- [**Minimum Path Cover**](https://algbio.github.io/flowpaths/minimum-path-cover.html): Given a graph and node sets _S_ and _T_, find a minimum number of _S-T_ paths (if the graph is acyclic) or _S-T_ walks (if the graph has cycles) such that every edge appears in at least one path or walk.
+- [**Minimum-Paths Minimum Discordant Nodes**](min-paths-min-discordant-nodes.md): The same, but the number $k$ of paths / walks is also chosen by the model.
+
+- [**Minimum Path Cover**](minimum-path-cover.md): Given a graph, find a minimum number of paths / walks such that every edge appears in at least one path / walk.
+
+- [**Correcting Weights to a Flow**](minimum-error-flow.md): Given a graph with weights on its edges, find a flow minimizing the sum of the absolute differences between the flow and the weights. This flow can then be decomposed with Minimum Flow Decomposition.
 
 ### Contributing
 

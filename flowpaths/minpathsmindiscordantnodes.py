@@ -62,7 +62,7 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
         G : nx.DiGraph
             Input graph.
         flow_attr : str
-            Node/edge attribute name used by the wrapped discordance model.
+            The attribute name from where to get the flow values on the nodes.
         weight_type : type or str, default="auto"
             Type for path weights: ``int``, ``float`` or ``"auto"``, which means ``int`` if all node flow values are integers
             after the scaling and rounding below (so always with ``round_flow_values_to_int=True``), and ``float``
@@ -79,12 +79,14 @@ class MinPathsMinDiscordantNodes(numpathsoptimization.NumPathsOptimization):
             Optional allowed end nodes. Filtered per component in
             multi-component mode.
         optimization_options : dict, optional
-            Options forwarded to underlying models.
+            Dictionary with the optimization options. See [optimization options documentation](solver-options-optimizations.md).
         solver_options : dict, optional
-            Solver backend options (HiGHS/Gurobi wrapper options).
+            Dictionary with the solver options. See [solver options documentation](solver-options-optimizations.md).
+        round_flow_values_to_int : bool, default=True
+            Whether to round the flow values of the nodes to the nearest integers before solving.
         flow_values_divisor : float, default=1
-            Divides node/edge flow values before solving. Division happens
-            before optional rounding.
+            Divides the flow values of the nodes before solving (and before the
+            rounding). The weights of the solution paths are multiplied back.
         min_num_paths : int, optional
             Lower bound for ``k``. If ``None``, a lower bound is computed via
             ``MinPathCover`` on a node-expanded graph (per component when

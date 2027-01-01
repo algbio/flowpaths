@@ -75,9 +75,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         This class implements the k-MinPathError model from 
         Dias, Tomescu, [Accurate Flow Decomposition via Robust Integer Linear Programming](https://doi.org/10.1109/TCBB.2024.3433523), IEEE/ACM TCBB 2024 (see [preprint](https://helda.helsinki.fi/server/api/core/bitstreams/96693568-d973-4b43-a68f-bc796bbeb225/content))
 
-        Given an edge-weighted DAG, this model looks for k paths, with associated weights and slacks, such that for every edge (u,v), 
-        the sum of the weights of the paths going through (u,v) minus the flow value of (u,v) is at most 
-        the sum of the slacks of the paths going through (u,v). The objective is to minimize the sum of the slacks.
+        Given an edge-weighted DAG, this model looks for $k$ paths, with associated weights and slacks, such that for every edge $(u,v)$,
+        the absolute difference between the flow value of $(u,v)$ and the sum of the weights of the paths going through $(u,v)$ is at most
+        the sum of the slacks of the paths going through $(u,v)$. The objective is to minimize the sum of the slacks.
 
         The paths start in any source node of the graph and end in any sink node of the graph. You can allow for additional 
         start or end nodes by specifying them in the `additional_starts` and `additional_ends` parameters.
@@ -110,8 +110,7 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
         - `weight_type : type | str`, optional
 
             The type of the weights: `int`, `float`, or `"auto"` (the default), which means `float` in this model, also if
-            all input values are integers: integer weights are slower here, and can increase the minimum error. See
-            [weight type](weight-type.md).
+            all input values are integers, because integer weights can increase the minimum error. See [weight type](weight-type.md).
 
          - `subpath_constraints: list`, optional
             
@@ -124,14 +123,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
             Coverage fraction of the subpath constraints that must be covered by some solution paths. 
             
             Defaults to `1.0`, meaning that 100% of the edges (or nodes, if `flow_attr_origin` is `"node"`) of 
-            the constraint need to be covered by some solution path). 
+            the constraint need to be covered by some solution path. 
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_coverage_length: float`, optional
             
             Coverage length of the subpath constraints. Default is `None`. If set, this overrides `subpath_constraints_coverage`, 
             and the coverage constraint is expressed in terms of the subpath constraint length. 
-            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`, see below) needs to appear in some solution path.
+            `subpath_constraints_coverage_length` is then the fraction of the total length of the constraint (specified via `length_attr`, see below) that needs to appear in some solution path.
             See [subpath constraints documentation](subpath-constraints.md#3-relaxing-the-constraint-coverage)
 
         - `subpath_constraints_min_weight: float`, optional
@@ -148,14 +147,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         - `elements_to_ignore: list`, optional
 
-            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constrains on flow explanation by the weighted paths. 
+            List of edges (or nodes, if `flow_attr_origin` is `"node"`) to ignore when adding constraints on flow explanation by the weighted paths. 
             Default is an empty list. See [ignoring edges documentation](ignoring-edges.md)
 
         - `error_scaling: dict`, optional
             
-            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`)) storing the error scale factor (in [0,1]) of every edge, which scale the allowed difference between edge/node weight and path weights.
-            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. The factors are used to scale the 
-            difference between the flow value of the edge/node and the sum of the weights of the paths going through the edge/node. See [ignoring edges documentation](ignoring-edges.md)
+            Dictionary `edge: factor` (or `node: factor`, if `flow_attr_origin` is `"node"`) with the error scale factor (in [0,1]) of every edge/node, which multiplies
+            the difference between the flow value of the edge/node and the sum of the weights of the paths going through it.
+            Default is an empty dict. If an edge/node has a missing error scale factor, it is assumed to be 1. See [ignoring edges documentation](ignoring-edges.md)
 
         - `path_length_ranges: list`, optional
             
@@ -788,9 +787,10 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def solve(self) -> bool:
         """
-        Solves the model (see `AbstractPathModelDAG.solve()`). With the option `optimize_with_slack_local_search`, a search for a good solution
-        interrupts the solver after a short time, and the solver then only looks for better ones (see `flowpaths/utils/slacksearch.py`).
+        Solves the model (see [AbstractPathModelDAG.solve](abstract-path-model.md)).
         """
+        # With the option optimize_with_slack_local_search, a search for a good solution interrupts the solver after a short
+        # time, and the solver then only looks for better ones (see flowpaths/utils/slacksearch.py)
         if self._slack_local_search_is_on and self.external_solution_paths is None:
             return slacksearch.solve(self, super().solve)
         return super().solve()
@@ -946,14 +946,14 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
     def is_valid_solution(self, tolerance=0.001):
         """
-        Checks if the solution is valid by checking of the weighted paths and their slacks satisfy the constraints of the problem. 
+        Checks if the solution is valid, by checking if the weighted paths and their slacks satisfy the constraints of the problem.
 
         !!! warning "Warning"
             Make sure you called `.solve()` before calling this method.
 
         Raises
         ------
-        - `ValueError`: If the solution is not available.
+        - `Exception`: If the model is not solved.
 
         Returns
         -------
@@ -961,9 +961,9 @@ class kMinPathError(pathmodel.AbstractPathModelDAG):
 
         Notes
         -------
-        - `get_solution()` must be called before this method.
-        - The solution is considered valid if the flow from paths is equal
-            (up to `tolerance * num_paths_on_edges[(u, v)]`) to the flow value of the graph edges.
+        - The solution is considered valid if, for every edge that is not ignored, the absolute difference between its flow value and
+            the sum of the weights of the paths going through it is at most the sum of the slacks of these paths (up to `tolerance` times the
+            number of these paths), if the subpath constraints are covered, and if the objective value equals the one of the solver.
         """
 
         if self._solution is None:

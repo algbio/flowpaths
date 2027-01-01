@@ -24,8 +24,8 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     - The class is designed to be extended by other classes that model specific path-finding problems in DAGs.
     In this way, they all benefit from the variables it encodes, and the safety optimizations it provides.
 
-    - The class uses our custom [SolverWrapper](solver-wrapper.md) class, which is a wrapper around the solvers HiGHS (open source) and 
-    Gurobi (free with academic license). In this way, both solvers can be used interchangeably.
+    - The class uses our custom [SolverWrapper](solver-wrapper.md) class, which is a wrapper around the solvers HiGHS and CP-SAT (open source) and
+    Gurobi (free with academic license). In this way, the solvers can be used interchangeably.
 
     More in detail, this class encodes `k` s-t paths in the DAG G, where s is the global source of the stDAG 
     and t is the global sink. It also allows for subpath constraints that must appear in at least one of the s-t paths.
@@ -52,7 +52,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         
     - **solver**: a solver object to solve the (M)ILP, implemented using our [SolverWrapper](solver-wrapper.md) class.
 
-    !!! node "Safety optimizations"
+    !!! note "Safety optimizations"
         This class uses the "safety information" (see [https://doi.org/10.48550/arXiv.2411.03871](https://doi.org/10.48550/arXiv.2411.03871)) in the graph to fix some 
         `edge_vars` to 1 or 0. The safety information consists of safe paths, or safe sequences, that are guaranteed to appear in at least 
         one cover (made up of any number of s-t paths) of the edges in `trusted_edges_for_safety`. That is, when implementing a new
@@ -215,7 +215,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
                     In order for the optimizations to still guarantee a global optimum, you must guarantee that:
 
                     1. The solution is made up of source-to-sink paths, and
-                    2. Every edge in `trusted_edges_for_safety` appears in some solution path, for all solutions. This naturally holds for several problems, for example [Minimum Flow Decomposition](minimum-flow-decomposition.md) or [k-Minimum Path Error] where in fact, under default settings, **all** edges appear in all solutions.
+                    2. Every edge in `trusted_edges_for_safety` appears in some solution path, for all solutions. This naturally holds for several problems, for example [Minimum Flow Decomposition](minimum-flow-decomposition.md) or [k-Minimum Path Error](k-min-path-error.md) where in fact, under default settings, **all** edges appear in all solutions.
 
             - `"external_solution_paths" : list`
             
@@ -236,8 +236,11 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
 
         Raises
         ----------
-        - ValueError: If `trusted_edges_for_safety` is not provided when optimizing with `optimize_with_safe_paths` or `optimize_with_safe_sequences`.
-        - ValueError: If both `optimize_with_safe_paths` and `optimize_with_safe_sequences` are set to `True`.
+        - ValueError: If the graph has no edges.
+        - ValueError: If the subpath constraints are not lists of edges of the graph.
+        - ValueError: If `subpath_constraints_coverage` or `subpath_constraints_coverage_length` is not in the interval (0, 1], or if both are set.
+        - ValueError: If `subpath_constraints_coverage_length` is set, but `length_attr` is not.
+        - ValueError: If `subpath_constraints_min_weight` is negative.
         """
 
         self.G = G
@@ -1441,9 +1444,9 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
         solved attribute to True and returns True.
 
         If not, it optimizes the model using the solver, and records the solve time and solver status
-        in the solve_statistics dictionary. If the solver status indicates an optimal solution
-        (either 'kOptimal' (highs) or status code 2 (gurobi)), it sets the solved attribute to True and returns True.
-        Otherwise, it sets the solved attribute to False and returns False.
+        in the `solve_statistics` dictionary. If the solver status indicates an optimal solution
+        (`"kOptimal"`), it sets the solved attribute to `True` and returns `True`.
+        Otherwise, it sets the solved attribute to `False` and returns `False`.
         """
         utils.logger.info(f"{__name__}: solving...")
 
@@ -1523,15 +1526,15 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     @abstractmethod
     def get_solution(self):
         """
-        Implement this class in the child class to return the full solution of the model.
-        The solution paths are obtained with the get_solution_paths method.
+        Implement this method in the child class to return the full solution of the model.
+        The solution paths are obtained with the `get_solution_paths` method.
         """
         pass
 
     @abstractmethod
     def get_lowerbound_k(self):
         """
-        Implement this class in the child class to return a lower bound on the number of solution paths to the model.
+        Implement this method in the child class to return a lower bound on the number of solution paths of the model.
         If you have no lower bound, you should implement this method to return 1.
         """
         pass
@@ -1605,7 +1608,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     @abstractmethod
     def is_valid_solution(self) -> bool:
         """
-        Implement this class in the child class to perform a basic check whether the solution is valid.
+        Implement this method in the child class to perform a basic check whether the solution is valid.
         
         If you cannot perform such a check, provide an implementation that always returns True.
         """
@@ -1662,7 +1665,7 @@ class AbstractPathModelDAG(weightproducts.WeightProductMixin, productflowconserv
     @abstractmethod
     def get_objective_value(self):
         """
-        Implement this class in the child class to return the objective value of the model. This is needed to be able to
+        Implement this method in the child class to return the objective value of the model. This is needed to be able to
         compute the safe paths (i.e. those appearing any optimum solution) for any child class.
 
         A basic objective value is `k` (when we're trying to minimize the number of paths). If your model has a different

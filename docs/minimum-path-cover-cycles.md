@@ -16,37 +16,36 @@ The Minimum Path Cover problem on a directed graph, possibly with cycles, is def
 - **OUTPUT**: A minimum number $k$ of walks $W_1,\dots,W_k$, starting in some node in $S$ and ending in some node in $T$, such that every edge appears in at least one $W_i$.
 
 !!! success "Note"
-    - This class support also **covers of nodes**. Set the parameter `cover_type = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
-    - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
+    - This class also supports **covers of nodes**. Set the parameter `cover_type = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
+    - The graph may have more than one source or sink nodes, in which case the solution walks are just required to start in any source node, and end in any sink node.
 
 ## 2. Solving the problem
 
-We create the graph as a [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html). In real project, you will likely have a method that transforms your graph to a DiGraph.
+We create the graph as a [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html). In a real project, you will likely have a method that transforms your graph to a DiGraph.
 
 ``` python
 import flowpaths as fp
 import networkx as nx
 
-def test():
-  graph = nx.DiGraph()
-  graph.add_edge("s", "a")
-  graph.add_edge("a", "t")
-  graph.add_edge("s", "b")
-  graph.add_edge("b", "a")
-  graph.add_edge("a", "h")
-  graph.add_edge("h", "t")
-  graph.add_edge("b", "c")
-  graph.add_edge("c", "d")
-  graph.add_edge("c", "h")
-  graph.add_edge("d", "h")
-  graph.add_edge("d", "e")
-  graph.add_edge("e", "c")
-  graph.add_edge("e", "f")
-  graph.add_edge("f", "g")
-  graph.add_edge("g", "e")
+graph = nx.DiGraph()
+graph.add_edge("s", "a")
+graph.add_edge("a", "t")
+graph.add_edge("s", "b")
+graph.add_edge("b", "a")
+graph.add_edge("a", "h")
+graph.add_edge("h", "t")
+graph.add_edge("b", "c")
+graph.add_edge("c", "d")
+graph.add_edge("c", "h")
+graph.add_edge("d", "h")
+graph.add_edge("d", "e")
+graph.add_edge("e", "c")
+graph.add_edge("e", "f")
+graph.add_edge("f", "g")
+graph.add_edge("g", "e")
 
-  mpc_model = fp.MinPathCoverCycles(G=graph)
-  mpc_model.solve()
+mpc_model = fp.MinPathCoverCycles(G=graph)
+mpc_model.solve()
 ```
 
 The solution of `MinPathCoverCycles` is a dictionary, with a key `'walks'` containing the solution walks:
@@ -56,17 +55,17 @@ if mpc_model.is_solved():
     solution = mpc_model.get_solution()
     print(solution)
     # {'walks': [
-    #   ['s', 'a', 't'], 
-    #   ['s', 'b', 'a', 'h', 't'], 
-    #   ['s', 'b', 'c', 'd', 'e', 'f', 'g', 'e', 'c', 'h', 't'], 
-    #   ['s', 'b', 'c', 'd', 'h', 't']]}
+    #   ['s', 'a', 'h', 't'], 
+    #   ['s', 'b', 'a', 't'], 
+    #   ['s', 'b', 'c', 'h', 't'], 
+    #   ['s', 'b', 'c', 'd', 'e', 'f', 'g', 'e', 'c', 'd', 'h', 't']]}
 ```
 
 We can also support [subset constraints](subset-constraints.md):
 
 ``` python
 subset_constraints=[[("b", "a"),("a", "t")]]
-mpc_model_sc = fp.MinPathCover(
+mpc_model_sc = fp.MinPathCoverCycles(
     graph,
     subset_constraints=subset_constraints,
 )

@@ -1,21 +1,22 @@
 # Additional start/end nodes
 
-By default, solution paths/walks must start in a source node of the graph (i.e. a node with no in-coming edges) and end in a sink node of the graph (i.e. a node with no out-going edges). However, in some use cases, solution paths/walks can start/end "in the middle" of other solution paths/walks, which means that they start in a non-source node/end in non-sink node. 
+By default, solution paths/walks must start in a source node of the graph (i.e. a node with no in-coming edges) and end in a sink node of the graph (i.e. a node with no out-going edges). However, in some use cases, solution paths/walks can start/end "in the middle" of other solution paths/walks, which means that they start in a non-source node/end in a non-sink node. 
 
 ## 1. Implementation
 
-To allow for such scenarios, all decomposition models (except [Minimum Flow Decomposition](minimum-flow-decomposition.md) in DAGs) offer the possibility of passing also:
+To allow for such scenarios, you can pass to most models also:
 
 - `additional_starts`: a list of nodes where paths/walks are allowed to start; paths/walks are still allowed to start in source nodes;
 - `additional_ends`: a list of nodes where paths/walks are allowed to end; paths/walks are still allowed to end in sink nodes.
 
-!!! note "See also"
+These parameters are available in the models for weights that are not a flow ([k-Least Absolute Errors](k-least-absolute-errors.md#2-generalizations), [k-Least Squares](k-least-squares.md#2-generalizations), [k-Minimum Path Error](k-min-path-error.md#2-generalizations), and [k-Minimum Discordant Nodes](k-min-discordant-nodes.md)), in [Minimum Path Cover](minimum-path-cover.md), and, for acyclic graphs, when [correcting weights to a flow](minimum-error-flow.md#3-generalizations).
 
-    For more details, see [k-Least Absolute Values](k-least-absolute-errors.md#2-generalizations), [k-Minimum Path Error](k-min-path-error.md#2-generalizations)
+!!! note "Minimum Flow Decomposition"
+    A path that starts or ends in the middle of the graph breaks flow conservation. Therefore, `MinFlowDecomp` and `MinFlowDecompCycles` accept these parameters only if the flow values are on the nodes (`flow_attr_origin="node"`).
 
 ## 2. Example
 
-Suppose we have the example graph from [Minimum Flow Decomposition](minimum-flow-decomposition.md), where on the edges shown in brown we have added a path of weight 20; that is, if we were to remove the path `('a', 'b', 'c', 'd')` with weight 10, the graph would satisfy flow conservation.
+Suppose we have the example graph from [Minimum Flow Decomposition](minimum-flow-decomposition.md), where on the edges shown in brown we have added a path of weight 20; that is, if we were to remove the path `('a', 'b', 'c', 'd')` with weight 20, the graph would satisfy flow conservation.
 
 ``` mermaid
 flowchart LR
@@ -56,17 +57,10 @@ graph.add_edge("c", "t", flow=7)
 mpe_model = fp.kMinPathError(graph, flow_attr="flow", k=4, weight_type=int)
 mpe_model.solve()
 if mpe_model.is_solved():
-    print(mpe_model.get_solution())
-    # {'paths': [
-    #   ['s', 'a', 'b', 'c', 'd', 't'], 
-    #   ['s', 'a', 'c', 'd', 't'], 
-    #   ['s', 'b', 'c', 't'], 
-    #   ['s', 'a', 'c', 'd', 't']], 
-    # 'weights': [12, 1, 7, 3], 
-    # 'slacks': [10, 0, 0, 0]}
+    print(mpe_model.get_objective_value())  # 10
 ```
 
-If we set `additional_starts=['a']`, and `additional_ends=['d']`, we recover indeed the path `['a', 'b', 'c', 'd']` with weight 20, and the total solution slack is 0.
+If we set `additional_starts=['a']`, and `additional_ends=['d']`, then the total solution slack is 0.
 
 ``` python
 mpe_model_2 = fp.kMinPathError(
@@ -82,16 +76,15 @@ if mpe_model_2.is_solved():
     # {'paths': [
     #   ['s', 'b', 'c', 't'], 
     #   ['s', 'a', 'b', 'c', 'd', 't'], 
-    #   ['s', 'a', 'c', 'd', 't'], 
-    #   ['a', 'b', 'c', 'd']], 
-    # 'weights': [7, 2, 4, 20], 
+    #   ['a', 'b', 'c', 'd'], 
+    #   ['a', 'c', 'd']], 
+    # 'weights': [7, 6, 16, 4], 
     # 'slacks': [0, 0, 0, 0]}
 ```
 
-
 ## 3. Pitfalls
 
-Notice that the above paths of total slack 0 the same as the ones in [Minimum Flow Decomposition](minimum-flow-decomposition.md) plus the brown path of weight 20, which looks like a good solution.
+Notice that the above solution is not the one that we had in mind: it has two paths from `'a'` to `'d'`, of weights 16 and 4. The following paths also have total slack 0. They are the ones in [Minimum Flow Decomposition](minimum-flow-decomposition.md) plus the brown path of weight 20.
 
 ``` mermaid
 flowchart LR
@@ -121,34 +114,26 @@ flowchart LR
     c -->|20| d
     linkStyle 12,13,14 stroke:brown,stroke-width:3;
 ```
-However, allowing additional starts and ends naturally makes the solution less constrained and allowed for solutions that might not be intended. For example, if we had the same example graph as above, but the brown path has weight 10 instead of 20, the paths of minimum slack are different. In fact, we obtain two paths from `'a'` to `'d'`. One needs to make sure this is indended behavior, or otherwise firther constrain the problem.
+
+Allowing additional starts and ends naturally makes the solution less constrained, and thus there can be several optimal solutions. One needs to make sure that this is intended behavior, or otherwise further constrain the problem. For example, if we know that some path goes through the edges `('s', 'a')` and `('a', 'c')`, we can add a [subpath constraint](subpath-constraints.md), and we obtain the paths above.
 
 ``` python
-graph10 = nx.DiGraph()
-graph10.add_edge("s", "a", flow=6)
-graph10.add_edge("a", "b", flow=12) #
-graph10.add_edge("s", "b", flow=7)
-graph10.add_edge("a", "c", flow=4)
-graph10.add_edge("b", "c", flow=19) #
-graph10.add_edge("c", "d", flow=16) #
-graph10.add_edge("d", "t", flow=6)
-graph10.add_edge("c", "t", flow=7)
-
-mpe_model_10 = fp.kMinPathError(
-    graph10, 
+mpe_model_3 = fp.kMinPathError(
+    graph, 
     flow_attr="flow", 
     k=4, 
     weight_type=int,
     additional_starts=['a'],
-    additional_ends=['d'])
-mpe_model_10.solve()
-if mpe_model_10.is_solved():
-    print(mpe_model_10.get_solution())
+    additional_ends=['d'],
+    subpath_constraints=[[("s", "a"),("a", "c")]])
+mpe_model_3.solve()
+if mpe_model_3.is_solved():
+    print(mpe_model_3.get_solution())
     # {'paths': [
-    # ['s', 'b', 'c', 't'], 
-    # ['s', 'a', 'b', 'c', 'd', 't'], 
-    # ['a', 'c', 'd'], 
-    # ['a', 'b', 'c', 'd']], 
-    # 'weights': [7, 6, 4, 6], 
+    #   ['a', 'b', 'c', 'd'], 
+    #   ['s', 'b', 'c', 't'], 
+    #   ['s', 'a', 'c', 'd', 't'], 
+    #   ['s', 'a', 'b', 'c', 'd', 't']], 
+    # 'weights': [20, 7, 4, 2], 
     # 'slacks': [0, 0, 0, 0]}
 ```
