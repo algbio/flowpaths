@@ -4,6 +4,7 @@ repo_url: https://github.com/algbio/flowpaths
 nav:
   - Home: 
     - About: index.md
+    - Choosing a model: choosing-a-model.md
     - FAQ: faq.md
     - References: references.md
   - Acyclic Decomposition Models:
