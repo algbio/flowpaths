@@ -8,14 +8,9 @@
 
 name: Upload Python Package
 
-# on:
-#   release:
-#     types: [published]
 on:
-  push:
-      branches: [ "main" ]
-      paths:
-        - 'pyproject.toml'
+  release:
+    types: [published]
 
 permissions:
   contents: read
