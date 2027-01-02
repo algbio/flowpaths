@@ -1,0 +1,2765 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+      
+        <link rel="prev" href="minimum-error-flow.html">
+      
+      
+        <link rel="next" href="utils.html">
+      
+      
+        
+      
+      
+      <link rel="icon" href="flowpaths-logo.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.3">
+    
+    
+      
+        <title>Solver options and optimizations - flowpaths</title>
+      
+    
+    
+      <link rel="stylesheet" href="assets/stylesheets/main.57a0d79d.min.css">
+      
+        
+        <link rel="stylesheet" href="assets/stylesheets/palette.fb2fffe2.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="assets/_mkdocstrings.css">
+    
+      <link rel="stylesheet" href="https://unpkg.com/katex@0/dist/katex.min.css">
+    
+      <link rel="stylesheet" href="stylesheets/extra.css">
+    
+    <script>__md_scope=new URL(".",location),__md_hash=e=>[...e].reduce((e,_)=>(e<<5)-e+_.charCodeAt(0),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#solver-options-and-optimizations" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="." title="flowpaths" class="md-header__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="flowpaths-logo.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            flowpaths
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Solver options and optimizations
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9 2C5.13 2 2 5.13 2 9c0 2.38 1.19 4.47 3 5.74V17c0 .55.45 1 1 1h6c.55 0 1-.45 1-1v-2.26c1.81-1.27 3-3.36 3-5.74 0-3.87-3.13-7-7-7M6 21c0 .55.45 1 1 1h4c.55 0 1-.45 1-1v-1H6zm13-8h-2l-3.2 9h1.9l.7-2h3.2l.7 2h1.9zm-2.15 5.65L18 15l1.15 3.65z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 2.38 1.19 4.47 3 5.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26c1.81-1.27 3-3.36 3-5.74a7 7 0 0 0-7-7M9 21a1 1 0 0 0 1 1h4a1 1 0 0 0 1-1v-1H9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="black" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 2.38-1.19 4.47-3 5.74V17a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1v-2.26C6.19 13.47 5 11.38 5 9a7 7 0 0 1 7-7M9 21v-1h6v1a1 1 0 0 1-1 1h-4a1 1 0 0 1-1-1m3-17a5 5 0 0 0-5 5c0 2.05 1.23 3.81 3 4.58V16h4v-2.42c1.77-.77 3-2.53 3-4.58a5 5 0 0 0-5-5"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="index.html" class="md-tabs__link">
+          
+  
+  
+  Home
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="minimum-flow-decomposition.html" class="md-tabs__link">
+          
+  
+  
+  Acyclic Decomposition Models
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="minimum-flow-decomposition-cycles.html" class="md-tabs__link">
+          
+  
+  
+  Decomposition Models with Cycles
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="weight-type.html" class="md-tabs__link">
+          
+  
+  
+  Advanced Options
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="solver-wrapper.html" class="md-tabs__link">
+          
+  
+  
+  Developing New Models
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+  
+
+<nav class="md-nav md-nav--primary md-nav--lifted md-nav--integrated" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="." title="flowpaths" class="md-nav__button md-logo" aria-label="flowpaths" data-md-component="logo">
+      
+  <img src="flowpaths-logo.svg" alt="logo">
+
+    </a>
+    flowpaths
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/algbio/flowpaths" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_1" >
+        
+          
+          <label class="md-nav__link" for="__nav_1" id="__nav_1_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Home
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="index.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    About
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="choosing-a-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing a model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="faq.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    FAQ
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="references.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    References
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Acyclic Decomposition Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Acyclic Decomposition Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-flow-decomposition-safe-paths.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Safe Paths of Minimum Flow Decompositions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-inexact-flow-decomposition.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Inexact Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-absolute-errors.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="sparse-least-squares.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sparse Least-Squares Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-path-error.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="min-paths-min-discordant-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-path-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="numpathsoptimization.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimizing $k$
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Decomposition Models with Cycles
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Decomposition Models with Cycles
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-flow-decomposition-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Flow Decomposition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-absolute-errors-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Absolute Errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-least-squares-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Least Squares
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-path-error-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Path Error
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="k-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    $k$-Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="min-paths-min-discordant-nodes-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum-Paths Minimum Discordant Nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-path-cover-cycles.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Path Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+    
+    
+      
+        
+        
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Advanced Options
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Advanced Options
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="weight-type.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weight type (integer or real weights)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="node-expanded-digraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Flows/weights on nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="subpath-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subpath constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="subset-constraints.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Subset constraints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="ignoring-edges.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ignoring edges
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="additional-edges-penalty.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional edges penalty
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="additional-start-end-nodes.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Additional start/end nodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-error-flow.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Correcting weights
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver options and optimizations
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="solver-options-optimizations.html" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver options and optimizations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#1-solver-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1. Solver options
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="1. Solver options">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        1.1. The CP-SAT solver, and the automatic choice of the solver
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#2-optimizations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2. Optimizations
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="2. Optimizations">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#21-the-modes-auto-and-extended" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.1 The modes "auto" and "extended"
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#22-all-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.2 All models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#23-flow-decomposition" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.3 Flow decomposition
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#24-k-least-absolute-errors-and-k-least-squares" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.4 k-Least Absolute Errors and k-Least Squares
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#25-other-models" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.5 Other models
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#26-for-developers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        2.6 For developers
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#3-the-number-of-traversals-of-an-edge-by-a-walk-graphs-with-cycles" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        3. The number of traversals of an edge by a walk (graphs with cycles)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="utils.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Various utils
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+    
+    
+      
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+          
+        
+        <input class="md-nav__toggle md-toggle md-toggle--indeterminate" type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Developing New Models
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Developing New Models
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="solver-wrapper.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Solver Wrapper
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstract-path-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Path Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="stdag.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstract-walk-model.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Walk Model
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="stdigraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    stDiGraph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="abstractsourcesinkgraph.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Abstract Source Sink Graph
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-generating-set.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Generating Set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="minimum-set-cover.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Minimum Set Cover
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="development/optimization-history.html" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optimization history
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="solver-options-and-optimizations">Solver options and optimizations</h1>
+<p>Flowpaths solves most problems with (Mixed) Integer Linear Programming ((M)ILP) solvers. You can pass options for these solvers with the dictionary <code>solver_options</code>, and you can change the optimizations of the models with the dictionary <code>optimization_options</code>. A typical user does not need to change any of them.</p>
+<h2 id="1-solver-options">1. Solver options</h2>
+<p>The dictionary <code>solver_options</code> can have the following keys:</p>
+<ul>
+<li><code>"external_solver"</code> (str): The solver: <code>"highs"</code>, <code>"cpsat"</code>, <code>"gurobi"</code> (requires <code>gurobipy</code> and a license), or <code>"auto"</code>. Defaults to <code>"auto"</code>, see <a href="#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver">below</a>.</li>
+<li><code>"threads"</code> (int): Number of threads to use. Defaults to 4.</li>
+<li><code>"time_limit"</code> (int): Time limit for solving, in seconds. Defaults to infinity.</li>
+<li><code>"tolerance"</code> (float): Tolerance for the MIP gap, integrality and feasibility. Defaults to <code>1e-6</code>, and must be at least <code>1e-9</code>. CP-SAT is exact and ignores it.</li>
+<li><code>"presolve"</code> (str): Presolve option of HiGHS. Defaults to <code>"choose"</code>.</li>
+<li><code>"log_to_console"</code> (str): Whether the solver prints its log. Defaults to <code>"false"</code>.</li>
+<li><code>"gurobi_params"</code> (dict): Further parameters of Gurobi.</li>
+<li><code>"cpsat_params"</code> (dict): Further <a href="https://github.com/google/or-tools/blob/stable/ortools/sat/sat_parameters.proto">parameters of CP-SAT</a>, for example <code>{"random_seed": 1}</code>.</li>
+<li><code>"cpsat_real_step"</code> (float): The step of real weights with CP-SAT, see <a href="#11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver">below</a>. Defaults to <code>0.01</code>.</li>
+<li><code>"highs_run_rens"</code> (bool): Whether HiGHS runs its heuristic RENS. Defaults to <code>False</code>, because it can ignore the time limit.</li>
+<li><code>"highs_presolve_aggregator"</code> (bool): Whether HiGHS uses the presolve rule <em>aggregator</em>. Defaults to <code>False</code>, because with this rule HiGHS sometimes reports that a feasible model is infeasible.</li>
+</ul>
+<p>Example:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">solver_options</span> <span class="o">=</span> <span class="p">{</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="s2">"threads"</span><span class="p">:</span> <span class="mi">8</span><span class="p">,</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="s2">"time_limit"</span><span class="p">:</span> <span class="mi">3600</span><span class="p">,</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">}</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">your_model</span> <span class="o">=</span> <span class="n">fp</span><span class="o">.</span><span class="n">kMinPathError</span><span class="p">(</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">G</span><span class="o">=</span><span class="n">graph</span><span class="p">,</span>
+</span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">k</span><span class="o">=</span><span class="mi">5</span><span class="p">,</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">flow_attr</span><span class="o">=</span><span class="s2">"flow"</span><span class="p">,</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">solver_options</span><span class="o">=</span><span class="n">solver_options</span><span class="p">,</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span>
+</span></code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">Time limit</p>
+<p>If the time limit is reached, <code>your_model.is_solved()</code> is <code>False</code>. For the models with a fixed number of paths, <code>your_model.solver.get_model_status()</code> is then <code>"kTimeLimit"</code>. In this case, pass a larger <code>"time_limit"</code>.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Tolerance and very large flow values</p>
+<p>HiGHS and Gurobi compute with floating-point numbers. We do not recommend a <code>"tolerance"</code> below <code>1e-6</code>, since HiGHS then sometimes returned solutions that were not optimal. Flow values of about 10<sup>9</sup> or more can also lead to wrong answers. Divide such values by a common factor, or round them, before solving the model.</p>
+</div>
+<h3 id="11-the-cp-sat-solver-and-the-automatic-choice-of-the-solver">1.1. The CP-SAT solver, and the automatic choice of the solver</h3>
+<p><a href="https://developers.google.com/optimization/cp/cp_solver">CP-SAT</a> is the open-source solver of Google&rsquo;s OR-Tools. It is installed together with flowpaths on all platforms for which OR-Tools has a package.</p>
+<p>With <code>"external_solver": "auto"</code>, flowpaths uses <strong>CP-SAT for integer weights, and HiGHS for real weights</strong>, with these exceptions:</p>
+<ul>
+<li><code>kMinPathError</code> uses CP-SAT also for real weights.</li>
+<li><code>kLeastAbsErrors</code>, <code>kLeastSquares</code> and their versions with cycles use CP-SAT only if the flow values are also integers.</li>
+<li><code>MinErrorFlow</code> uses CP-SAT only for integer weights and flow values, and if <code>few_flow_values_epsilon</code> is given.</li>
+<li><code>MinPathCoverCycles</code> uses CP-SAT.</li>
+<li><code>kPathCover</code>, <code>MinPathCover</code>, <code>kPathCoverCycles</code>, <code>MinSetCover</code>, and your own models use HiGHS.</li>
+</ul>
+<p>HiGHS is also used if OR-Tools is not installed, if you pass an option of HiGHS, or if the numbers are too large for CP-SAT. After solving, <code>solve_statistics["external_solver"]</code> and <code>solve_statistics["external_solver_reason"]</code> tell which solver was used, and why. To choose the solver yourself, pass for example:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">model</span> <span class="o">=</span> <span class="n">fp</span><span class="o">.</span><span class="n">MinFlowDecomp</span><span class="p">(</span><span class="n">graph</span><span class="p">,</span> <span class="n">flow_attr</span><span class="o">=</span><span class="s2">"flow"</span><span class="p">,</span> <span class="n">solver_options</span><span class="o">=</span><span class="p">{</span><span class="s2">"external_solver"</span><span class="p">:</span> <span class="s2">"highs"</span><span class="p">})</span>
+</span></code></pre></div>
+<p>CP-SAT has only integer variables, and it is exact. If you choose it for a model that it cannot solve, the model raises a <code>ValueError</code>. It supports:</p>
+<ul>
+<li><strong>Integer weights</strong> in all models. The error models above and <code>MinErrorFlow</code> also need integer flow values, and <code>kMinPathError</code> needs integer <code>path_length_factors</code>.</li>
+<li><strong>Real weights</strong> in <code>kMinPathError</code> and <code>kLeastAbsErrors</code>. The weights are first restricted to multiples of <code>"cpsat_real_step"</code>, and then the best real weights for the resulting paths are computed. The objective value can thus be slightly larger than the optimum. In <code>kMinPathError</code>, the difference is at most <code>solve_statistics["objective_error_limit"]</code>. A smaller step is more accurate.</li>
+</ul>
+<h2 id="2-optimizations">2. Optimizations</h2>
+<p>Flowpaths implements several optimizations that reduce the search space of the (M)ILPs, based on the structure of the graph. They are exact: the optimal objective value is the same with and without them. See the <a href="references.html">References</a> for the papers introducing them. Example:</p>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">optimization_options</span> <span class="o">=</span> <span class="p">{</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>    <span class="s2">"optimize_with_safe_sequences"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>    <span class="s2">"optimize_with_greedy"</span><span class="p">:</span> <span class="kc">False</span><span class="p">,</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">}</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="n">your_model</span> <span class="o">=</span> <span class="n">fp</span><span class="o">.</span><span class="n">MinFlowDecomp</span><span class="p">(</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>    <span class="n">G</span><span class="o">=</span><span class="n">graph</span><span class="p">,</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>    <span class="n">flow_attr</span><span class="o">=</span><span class="s2">"flow"</span><span class="p">,</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>    <span class="n">optimization_options</span><span class="o">=</span><span class="n">optimization_options</span><span class="p">,</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="p">)</span>
+</span></code></pre></div>
+<p>Options that a model does not use have no effect. Keys that are not on this page are ignored, with a warning in the <a href="utils.html#logging">log</a>. Many optimizations write their outcome in the dictionary <code>solve_statistics</code> of the model. If a model is solved without an (M)ILP, its dictionaries of variables (such as <code>edge_vars</code>) are empty; use <code>get_solution()</code>.</p>
+<p>Two keys have a second name: <code>"optimize_with_symmetry_breaking"</code> for <code>"optimize_with_symmetry_breaking_lexicographic_paths"</code>, and <code>"optimize_with_guessed_weights"</code> (deprecated) for <code>"optimize_with_given_weights"</code>.</p>
+<p>A default <code>None</code> means that the model decides, depending on the solver and the graph.</p>
+<p><a id="20-the-modes-auto-and-extended"></a></p>
+<h3 id="21-the-modes-auto-and-extended">2.1 The modes <code>"auto"</code> and <code>"extended"</code></h3>
+<div class="language-python highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">optimization_options</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"mode"</span><span class="p">:</span> <span class="s2">"extended"</span><span class="p">}</span>
+</span></code></pre></div>
+<ul>
+<li><code>"auto"</code> (default): a small set of optimizations.</li>
+<li><code>"extended"</code> (experimental): also the optimizations marked with <em>extended</em> below. They can help on some hard graphs, and can change between versions.</li>
+</ul>
+<p>Both modes give the same optimal objective value. An option that you pass yourself has priority over the mode. With HiGHS, the two modes are the same.</p>
+<h3 id="22-all-models">2.2 All models</h3>
+<p><strong>Safety.</strong> A path, or a sequence of edges, is <em>safe</em> if it appears in some path of every solution. Safe sequences that cannot appear in the same path are fixed to different paths of the (M)ILP. To compute them, a model needs edges that are in every solution, which we call <em>trusted</em>:</p>
+<ul>
+<li>all edges with non-zero flow, in the flow decomposition models and in <code>kMinPathError</code>;</li>
+<li>all edges, in the path covers and in <code>kMinDiscordantNodes</code> and <code>MinPathsMinDiscordantNodes</code>;</li>
+<li>in <code>kLeastAbsErrors</code> and <code>kLeastSquares</code>, the edges that the model proves to be in every optimal solution (see <a href="#24-k-least-absolute-errors-and-k-least-squares">Section 2.4</a>), those passed with <code>trusted_edges_for_safety</code>, and those of the constraints that must be covered entirely.</li>
+</ul>
+<p>The same holds for the versions with cycles. Ignored edges are not trusted.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_safe_sequences"</code></td>
+<td><code>True</code></td>
+<td>Uses the maximal safe sequences.</td>
+</tr>
+<tr>
+<td><code>"safe_lists_selection"</code></td>
+<td>depends on the model</td>
+<td>How to choose the safe sequences to fix: <code>"antichain"</code>, <code>"largest_antichain"</code>, <code>"incompatible_count"</code>, <code>"incompatible_weight"</code> or <code>"incompatible_lex"</code>. The first two choose them from an antichain of edges. The others find a best set of sequences that cannot appear in the same path, and maximize the number of sequences, the number of fixed variables, or first one and then the other.</td>
+</tr>
+<tr>
+<td><code>"safe_lists_selection_time_limit"</code></td>
+<td><code>5.0</code></td>
+<td>Time limit for this choice, in seconds.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safety_from_largest_antichain"</code></td>
+<td><code>False</code></td>
+<td>The same as <code>"safe_lists_selection": "largest_antichain"</code>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_tight_weight_bounds"</code></td>
+<td><code>True</code></td>
+<td>Bounds the weight of every path by the largest flow value.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_product_flow_conservation"</code></td>
+<td><code>None</code></td>
+<td>For every path, the weight times the edge variables is a flow. Adds this as constraints.</td>
+</tr>
+<tr>
+<td><code>"product_flow_conservation_families"</code></td>
+<td><code>None</code> (all)</td>
+<td>The variables to which this applies: a list with <code>"weights"</code> and / or <code>"slacks"</code>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_unitig_contraction"</code></td>
+<td><code>None</code></td>
+<td>Replaces every chain of nodes with one in-neighbor and one out-neighbor by a single edge.</td>
+</tr>
+</tbody>
+</table>
+<p>For models on <strong>DAGs</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_safe_paths"</code></td>
+<td><code>False</code></td>
+<td>Uses safe paths, which are contiguous, also together with safe sequences.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safe_zero_edges"</code></td>
+<td><code>True</code></td>
+<td>If a safe sequence is fixed to a path, sets to 0 the edges that this path cannot use.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_subpath_constraints_as_safe_sequences"</code></td>
+<td><code>True</code></td>
+<td>Uses the subpath constraints as safe sequences, if they must be covered entirely.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_constraint_gap_filling"</code></td>
+<td><code>True</code></td>
+<td>If there is only one path between two consecutive edges of a subpath constraint, adds its edges to the constraint.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safety_as_subpath_constraints"</code></td>
+<td><code>False</code></td>
+<td>Does not fix the safe sequences to paths.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_symmetry_breaking_lexicographic_paths"</code></td>
+<td><code>False</code></td>
+<td>Orders the paths that are not fixed lexicographically. Do not use it with given path weights.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_lp_tightening_constraints"</code></td>
+<td><code>False</code></td>
+<td>Adds the constraints that every path visits every node at most once.</td>
+</tr>
+</tbody>
+</table>
+<p>For models on <strong>graphs with cycles</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_safe_sequences_fix_zero_edges"</code></td>
+<td><code>True</code></td>
+<td>If a safe sequence is fixed to a walk, sets to 0 the edges that this walk cannot use.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safe_sequences_allow_geq_constraints"</code></td>
+<td><code>True</code></td>
+<td>Fixes also the edges inside strongly connected components, with &ldquo;at least&rdquo; constraints.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safe_sequences_fix_via_bounds"</code></td>
+<td><code>False</code></td>
+<td>Fixes the variables with their bounds instead of with constraints.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_safety_as_subset_constraints"</code></td>
+<td><code>False</code></td>
+<td>Adds all safe sequences as subset constraints, instead of fixing them to walks.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_max_safe_antichain_as_subset_constraints"</code></td>
+<td><code>False</code></td>
+<td>The same, only for the safe sequences of the antichain.</td>
+</tr>
+<tr>
+<td><code>"walk_multiplicity_min_weight"</code></td>
+<td><code>None</code></td>
+<td>See <a href="#3-the-number-of-traversals-of-an-edge-by-a-walk-graphs-with-cycles">Section 3</a>.</td>
+</tr>
+</tbody>
+</table>
+<p><a id="21b-order-rules-on-the-path-weights-flow-decomposition-models-integer-weights"></a>
+<a id="22-minimum-flow-decomposition-on-dags"></a></p>
+<h3 id="23-flow-decomposition">2.3 Flow decomposition</h3>
+<p>These options are for <code>kFlowDecomp</code> and <code>MinFlowDecomp</code>. </p>
+<p><code>MinFlowDecomp</code> solves <code>kFlowDecomp</code> for increasing values of <em>k</em>, and stops at the first value with a solution. It starts from a lower bound on the number of paths, namely the maximum of:</p>
+<ul>
+<li>the width of the graph, which is the minimum number of paths covering all edges;</li>
+<li>log<sub>2</sub> <em>D</em>, rounded up, where <em>D</em> is the number of distinct flow values. Indeed, the sums of <em>k</em> weights have at most 2<sup><em>k</em></sup> distinct values.</li>
+</ul>
+<p>Both bounds are from <a href="references.html">Vatinlen et al., 2008</a>. If the greedy decomposition has as many paths as the lower bound, it is optimal, and no (M)ILP is solved.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_greedy"</code></td>
+<td><code>True</code></td>
+<td>Returns the greedy decomposition into heaviest paths, if it has few enough paths.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_flow_safe_paths"</code></td>
+<td><code>True</code></td>
+<td>Uses the paths that are in every flow decomposition as safe paths. Set it to <code>False</code> with given path weights.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_weight_order_rules"</code></td>
+<td><code>None</code></td>
+<td>Orders the paths by their weights, to remove symmetric solutions. Used with integer weights.</td>
+</tr>
+<tr>
+<td><code>"weight_order_rules"</code></td>
+<td><code>None</code> (all)</td>
+<td>The list of rules to use: <code>"anchor_heaviest"</code>, <code>"free_sorted"</code>, <code>"anchor_lowerbound"</code>, <code>"positive_weights"</code>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_component_split"</code></td>
+<td><code>True</code></td>
+<td>Solves every connected component on its own.</td>
+</tr>
+</tbody>
+</table>
+<p>After solving, <code>solve_statistics</code> of <code>MinFlowDecomp</code> contains:</p>
+<ul>
+<li><code>"mfd_k"</code>: the number of paths.</li>
+<li><code>"mfd_lowerbound_k"</code> and <code>"mfd_upperbound_k"</code>: the best known bounds on the minimum number of paths, also if the time limit was reached.</li>
+<li><code>"mfd_method"</code>: how the solution was found, for example <code>"kFlowDecomp"</code>.</li>
+<li><code>"mfd_solve_time"</code>: the running time, in seconds.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Your own constraints</p>
+<p>If you add constraints that treat the paths differently, such as &ldquo;path 1 does not contain edge <em>e</em>&rdquo;, set <code>"optimize_with_weight_order_rules": False</code>.</p>
+</div>
+<p>The following options of <code>MinFlowDecomp</code> are only on in the mode <em>extended</em>:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"use_flow_width_lowerbound"</code>, <code>"use_weighted_cut_lowerbound"</code>, <code>"use_safe_lists_lowerbound"</code></td>
+<td>Better lower bounds on the number of paths, from minimum flows and from the safe sequences.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_mfdw"</code>, <code>"optimize_with_catfish"</code>, <code>"optimize_with_fdsc_heuristic"</code>, <code>"optimize_with_junction_refinement"</code>, <code>"optimize_with_junction_mfdw_rescue"</code></td>
+<td>Upper bounds from heuristic decompositions.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_restricted_weights_probe"</code></td>
+<td>For every <em>k</em>, first searches a solution whose weights are in a given set (<code>"restricted_weights_set"</code>).</td>
+</tr>
+<tr>
+<td><code>"optimize_with_equal_flow_splits"</code></td>
+<td>If a <em>k</em> takes long, first tries to split the nodes where some incoming and outgoing edges have the same total flow.</td>
+</tr>
+<tr>
+<td><code>"use_split_weights_lowerbound"</code>, <code>"optimize_with_split_weights"</code>, <code>"use_mandatory_free_lowerbound"</code>, <code>"optimize_with_anchored_split"</code>, <code>"use_split_cut_scan_lowerbound"</code>, <code>"optimize_with_split_weight_classes"</code></td>
+<td>If <em>k</em> is close to the width, decide whether there is a solution from the ways to split the flow values of a cut into <em>k</em> weights.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_affine_decomposition"</code></td>
+<td>For graphs with few source-to-sink paths, searches over all decompositions directly.</td>
+</tr>
+</tbody>
+</table>
+<details class="info">
+<summary>Limits of these options</summary>
+<p>These keys limit the time (in seconds) or the size of the steps above:</p>
+<ul>
+<li><code>"mfdw_time_limit"</code> (<code>10</code>), <code>"catfish_time_limit"</code> (<code>5</code>), <code>"fdsc_heuristic_time_limit"</code> (<code>5</code>), <code>"junction_refinement_time_limit"</code> (<code>0.4</code>), <code>"junction_mfdw_rescue_time_limit"</code> (<code>10</code>)</li>
+<li><code>"restricted_weights_time_limit"</code> (<code>10</code>), <code>"restricted_weights_time_fraction"</code> (<code>0.25</code>), <code>"restricted_weights_set"</code> (<code>"flows,flows_diffs"</code>)</li>
+<li><code>"equal_flow_splits_start_time"</code> (<code>1.0</code>), <code>"equal_flow_splits_rules"</code> (<code>("blocks", "pairs")</code>)</li>
+<li><code>"split_weights_time_limit"</code> (<code>2</code>), <code>"split_weights_mfdw_time_limit"</code> (<code>10</code>), <code>"split_weights_max_extra"</code> (<code>2</code>)</li>
+<li><code>"split_cut_scan_time_limit"</code>, <code>"split_cut_scan_max_extra"</code> (<code>5</code>), <code>"split_weight_classes_time_limit"</code> (<code>10</code>), <code>"split_weight_classes_max_values"</code> (<code>512</code>), <code>"split_weight_classes_max_columns"</code> (<code>20000</code>)</li>
+<li><code>"affine_time_limit"</code> (<code>2</code>), <code>"affine_max_paths"</code> (<code>128</code>), <code>"affine_max_edges"</code> (<code>256</code>), <code>"affine_max_dimension"</code> (<code>8</code>)</li>
+<li><code>"hard_mfd_min_width"</code> (<code>10</code>), <code>"hard_mfd_min_gap"</code> (<code>2</code>), <code>"hard_mfd_max_edges"</code> (<code>1200</code>): some of these steps are only used on graphs with at least this width and this gap between the bounds, and at most this many edges.</li>
+</ul>
+</details>
+<p>The following options are off by default. Those marked with * are also for <code>MinFlowDecompCycles</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"use_min_gen_set_lowerbound"</code>*</td>
+<td><code>False</code></td>
+<td>Lower bound from a <a href="minimum-generating-set.html">minimum generating set</a> of the flow values.</td>
+</tr>
+<tr>
+<td><code>"use_min_gen_set_lowerbound_partition_constraints"</code></td>
+<td><code>False</code></td>
+<td>Improves this bound with the levels of the graph. At most <code>"use_min_gen_set_lowerbound_partition_constraints_limit_num_constraints"</code> (<code>3</code>) levels are used, each with at least <code>"use_min_gen_set_lowerbound_partition_constraints_min_constraint_len"</code> (<code>2</code>) edges.</td>
+</tr>
+<tr>
+<td><code>"min_gen_set_remove_sums_of_two"</code></td>
+<td><code>True</code></td>
+<td>Currently without effect.</td>
+</tr>
+<tr>
+<td><code>"use_subgraph_scanning_lowerbound"</code></td>
+<td><code>False</code></td>
+<td>Lower bound from the decompositions of small subgraphs.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_given_weights"</code>*</td>
+<td><code>False</code></td>
+<td>First searches a solution whose weights are flow values.</td>
+</tr>
+<tr>
+<td><code>"use_subgraph_scanning_weights_in_given_weights_optimization"</code></td>
+<td><code>True</code></td>
+<td>Also allows the weights from the small subgraphs.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_given_weights_num_free_walks"</code>*</td>
+<td><code>0</code></td>
+<td>Only with cycles: the number of walks that can have other weights.</td>
+</tr>
+<tr>
+<td><code>"add_min_gen_set_to_given_weights"</code>*</td>
+<td><code>False</code></td>
+<td>Only with cycles: also allows the weights of the generating set.</td>
+</tr>
+</tbody>
+</table>
+<p>On graphs with cycles, <code>kFlowDecompCycles</code> and <code>MinFlowDecompCycles</code> also read <code>"optimize_with_weight_order_rules"</code> (<em>extended</em>, with Gurobi).</p>
+<p><a id="22c-inexact-flow-decomposition-on-dags"></a></p>
+<p><strong>Inexact flows.</strong> <a href="k-inexact-flow-decomposition.html"><code>kInexactFlowDecomp</code></a> and <a href="minimum-inexact-flow-decomposition.html"><code>MinInexactFlowDecomp</code></a> read the first table of this section, the three lower bounds and <code>"optimize_with_catfish"</code>, and the following:</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_interval_tightening"</code></td>
+<td><code>True</code></td>
+<td>Tightens the intervals by flow conservation.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_zero_edge_pruning"</code></td>
+<td><code>True</code></td>
+<td>Removes the edges that no path of positive weight can use.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_exact_flow_delegation"</code></td>
+<td><code>True</code></td>
+<td>If every interval is a single value, solves the problem as a flow decomposition.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_weight_sum_lowerbound"</code></td>
+<td><code>True</code></td>
+<td>Bounds the sum of the path weights from below by the minimum value of a flow.</td>
+</tr>
+</tbody>
+</table>
+<p><a id="25k-local-search-for-the-upper-bound-kleastabserrors-kleastsquares"></a>
+<a id="25m-conditional-anchors-kleastabserrors-kleastsquares-also-on-graphs-with-cycles"></a></p>
+<h3 id="24-k-least-absolute-errors-and-k-least-squares">2.4 <em>k</em>-Least Absolute Errors and <em>k</em>-Least Squares</h3>
+<p>These models first compute a heuristic solution. Let <em>U</em> be its objective value. Every optimal solution has an objective value of at most <em>U</em>. From this, the model derives edges and paths that are in every optimal solution, which are then used as safe paths, and bounds on its variables. You can pass your own value <em>U</em> with the parameter <code>objective_upper_bound</code>.</p>
+<p>The options are for the models on DAGs and with cycles, unless stated otherwise.</p>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_objective_bound_trusted_edges"</code></td>
+<td><code>True</code></td>
+<td>Trusts every edge whose error would be larger than <em>U</em> if no path used it.</td>
+</tr>
+<tr>
+<td><code>"objective_bound_heuristics"</code></td>
+<td><code>["greedy", "min_error_flow_greedy"]</code></td>
+<td>The heuristics for <em>U</em>: greedy paths in the given graph, and in the closest flow.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_flow_trusted_edges"</code></td>
+<td><code>None</code> (on)</td>
+<td>Trusts every edge that is used in all flows with error at most <em>U</em>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_flow_trusted_paths"</code></td>
+<td><code>True</code></td>
+<td>The same for paths (only DAGs).</td>
+</tr>
+<tr>
+<td><code>"optimize_with_flow_intervals"</code></td>
+<td><code>None</code> (on)</td>
+<td>Bounds the variables by the values of these flows.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_nearest_flow_certificate"</code></td>
+<td><code>None</code> (on)</td>
+<td>If the heuristic solution is as good as the closest flow, returns it without solving the (M)ILP (only DAGs).</td>
+</tr>
+<tr>
+<td><code>"flow_trust_time_limit"</code></td>
+<td><code>2</code></td>
+<td>Time limit for each of these steps, in seconds.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_exact_flow_certificate"</code></td>
+<td><code>True</code></td>
+<td>If the weights are a flow, first tries to decompose it into <em>k</em> paths. Also in <code>kMinPathError</code> (only DAGs).</td>
+</tr>
+<tr>
+<td><code>"exact_flow_mfd_time_limit"</code></td>
+<td><code>2</code></td>
+<td>Time limit for this step, in seconds.</td>
+</tr>
+<tr>
+<td><code>"exact_flow_pfc_gate"</code></td>
+<td><code>True</code></td>
+<td>If the weights are a flow, turns <code>"optimize_with_product_flow_conservation"</code> off (only DAGs).</td>
+</tr>
+<tr>
+<td><code>"optimize_with_given_weights_safety"</code></td>
+<td><code>None</code></td>
+<td>Finds further safe paths for integer weights with small ILPs (only DAGs; in <code>kLeastSquares</code> only <em>extended</em>). Limited by <code>"given_weights_safety_time_limit"</code> (<code>30</code>), <code>"given_weights_safety_min_size"</code> and <code>"given_weights_safety_deferral_time"</code>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_heuristic_mip_start"</code></td>
+<td><em>extended</em></td>
+<td>Passes the heuristic solution to the solver (<code>kLeastAbsErrors</code>).</td>
+</tr>
+<tr>
+<td><code>"optimize_with_sparse_upper_bound"</code></td>
+<td><code>None</code></td>
+<td>Computes <em>U</em> also with <a href="sparse-least-squares.html">SparseFlowDecomp</a> (<code>kLeastSquares</code>). <code>True</code>, <code>False</code>, or a list of uses: <code>"objective_bound"</code>, <code>"given_weights_safety"</code>, <code>"mip_start"</code>, <code>"cutoff"</code>, <code>"final_solution"</code>.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_smallk_loss_dp"</code></td>
+<td><em>extended</em></td>
+<td>For one or two paths, solves the problem by dynamic programming (only DAGs), within <code>"smallk_loss_dp_time_limit"</code> (<code>5</code>) seconds.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_loss_local_search"</code></td>
+<td><em>extended</em></td>
+<td>If the model is not solved quickly, improves the heuristic solution by a local search.</td>
+</tr>
+<tr>
+<td><code>"loss_local_search_start_time"</code></td>
+<td><code>1.0</code> to <code>5.0</code></td>
+<td>When this search starts, in seconds.</td>
+</tr>
+<tr>
+<td><code>"loss_local_search_time_limit"</code></td>
+<td><code>2.0</code></td>
+<td>Time limit for this search, in seconds.</td>
+</tr>
+<tr>
+<td><code>"loss_local_search_refutation"</code></td>
+<td><code>None</code></td>
+<td>After this search, the solver only looks for better solutions.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_conditional_anchors"</code></td>
+<td><em>extended</em></td>
+<td>Removes symmetric solutions among the paths without a safe sequence.</td>
+</tr>
+</tbody>
+</table>
+<p>With <a href="numpathsoptimization.html">NumPathsOptimization</a>, <code>"optimize_with_delta_bounds"</code> (default <code>True</code>) uses lower bounds to decide whether to stop, if <code>stop_on_delta_abs</code> or <code>stop_on_delta_rel</code> is given.</p>
+<p><a id="22b-path-covers-on-dags"></a>
+<a id="25b-constraint-closure-minimum-paths-minimum-discordant-nodes-on-dags"></a>
+<a id="25l-local-search-for-the-upper-bound-kminpatherror"></a></p>
+<h3 id="25-other-models">2.5 Other models</h3>
+<table>
+<thead>
+<tr>
+<th>Key</th>
+<th>Default</th>
+<th>Model</th>
+<th>What it does</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"optimize_with_path_count_bounds"</code></td>
+<td><code>None</code></td>
+<td><code>kMinPathError</code></td>
+<td>Bounds the number of paths through every edge.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_slack_local_search"</code></td>
+<td><em>extended</em></td>
+<td><code>kMinPathError</code>, <code>kMinPathErrorCycles</code></td>
+<td>Searches a good solution with a local search, and passes it to the solver.</td>
+</tr>
+<tr>
+<td><code>"slack_local_search_start_time"</code></td>
+<td><code>1.0</code></td>
+<td>the same</td>
+<td>When this search starts, in seconds.</td>
+</tr>
+<tr>
+<td><code>"slack_local_search_time_limit"</code></td>
+<td><code>0.5</code></td>
+<td>the same</td>
+<td>Time limit for this search, in seconds.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_min_flow_cover"</code></td>
+<td><code>True</code></td>
+<td><code>kPathCover</code>, <code>MinPathCover</code></td>
+<td>Solves the problem with a minimum flow instead of an ILP, if the subpath constraints are contiguous and must be covered entirely, or if there are none.</td>
+</tr>
+<tr>
+<td><code>"optimize_with_constraint_closure"</code></td>
+<td><code>"close"</code></td>
+<td><code>MinPathsMinDiscordantNodes</code></td>
+<td>Extends the subpath constraints by the nodes that every path through them contains, and removes those implied by others. With <code>"reduce"</code>, only removes constraints.</td>
+</tr>
+<tr>
+<td><code>"early_stopping"</code></td>
+<td><code>True</code></td>
+<td><code>SparseFlowDecomp</code></td>
+<td>See <a href="sparse-least-squares.html">Sparse Least-Squares Error</a>.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="26-for-developers">2.6 For developers</h3>
+<p>The algorithms and their proofs are described in the modules of <code>flowpaths/utils</code>. If your own model reads additional keys from <code>optimization_options</code>, register them with <code>fp.utils.register_optimization_options("your_key")</code>, so that they do not trigger a warning. The keys that the models use internally are listed in <code>flowpaths/utils/optimizationoptions.py</code>. See also <a href="abstract-path-model.html">AbstractPathModelDAG</a> and <a href="abstract-walk-model.html">AbstractWalkModelDiGraph</a>.</p>
+<h2 id="3-the-number-of-traversals-of-an-edge-by-a-walk-graphs-with-cycles">3. The number of traversals of an edge by a walk (graphs with cycles)</h2>
+<p>The models for graphs with cycles need an upper bound on the number of times a walk traverses each edge.</p>
+<p><strong>Integer weights.</strong> The bounds are such that some optimal solution satisfies them. Thus, the models are exact. The only exception is <code>kMinPathErrorCycles</code> with an error scaling factor strictly between 0 and 1.</p>
+<p><strong>Real weights.</strong> A walk of small weight can traverse an edge many times. The bounds assume that every walk has a weight of at least the minimum between 1 and the smallest positive flow value. If you expect walks of smaller weight, set this value with the optimization option <code>"walk_multiplicity_min_weight"</code>. Smaller values give larger models.</p>
+<p>In <code>kMinPathErrorCycles</code> with real weights, more traversals can always give a smaller objective value. There, the bounds are part of the definition of the problem.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": ".", "features": ["content.code.copy", "navigation.tabs", "navigation.tabs.sticky", "navigation.expand", "navigation.path", "toc.integrate", "search.highlight"], "search": "assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+        <script src="javascripts/katex.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/katex.min.js"></script>
+      
+        <script src="https://unpkg.com/katex@0/dist/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>

@@ -1,0 +1,11 @@
+/* A wider page (the default of Material for MkDocs is 61rem) */
+.md-grid {
+  max-width: 72rem;
+}
+
+/* On large screens, do not break the option names in the first column of a table */
+@media screen and (min-width: 76.25em) {
+  .md-typeset table:not([class]) td:first-child code {
+    white-space: nowrap;
+  }
+}
