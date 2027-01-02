@@ -115,5 +115,5 @@ The flow values are exact: the weighted paths must explain them without errors.
 
 ## Drawing
 
-- [**sankey_demo.py**](sankey_demo.py): Sankey diagrams, as HTML pages and images
-- [**sankey_demo.ipynb**](sankey_demo.ipynb): the same in a Jupyter notebook
+- [**tube_maps.py**](tube_maps.py): weighted tube maps of graphs and solutions, as images and HTML pages
+- [**tube_maps.ipynb**](tube_maps.ipynb): the same in a Jupyter notebook

@@ -4,5 +4,3 @@ typing_extensions; python_version < "3.11"
 graphviz>=0.20.3
 numpy>=2.2.5
 ortools>=9.15; python_version < '3.15' and platform_machine in 'x86_64 AMD64 arm64 aarch64'
-plotly>=6.5.2
-kaleido

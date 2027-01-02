@@ -5,6 +5,10 @@
 ### Changes in behaviour
 - **`kLeastSquares` and `kLeastSquaresCycles` now return integer weights by default if all flow values are integers**, as most other models do. For the previous behaviour, pass `weight_type=float`. See [Weight type](docs/weight-type.md).
 - With integer weights and flow values, these two models are now solved by CP-SAT, which is exact. Before, the default solver was HiGHS, which minimizes an approximation. To keep HiGHS, pass `solver_options={"external_solver": "highs"}`.
+- The Sankey diagrams of `fp.utils.draw` are replaced by weighted tube maps (see below). The style `"sankey"` still works, and now draws a tube map. The dependencies `plotly` and `kaleido` are removed.
+
+### New features
+- **Weighted tube maps**: `fp.utils.draw` with `draw_options={"style": "tubes"}` draws a graph, or the solution of any model. Every path is a tube, and the width of the tube is the weight of the path. The drawing also shows errors, slacks, intervals, constraints, weights on nodes, and walks in graphs with cycles. The files are `.svg`, `.pdf` or `.html`, and Graphviz is not needed. See [Graph visualization and drawing](docs/utils.md#graph-visualization-and-drawing).
 
 ### Experimental
 - The mode `"extended"` (`optimization_options={"mode": "extended"}`) has further optimizations that we are still testing. New in this version are local searches in `kMinPathError`, on graphs with cycles, and with subpath constraints (`"optimize_with_loss_local_search"`, `"loss_local_search_refutation"`, `"optimize_with_slack_local_search"`), and constraints that remove symmetric solutions (`"optimize_with_conditional_anchors"`). With HiGHS, the two modes are the same. See [Solver options and optimizations](docs/solver-options-optimizations.md#20-the-modes-auto-and-extended).

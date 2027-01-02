@@ -1,5 +1,6 @@
 from pathlib import Path
 import csv
+import os
 import platform
 from itertools import count
 import networkx as nx
@@ -801,7 +802,7 @@ def max_occurrence(seq, paths_in_DAG, edge_lengths: dict = {}) -> int:
 
 def draw(
         G: nx.DiGraph, 
-        filename: str,
+        filename: str = None,
         flow_attr: str = None,
         paths: list = [], 
         weights: list = [], 
@@ -819,24 +820,44 @@ def draw(
             "pathwidth": 3.0,
             "style": "default",
             "color_nodes": False,
-            "sankey_arrowlen": 0,
-            "sankey_color_toggle": False,
-            "sankey_arrow_toggle": False,
         },
+        flow_attr_origin: str = "edge",
+        slacks: list = None,
+        lowerbound_attr: str = None,
+        upperbound_attr: str = None,
+        discordance_tolerance: float = None,
+        subset_constraints: list = [],
+        elements_to_ignore: list = [],
         ):
         """
         Draw the graph with the paths and their weights highlighted.
+
+        With the style `"tubes"`, every path is a tube whose width is its weight, and the weight of an edge is a grey pipe in which the tubes of its paths are stacked. This style
+        shows the errors, the constraints, weights on nodes, and walks in graphs with cycles, and does not need Graphviz:
+
+        ```python
+        solution = model.get_solution()
+        fp.utils.draw(
+            G,
+            "solution.svg",
+            flow_attr="flow",
+            paths=solution["paths"],
+            weights=solution["weights"],
+            draw_options={"style": "tubes"},
+        )
+        ```
 
         Parameters
         ----------
 
         - `G`: nx.DiGraph 
         
-            The input directed acyclic graph, as [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html). 
+            The input directed graph, as [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html). 
 
         - `filename`: str
         
-            The name of the file to save the drawing. The file type is inferred from the extension. Supported extensions are '.bmp', '.canon', '.cgimage', '.cmap', '.cmapx', '.cmapx_np', '.dot', '.dot_json', '.eps', '.exr', '.fig', '.gd', '.gd2', '.gif', '.gtk', '.gv', '.ico', '.imap', '.imap_np', '.ismap', '.jp2', '.jpe', '.jpeg', '.jpg', '.json', '.json0', '.pct', '.pdf', '.pic', '.pict', '.plain', '.plain-ext', '.png', '.pov', '.ps', '.ps2', '.psd', '.sgi', '.svg', '.svgz', '.tga', '.tif', '.tiff', '.tk', '.vml', '.vmlz', '.vrml', '.wbmp', '.webp', '.x11', '.xdot', '.xdot1.2', '.xdot1.4', '.xdot_json', '.xlib'
+            The name of the file to save the drawing. The file type is inferred from the extension. For the style `"tubes"`, the extensions are '.svg', '.pdf' and '.html' (a page
+            in which single paths can be highlighted), and `None` (the default) saves no file. For the other styles, the extensions are '.bmp', '.canon', '.cgimage', '.cmap', '.cmapx', '.cmapx_np', '.dot', '.dot_json', '.eps', '.exr', '.fig', '.gd', '.gd2', '.gif', '.gtk', '.gv', '.ico', '.imap', '.imap_np', '.ismap', '.jp2', '.jpe', '.jpeg', '.jpg', '.json', '.json0', '.pct', '.pdf', '.pic', '.pict', '.plain', '.plain-ext', '.png', '.pov', '.ps', '.ps2', '.psd', '.sgi', '.svg', '.svgz', '.tga', '.tif', '.tiff', '.tk', '.vml', '.vmlz', '.vrml', '.wbmp', '.webp', '.x11', '.xdot', '.xdot1.2', '.xdot1.4', '.xdot_json', '.xlib'
 
         - `flow_attr`: str
         
@@ -848,20 +869,21 @@ def draw(
 
         - `weights`: list
         
-            The list of weights corresponding to the paths, of various colors. Default is an empty list, in which case no path is drawn.
+            The list of weights corresponding to the paths, of various colors. Default is an empty list, in which case no path is drawn. (With the style `"tubes"`, all paths are then
+            drawn with the same width.)
 
         - `additional_starts`: list
 
-                A list of additional nodes to highlight in green as starting nodes. Default is an empty list.
+            A list of additional nodes to highlight in green as starting nodes. Default is an empty list.
 
         - `additional_ends`: list
 
-                A list of additional nodes to highlight in red as ending nodes. Default is an empty list.
+            A list of additional nodes to highlight in red as ending nodes. Default is an empty list.
         
         - `additional_edges`: list
 
-                A list of additional edges to draw as dashed black lines if `show_graph_edges` is True. 
-                Each edge should be a tuple `(u, v)`. Default is an empty list.
+            A list of additional edges to draw as dashed black lines if `show_graph_edges` is True. 
+            Each edge should be a tuple `(u, v)`. Default is an empty list.
         
         - `subpath_constraints`: list
 
@@ -907,37 +929,96 @@ def draw(
 
             - `style`: str
 
-                The style of the drawing. Available options: `default`, `points`, `sankey`.
+                The style of the drawing. Available options: `default`, `points`, `tubes`.
                 
                 - `default`: Standard graphviz rendering with nodes as rounded rectangles
                 - `points`: Graphviz rendering with nodes as points
-                - `sankey`: Interactive Sankey diagram using plotly (requires acyclic graph). 
-                  Saves as HTML by default (interactive) or static image formats (png, pdf, svg) if kaleido is installed.
-                  Automatically displays in Jupyter notebooks.
+                - `tubes`: Weighted tube map, for all graphs, also with cycles. The options for this style are below. It replaces the earlier style `sankey`.
 
             - `color_nodes`: bool
 
-                    Whether to use the existing node coloring behavior.
-                    If `False` (default), all nodes use a neutral color.
-                    If `True`, nodes are colored as before (including `additional_starts`
-                    in green and `additional_ends` in red for graphviz styles).
+                Whether to use the existing node coloring behavior.
+                If `False` (default), all nodes use a neutral color.
+                If `True`, nodes are colored as before (including `additional_starts`
+                in green and `additional_ends` in red for graphviz styles).
 
-            - `sankey_arrowlen`: float
+            The style `tubes` uses the options above whose names start with `show_`, and `color_nodes`. If `show_edge_weights` or `show_node_weights` is not given, the weights are
+            shown if there are at most 30 of them. It has these other options:
 
-                Length of arrowheads for Sankey links (Plotly `arrowlen`).
-                Default is `0` (no arrowheads).
+            - `scale`: str
 
-            - `sankey_color_toggle`: bool
+                How the width of a tube depends on the weight of its path: `"linear"` (the default), `"sqrt"`, `"log"` or `"equal"` (all tubes have the same width). With `"log"`, paths
+                with small weights remain visible next to paths with much larger weights: the width is proportional to log(1 + weight / smallest weight).
 
-                Whether to add an interactive toggle (buttons) to switch Sankey
-                links between colored and monochrome gray.
-                Default is `False`.
+            - `show_errors`: bool
 
-            - `sankey_arrow_toggle`: bool
+                Whether to mark the differences between the weights of the graph and those of the paths in red. Default is `True`.
 
-                Whether to add an interactive toggle (buttons) to switch Sankey
-                link arrowheads on/off.
-                Default is `False`.
+            - `show_legend`: bool
+
+                Whether to explain the symbols below the drawing. By default, only the scale is explained, if it is `"sqrt"` or `"log"`.
+
+            - `show_node_names`: bool
+
+                Whether to show the names of the nodes. Default is `True`.
+
+            - `vertical_names`: bool
+
+                Whether to write the names of the nodes vertically. By default, this is done if they are long.
+
+            - `path_colors`: list
+
+                The colors of the paths, such as `["#1f6fb2", "#e0a526"]`. They are repeated if there are more paths.
+
+            - `theme`: str
+
+                `"light"` (the default) or `"dark"`.
+
+            - `transparent`: bool
+
+                Whether the background of the drawing is transparent. Default is `False`.
+
+            - `height`: float
+
+                The total height of the tubes in the fullest column of the drawing, in pixels. By default, it depends on the number of paths.
+
+            - `width`: float
+
+                The smallest width of the drawing, in pixels. If the drawing is narrower, its edges become longer.
+
+            - `font_size`: float
+
+                The size of the text, in pixels. Default is `12`.
+
+        - `flow_attr_origin`: str
+
+            Whether the weights `flow_attr` are on the edges (`"edge"`, the default) or on the nodes (`"node"`), as in the models. This parameter and those below are for the style `tubes`.
+
+        - `slacks`: list
+
+            The slacks of the paths, for the models that minimize path errors. Every path then takes a part of the error of an edge, in proportion to its slack.
+
+        - `lowerbound_attr`, `upperbound_attr`: str
+
+            The attributes with the bounds of the weights, for inexact flow decompositions. They are drawn as error bars.
+
+        - `discordance_tolerance`: float
+
+            The tolerance of the models that minimize the number of discordant nodes. The allowed weights are drawn as error bars, and the discordant nodes in red.
+
+        - `subset_constraints`: list
+
+            The constraints of the models for graphs with cycles, as lists of edges (or of nodes) in any order. Like the subpath constraints, they are outlined on the path that
+            contains the largest part of them.
+
+        - `elements_to_ignore`: list
+
+            The edges (or nodes) whose weights the model ignores. They are drawn with dashed lines.
+
+        Returns
+        -------
+
+        - For the style `tubes`, the drawing, which Jupyter shows if it is the last value of a cell. Nothing for the other styles.
 
         """
 
@@ -945,222 +1026,27 @@ def draw(
             raise ValueError(f"{__name__}: Paths and weights must have the same length, if provided.")
 
         style = draw_options.get("style", "default")
-        
-        # Handle Sankey diagram separately
-        if style == "sankey":
-            # Check if graph is acyclic
-            if not nx.is_directed_acyclic_graph(G):
-                utils.logger.error(f"{__name__}: Sankey diagram requires an acyclic graph.")
-                raise ValueError("Sankey diagram requires an acyclic graph.")
 
-            try:
-                sankey_arrowlen = float(draw_options.get("sankey_arrowlen", 0))
-            except (TypeError, ValueError):
-                utils.logger.error(f"{__name__}: draw_options['sankey_arrowlen'] must be numeric.")
-                raise ValueError("draw_options['sankey_arrowlen'] must be numeric.")
+        if style in ("tubes", "sankey"):
+            from .tubemap import OPTIONS, TubeMap
 
-            if sankey_arrowlen < 0:
-                utils.logger.error(f"{__name__}: draw_options['sankey_arrowlen'] must be >= 0.")
-                raise ValueError("draw_options['sankey_arrowlen'] must be >= 0.")
+            unknown = set(draw_options) - set(OPTIONS) - {"style", "pathwidth"}
+            if unknown:
+                utils.logger.warning(f"{__name__}: unknown draw_options {sorted(unknown)} are ignored.")
+            drawing = TubeMap(
+                G, flow_attr, paths, weights, flow_attr_origin=flow_attr_origin, slacks=slacks, lowerbound_attr=lowerbound_attr, upperbound_attr=upperbound_attr,
+                discordance_tolerance=discordance_tolerance, subpath_constraints=subpath_constraints, subset_constraints=subset_constraints, elements_to_ignore=elements_to_ignore,
+                additional_starts=additional_starts, additional_ends=additional_ends, additional_edges=additional_edges,
+                **{key: value for key, value in draw_options.items() if key in OPTIONS})
+            if style == "sankey" and filename is not None:  # the earlier Sankey diagrams were saved as a page and as a picture
+                utils.logger.warning(f"{__name__}: the style 'sankey' was replaced by 'tubes'.")
+                name, extension = os.path.splitext(filename)
+                drawing.save(name + ".html")
+                filename = name + (extension if extension == ".svg" else ".pdf")
+            return drawing if filename is None else drawing.save(filename)
 
-            sankey_color_toggle = bool(draw_options.get("sankey_color_toggle", False))
-            sankey_arrow_toggle = bool(draw_options.get("sankey_arrow_toggle", False))
-            color_nodes = bool(draw_options.get("color_nodes", False))
-            show_graph_title = bool(draw_options.get("show_graph_title", False))
-            default_arrowlen_for_toggle = sankey_arrowlen if sankey_arrowlen > 0 else 15.0
-            
-            try:
-                import plotly.graph_objects as go
-            except ImportError:
-                utils.logger.error(f"{__name__}: plotly module not found. It should be installed with flowpaths. Try reinstalling: pip install --force-reinstall flowpaths")
-                raise ImportError("plotly module not found. It should be installed with flowpaths. Try reinstalling: pip install --force-reinstall flowpaths")
-            
-            # Create node list in topological order, with sources and sinks at the end
-            # This ordering can help preserve link ordering in the Sankey layout
-            topo_order = list(nx.topological_sort(G))
-            longest_path_len = nx.algorithms.dag.dag_longest_path_length(G)
-            sankey_width = max(900, 500 + 50 * max(1, longest_path_len))
-            
-            # Identify sources (in-degree 0) and sinks (out-degree 0)
-            sources = [node for node in topo_order if G.in_degree(node) == 0]
-            sinks = [node for node in topo_order if G.out_degree(node) == 0]
-            
-            # Middle nodes (neither pure source nor pure sink)
-            middle_nodes = [node for node in topo_order if node not in sources and node not in sinks]
-            
-            # Build node list: middle nodes in topo order, then sources, then sinks
-            node_list = middle_nodes + sources + sinks
-            node_dict = {node: idx for idx, node in enumerate(node_list)}
-            
-            # Define colors for paths (with transparency for blending)
-            colors = [
-                "rgba(255, 0, 0, 0.4)",      # red
-                "rgba(0, 0, 255, 0.4)",      # blue
-                "rgba(0, 128, 0, 0.4)",      # green
-                "rgba(128, 0, 128, 0.4)",    # purple
-                "rgba(165, 42, 42, 0.4)",    # brown
-                "rgba(0, 255, 255, 0.4)",    # cyan
-                "rgba(255, 255, 0, 0.4)",    # yellow
-                "rgba(255, 192, 203, 0.4)",  # pink
-                "rgba(128, 128, 128, 0.4)",  # grey
-                "rgba(210, 105, 30, 0.4)",   # chocolate
-                "rgba(0, 0, 139, 0.4)",      # darkblue
-                "rgba(85, 107, 47, 0.4)",    # darkolivegreen
-                "rgba(47, 79, 79, 0.4)",     # darkslategray
-                "rgba(0, 191, 255, 0.4)",    # deepskyblue
-                "rgba(95, 158, 160, 0.4)",   # cadetblue
-                "rgba(139, 0, 139, 0.4)",    # darkmagenta
-                "rgba(255, 193, 37, 0.4)",   # goldenrod 
-            ]
-            
-            # Build links with path information to maintain consistent ordering at nodes
-            # Structure: list of (source, target, weight, color, path_idx)
-            links_with_metadata = []
-            
-            for path_idx, path in enumerate(paths):
-                path_weight = weights[path_idx] if path_idx < len(weights) else 1
-                path_color = colors[path_idx % len(colors)]
-                
-                # Add each edge in the path
-                for i in range(len(path) - 1):
-                    source = node_dict[path[i]]
-                    target = node_dict[path[i + 1]]
-                    links_with_metadata.append((source, target, path_weight, path_color, path_idx))
-            
-            # Sort links by path index to maintain consistent ordering throughout the diagram
-            # This ensures edges from the same path appear in the same relative order at all nodes
-            links_with_metadata.sort(key=lambda x: x[4])
-            
-            # Extract sorted components
-            link_sources = [link[0] for link in links_with_metadata]
-            link_targets = [link[1] for link in links_with_metadata]
-            link_values = [link[2] for link in links_with_metadata]
-            link_colors = [link[3] for link in links_with_metadata]
-            
-            # Create Sankey diagram
-            link_dict = dict(
-                source=link_sources,
-                target=link_targets,
-                value=link_values,
-                color=link_colors,
-            )
-            if sankey_arrowlen > 0:
-                link_dict["arrowlen"] = sankey_arrowlen
-
-            node_color = "rgba(99, 110, 120, 0.85)" if not color_nodes else "rgba(31, 119, 180, 0.8)"
-
-            base_fig = go.Figure(data=[go.Sankey(
-                node=dict(
-                    pad=15,
-                    thickness=20,
-                    line=dict(color="black", width=0.5),
-                    label=[str(node) for node in node_list],
-                    color=[node_color] * len(node_list),
-                ),
-                link=link_dict
-            )])
-            
-            # Use graph ID as title if available
-            graph_id = G.graph.get("id", fpid(G))
-            title_text = f"{graph_id}" if show_graph_title and graph_id and graph_id != str(id(G)) else ""
-            
-            base_fig.update_layout(
-                title_text=title_text,
-                font_size=10,
-                width=sankey_width,
-                height=600,
-            )
-
-            fig = go.Figure(base_fig)
-
-            updatemenus = []
-
-            if sankey_color_toggle and len(link_colors) > 0:
-                monochrome_colors = ["rgba(150, 150, 150, 0.6)"] * len(link_colors)
-                updatemenus.append(
-                    dict(
-                        type="buttons",
-                        direction="left",
-                        x=0.0,
-                        y=1.12,
-                        showactive=True,
-                        buttons=[
-                            dict(
-                                label="Colored links",
-                                method="restyle",
-                                args=[{"link.color": [link_colors]}],
-                            ),
-                            dict(
-                                label="Monochrome links",
-                                method="restyle",
-                                args=[{"link.color": [monochrome_colors]}],
-                            ),
-                        ],
-                    )
-                )
-
-            if sankey_arrow_toggle:
-                updatemenus.append(
-                    dict(
-                        type="buttons",
-                        direction="left",
-                        x=0.0,
-                        y=1.05,
-                        showactive=True,
-                        buttons=[
-                            dict(
-                                label="Arrowheads on",
-                                method="restyle",
-                                args=[{"link.arrowlen": [default_arrowlen_for_toggle]}],
-                            ),
-                            dict(
-                                label="Arrowheads off",
-                                method="restyle",
-                                args=[{"link.arrowlen": [0]}],
-                            ),
-                        ],
-                    )
-                )
-
-            if len(updatemenus) > 0:
-                fig.update_layout(updatemenus=updatemenus)
-            
-            # Determine base filename and extension
-            file_ext = filename.split('.')[-1].lower() if '.' in filename else ''
-            base_filename = filename.rsplit('.', 1)[0] if '.' in filename else filename
-            
-            # Always save HTML (interactive version)
-            html_filename = base_filename + '.html'
-            fig.write_html(html_filename)
-            utils.logger.info(f"{__name__}: Sankey diagram (HTML) saved as {html_filename}")
-            
-            # Also save static image (PDF by default, or specified format)
-            static_format = file_ext if file_ext in ['png', 'pdf', 'svg', 'jpg', 'jpeg'] else 'pdf'
-            static_filename = base_filename + '.' + static_format
-            
-            try:
-                static_fig = go.Figure(base_fig)
-                if static_format == 'pdf':
-                    static_fig.update_layout(
-                        width=sankey_width,
-                        height=900,
-                    )
-
-                static_fig.write_image(static_filename, format=static_format)
-                utils.logger.info(f"{__name__}: Sankey diagram (static) saved as {static_filename}")
-            except Exception as e:
-                utils.logger.warning(f"{__name__}: Could not save static image. Error: {e}")
-                utils.logger.warning(f"{__name__}: Static image export may require additional system dependencies.")
-            
-            # Check if we're in a Jupyter notebook and show the figure
-            if "get_ipython" in globals():
-                try:
-                    if globals()["get_ipython"]() is not None:
-                        fig.show()
-                except Exception:
-                    pass  # Not in a notebook, just save
-            
-            return
+        if filename is None:
+            raise ValueError(f"{__name__}: The filename is missing; only the style 'tubes' can draw without a file.")
 
         try:
             import graphviz as gv

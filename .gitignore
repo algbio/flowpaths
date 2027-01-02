@@ -46,5 +46,5 @@ tests/cyclic_graphs/gt5.kmer27.(630000.660000).V111.E154.mincyc100.graph.pdf
 WARP.md
 
 # Drawings of the examples
-examples/*_sankey.html
+examples/tube_map_*
 least-abs_errors_cycles_example.pdf
