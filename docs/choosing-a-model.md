@@ -1,8 +1,8 @@
 # Choosing a model
 
-All models take a weighted directed graph, and return weighted paths (or walks, if the graph has cycles). They differ in what they assume about the weights, and in the error that they minimize. This page shows the main models on a small graph.
+All models take a weighted directed graph, and return weighted paths (or walks, if the graph has cycles). They differ in what they assume about the weights, and in the error that they minimize. This page shows the main models on small graphs.
 
-In the pictures, every path is a coloured tube, and the width of the tube is the weight of the path. The grey numbers are the weights of the edges, and the bold numbers are the weights of the paths.
+In the pictures, every path is a coloured tube, and the width of the tube is the weight of the path. The grey numbers are the weights of the edges, and the bold numbers are the weights of the paths. You can [draw your own graphs and solutions](utils.md#weighted-tube-maps) in the same way.
 
 !!! info "What is multiassembly?"
 
@@ -13,6 +13,12 @@ In the pictures, every path is a coloured tube, and the width of the tube is the
 Suppose that, at every node except the sources and the sinks, the total weight entering the node equals the total weight exiting it. Then the weights are a *flow*, and there are weighted paths that explain the weight of every edge exactly. We look for the fewest such paths.
 
 <div class="grid cards" markdown>
+
+-   ![A graph with a flow](figures/graph-light.svg#only-light)![A graph with a flow](figures/graph-dark.svg#only-dark)
+
+    **A graph with a flow**
+
+    The width of an edge is its weight. For example, weight 6 enters node $a$, and weight $4 + 2 = 6$ exits it.
 
 -   ![Three paths with weights 4, 2 and 7](figures/mfd-light.svg#only-light)![Three paths with weights 4, 2 and 7](figures/mfd-dark.svg#only-dark)
 
@@ -26,31 +32,43 @@ Suppose that, at every node except the sources and the sinks, the total weight e
 
     We know that the edges $(a,c)$ and $(c,t)$ are in the same path (outlined), for example from a long read. Now **4** paths are needed.
 
--   ![Two walks, one of them using a cycle](figures/mfd-cycles-light.svg#only-light)![Two walks, one of them using a cycle](figures/mfd-cycles-dark.svg#only-dark)
+-   ![A graph with a flow and a cycle](figures/cycle-light.svg#only-light)![A graph with a flow and a cycle](figures/cycle-dark.svg#only-dark)
 
-    [**... in graphs with cycles**](minimum-flow-decomposition-cycles.md)
+    **A flow in a graph with cycles**
+
+    The edge $(b,a)$ goes back to node $a$.
+
+-   ![Two walks, one of them using the cycle](figures/cycle-mfd-light.svg#only-light)![Two walks, one of them using the cycle](figures/cycle-mfd-dark.svg#only-dark)
+
+    [**Minimum Flow Decomposition in graphs with cycles**](minimum-flow-decomposition-cycles.md)
 
     Walks can repeat nodes and edges. The blue walk is $s,a,b,a,b,c,t$. Here, **2** walks.
+
+-   ![Three walks, one of them containing the edges b-a and b-t](figures/cycle-constraint-light.svg#only-light)![Three walks, one of them containing the edges b-a and b-t](figures/cycle-constraint-dark.svg#only-dark)
+
+    [**... with subset constraints**](subset-constraints.md)
+
+    We know that the edges $(b,a)$ and $(b,t)$ are in the same walk (outlined), in any order. Now **3** walks are needed.
 
 </div>
 
 ## 2. The weights have errors
 
-The weights of real graphs are almost never a flow. In the graph below, weight 6 enters node $a$, but weight $6 + 3 = 9$ exits it. So we fix the number $k$ of paths (here, $k=3$), and we minimize an error. In the first two pictures, the red areas are the errors of the edges: they are hatched if the paths have more weight than the edge, and empty if they have less.
+The weights of real graphs are almost never a flow. In the graph below, weight 3 enters node $a$, but weight $3 + 4 = 7$ exits it. So we fix the number $k$ of paths (here, $k=3$), and we minimize an error. In the first two pictures, the red areas are the errors of the edges: they are hatched if the paths have more weight than the edge, and empty if they have less.
 
 <div class="grid cards" markdown>
 
--   ![Three paths, with an error of 3 on the edge s-a, and of 1 on the edge d-t](figures/klae-light.svg#only-light)![Three paths, with an error of 3 on the edge s-a, and of 1 on the edge d-t](figures/klae-dark.svg#only-dark)
+-   ![Three paths, with errors of 1, 3 and 1 on three edges](figures/klae-light.svg#only-light)![Three paths, with errors of 1, 3 and 1 on three edges](figures/klae-dark.svg#only-dark)
 
     [**k-Least Absolute Errors**](k-least-absolute-errors.md)
 
-    Minimize the sum of the errors of the edges. Here, $3 + 1 = 4$.
+    Minimize the sum of the errors of the edges. Here, $1 + 3 + 1 = 5$.
 
--   ![Three paths, with errors of 1 on six edges](figures/kls-light.svg#only-light)![Three paths, with errors of 1 on six edges](figures/kls-dark.svg#only-dark)
+-   ![Three paths, with errors of 1, 1, 1, 2 and 1 on five edges](figures/kls-light.svg#only-light)![Three paths, with errors of 1, 1, 1, 2 and 1 on five edges](figures/kls-dark.svg#only-dark)
 
     [**k-Least Squares**](k-least-squares.md)
 
-    Minimize the sum of the squared errors of the edges. Here, $6 \cdot 1^2 = 6$.
+    Minimize the sum of the squared errors of the edges. Here, $1^2 + 1^2 + 1^2 + 2^2 + 1^2 = 8$.
 
 -   ![Three paths, whose widths vary along the path](figures/kmpe-light.svg#only-light)![Three paths, whose widths vary along the path](figures/kmpe-dark.svg#only-dark)
 
@@ -64,9 +82,9 @@ The three models return different paths, and each of them is the best for its ow
 
 | Solution of | Sum of the errors | Sum of the squared errors | Sum of the slacks |
 |---|:-:|:-:|:-:|
-| k-Least Absolute Errors | **4** | 10 | 4 |
-| k-Least Squares | 6 | **6** | 3 |
-| k-Minimum Path Error | 5 | 7 | **2** |
+| k-Least Absolute Errors | **5** | 11 | 4 |
+| k-Least Squares | 6 | **8** | 4 |
+| k-Minimum Path Error | 7 | 9 | **2** |
 
 - k-Least Absolute Errors accepts a large error on one edge, if the other errors are small.
 - k-Least Squares prefers several small errors to a large one.
@@ -79,14 +97,14 @@ The three models return different paths, and each of them is the best for its ow
     import networkx as nx
 
     graph = nx.DiGraph()
-    graph.add_edge("s", "a", weight=6)
+    graph.add_edge("s", "a", weight=3)
     graph.add_edge("s", "b", weight=7)
     graph.add_edge("a", "b", weight=3)
-    graph.add_edge("a", "c", weight=6)
+    graph.add_edge("a", "c", weight=4)
     graph.add_edge("b", "c", weight=10)
-    graph.add_edge("c", "d", weight=7)
-    graph.add_edge("c", "t", weight=9)
-    graph.add_edge("d", "t", weight=6)
+    graph.add_edge("c", "d", weight=4)
+    graph.add_edge("c", "t", weight=8)
+    graph.add_edge("d", "t", weight=3)
 
     for model_class in [fp.kLeastAbsErrors, fp.kLeastSquares, fp.kMinPathError]:
         model = model_class(graph, flow_attr="weight", k=3, weight_type=int)
@@ -100,11 +118,11 @@ The three models return different paths, and each of them is the best for its ow
 
 <div class="grid cards" markdown>
 
--   ![Three paths, whose sum is in the interval of every edge](figures/inexact-light.svg#only-light)![Three paths, whose sum is in the interval of every edge](figures/inexact-dark.svg#only-dark)
+-   ![Three paths that end inside the interval of every edge](figures/intervals-mfd-light.svg#only-light)![Three paths that end inside the interval of every edge](figures/intervals-mfd-dark.svg#only-dark)
 
     [**Minimum Inexact Flow Decomposition**](minimum-inexact-flow-decomposition.md)
 
-    Every edge has an interval of allowed values (here, its weight $\pm 1$). Find the fewest paths that respect all of them. Here, **3** paths.
+    Every edge has an interval of allowed values (the black bars). Find the fewest paths that respect all of them. Here, **3** paths.
 
 -   ![Two paths; the weight of node c is not explained](figures/discordant-light.svg#only-light)![Two paths; the weight of node c is not explained](figures/discordant-dark.svg#only-dark)
 

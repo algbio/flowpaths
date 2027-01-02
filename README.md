@@ -3,11 +3,22 @@
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/algbio/flowpaths/dx3-tests.yml)](https://github.com/algbio/flowpaths/actions/workflows/dx3-tests.yml)
 [![codecov](https://codecov.io/gh/algbio/flowpaths/branch/main/graph/badge.svg)](https://codecov.io/gh/algbio/flowpaths)
 
-#  The _flowpaths_ Python Package
+# <img src="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/flowpaths-logo.svg" height="30" alt=""> The _flowpaths_ Python Package
 
 This package implements fast solvers for decomposing weighted directed graphs into weighted paths or walks, based on (Mixed) Integer Linear Programming ((M)ILP) formulations. It supports both acyclic graphs (DAGs, decomposed into paths) and general graphs with cycles (decomposed into walks), and makes it easy to create new decomposition models.
 
-![Overview](https://raw.githubusercontent.com/algbio/flowpaths/main/docs/overview.png)
+<table>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/graph-dark.svg"><img src="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/graph-light.svg" alt="A weighted graph"></picture><br><b>A weighted graph.</b> The width of an edge is its weight.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/mfd-dark.svg"><img src="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/mfd-light.svg" alt="The same graph, decomposed into three paths"></picture><br><a href="https://algbio.github.io/flowpaths/minimum-flow-decomposition.html"><b>Minimum Flow Decomposition.</b></a> The fewest paths that explain all weights exactly. The width of a path is its weight.</td>
+</tr>
+<tr>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/cycle-mfd-dark.svg"><img src="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/cycle-mfd-light.svg" alt="A graph with a cycle, decomposed into two walks"></picture><br><a href="https://algbio.github.io/flowpaths/minimum-flow-decomposition-cycles.html"><b>Graphs with cycles.</b></a> The solutions are walks, which can repeat nodes and edges.</td>
+<td width="50%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/klae-dark.svg"><img src="https://raw.githubusercontent.com/algbio/flowpaths/main/docs/figures/klae-light.svg" alt="A graph whose weights have errors, and three paths"></picture><br><a href="https://algbio.github.io/flowpaths/k-least-absolute-errors.html"><b>Weights with errors.</b></a> Find <i>k</i> paths with the smallest total error (in red).</td>
+</tr>
+</table>
+
+To find the right model for your problem, see [Choosing a model](https://algbio.github.io/flowpaths/choosing-a-model.html).
 
 ### Installation
 
@@ -22,7 +33,7 @@ The documentation is available at [algbio.github.io/flowpaths/](https://algbio.g
 ### Requirements
 
 - Python >= 3.10
-- Dependencies installed automatically: networkx, numpy, ortools (the solver CP-SAT), highspy (the solver HiGHS), and for drawing: graphviz, plotly, kaleido
+- Dependencies installed automatically: networkx, numpy, ortools (the solver CP-SAT), highspy (the solver HiGHS), and graphviz
 - Optional: gurobipy (to use the solver Gurobi)
 
 ### Basic usage example

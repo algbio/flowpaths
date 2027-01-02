@@ -15,6 +15,8 @@ A flow can have several minimum decompositions, and a solver returns an arbitrar
 
 For example, the graph below has two minimum decompositions, both with $k = 3$ paths. The path `s, b, t` of weight 3 is in both, so it is safe.
 
+![One decomposition, where d is after a, and e is after c](figures/safe-1-light.svg#only-light){ width="45%" }![One decomposition, where d is after a, and e is after c](figures/safe-1-dark.svg#only-dark){ width="45%" }![The other decomposition, where e is after a, and d is after c](figures/safe-2-light.svg#only-light){ width="45%" }![The other decomposition, where e is after a, and d is after c](figures/safe-2-dark.svg#only-dark){ width="45%" }
+
 ``` python
 import flowpaths as fp
 import networkx as nx

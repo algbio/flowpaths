@@ -61,6 +61,10 @@ if mpc_model.is_solved():
     #   ['s', 'b', 'c', 'd', 'e', 'f', 'g', 'e', 'c', 'd', 'h', 't']]}
 ```
 
+These walks are shown below, in blue, yellow, green and purple.
+
+![Four walks that cover all edges](figures/cycle-cover-light.svg#only-light){ width="620" }![Four walks that cover all edges](figures/cycle-cover-dark.svg#only-dark){ width="620" }
+
 We can also support [subset constraints](subset-constraints.md):
 
 ``` python

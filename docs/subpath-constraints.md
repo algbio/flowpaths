@@ -8,83 +8,17 @@
 
 To any of the models on directed acyclic graphs that are based on (or inherit from) the [AbstractPathModelDAG](abstract-path-model.md) class you can add *subpath constraints*. This means the following. Say that you have prior knowledge of some (shorter) paths that *must* appear in at least one solution path of your model. These *constrain* the space of possible solution paths.
 
-Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition.md) problem, and let's take the example graph from there. Let's assume that you want the subpath `[a,c,t]` (which we draw in brown) to appear in at least one solution path. 
+Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition.md) problem, and let's take the example graph from there. Let's assume that you want the subpath `[a,c,t]` (outlined) to appear in at least one solution path. 
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|6| a
-    a -->|2| b
-    s -->|7| b
-    a -->|4| c
-    b -->|9| c
-    c -->|6| d
-    d -->|6| t
-    c -->|7| t
-    linkStyle 3,7 stroke:brown,stroke-width:3;
-```
+![The graph, with the edges a-c and c-t outlined](figures/graph-constraint-light.svg#only-light){ width="500" }![The graph, with the edges a-c and c-t outlined](figures/graph-constraint-dark.svg#only-dark){ width="500" }
 
-For example, the following flow decomposition doesn't contain `[a,c,t]`, in the sense that neither red, orange, or blue paths contain it.
+For example, the following flow decomposition doesn't contain `[a,c,t]`, in the sense that none of the three paths contains it.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|4| a
-    a -->|4| c
-    c -->|4| d
-    d -->|4| t
-    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| d
-    d -->|2| t
-    linkStyle 4,5,6,7,8 stroke:orange,stroke-width:3;
-    s -->|7| b
-    b -->|7| c
-    c -->|7| t
-    linkStyle 9,10,11 stroke:blue,stroke-width:3;
-```
+![Three paths; none of them contains both a-c and c-t](figures/mfd-light.svg#only-light){ width="500" }![Three paths; none of them contains both a-c and c-t](figures/mfd-dark.svg#only-dark){ width="500" }
 
-A valid decomposition that contains it, and has the minimum number of paths is the following. Note that `[a,c,t]` now appears in the orange path.
+A valid decomposition that contains it, and has the minimum number of paths is the following. Note that `[a,c,t]` now appears in the blue path.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    c -->|6| d
-    d -->|6| t
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| t
-    linkStyle 2,3,4,5 stroke:red,stroke-width:3;
-    s -->|4| a
-    a -->|4| c
-    c -->|4| t
-    linkStyle 6,7,8 stroke:orange,stroke-width:3;
-    s -->|1| b
-    b -->|1| c
-    c -->|1| t
-    linkStyle 9,10,11 stroke:blue,stroke-width:3;
-    s -->|6| b
-    b -->|6| c
-    linkStyle 0,1,12,13 stroke:green,stroke-width:3;
-```
+![Four paths; the blue one contains a-c and c-t](figures/mfd-constraint-light.svg#only-light){ width="500" }![Four paths; the blue one contains a-c and c-t](figures/mfd-constraint-dark.svg#only-dark){ width="500" }
 
 ## 2. Example: Adding subpath constraints to Minimum Flow Decomposition
 
@@ -138,7 +72,7 @@ if mfd_model.is_solved():
 
 ### 3.1 Edge coverage fraction
 
-Suppose that you have a subpath constraint, but you're not sure the subpath must appear entirely in a solution path. In this case, you can require that a given fraction of its edges appear in a solution path. For example, say you have the constraint `['s','a','c','t']`. Then, if you require that 50% of its edges appear in a solution path, the red path in the first flow decomposition on top (with 3 paths) contains `['s','a','c']`, thus 66% of its edges appear in the red path, and thus the decomposition satisfies this constraint. You can set this percentage via the parameter `subpath_constraints_coverage` $\in (0,1]$.
+Suppose that you have a subpath constraint, but you're not sure the subpath must appear entirely in a solution path. In this case, you can require that a given fraction of its edges appear in a solution path. For example, say you have the constraint `['s','a','c','t']`. Then, if you require that 50% of its edges appear in a solution path, the blue path in the first flow decomposition on top (with 3 paths) contains `['s','a','c']`, thus 66% of its edges appear in the blue path, and thus the decomposition satisfies this constraint. You can set this percentage via the parameter `subpath_constraints_coverage` $\in (0,1]$.
 
 ``` python
 mfd_model = fp.MinFlowDecomp(

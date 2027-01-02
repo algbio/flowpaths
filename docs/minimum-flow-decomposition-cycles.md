@@ -25,73 +25,15 @@ $$
     - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution walks are just required to start in any source node, and end in any sink node.
 
-For example, the directed graph below satisfies the flow conservation property, with $S = \{s\}$ and $T = \{t\}$:
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    e((e))
-    f((f))
-    g((g))
-    h((h))
-    t((t))
-    s -->|3| a
-    a -->|3| t
-    s -->|6| b
-    b -->|2| a
-    a -->|2| h
-    h -->|6| t
-    b -->|4| c
-    c -->|4| h
-    c -->|4| d
-    d -->|4| e
-    e -->|4| c
-    e -->|8| f
-    f -->|8| g
-    g -->|8| e
-```
+For example, the directed graph below satisfies the flow conservation property, with $S = \{s\}$ and $T = \{t\}$ (the width of an edge is its flow value):
 
-A decomposition into 3 walks, in red, orange and blue, of weights 4, 3 and 2, respectively is shown below. There is no decomposition into a smaller number of $s$-$t$ walks, and thus this decomposition is also a minimum flow decomposition.
+![A graph with a flow and two cycles](figures/loops-light.svg#only-light){ width="620" }![A graph with a flow and two cycles](figures/loops-dark.svg#only-dark){ width="620" }
 
-Note that the orange and blue walks do not repeat nodes or edges (they are *paths*), but the red walk $s$, $b$, $c$, $d$, $e$, $f$, $g$, $e$, $f$, $g$, $e$, $c$, $h$, $t$ is a proper walk, in the sense that it repeats both nodes and edges.
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    e((e))
-    f((f))
-    g((g))
-    h((h))
-    t((t))
-    s -->|3| a
-    a -->|3| t
-    s -->|2| b
-    s -->|4| b
-    b -->|2| a
-    a -->|2| h
-    h -->|2| t
-    h -->|4| t
-    b -->|4| c
-    c -->|4| h
-    c -->|4| d
-    d -->|4| e
-    e -->|4| c
-    e -->|4| f
-    f -->|4| g
-    g -->|4| e
-    e -->|4| f
-    f -->|4| g
-    g -->|4| e
-    linkStyle 0,1 stroke:orange,stroke-width:3;
-    linkStyle 2,4,5,6 stroke:blue,stroke-width:3;
-    linkStyle 3,7,8,9,10,11,12,13,14,15,16,17,18 stroke:red,stroke-width:3;
-```
+A decomposition into 3 walks, in blue, yellow and green, of weights 4, 3 and 2, respectively, is shown below. There is no decomposition into a smaller number of $s$-$t$ walks, and thus this decomposition is also a minimum flow decomposition.
+
+Note that the yellow and green walks do not repeat nodes or edges (they are *paths*), but the blue walk $s$, $b$, $c$, $d$, $e$, $f$, $g$, $e$, $f$, $g$, $e$, $c$, $h$, $t$ is a proper walk, in the sense that it repeats both nodes and edges.
+
+![The three walks, as tubes whose width is their weight](figures/loops-mfd-light.svg#only-light){ width="690" }![The three walks, as tubes whose width is their weight](figures/loops-mfd-dark.svg#only-dark){ width="690" }
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights.

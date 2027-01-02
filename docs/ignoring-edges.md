@@ -15,28 +15,7 @@ This is achieved via:
 
 Suppose we have the graph from [Minimum Flow Decomposition](minimum-flow-decomposition.md), where we multiplied all original edge weights by 10, and in addition we added the edge `('a','d')` with weight 1.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|60| a
-    a -->|20| b
-    s -->|70| b
-    a -->|40| c
-    b -->|90| c
-
-    a -->|1| d
-
-    c -->|60| d
-    d -->|60| t
-    c -->|70| t
-    
-    linkStyle 5 stroke:brown,stroke-width:3;
-```
+![The graph, with a thin edge from a to d](figures/ignored-light.svg#only-light){ width="500" }![The graph, with a thin edge from a to d](figures/ignored-dark.svg#only-dark){ width="500" }
 
 Notice that we now need at least 4 paths to have a feasible solution, and indeed we get the path `['s', 'a', 'd', 't']` of weight 0 and slack 1, giving a total solution slack of 1.
 
@@ -89,32 +68,6 @@ if mpe_model_2.is_solved():
     # 'slacks': [0, 0, 0]}
 ```
 
-These paths are as follows, and notice that in this example they do not even pass through the edge `('a','d')`.
+These paths are as follows, and notice that in this example they do not even pass through the edge `('a','d')` (dashed).
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|40| a
-    a -->|40| c
-    c -->|40| d
-    d -->|40| t
-    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
-    s -->|20| a
-    a -->|20| b
-    b -->|20| c
-
-    a -->|1| d
-
-    c -->|20| d
-    d -->|20| t
-    linkStyle 4,5,6,8,9 stroke:orange,stroke-width:3;
-    s -->|70| b
-    b -->|70| c
-    c -->|70| t
-    linkStyle 10,11,12 stroke:blue,stroke-width:3;
-```
+![Three paths; the edge a-d is dashed, and not in them](figures/ignored-mpe-light.svg#only-light){ width="500" }![Three paths; the edge a-d is dashed, and not in them](figures/ignored-mpe-dark.svg#only-dark){ width="500" }

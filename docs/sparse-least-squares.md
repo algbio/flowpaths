@@ -65,23 +65,7 @@ where $\alpha$ minimizes $\lVert \alpha x - r \rVert^2$. With `weight_type=int`,
 
 We create the graph as a [networkx DiGraph](https://networkx.org/documentation/stable/reference/classes/digraph.html), with an attribute `flow` for every edge storing its weight. The graph below satisfies flow conservation.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|6| a
-    a -->|2| b
-    s -->|7| b
-    a -->|4| c
-    b -->|9| c
-    c -->|6| d
-    d -->|6| t
-    c -->|7| t
-```
+![A graph with a flow](figures/graph-light.svg#only-light){ width="500" }![A graph with a flow](figures/graph-dark.svg#only-dark){ width="500" }
 
 ``` python
 import flowpaths as fp
@@ -113,35 +97,9 @@ The solution is a dictionary with keys `"paths"` (each path a list of nodes), `"
  'loss': 0.0}
 ```
 
-This decomposition into 4 paths, in red, orange, blue and green, reconstructs the flow exactly. Here, the solver stops after 4 iterations with status `"early_stopping"`. A [Minimum Flow Decomposition](minimum-flow-decomposition.md) of the same graph has 3 paths: the model finds a sparse decomposition, but not necessarily one with the minimum number of paths.
+This decomposition into 4 paths, in blue, yellow, green and purple, reconstructs the flow exactly. Here, the solver stops after 4 iterations with status `"early_stopping"`. A [Minimum Flow Decomposition](minimum-flow-decomposition.md) of the same graph has 3 paths: the model finds a sparse decomposition, but not necessarily one with the minimum number of paths.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|4| a
-    a -->|4| c
-    c -->|4| t
-    linkStyle 0,1,2 stroke:red,stroke-width:3;
-    s -->|6| b
-    b -->|6| c
-    c -->|6| d
-    d -->|6| t
-    linkStyle 3,4,5,6 stroke:orange,stroke-width:3;
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| t
-    linkStyle 7,8,9,10 stroke:blue,stroke-width:3;
-    s -->|1| b
-    b -->|1| c
-    c -->|1| t
-    linkStyle 11,12,13 stroke:green,stroke-width:3;
-```
+![Four paths, as tubes whose width is their weight](figures/sparse-light.svg#only-light){ width="500" }![Four paths, as tubes whose width is their weight](figures/sparse-dark.svg#only-dark){ width="500" }
 
 The statistics in `sfd_model.solve_statistics` contain the solve time, the number of iterations, the status (`"optimal"`, `"early_stopping"`, `"max_iterations"` or `"time_limit"`), the final value of the objective of [Section 2.1](#21-formulation-over-the-path-polytope), and the final Frank-Wolfe gap.
 

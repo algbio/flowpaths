@@ -26,6 +26,10 @@ $$
 \rho_1 + \cdots + \rho_k.
 $$
 
+For example, the weights of the graph below are not a flow: weight 3 enters node $a$, but weight $3 + 4 = 7$ exits it. The three paths, of weights 3, 2 and 7, and slacks 1, 1 and 0, are an optimal solution for $k=3$ and integer weights. In the picture, the width of a path varies along the path, by at most its slack. See [Choosing a model](choosing-a-model.md#2-the-weights-have-errors) for a comparison with other models on this graph.
+
+![Three paths, two of them with a width that varies along the path](figures/kmpe-light.svg#only-light){ width="500" }![Three paths, two of them with a width that varies along the path](figures/kmpe-dark.svg#only-dark){ width="500" }
+
 !!! success "Note"
     - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
@@ -47,11 +51,11 @@ This class implements a more general version, as follows:
 6. You can optionally add extra candidate edges not present in the original graph via `additional_edges` $E_{\mathrm{add}}$. Their usage can be penalized in the objective via `additional_edges_lambda` $\lambda_{\mathrm{add}}$, where each additional edge is counted at most once, even if multiple paths use it. See also [additional edges and usage penalty documentation](additional-edges-penalty.md).
 
 !!! note "Choosing `additional_edges_lambda`"
-        - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
-            $$
-            \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
-            $$
-        - You can still pass any explicit non-negative constant to override this behavior.
+    - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
+        $$
+        \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
+        $$
+    - You can still pass any explicit non-negative constant to override this behavior.
 
 !!! info "Generalized constraint"
     Formally, the constraint generalized as in 3., 4. and 5. above is:

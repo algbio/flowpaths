@@ -36,23 +36,13 @@ The objective is to minimize the number of discordant nodes.
     - This model takes node flow values as input (`flow_attr` on nodes) and uses the node-expanded graph construction internally.
     - The graph may have multiple sources and sinks.
 
-For example, the nodes of the graph below are labeled with their flow values.
+For example, the nodes of the graph below are labeled with their flow values. The black bars show the allowed values, for the tolerance $\tau = 0.1$.
 
-``` mermaid
-flowchart LR
-    s((s:8))
-    a((a:5))
-    b((b:3))
-    c((c:12))
-    t((t:8))
-    s --> a
-    s --> b
-    a --> c
-    b --> c
-    c --> t
-```
+![A graph with flow values on its nodes](figures/nodes-light.svg#only-light){ width="500" }![A graph with flow values on its nodes](figures/nodes-dark.svg#only-dark){ width="500" }
 
 Two paths are needed to cover the graph: `s, a, c, t` and `s, b, c, t`. With weights 5 and 3, only node `c` is discordant, because its explained flow is 8 instead of 12.
+
+![Two paths of weights 5 and 3; node c is red](figures/discordant-light.svg#only-light){ width="500" }![Two paths of weights 5 and 3; node c is red](figures/discordant-dark.svg#only-dark){ width="500" }
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.

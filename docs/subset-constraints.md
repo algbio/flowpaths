@@ -10,75 +10,17 @@ To any of the models on directed graphs (possibly with cycles) that are based on
 
 Say that you have prior knowledge of some **set of edges** that *must* appear together in at least one solution walk of your model. These *constrain* the space of possible solution walks.
 
-Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition-cycles.md) problem in graphs with cycles. Let's assume that you want the set `[(a,c),(d,c),(d,y)]` (which we draw in brown) to appear in at least one solution walk.
+Let's consider the [Minimum Flow Decomposition](minimum-flow-decomposition-cycles.md) problem in graphs with cycles. Let's assume that you want the set `[(a,c),(d,c),(d,y)]` (outlined) to appear in at least one solution walk.
 
-``` mermaid
-flowchart LR
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    x((x))
-    y((y))
+![The graph, with the three edges outlined](figures/subset-light.svg#only-light){ width="500" }![The graph, with the three edges outlined](figures/subset-dark.svg#only-dark){ width="500" }
 
-    a -->|3| c
-    b -->|2| c
-    c -->|7| d
-    d -->|2| c
-    d -->|3| x
-    d -->|2| y
-    linkStyle 0,3,5 stroke:brown,stroke-width:3;
-```
+The only minimum flow decomposition has two walks: `a, c, d, x` of weight 3 (in blue), and `b, c, d, c, d, y` of weight 2 (in yellow). None of them contains all three edges.
 
-The only minimum flow decomposition has two walks: `a, c, d, x` of weight 3 (in red), and `b, c, d, c, d, y` of weight 2 (in blue). None of them contains all three edges.
+![Two walks; none of them contains the three edges](figures/subset-mfd-light.svg#only-light){ width="500" }![Two walks; none of them contains the three edges](figures/subset-mfd-dark.svg#only-dark){ width="500" }
 
-``` mermaid
-flowchart LR
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    x((x))
-    y((y))
+With the constraint, we need three walks. Now, the green walk `a, c, d, c, d, y` contains all three edges.
 
-    a -->|3| c
-    c -->|3| d
-    d -->|3| x
-    b -->|2| c
-    c -->|2| d
-    d -->|2| c
-    c -->|2| d
-    d -->|2| y
-    linkStyle 0,1,2 stroke:red,stroke-width:3;
-    linkStyle 3,4,5,6,7 stroke:blue,stroke-width:3;
-```
-
-With the constraint, we need three walks. Now, the orange walk `a, c, d, c, d, y` contains all three edges.
-
-``` mermaid
-flowchart LR
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    x((x))
-    y((y))
-
-    a -->|1| c
-    c -->|1| d
-    d -->|1| x
-    b -->|2| c
-    c -->|2| d
-    d -->|2| x
-    a -->|2| c
-    c -->|2| d
-    d -->|2| c
-    c -->|2| d
-    d -->|2| y
-    linkStyle 0,1,2 stroke:red,stroke-width:3;
-    linkStyle 3,4,5 stroke:blue,stroke-width:3;
-    linkStyle 6,7,8,9,10 stroke:orange,stroke-width:3;
-```
+![Three walks; the green one contains the three edges](figures/subset-constraint-light.svg#only-light){ width="500" }![Three walks; the green one contains the three edges](figures/subset-constraint-dark.svg#only-dark){ width="500" }
 
 !!! tip "Note 1"
     Any existing decomposition model based on [AbstractWalkModelDiGraph](abstract-walk-model.md) supports subset constraints. In the [Minimum Discordant Nodes](k-min-discordant-nodes-cycles.md) models, the constraints are sets of nodes, and the parameter is `subsequence_constraints`.

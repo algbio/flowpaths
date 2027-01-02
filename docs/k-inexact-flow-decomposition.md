@@ -29,27 +29,13 @@ By default, any solution is returned. With `minimize_total_weight=True`, the sum
     - Edges in `elements_to_ignore` get the interval $[0, \infty)$.
     - Additional start / end nodes are not supported.
 
-For example, in the graph below every edge has an interval $[\ell, u]$:
+For example, in the graph below every edge has an interval $[\ell, u]$, shown by a black bar:
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|"[2,6]"| a
-    s -->|"[7,7]"| b
-    a -->|"[1,2]"| b
-    a -->|"[3,5]"| c
-    b -->|"[5,9]"| c
-    c -->|"[3,6]"| d
-    c -->|"[4,7]"| t
-    d -->|"[2,6]"| t
-```
+![A graph with an interval on every edge](figures/intervals-light.svg#only-light){ width="500" }![A graph with an interval on every edge](figures/intervals-dark.svg#only-dark){ width="500" }
 
-There is no solution with 2 paths, and a solution with 3 paths is `s,b,c,t` (weight 7), `s,a,c,d,t` (weight 3) and `s,a,b,c,d,t` (weight 1): for example, edge `(b,c)` gets $7 + 1 = 8 \in [5,9]$.
+There is no solution with 2 paths, and a solution with 3 paths is `s,b,c,t` (weight 7), `s,a,c,d,t` (weight 3) and `s,a,b,c,d,t` (weight 1): for example, edge `(b,c)` gets $7 + 1 = 8 \in [5,9]$. In the picture, the paths through every edge end inside its bar.
+
+![Three paths that end inside the interval of every edge](figures/intervals-mfd-light.svg#only-light){ width="500" }![Three paths that end inside the interval of every edge](figures/intervals-mfd-dark.svg#only-dark){ width="500" }
 
 ## 2. Solving the problem
 

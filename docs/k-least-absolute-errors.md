@@ -20,6 +20,10 @@ $$
 \sum_{(u,v) \in E} \left|f(u,v) - \sum_{i \in \\{1,\dots,k\\} : (u,v) \in P_i }w_i\right|.
 $$
 
+For example, the weights of the graph below are not a flow: weight 3 enters node $a$, but weight $3 + 4 = 7$ exits it. The three paths, of weights 1, 3 and 7, are an optimal solution for $k=3$. The errors of the edges are in red, and their sum is $1 + 3 + 1 = 5$. See [Choosing a model](choosing-a-model.md#2-the-weights-have-errors) for a comparison with other models on this graph.
+
+![Three paths, with errors of 1, 3 and 1 on three edges](figures/klae-light.svg#only-light){ width="500" }![Three paths, with errors of 1, 3 and 1 on three edges](figures/klae-dark.svg#only-dark){ width="500" }
+
 !!! success "Note"
     - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
@@ -39,11 +43,11 @@ This class implements a more general version, as follows:
 5. You can optionally add extra candidate edges not present in the original graph via `additional_edges` $E_{\mathrm{add}}$. Their usage can be penalized in the objective via `additional_edges_lambda` $\lambda_{\mathrm{add}}$, where each additional edge is counted at most once, even if multiple paths use it. See also [additional edges and usage penalty documentation](additional-edges-penalty.md).
 
 !!! note "Choosing `additional_edges_lambda`"
-        - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
-            $$
-            \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
-            $$
-        - You can still pass any explicit non-negative constant to override this behavior.
+    - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
+        $$
+        \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
+        $$
+    - You can still pass any explicit non-negative constant to override this behavior.
 
 !!! info "Generalized objective function"
     Formally, with 3.-5. above, the minimized objective function is:

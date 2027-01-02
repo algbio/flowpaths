@@ -54,6 +54,9 @@ nav:
 
 use_directory_urls: false
 
+exclude_docs: |
+  figures/make_figures.py
+
 theme:
   name: material
   theme:

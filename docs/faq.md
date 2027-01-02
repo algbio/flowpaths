@@ -17,8 +17,8 @@ See “[Models currently implemented](index.md#models-currently-implemented)” 
 ## How do I install it and what Python versions are supported?
 
 - Install with: `pip install flowpaths`.
-- Requires Python >= 3.10. All dependencies (networkx, numpy, ortools, highspy, graphviz, plotly, kaleido) are installed automatically.
-- To [draw graphs](utils.md#graph-visualization-and-drawing), you also need the program [Graphviz](https://graphviz.org/download/).
+- Requires Python >= 3.10. All dependencies (networkx, numpy, ortools, highspy, graphviz) are installed automatically.
+- To draw graphs as [weighted tube maps](utils.md#weighted-tube-maps), you need nothing else. For the [Graphviz drawings](utils.md#graphviz-drawings), you also need the program [Graphviz](https://graphviz.org/download/).
 
 ## Do I need to install a commercial MILP solver?
 
@@ -27,7 +27,7 @@ See “[Models currently implemented](index.md#models-currently-implemented)” 
 
 ## The installation fails because of `ortools`. What can I do?
 
-- OR-Tools (the solver CP-SAT) is optional. Usually, it is skipped automatically if there is no package for your system. This does not work on Alpine Linux. There, install flowpaths without it: `pip install --no-deps flowpaths`, and then `pip install networkx highspy graphviz numpy plotly kaleido` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
+- OR-Tools (the solver CP-SAT) is optional. Usually, it is skipped automatically if there is no package for your system. This does not work on Alpine Linux. There, install flowpaths without it: `pip install --no-deps flowpaths`, and then `pip install networkx highspy graphviz numpy` (and `typing_extensions` with Python 3.10). The models then use HiGHS.
 
 ## What does a solution look like?
 

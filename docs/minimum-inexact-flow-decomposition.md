@@ -16,6 +16,10 @@ $$
 \ell(u,v) \leq \sum_{i \in \\{1,\dots,k\\} : (u,v) \in P_i }w_i \leq u(u,v), ~~\forall (u,v) \in E.
 $$
 
+For example, every edge of the graph below has an interval, shown by a black bar. Three paths are needed, and through every edge they end inside its bar.
+
+![Three paths that end inside the interval of every edge](figures/intervals-mfd-light.svg#only-light){ width="500" }![Three paths that end inside the interval of every edge](figures/intervals-mfd-dark.svg#only-dark){ width="500" }
+
 If every interval is a single value, this is [Minimum Flow Decomposition](minimum-flow-decomposition.md). By default, the weights are integers if all interval ends are integers or infinite, and real numbers otherwise (see [Weight type](weight-type.md)).
 
 With `minimize_total_weight=True`, among the solutions with the minimum number of paths, one with the minimum sum of weights is returned. Subpath constraints, ignored edges, and intervals on nodes are supported as in [$k$-Inexact Flow Decomposition](k-inexact-flow-decomposition.md).

@@ -50,6 +50,10 @@ if mpc_model.is_solved():
     #   ['s', 'b', 'c', 't']]}
 ```
 
+These paths are shown below, in blue, yellow and green.
+
+![Three paths that cover all edges](figures/cover-light.svg#only-light){ width="500" }![Three paths that cover all edges](figures/cover-dark.svg#only-dark){ width="500" }
+
 We can also support [subpath constraints](subpath-constraints.md):
 
 ``` python

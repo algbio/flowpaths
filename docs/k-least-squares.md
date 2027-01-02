@@ -23,6 +23,10 @@ $$
 \sum_{(u,v) \in E} \left(f(u,v) - \sum_{i \in \\{1,\dots,k\\} : (u,v) \in P_i }w_i\right)^2.
 $$
 
+For example, the weights of the graph below are not a flow: weight 3 enters node $a$, but weight $3 + 4 = 7$ exits it. The three paths, of weights 2, 2 and 8, are an optimal solution for $k=3$. The errors of the edges are in red, and the sum of their squares is $1^2 + 1^2 + 1^2 + 2^2 + 1^2 = 8$. See [Choosing a model](choosing-a-model.md#2-the-weights-have-errors) for a comparison with other models on this graph.
+
+![Three paths, with errors of 1, 1, 1, 2 and 1 on five edges](figures/kls-light.svg#only-light){ width="500" }![Three paths, with errors of 1, 1, 1, 2 and 1 on five edges](figures/kls-dark.svg#only-dark){ width="500" }
+
 !!! success "Note"
     - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
@@ -52,11 +56,11 @@ This class implements a more general version, as follows:
 6. You can restrict the path weights to a given list via `solution_weights_superset`, where every weight of the list can be used by at most one path, and at most $k$ paths are used.
 
 !!! note "Choosing `additional_edges_lambda`"
-        - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
-            $$
-            \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
-            $$
-        - You can still pass any explicit non-negative constant to override this behavior.
+    - If you pass `additional_edges_lambda=None`, the model sets it automatically to:
+        $$
+        \max\left(1.0,\ 0.1 \cdot \frac{Q_{0.9}(\text{flow values})}{\text{graph width}}\right).
+        $$
+    - You can still pass any explicit non-negative constant to override this behavior.
 
 !!! info "Generalized objective function"
     Formally, with 3.-5. above, the minimized objective function is:

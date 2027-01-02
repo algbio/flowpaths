@@ -4,6 +4,79 @@ Flowpaths implements various helper functions on graphs. They can be accessed wi
 
 ## Graph visualization and drawing
 
+The function [`fp.utils.draw`](#flowpaths.utils.graphutils.draw) draws a graph, and the paths or walks of a solution. There are two kinds of drawings:
+
+- [weighted tube maps](#weighted-tube-maps), in which the width of a path is its weight, with `"style": "tubes"`;
+- [Graphviz drawings](#graphviz-drawings), in which every path is a thin line, with `"style": "default"` or `"style": "points"`.
+
+### Weighted tube maps
+
+![A graph with three paths, drawn as tubes](figures/klae-light.svg#only-light){ width="500" }
+![A graph with three paths, drawn as tubes](figures/klae-dark.svg#only-dark){ width="500" }
+
+In a weighted tube map, every path is a tube, and the width of the tube is the weight of the path. The tubes of the paths through an edge are on top of each other. If they explain the weight of the edge exactly, then they fill the edge. Otherwise, the error is drawn in red:
+
+- the paths through *(a,c)* have less weight than the edge: the missing part is empty;
+- the paths through *(s,a)* have more weight than the edge: the additional part is hatched.
+
+The example above is a solution of [*k*-Least Absolute Errors](k-least-absolute-errors.md). You can draw it with the following code:
+
+``` python
+import flowpaths as fp
+import networkx as nx
+
+graph = nx.DiGraph()
+graph.add_edge("s", "a", flow=3)
+graph.add_edge("s", "b", flow=7)
+graph.add_edge("a", "b", flow=3)
+graph.add_edge("a", "c", flow=4)
+graph.add_edge("b", "c", flow=10)
+graph.add_edge("c", "d", flow=4)
+graph.add_edge("c", "t", flow=8)
+graph.add_edge("d", "t", flow=3)
+
+model = fp.kLeastAbsErrors(graph, flow_attr="flow", k=3)
+model.solve()
+solution = model.get_solution()
+
+fp.utils.draw(
+    graph,
+    filename="tube_map.svg",
+    flow_attr="flow",
+    paths=solution["paths"],
+    weights=solution["weights"],
+    draw_options={"style": "tubes"},
+)
+```
+
+This works for the solutions of all models:
+
+| To draw | Pass to `draw` |
+|---|---|
+| a graph without paths | no `paths` and `weights` |
+| the walks of a model with cycles | `paths=solution["walks"]` |
+| weights on the nodes | `flow_attr_origin="node"` |
+| the slacks of a *k*-Minimum Path Error solution | `slacks=solution["slacks"]` |
+| the intervals of an Inexact Flow Decomposition | `lowerbound_attr` and `upperbound_attr` |
+| the discordant nodes, in red | `discordance_tolerance` |
+| constraints, as dark outlines | `subpath_constraints` or `subset_constraints` |
+| ignored edges, and additional edges, as dashed lines | `elements_to_ignore` and `additional_edges` |
+
+**Files.** The type of the file is given by its extension. You can use `.svg`, `.pdf` and `.html`. In a `.pdf` file, some characters, such as β, are shown as `?`. The `.html` file is a page in which you can zoom, and highlight single paths. In a Jupyter notebook, you can leave out the file name: the drawing is shown below the cell, if `draw` is in its last line.
+
+**Very different weights.** If some paths have much larger weights than others, then use a logarithmic scale, with `"scale": "log"` in the `draw_options`. In this example, the paths have weights 1000, 30 and 4. The first drawing has the usual scale, and the second one has the logarithmic scale:
+
+![Three paths with weights 1000, 30 and 4. The last two are very thin](figures/scale-linear-light.svg#only-light){ width="45%" style="vertical-align: top" } ![Three paths with weights 1000, 30 and 4. The last two are very thin](figures/scale-linear-dark.svg#only-dark){ width="45%" style="vertical-align: top" } ![The same paths with a logarithmic scale](figures/scale-log-light.svg#only-light){ width="45%" style="vertical-align: top" } ![The same paths with a logarithmic scale](figures/scale-log-dark.svg#only-dark){ width="45%" style="vertical-align: top" }
+
+**Larger graphs.** The next drawing shows a solution of *k*-Minimum Path Error for the intron graph of a gene, with weights on the nodes. The number after the name of a node is its weight. If the names of the nodes are long, they are written vertically.
+
+![An intron graph with eight paths](figures/gene-light.svg#only-light)
+![An intron graph with eight paths](figures/gene-dark.svg#only-dark)
+
+All options are described [below](#flowpaths.utils.graphutils.draw). See [examples/tube_maps.py](https://github.com/algbio/flowpaths/blob/main/examples/tube_maps.py) and [examples/tube_maps.ipynb](https://github.com/algbio/flowpaths/blob/main/examples/tube_maps.ipynb) for more examples.
+
+### Graphviz drawings
+
 !!! note "Graphviz"
     These drawings need the program [Graphviz](https://graphviz.org/download/), which is not installed by `pip`.
 
@@ -52,88 +125,6 @@ if mpe_model.is_solved():
 ```
 
 This produces a file with extension `.pdf` storing the PDF image of the graph.
-
-### Sankey Diagram Visualization
-
-For acyclic graphs (DAGs), you can create interactive Sankey diagrams using plotly. Sankey diagrams are particularly effective for visualizing flow decompositions, as they show:
-
-- Each node in the graph as a labeled box
-- Each path as a colored flow whose width represents the path weight
-
-![An example of a Sankey diagram](example_sankey.png)
-
-To create a Sankey diagram, set `"style": "sankey"` in the `draw_options`:
-
-```python
-import flowpaths as fp
-import networkx as nx
-
-# Create a sample DAG
-G = nx.DiGraph()
-G.add_edge('s', 'a', flow=10)
-G.add_edge('s', 'b', flow=5)
-G.add_edge('a', 'c', flow=6)
-G.add_edge('a', 'd', flow=4)
-G.add_edge('b', 'c', flow=3)
-G.add_edge('b', 'd', flow=2)
-G.add_edge('c', 't', flow=9)
-G.add_edge('d', 't', flow=6)
-
-# Compute minimum flow decomposition
-solver = fp.MinFlowDecomp(G, flow_attr='flow')
-solver.solve()
-solution = solver.get_solution()
-
-# Draw as interactive Sankey diagram
-fp.utils.draw(
-    G=G,
-    filename="flow_sankey.html",  # saves as HTML (interactive)
-    flow_attr='flow',
-    paths=solution['paths'],
-    weights=solution['weights'],
-    draw_options={
-        "style": "sankey"
-    }
-)
-```
-
-**Features:**
-
-- **Interactive:** Hover over nodes and links to see details, zoom and pan the diagram
-- **Jupyter support:** Automatically displays inline when run in Jupyter notebooks
-- **Dual output:** Automatically saves both HTML (interactive) and a static image (PDF by default)
-- **Automatic coloring:** Each path gets a distinct color; shared edges show blended colors
-- **Graph identification:** Uses the graph's ID as the diagram title if available
-
-**Requirements:**
-
-- **plotly:** Installed automatically with flowpaths
-- **kaleido:** Installed automatically with flowpaths for static image export
-
-**File formats:**
-
-The function automatically saves both formats:
-
-- HTML file (interactive): `[basename].html`
-- Static image: `[basename].pdf` (or .png, .svg if specified)
-
-```python
-# Saves both output.html and output.pdf
-fp.utils.draw(G, "output", paths=paths, weights=weights, 
-              draw_options={"style": "sankey"})
-
-# Saves both flow.html and flow.png
-fp.utils.draw(G, "flow.png", paths=paths, weights=weights,
-              draw_options={"style": "sankey"})
-
-# Saves both diagram.html and diagram.svg
-fp.utils.draw(G, "diagram.svg", paths=paths, weights=weights,
-              draw_options={"style": "sankey"})
-```
-
-**Note:** Sankey diagrams require the graph to be acyclic (DAG). If the graph contains cycles, use the traditional graphviz rendering (`"style": "default"` or `"style": "points"`).
-
-See [examples/sankey_demo.py](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.py) and [examples/sankey_demo.ipynb](https://github.com/algbio/flowpaths/blob/main/examples/sankey_demo.ipynb) for complete examples.
 
 ## Logging
 

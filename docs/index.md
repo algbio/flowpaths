@@ -2,7 +2,35 @@
 
 This package implements fast solvers for decomposing weighted directed graphs into weighted paths or walks, based on (Mixed) Integer Linear Programming ((M)ILP) formulations. It supports both acyclic graphs (DAGs, decomposed into paths) and general graphs with cycles (decomposed into walks), and makes it easy to create new decomposition models.
 
-![Overview](https://raw.githubusercontent.com/algbio/flowpaths/main/docs/overview.png)
+<div class="grid cards" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 24rem), 1fr));" markdown>
+
+-   ![A weighted graph](figures/graph-light.svg#only-light){ width="480" }![A weighted graph](figures/graph-dark.svg#only-dark){ width="480" }
+
+    **A weighted graph**
+
+    The width of an edge is its weight.
+
+-   ![The same graph, decomposed into three paths](figures/mfd-light.svg#only-light){ width="480" }![The same graph, decomposed into three paths](figures/mfd-dark.svg#only-dark){ width="480" }
+
+    [**Minimum Flow Decomposition**](minimum-flow-decomposition.md)
+
+    The fewest paths that explain all weights exactly. The width of a path is its weight.
+
+-   ![A graph with a cycle, decomposed into two walks](figures/cycle-mfd-light.svg#only-light){ width="480" }![A graph with a cycle, decomposed into two walks](figures/cycle-mfd-dark.svg#only-dark){ width="480" }
+
+    [**Graphs with cycles**](minimum-flow-decomposition-cycles.md)
+
+    The solutions are walks, which can repeat nodes and edges.
+
+-   ![A graph whose weights have errors, and three paths](figures/klae-light.svg#only-light){ width="480" }![A graph whose weights have errors, and three paths](figures/klae-dark.svg#only-dark){ width="480" }
+
+    [**Weights with errors**](k-least-absolute-errors.md)
+
+    Find $k$ paths with the smallest total error (in red).
+
+</div>
+
+To find the right model for your problem, see [Choosing a model](choosing-a-model.md).
 
 ### Installation
 

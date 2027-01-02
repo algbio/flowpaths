@@ -35,21 +35,9 @@ The objective is to minimize the number of discordant nodes.
 !!! success "Note"
     - Every edge and every node must be in at least one of the walks. Thus, $k$ must be at least the edge width of the graph, meaning the minimum number of walks to cover all the edges. Some of the walks can have weight 0.
 
-For example, the nodes of the graph below are labeled with their flow values.
+For example, the nodes of the graph below are labeled with their flow values. The walk `s, a, b, a, b, t` of weight 5 goes twice through `a` and `b`. It thus explains all flow values, and no node is discordant.
 
-``` mermaid
-flowchart LR
-    s((s:5))
-    a((a:10))
-    b((b:10))
-    t((t:5))
-    s --> a
-    a --> b
-    b --> a
-    b --> t
-```
-
-The walk `s, a, b, a, b, t` of weight 5 goes twice through `a` and `b`. It thus explains all flow values, and no node is discordant.
+![A walk of weight 5, which goes twice through the nodes a and b](figures/cycle-nodes-light.svg#only-light){ width="500" }![A walk of weight 5, which goes twice through the nodes a and b](figures/cycle-nodes-dark.svg#only-dark){ width="500" }
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, which can give fewer discordant nodes.

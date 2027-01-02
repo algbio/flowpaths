@@ -16,27 +16,9 @@ These parameters are available in the models for weights that are not a flow ([k
 
 ## 2. Example
 
-Suppose we have the example graph from [Minimum Flow Decomposition](minimum-flow-decomposition.md), where on the edges shown in brown we have added a path of weight 20; that is, if we were to remove the path `('a', 'b', 'c', 'd')` with weight 20, the graph would satisfy flow conservation.
+Suppose we have the example graph from [Minimum Flow Decomposition](minimum-flow-decomposition.md), where on the outlined edges we have added a path of weight 20; that is, if we were to remove the path `('a', 'b', 'c', 'd')` with weight 20, the graph would satisfy flow conservation.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|6| a
-    a -->|22| b
-    s -->|7| b
-    a -->|4| c
-    b -->|29| c
-    c -->|26| d
-    d -->|6| t
-    c -->|7| t
-
-    linkStyle 1,4,5 stroke:brown,stroke-width:3;
-```
+![The graph, with the edges a-b, b-c and c-d outlined](figures/middle-light.svg#only-light){ width="500" }![The graph, with the edges a-b, b-c and c-d outlined](figures/middle-dark.svg#only-dark){ width="500" }
 
 If we solve the k-Minimum Path Error model on it for $k=4$ paths, by default, paths must start in a source (`'s'` is the unique source) and end in a sink (`'t'` is the unique sink). We thus get total solution slack 10.
 
@@ -84,36 +66,9 @@ if mpe_model_2.is_solved():
 
 ## 3. Pitfalls
 
-Notice that the above solution is not the one that we had in mind: it has two paths from `'a'` to `'d'`, of weights 16 and 4. The following paths also have total slack 0. They are the ones in [Minimum Flow Decomposition](minimum-flow-decomposition.md) plus the brown path of weight 20.
+Notice that the above solution is not the one that we had in mind: it has two paths from `'a'` to `'d'`, of weights 16 and 4. The following paths also have total slack 0. They are the ones in [Minimum Flow Decomposition](minimum-flow-decomposition.md) plus the purple path of weight 20.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|4| a
-    a -->|4| c
-    c -->|4| d
-    d -->|4| t
-    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| d
-    d -->|2| t
-    linkStyle 4,5,6,7,8 stroke:orange,stroke-width:3;
-    s -->|7| b
-    b -->|7| c
-    c -->|7| t
-    linkStyle 9,10,11 stroke:blue,stroke-width:3;
-    a -->|20| b
-    b -->|20| c
-    c -->|20| d
-    linkStyle 12,13,14 stroke:brown,stroke-width:3;
-```
+![Four paths; the purple one starts in a and ends in d](figures/middle-mpe-light.svg#only-light){ width="500" }![Four paths; the purple one starts in a and ends in d](figures/middle-mpe-dark.svg#only-dark){ width="500" }
 
 Allowing additional starts and ends naturally makes the solution less constrained, and thus there can be several optimal solutions. One needs to make sure that this is intended behavior, or otherwise further constrain the problem. For example, if we know that some path goes through the edges `('s', 'a')` and `('a', 'c')`, we can add a [subpath constraint](subpath-constraints.md), and we obtain the paths above.
 

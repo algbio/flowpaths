@@ -21,50 +21,13 @@ $$
     - This class also supports graphs with **flow values on nodes**. Set the parameter `flow_attr_origin = "node"`. For details on how these are handled internally, see [Handling graphs with flows / weights on nodes](node-expanded-digraph.md).
     - The graph may have more than one source or sink nodes, in which case the solution paths are just required to start in any source node, and end in any sink node.
 
-For example, the directed graph below satisfies the flow conservation property:
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|6| a
-    a -->|2| b
-    s -->|7| b
-    a -->|4| c
-    b -->|9| c
-    c -->|6| d
-    d -->|6| t
-    c -->|7| t
-```
+For example, the directed graph below satisfies the flow conservation property (the width of an edge is its flow value):
 
-A decomposition into 3 paths, in red, orange and blue, of weights 4, 2 and 7, respectively is shown below. There is no decomposition into a smaller number of paths, and thus this decomposition is also a minimum flow decomposition.
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|4| a
-    a -->|4| c
-    c -->|4| d
-    d -->|4| t
-    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| d
-    d -->|2| t
-    linkStyle 4,5,6,7,8 stroke:orange,stroke-width:3;
-    s -->|7| b
-    b -->|7| c
-    c -->|7| t
-    linkStyle 9,10,11 stroke:blue,stroke-width:3;
-```
+![A graph with a flow: for example, 6 enters node a, and 4 + 2 exits it](figures/graph-light.svg#only-light){ width="500" }![A graph with a flow: for example, 6 enters node a, and 4 + 2 exits it](figures/graph-dark.svg#only-dark){ width="500" }
+
+A decomposition into 3 paths, in blue, yellow and green, of weights 4, 2 and 7, respectively, is shown below. There is no decomposition into a smaller number of paths, and thus this decomposition is also a minimum flow decomposition.
+
+![The three paths, as tubes whose width is their weight](figures/mfd-light.svg#only-light){ width="500" }![The three paths, as tubes whose width is their weight](figures/mfd-dark.svg#only-dark){ width="500" }
 
 !!! note "Integer weights by default"
     If all flow values are integers, the weights are integers by default, otherwise real numbers (see [Weight type](weight-type.md)). Pass `weight_type=float` for real weights, for example if there is no solution with your [subpath constraints](subpath-constraints.md).

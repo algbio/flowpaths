@@ -27,27 +27,9 @@ $$
 
 ## 2. Examples
 
-Let's consider the following weighted graph, whose weights do not satisfy flow conservation, because the edges shown in brown are erroneous.
+Let's consider the following weighted graph, whose weights do not satisfy flow conservation, because the outlined edges are erroneous.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|7| a
-    a -->|2| b
-    s -->|7| b
-    a -->|4| c
-    b -->|9| c
-    c -->|7| d
-    d -->|6| t
-    c -->|7| t
-
-    linkStyle 0,5 stroke:brown,stroke-width:3;
-```
+![The graph, with the edges s-a and c-d outlined](figures/wrong-light.svg#only-light){ width="500" }![The graph, with the edges s-a and c-d outlined](figures/wrong-dark.svg#only-dark){ width="500" }
 
 Let's then minimally correct its weights with default settings.
 
@@ -70,27 +52,9 @@ correction_model = fp.MinErrorFlow(graph, flow_attr="flow")
 correction_model.solve()
 ```
 
-The resulting graph is below. The edges whose weights have been corrected are in green.
+The resulting graph is below. The edges whose weights have been corrected are outlined.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|6| a
-    a -->|2| b
-    s -->|7| b
-    a -->|4| c
-    b -->|9| c
-    c -->|6| d
-    d -->|6| t
-    c -->|7| t
-
-    linkStyle 0,5 stroke:green,stroke-width:3;
-```
+![The graph with the corrected weights](figures/corrected-light.svg#only-light){ width="500" }![The graph with the corrected weights](figures/corrected-dark.svg#only-dark){ width="500" }
 
 Once we have corrected the weights, we can get the corrected graph and e.g. apply the minimum flow decomposition model on it.
 
@@ -109,32 +73,9 @@ if correction_model.is_solved():
         # 'weights': [7, 4, 2]}
 ```
 
-This gives the following paths.
+This gives the following paths. We draw them on the edges with their original weights, so the corrections are in red.
 
-``` mermaid
-flowchart LR
-    s((s))
-    a((a))
-    b((b))
-    c((c))
-    d((d))
-    t((t))
-    s -->|4| a
-    a -->|4| c
-    c -->|4| d
-    d -->|4| t
-    linkStyle 0,1,2,3 stroke:red,stroke-width:3;
-    s -->|2| a
-    a -->|2| b
-    b -->|2| c
-    c -->|2| d
-    d -->|2| t
-    linkStyle 4,5,6,7,8 stroke:orange,stroke-width:3;
-    s -->|7| b
-    b -->|7| c
-    c -->|7| t
-    linkStyle 9,10,11 stroke:blue,stroke-width:3;
-```
+![Three paths, drawn on the edges with their original weights](figures/corrected-mfd-light.svg#only-light){ width="500" }![Three paths, drawn on the edges with their original weights](figures/corrected-mfd-dark.svg#only-dark){ width="500" }
 
 ## 3. Generalizations
 
